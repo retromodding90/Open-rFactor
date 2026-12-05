@@ -1,0 +1,12 @@
+# The theme's fonts (SIL Open Font License 1.1), fetched by the build at a fixed version and checked by their SHA-256
+# (cmake/themes.cmake): "<file> <SHA-256> <URL>". Titillium Web (Accademia di Belle Arti di Urbino and its students):
+# Google Fonts' repository at commit 6cdf01867df0813c2390f90dff7dc66c87f14cf7. Latin Extended-A: the eight languages of
+# the game, Czech included.
+TitilliumWeb-Light.ttf c9bbaf3fdb9cfcfa4a1b4e860f2c5ee32158e80b6b0f1160b40dda2c98037d10 https://raw.githubusercontent.com/google/fonts/6cdf01867df0813c2390f90dff7dc66c87f14cf7/ofl/titilliumweb/TitilliumWeb-Light.ttf
+TitilliumWeb-LightItalic.ttf cc48c25d01e36a414864de23e223145e9b76234e2a12beeac8d204c83ccafc45 https://raw.githubusercontent.com/google/fonts/6cdf01867df0813c2390f90dff7dc66c87f14cf7/ofl/titilliumweb/TitilliumWeb-LightItalic.ttf
+TitilliumWeb-Regular.ttf 7b6b4452c65cc8b8522e92e7d4d4c2e6d7675341ceafd041bb6bd30297517ea5 https://raw.githubusercontent.com/google/fonts/6cdf01867df0813c2390f90dff7dc66c87f14cf7/ofl/titilliumweb/TitilliumWeb-Regular.ttf
+TitilliumWeb-SemiBold.ttf 7c92f15302d7ac1836015cb9cf4068796406667b304a061b75df8e11f1648c81 https://raw.githubusercontent.com/google/fonts/6cdf01867df0813c2390f90dff7dc66c87f14cf7/ofl/titilliumweb/TitilliumWeb-SemiBold.ttf
+TitilliumWeb-Bold.ttf e2e8e1812041e2c5868f1d03ac24994312052c5381cca2e80748f08cb7e13093 https://raw.githubusercontent.com/google/fonts/6cdf01867df0813c2390f90dff7dc66c87f14cf7/ofl/titilliumweb/TitilliumWeb-Bold.ttf
+TitilliumWeb-SemiBoldItalic.ttf dcc38dfead3e114992922cb06844d467ce5cfe62baba841ff4053c250dcb41e9 https://raw.githubusercontent.com/google/fonts/6cdf01867df0813c2390f90dff7dc66c87f14cf7/ofl/titilliumweb/TitilliumWeb-SemiBoldItalic.ttf
+TitilliumWeb-BoldItalic.ttf 744068ee0f1623c61567b0981d51c49edba012d74c5ba73076847c0143284a25 https://raw.githubusercontent.com/google/fonts/6cdf01867df0813c2390f90dff7dc66c87f14cf7/ofl/titilliumweb/TitilliumWeb-BoldItalic.ttf
+TitilliumWeb-OFL.txt c0562e066174197902a4a10606673d189f067970ef89c6013943b9cf182aadbc https://raw.githubusercontent.com/google/fonts/6cdf01867df0813c2390f90dff7dc66c87f14cf7/ofl/titilliumweb/OFL.txt

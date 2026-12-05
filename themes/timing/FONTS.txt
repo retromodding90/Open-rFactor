@@ -1,0 +1,14 @@
+# The theme's fonts (SIL Open Font License 1.1), fetched by the build at fixed versions and checked by their SHA-256
+# (cmake/themes.cmake): "<file> <SHA-256> <URL>". Chakra Petch: Google Fonts' repository at commit
+# 6cdf01867df0813c2390f90dff7dc66c87f14cf7; IBM Plex Sans and IBM Plex Mono: IBM's repository at its release v6.4.0
+# (commit 383c681f015ed2626e919ec4e3cca16ccc204e9d), the static TrueType files.
+ChakraPetch-SemiBold.ttf 45264de3204ddbd5fb3e14a2402acd5c630d16650ae5fc221d2c52da46a6734b https://raw.githubusercontent.com/google/fonts/6cdf01867df0813c2390f90dff7dc66c87f14cf7/ofl/chakrapetch/ChakraPetch-SemiBold.ttf
+ChakraPetch-Bold.ttf 65fbf76d95651697275e19db4d717c0e95a789ddd3476478b05292104db278a0 https://raw.githubusercontent.com/google/fonts/6cdf01867df0813c2390f90dff7dc66c87f14cf7/ofl/chakrapetch/ChakraPetch-Bold.ttf
+ChakraPetch-OFL.txt 13831d02389d917d22fcfa6c79f98f8acbf61d230add0e73a4d4dc5f3bfb9e56 https://raw.githubusercontent.com/google/fonts/6cdf01867df0813c2390f90dff7dc66c87f14cf7/ofl/chakrapetch/OFL.txt
+IBMPlexSans-Regular.ttf 975dcda37d80f038dcd143c22e33ca2d97a0cc5a929aace1c749153b0fe1afa5 https://raw.githubusercontent.com/IBM/plex/383c681f015ed2626e919ec4e3cca16ccc204e9d/IBM-Plex-Sans/fonts/complete/ttf/IBMPlexSans-Regular.ttf
+IBMPlexSans-Medium.ttf 331c8639d7598b2cde62a911a71db195e30cb655cd6bdf2e324a7e984955f907 https://raw.githubusercontent.com/IBM/plex/383c681f015ed2626e919ec4e3cca16ccc204e9d/IBM-Plex-Sans/fonts/complete/ttf/IBMPlexSans-Medium.ttf
+IBMPlexSans-SemiBold.ttf a20caf8286023a6a7a85e40b1d2a4ae9fc3e3b1f9eda8f4c542dd4986af67bb1 https://raw.githubusercontent.com/IBM/plex/383c681f015ed2626e919ec4e3cca16ccc204e9d/IBM-Plex-Sans/fonts/complete/ttf/IBMPlexSans-SemiBold.ttf
+IBMPlexMono-Regular.ttf fe11304a5fe956d5744e9b6a246cc83d90425245e75a62230044966ca96a7f50 https://raw.githubusercontent.com/IBM/plex/383c681f015ed2626e919ec4e3cca16ccc204e9d/IBM-Plex-Mono/fonts/complete/ttf/IBMPlexMono-Regular.ttf
+IBMPlexMono-Medium.ttf 0bede3debdea8488bbb927f8f0650d915073209734a67fe8cd5a3320b572511c https://raw.githubusercontent.com/IBM/plex/383c681f015ed2626e919ec4e3cca16ccc204e9d/IBM-Plex-Mono/fonts/complete/ttf/IBMPlexMono-Medium.ttf
+IBMPlexMono-SemiBold.ttf c9417148ce13f8fa7d2d5c9180bbc141f72aa0d814ffeb280f6904dc2b1bbd7a https://raw.githubusercontent.com/IBM/plex/383c681f015ed2626e919ec4e3cca16ccc204e9d/IBM-Plex-Mono/fonts/complete/ttf/IBMPlexMono-SemiBold.ttf
+IBMPlex-OFL.txt 7e6b2818edbd8f6a01ae80641cc8f16a51080d08fb4e532be3a0b6f74adb07da https://raw.githubusercontent.com/IBM/plex/383c681f015ed2626e919ec4e3cca16ccc204e9d/LICENSE.txt

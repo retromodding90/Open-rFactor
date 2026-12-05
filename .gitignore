@@ -1,0 +1,50 @@
+# Build output: build/vita, build/pc/<config>, dist/rfvita.vpk, dist/rfpc (also holds local peeks of game files under
+# build/: never publish)
+/build/
+dist/
+
+# Where the PC version runs: its own copy of UserData, logs, caches (never published)
+run/
+
+# Visual Studio / MSVC leftovers
+*.pdb
+*.ilk
+*.obj
+.vs/
+
+# Python caches
+__pycache__/
+*.pyc
+
+# Telemetry plugin build products
+tools/telemetry/*.dll
+tools/telemetry/*.obj
+tools/telemetry/*.lib
+tools/telemetry/*.exp
+
+# Renders made from the game's assets
+tools/*.png
+
+# Game data never goes in the repo
+GameData/
+UIData/
+UserData/
+rFm/
+*.mas
+*.MAS
+*.gmt
+*.GMT
+*.dds
+*.DDS
+
+
+# Local state of AI assistants and editors (never published)
+.claude/
+
+# Physics harness outputs (tools/simtest/README.md: build and references outside the repo or here)
+tools/simtest/*.exe
+tools/simtest/*.pdb
+tools/simtest/sim
+tools/simtest/refs_*/
+tools/simtest/out_*/
+

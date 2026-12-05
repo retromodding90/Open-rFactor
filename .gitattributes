@@ -1,0 +1,9 @@
+# Binary glTF models of the pit crew pack (packs/pitcrew/): never a line-ending conversion.
+*.glb binary
+# The weather sound pack (packs/weather/): never a line-ending conversion.
+*.wav binary
+# Pictures: never a line-ending conversion.
+*.png binary
+*.jpg binary
+# Fonts: never a line-ending conversion.
+*.woff2 binary

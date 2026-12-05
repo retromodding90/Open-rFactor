@@ -1,0 +1,13 @@
+# The theme's fonts (SIL Open Font License 1.1), fetched by the build at fixed versions and checked by their SHA-256
+# (cmake/themes.cmake): "<file> <SHA-256> <URL>". Inter Tight: its Google Fonts upstream (googlefonts/inter-gf-tight)
+# at commit c194f94c60b569b47876811321f5ef1f0c2614a2, the static TrueType files; JetBrains Mono: its release v2.304.
+InterTight-Regular.ttf d85c374020716713e4ff2ff223d602919a1bb38f940205ea75b404859f0313a3 https://raw.githubusercontent.com/googlefonts/inter-gf-tight/c194f94c60b569b47876811321f5ef1f0c2614a2/fonts/ttf/InterTight-Regular.ttf
+InterTight-Medium.ttf a930b0f99037dfacab9f1f071b3bdd61dd940f9e87a0a3f3a21345b41c8c72df https://raw.githubusercontent.com/googlefonts/inter-gf-tight/c194f94c60b569b47876811321f5ef1f0c2614a2/fonts/ttf/InterTight-Medium.ttf
+InterTight-SemiBold.ttf 975a7f22d6e9a45a7989e6d3cbec6ff5b3089cc2272099ac95638b36d4fc948a https://raw.githubusercontent.com/googlefonts/inter-gf-tight/c194f94c60b569b47876811321f5ef1f0c2614a2/fonts/ttf/InterTight-SemiBold.ttf
+InterTight-Bold.ttf 54b8da2868f28324213e89607255c90e1ff8f2ff156b658ed8cf347f39b23843 https://raw.githubusercontent.com/googlefonts/inter-gf-tight/c194f94c60b569b47876811321f5ef1f0c2614a2/fonts/ttf/InterTight-Bold.ttf
+InterTight-ExtraBold.ttf 49ab439869f1f713301e683167d180a17b93a2e33343ad2c3d036a91ad21091e https://raw.githubusercontent.com/googlefonts/inter-gf-tight/c194f94c60b569b47876811321f5ef1f0c2614a2/fonts/ttf/InterTight-ExtraBold.ttf
+InterTight-OFL.txt 50240ab035cf1b6b3307940235481d515c4b6de3ab1fa843dbe59e7892cb9d58 https://raw.githubusercontent.com/googlefonts/inter-gf-tight/c194f94c60b569b47876811321f5ef1f0c2614a2/OFL.txt
+JetBrainsMono-Regular.ttf a0bf60ef0f83c5ed4d7a75d45838548b1f6873372dfac88f71804491898d138f https://raw.githubusercontent.com/JetBrains/JetBrainsMono/v2.304/fonts/ttf/JetBrainsMono-Regular.ttf
+JetBrainsMono-Medium.ttf 31c92d01a8a08528b718a43addf0ad3df0af2ca4b7b3290a452f70f358e14d3d https://raw.githubusercontent.com/JetBrains/JetBrainsMono/v2.304/fonts/ttf/JetBrainsMono-Medium.ttf
+JetBrainsMono-Bold.ttf 5590990c82e097397517f275f430af4546e1c45cff408bde4255dad142479dcb https://raw.githubusercontent.com/JetBrains/JetBrainsMono/v2.304/fonts/ttf/JetBrainsMono-Bold.ttf
+JetBrainsMono-OFL.txt 30f0c136e3c88e422d0791acd97238870f9054a9729bc34cf2ff0d4ed8cac4ad https://raw.githubusercontent.com/JetBrains/JetBrainsMono/v2.304/OFL.txt

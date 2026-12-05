@@ -1,0 +1,11 @@
+# Paddock's fonts (SIL Open Font License 1.1), fetched by the build at fixed versions and checked by their SHA-256
+# (cmake/themes.cmake): "<file> <SHA-256> <URL>". Inter: its repository's tag v3.19 (commit 5fa70f6e), the static
+# OpenType files of docs/font-files; Space Grotesk: its repository's tag 2.0.0 (commit 7220f5d0), the static TrueType files.
+Inter-Regular.otf a7e791e8f5a0fb02b65663f7fca73e1d1ca9543f772ad480cbd76f4e3fe3f8cc https://raw.githubusercontent.com/rsms/inter/5fa70f6e8c0ecad97544e19aba2d5062aa8c3e7a/docs/font-files/Inter-Regular.otf
+Inter-Medium.otf 99dab2bdcb613c4c8264000a94351d1227f74dc95a86d1249493aeee0c0179c4 https://raw.githubusercontent.com/rsms/inter/5fa70f6e8c0ecad97544e19aba2d5062aa8c3e7a/docs/font-files/Inter-Medium.otf
+Inter-SemiBold.otf 8c1990b6012254ea2b487161697d107357dd0ee55811cfd91c8c11227bbef457 https://raw.githubusercontent.com/rsms/inter/5fa70f6e8c0ecad97544e19aba2d5062aa8c3e7a/docs/font-files/Inter-SemiBold.otf
+Inter-Bold.otf 1e9dfd6a6e33ac63a8fe3b4ed7ae0df9eac2d0b25e444e8e7daef4ac77943fc1 https://raw.githubusercontent.com/rsms/inter/5fa70f6e8c0ecad97544e19aba2d5062aa8c3e7a/docs/font-files/Inter-Bold.otf
+Inter-LICENSE.txt 4d7d9c95e7d7f2f0ebf76d5e0b344826b74e903a34028ee18ab54bb639e45906 https://raw.githubusercontent.com/rsms/inter/5fa70f6e8c0ecad97544e19aba2d5062aa8c3e7a/LICENSE.txt
+SpaceGrotesk-Medium.ttf 3183b7eb0b4241476360e2cd8e527868616cc16d3ce332c4376505989b772b44 https://raw.githubusercontent.com/floriankarsten/space-grotesk/7220f5d04813fe83babe76d4fd23e02275021280/fonts/ttf/static/SpaceGrotesk-Medium.ttf
+SpaceGrotesk-Bold.ttf 7209bbb75fc0f5c546a5f5773b0db74ffc6abf04c2148c1105cace5765a96bdb https://raw.githubusercontent.com/floriankarsten/space-grotesk/7220f5d04813fe83babe76d4fd23e02275021280/fonts/ttf/static/SpaceGrotesk-Bold.ttf
+SpaceGrotesk-OFL.txt 564ce565c371c5e5bbf286006565a7c9aa55a9f56e7ca58d56e05d649dd61a72 https://raw.githubusercontent.com/floriankarsten/space-grotesk/7220f5d04813fe83babe76d4fd23e02275021280/OFL.txt

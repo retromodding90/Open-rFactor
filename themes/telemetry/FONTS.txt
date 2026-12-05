@@ -1,0 +1,17 @@
+# The theme's fonts (SIL Open Font License 1.1), fetched by the build at fixed versions and checked by their SHA-256
+# (cmake/themes.cmake): "<file> <SHA-256> <URL>". Saira Condensed, Saira Semi Condensed and Share Tech Mono: Google Fonts'
+# repository at commit 6cdf01867df0813c2390f90dff7dc66c87f14cf7; Saira Condensed ExtraBold Italic (the title's): the Saira
+# project's repository (Omnibus-Type/Saira) at commit c9d45ed2d56abb57e97c615cb89d0b9c9319e848.
+SairaCondensed-SemiBold.ttf 30f8ed4d078211003a9715c80c51ce031bab5c9a17e8771182e4c4599205634b https://raw.githubusercontent.com/google/fonts/6cdf01867df0813c2390f90dff7dc66c87f14cf7/ofl/sairacondensed/SairaCondensed-SemiBold.ttf
+SairaCondensed-Bold.ttf 560297e4bccfb8c6e643095e716b5ea2ea9d7289801ddd79ab901698ffb0dee6 https://raw.githubusercontent.com/google/fonts/6cdf01867df0813c2390f90dff7dc66c87f14cf7/ofl/sairacondensed/SairaCondensed-Bold.ttf
+SairaCondensed-ExtraBold.ttf 8821cabbc8bb3b0727be0a82d192c96baadbaf608012aff557eaaced1897ae84 https://raw.githubusercontent.com/google/fonts/6cdf01867df0813c2390f90dff7dc66c87f14cf7/ofl/sairacondensed/SairaCondensed-ExtraBold.ttf
+SairaCondensed-OFL.txt 0e2ccc5da1dd979f08ba82bca2fb61592506a1e58d3cbfc26d904f0db71bd812 https://raw.githubusercontent.com/google/fonts/6cdf01867df0813c2390f90dff7dc66c87f14cf7/ofl/sairacondensed/OFL.txt
+SairaSemiCondensed-Regular.ttf 9dad0fea2405ebc740092a0ca34e350ac235c0a040095068e0054b337520f93a https://raw.githubusercontent.com/google/fonts/6cdf01867df0813c2390f90dff7dc66c87f14cf7/ofl/sairasemicondensed/SairaSemiCondensed-Regular.ttf
+SairaSemiCondensed-Medium.ttf bd886bd6f632b4906a4f469c81ccb37b1f0d68d4c175bef7277c8addb86cff2d https://raw.githubusercontent.com/google/fonts/6cdf01867df0813c2390f90dff7dc66c87f14cf7/ofl/sairasemicondensed/SairaSemiCondensed-Medium.ttf
+SairaSemiCondensed-SemiBold.ttf f7a32aded607fb364a940ca08b4dbe514346b4fbfa6bb1777c71edf6d7f0fe56 https://raw.githubusercontent.com/google/fonts/6cdf01867df0813c2390f90dff7dc66c87f14cf7/ofl/sairasemicondensed/SairaSemiCondensed-SemiBold.ttf
+SairaSemiCondensed-Bold.ttf 2ab7a35f798e149db1908ddae844024bcb975bdccbfc81dbac3429d0f6270b14 https://raw.githubusercontent.com/google/fonts/6cdf01867df0813c2390f90dff7dc66c87f14cf7/ofl/sairasemicondensed/SairaSemiCondensed-Bold.ttf
+SairaSemiCondensed-OFL.txt 0e2ccc5da1dd979f08ba82bca2fb61592506a1e58d3cbfc26d904f0db71bd812 https://raw.githubusercontent.com/google/fonts/6cdf01867df0813c2390f90dff7dc66c87f14cf7/ofl/sairasemicondensed/OFL.txt
+SairaCondensed-ExtraBoldItalic.ttf a8084d885a75621bb6dc7e2e8da213398c323302883597e67caad9b834c346f6 https://raw.githubusercontent.com/Omnibus-Type/Saira/c9d45ed2d56abb57e97c615cb89d0b9c9319e848/Saira/fonts/ttf/SairaCondensed-ExtraBoldItalic.ttf
+SairaCondensedItalic-OFL.txt f2665d4718b452b3818a877191355ac884a6b9b419d35408fe7ee487e9e8f30f https://raw.githubusercontent.com/Omnibus-Type/Saira/c9d45ed2d56abb57e97c615cb89d0b9c9319e848/OFL.txt
+ShareTechMono-Regular.ttf 9ceab1f87414829af259c0f537573ae03ef7dd3147c0b27a36a1a0beb6732677 https://raw.githubusercontent.com/google/fonts/6cdf01867df0813c2390f90dff7dc66c87f14cf7/ofl/sharetechmono/ShareTechMono-Regular.ttf
+ShareTechMono-OFL.txt 9d96f445b6e9c701428811d0177f894874f8d6f07ecc30d568c506542368f3ff https://raw.githubusercontent.com/google/fonts/6cdf01867df0813c2390f90dff7dc66c87f14cf7/ofl/sharetechmono/OFL.txt

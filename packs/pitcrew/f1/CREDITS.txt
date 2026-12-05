@@ -1,0 +1,30 @@
+Pit crew set "F1 MakeHuman" for rfvita / Open-rFactor (the animated pit crew, a port feature).
+Made by the set's exporter (a conversion script kept outside the repositories) on 2026-11-22; shipped in Open-rFactor's
+packs/pitcrew/ folder, its licences in pitcrew/LICENSE.md.
+
+The mechanic (meshes mh_coveralls, mh_helmet, mh_gloves, mh_shoes, mh_skin), made with MakeHuman / MPFB (Blender):
+  part        asset (MakeHuman community)                         author                    licence
+  coveralls   "Elvs Male Coveralls 1" (elvs_male_coveralls_1,     Elvaerwyn                 CC-BY (Creative Commons
+              material elvs_male_mechanics_coverall1a)                                      Attribution): credit required
+  helmet      "Motorcycle Helmet" (culturalibre_motorcycle_helmet) culturalibre, from the  CC0 1.0
+                                                                  model "helmet" by kveidem
+  gloves      "Crude gloves" (crudegloves)                        Joel Palmius              CC0 1.0
+  shoes       shoes02                                             MakeHuman Team            CC0 1.0
+  body        the MakeHuman base mesh and its proxy male1591      MakeHuman Team            CC0 1.0
+  skin map    middleage_caucasian_male                            MakeHuman Team            CC0 1.0
+  rig weights the "game_engine" rig of MPFB                       MakeHuman Team            CC0 1.0
+Changes made here: every part decimated (the PC and the Vita models), the whole mechanic fitted onto the crew
+skeleton and his weights moved onto its bones; the coveralls' texture recoloured to a neutral light grey with its
+badges and MakeHuman logo removed and ambient occlusion added; the helmet's shell recoloured light grey (the visor kept
+dark); the gloves' ambient occlusion added.
+
+The animations, the crew skeleton and the props (wheel gun, lollipops, fuel hose, fuel rig; the car's own wheels are
+drawn in the men's hands): CC0 1.0.
+
+The maps are inside the models (crew.c reads only the .glb files): in crew.glb each part's own map, its paint
+(neutral: light grey suit, white gloves, light grey helmet shell) multiplied by its shade (ambient occlusion baked
+on the part and, for the suit, its fabric's folds), and MakeHuman's own shoe and skin maps; in crew_low.glb one atlas
+of them for the Vita. The work files (paint, shade and UV templates, masks, the suit's normal map) are not shipped.
+
+Credit line to keep with anything made from this set:
+  "Coveralls: Elvs Male Coveralls 1 by Elvaerwyn (MakeHuman community), CC-BY."
