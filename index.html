@@ -1,0 +1,417 @@
+<!doctype html>
+<!-- SPDX-License-Identifier: LicenseRef-Open-rFactor-Site -->
+<!-- Open-rFactor's site: static HTML, CSS and JavaScript, no build step, nothing loaded from another site (its fonts are
+     in fonts/). Closed, all rights reserved (LICENSE). Published on the public repository's gh-pages branch, served at
+     https://retromodding90.github.io/Open-rFactor/, by .github/workflows/site.yml or tools/publish_site.py, with
+     supporters.txt beside it (the supporters' names, read by js/site.js). The figures marked data-stat and the pit
+     board's plates (data-plates) are counted from the repository by tools/site_stats.py (--write); the pictures are in
+     media/, each named in media/LICENSE.md. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Open-rFactor</title>
+<meta name="description" content="rFactor 1, rebuilt from scratch: a complete recreation of its engine in x64 with Vulkan, made to play exactly like the original, plus the things we always wished it had. For Windows; the PS Vita and Android versions are in progress. Bring your own copy of rFactor 1.">
+<meta name="theme-color" content="#111316">
+<meta name="color-scheme" content="dark">
+<meta property="og:title" content="Open-rFactor">
+<meta property="og:description" content="rFactor 1, rebuilt from scratch: exactly like the original, plus rain, living skies and a pit crew that gets to work.">
+<meta property="og:type" content="website">
+<link rel="icon" type="image/png" href="media/icon.png">
+<link rel="apple-touch-icon" href="media/icon.png">
+<link rel="preload" href="fonts/Unbounded-latin.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="fonts/Figtree-latin.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="media/hero.jpg" as="image" fetchpriority="high">
+<link rel="stylesheet" href="css/site.css?v=546caf3560">
+</head>
+<body>
+<a class="skip" href="#main">Skip to the content</a>
+
+<header class="nav" id="top">
+  <div class="nav-inner">
+    <a class="brand" href="#top" aria-label="Open-rFactor, back to the top" translate="no">
+      <img src="media/mark-light.png" alt="" width="36" height="36">
+      <span>Open<b>-rFactor</b></span>
+    </a>
+    <button class="nav-toggle" type="button" aria-expanded="false" aria-controls="nav-links" aria-label="Menu">
+      <span></span><span></span><span></span>
+    </button>
+    <nav id="nav-links" class="nav-links" aria-label="Main">
+      <a href="#features">Features</a>
+      <a href="#screenshots">Screenshots</a>
+      <a href="#download">Download</a>
+      <a href="#docs">Documentation</a>
+      <a href="#support" data-support hidden>Support</a>
+      <a class="nav-gh" href="https://github.com/retromodding90/Open-rFactor">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2a10 10 0 0 0-3.16 19.49c.5.09.68-.22.68-.48v-1.7c-2.78.6-3.37-1.34-3.37-1.34-.45-1.16-1.11-1.47-1.11-1.47-.91-.62.07-.6.07-.6 1 .07 1.53 1.03 1.53 1.03.9 1.52 2.34 1.08 2.91.83.09-.65.35-1.09.63-1.34-2.22-.25-4.55-1.11-4.55-4.94 0-1.09.39-1.98 1.03-2.68-.1-.25-.45-1.27.1-2.64 0 0 .84-.27 2.75 1.02a9.5 9.5 0 0 1 5 0c1.91-1.29 2.75-1.02 2.75-1.02.55 1.37.2 2.39.1 2.64.64.7 1.03 1.59 1.03 2.68 0 3.84-2.34 4.68-4.57 4.93.36.31.68.92.68 1.85v2.74c0 .27.18.58.69.48A10 10 0 0 0 12 2Z"/></svg>
+        GitHub
+      </a>
+    </nav>
+  </div>
+</header>
+
+<main id="main">
+
+<!-- The first screen: a screenshot of the port (media/hero.jpg) edge to edge, the words on the left over a dark veil,
+     the picture open on the right. -->
+<section class="hero" aria-label="Open-rFactor">
+  <div class="hero-bg" data-parallax="0.18" style="background-image: url('media/hero.jpg')"></div>
+  <div class="hero-shade"></div>
+  <div class="hero-inner edge">
+    <div class="hero-copy">
+      <div class="lights" aria-hidden="true" hidden><span></span><span></span><span></span><span></span><span></span></div>
+      <h1 class="hero-logo"><img src="media/logo-light.png" alt="Open-rFactor, open source rFactor platform" width="960" height="482"></h1>
+      <p class="hero-tagline">A complete recreation of the <span translate="no">rFactor&nbsp;1</span> engine, made in x64 with Vulkan. It’s built to drive <em>exactly</em> like the game you remember, plus a few things we always wished it had.</p>
+      <div class="hero-cta">
+        <a class="btn btn-primary" href="#download">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m0 0-5-5m5 5 5-5M4 19h16"/></svg>Download
+        </a>
+        <a class="btn btn-ghost" href="#docs">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 4h9l5 5v11H5zM14 4v5h5M8 13h8M8 17h6"/></svg>Read the docs
+        </a>
+        <a class="btn btn-ghost" href="https://github.com/retromodding90/Open-rFactor">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m8 8-5 4 5 4m8-8 5 4-5 4M14 5l-4 14"/></svg>Source on GitHub
+        </a>
+      </div>
+    </div>
+  </div>
+  <a class="hero-down" href="#numbers" aria-label="Scroll down"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></a>
+</section>
+
+<div class="ribbon">
+  <p class="edge"><span class="ribbon-tag">Free, open-source engine</span> <strong>You need your own copy of <span translate="no">rFactor&nbsp;1</span>.</strong> <span translate="no">Open-rFactor</span> plays the game you already have: nothing from the game comes with it.</p>
+</div>
+
+<!-- The trailer: paste its YouTube link in data-youtube (for example https://www.youtube.com/watch?v=XXXXXXXXXXX); the
+     section stays hidden while it is empty. Nothing is loaded from YouTube until the visitor presses play. -->
+<section id="trailer" class="section trailer" data-youtube="" hidden>
+  <div class="edge">
+    <h2 class="section-title"><span>The trailer</span></h2>
+    <div class="trailer-frame">
+      <button class="trailer-play" type="button" style="background-image: url('media/hero.jpg')">
+        <span class="trailer-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5v14l11-7z"/></svg></span>
+        <span class="trailer-label">Watch the trailer <small>(plays from YouTube)</small></span>
+      </button>
+    </div>
+  </div>
+</section>
+
+<!-- The figures on a pit board: each character on its own plate, written by tools/site_stats.py (data-plates); the
+     screen readers read the hidden figure beside each row (data-stat). -->
+<section id="numbers" class="section pitwall">
+  <div class="pitwall-inner edge">
+    <div class="pitwall-copy reveal" data-from="left">
+      <p class="eyebrow">From the pit wall</p>
+      <h2 class="section-title"><span>The project, on the board</span></h2>
+      <p class="section-lead">Held out over the wall as the car goes by: how far the project has come, counted straight from its code and its docs.</p>
+    </div>
+    <div class="board-rig reveal" data-from="right">
+      <div class="board">
+        <div class="board-head" translate="no">OPEN-RFACTOR</div>
+        <div class="board-legend board-legend-head" aria-hidden="true"></div>
+        <div class="board-cell"><span class="plates" data-plates="manual-sections" aria-hidden="true"><i>7</i><i>5</i><i>1</i></span></div>
+        <div class="board-legend"><b><span class="sr-only" data-stat="manual-sections">751</span> sections in the manual</b><span>every part of the game written up, with how it was checked</span></div>
+        <div class="board-cell"><span class="plates" data-plates="port-choices" aria-hidden="true"><i>2</i><i>8</i><i>0</i></span></div>
+        <div class="board-legend"><b><span class="sr-only" data-stat="port-choices">280</span> port choices</b><span>anything that differs from the original has a name, so nothing changes behind your back</span></div>
+        <div class="board-cell"><span class="plates" data-plates="platforms" aria-hidden="true"><i>2</i></span></div>
+        <div class="board-legend"><b><span class="sr-only" data-stat="platforms">2</span> platforms</b><span>Windows PC today; the PS&nbsp;Vita and Android, on the same game code, are in progress and coming soon</span></div>
+        <div class="board-cell"><span class="plates" data-plates="code-lines" aria-hidden="true"><i>3</i><i>5</i><i>6</i><i class="sep"></i><i>2</i><i>4</i><i>2</i></span></div>
+        <div class="board-legend"><b><span class="sr-only" data-stat="code-lines">356,242</span> lines of C</b><span>written from scratch, without a single line of the original program</span></div>
+      </div>
+    </div>
+  </div>
+
+  <div class="raceband edge reveal" data-from="bottom">
+    <div class="progress-head">
+      <h2>Where we are</h2>
+      <p class="lap">Lap <b data-stat="roadmap-done">263</b> / <b data-stat="roadmap-total">329</b></p>
+    </div>
+    <div class="race" role="img" aria-label="The project as a race: the tasks done out of all the tasks">
+      <div class="bar-fill" data-stat-width="roadmap-percent" style="width: 80%"><span class="bar-paint"></span><img class="race-car" src="media/car-top.png" alt="" width="18" height="46"></div>
+      <span class="race-flag"></span>
+    </div>
+    <p class="progress-note"><b data-stat="roadmap-done">263</b> tasks done, <b data-stat="roadmap-open">66</b> to go (<b data-stat="roadmap-percent">80%</b>). You can already play from the main menu to the end of a championship on a Windows PC. Each lap brings the port closer to the original, and the PS&nbsp;Vita and Android versions are on their way.</p>
+  </div>
+
+  <!-- The latest changes: the newest dated items of the "Done" list of the repository's docs/ROADMAP.md, written by
+       tools/site_stats.py; the page links to no roadmap. The gauge above counts the same list. -->
+  <div id="changes" class="changes edge reveal" data-from="bottom">
+    <div class="progress-head">
+      <h2>Latest changes</h2>
+    </div>
+    <ol class="changes-list">
+      <!-- changes:begin -->
+        <li><time datetime="2026-12-05">5 Dec 2026</time> <span>The dedicated server, a closed program of the releases</span></li>
+        <li><time datetime="2026-12-05">5 Dec 2026</time> <span>The pit crew for every player, whatever its graphics setting</span></li>
+        <li><time datetime="2026-12-05">5 Dec 2026</time> <span>The colour grading, bloom and glare of a weather mod, without its veil</span></li>
+        <li><time datetime="2026-12-05">5 Dec 2026</time> <span>The lens flare redone: no veil, light only from the sun seen</span></li>
+        <li><time datetime="2026-12-05">5 Dec 2026</time> <span>Every texture file the game reads</span></li>
+        <li><time datetime="2026-12-05">5 Dec 2026</time> <span>A server's archive of the same name that cannot be sent whole: only what differs</span></li>
+        <li><time datetime="2026-12-05">5 Dec 2026</time> <span>Car Tool's Export: the cars ticked, the zip named</span></li>
+        <li><time datetime="2026-12-05">5 Dec 2026</time> <span>The drone camera flown with an Xbox pad</span></li>
+      <!-- changes:end -->
+    </ol>
+  </div>
+</section>
+
+<section class="tiles-section" aria-label="In short">
+  <div class="tiles edge">
+    <article class="tile reveal" data-from="bottom">
+      <svg class="tile-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 5h18v11H3zM8 20h8M12 16v4"/><path d="m7 12 3-3 2 2 4-4"/></svg>
+      <h3>Looks like you remember</h3>
+      <p>Your tracks, cars and mods drawn the way the game draws them, with its materials, lights and fog. On PC it runs on Vulkan, and mods with their own shaders work too.</p>
+    </article>
+    <article class="tile reveal" data-from="bottom">
+      <svg class="tile-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="13" r="8"/><path d="M12 13 16 8M12 5V3M4.5 9.5 3 9M19.5 9.5 21 9"/></svg>
+      <h3>Drives like you remember</h3>
+      <p>Suspension, tyres, engine, aero and damage follow the game’s own rules and your car’s files. Feed it the same inputs and it gives you the same race, down to the last byte.</p>
+    </article>
+    <article class="tile reveal" data-from="bottom">
+      <svg class="tile-icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="5" width="13" height="10" rx="1.5"/><path d="M6 19h5M8.5 15v4"/><rect x="15" y="9" width="7" height="11" rx="1.5"/><path d="M18.5 17h.01"/></svg>
+      <h3>At your desk or on the go</h3>
+      <p>Play on a Windows PC today. Versions for the PS&nbsp;Vita and PS&nbsp;TV and for Android phones and tablets are in progress, coming soon, on the same game code. The handheld’s few compromises stay on the handheld: the PC version plays it straight.</p>
+    </article>
+    <article class="tile reveal" data-from="bottom">
+      <svg class="tile-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v18M5 7h14M5 7l-3 7a3 3 0 0 0 6 0zM19 7l-3 7a3 3 0 0 0 6 0zM8 21h8"/></svg>
+      <h3>Free, and clean</h3>
+      <p>Free to play, and its engine is free software (GPL-3.0): free to read and to improve. It was built from written descriptions of how the game behaves, never from its code, and it ships no file of the game.</p>
+    </article>
+  </div>
+</section>
+
+<!-- A band of what the port brings; it slides sideways as the page scrolls, never on its own (site.js). -->
+<div class="band">
+  <div class="band-track">
+    <ul class="band-list" aria-label="What the port brings">
+      <li>Dynamic sky</li><li>Variable weather</li><li>Thunderstorms</li><li>Standing water</li><li>Aquaplaning</li>
+      <li>Rain tyres</li><li>Sun shadows</li><li>Cloud shadows</li><li>Headlight beams</li><li>Lit instruments</li>
+      <li>Animated pit crew</li><li>Soft-body damage</li><li>Mod shaders</li><li>Force feedback</li><li>Replay Studio</li>
+      <li>PS&nbsp;Vita, soon</li><li>Android, soon</li>
+    </ul>
+  </div>
+</div>
+
+<!-- The features: one row each, the picture edge to edge on one side, the words on the other, the sides alternating. -->
+<section id="features" class="section features">
+  <div class="features-head edge reveal" data-from="left">
+    <p class="eyebrow">What’s in the box</p>
+    <h2 class="section-title"><span>Features</span></h2>
+    <p class="section-lead">Everything you know from <span translate="no">rFactor&nbsp;1</span> is here, read straight from your own install. On top of that come a few things we always wanted in the game. Each one has a name and can be switched off, so the original is never far away.</p>
+  </div>
+
+  <article class="feature">
+    <figure class="feature-media reveal" data-from="left"><div class="pan"><img src="media/shots/03-start.jpg" alt="The field gets away from the grid" loading="lazy" width="1920" height="1080" data-parallax="0.1"></div></figure>
+    <div class="feature-copy reveal" data-from="right">
+      <span class="feature-num">01</span>
+      <h3>The real driving model</h3>
+      <p>Every value comes from your car’s own files. When something feels different from the original, it gets fixed toward the original, never tuned by feel, and a test bench of 32 reference runs keeps it honest.</p>
+    </div>
+  </article>
+
+  <article class="feature flip">
+    <figure class="feature-media reveal" data-from="right"><div class="pan"><img src="media/shots/04-race.jpg" alt="Into the trees with the pack behind" loading="lazy" width="1920" height="1080" data-parallax="0.1"></div></figure>
+    <div class="feature-copy reveal" data-from="left">
+      <span class="feature-num">02</span>
+      <h3>Rivals that race like the game’s</h3>
+      <p>Formation laps, standing and rolling starts, the safety car under a full-course yellow, pit stops, strategy, worn tyres and damage. The AI was rebuilt rule by rule and checked against recordings of the real game.</p>
+    </div>
+  </article>
+
+  <article class="feature">
+    <figure class="feature-media reveal" data-from="left"><div class="pan"><img src="media/shots/06-rain.jpg" alt="Heavy rain on the back straight" loading="lazy" width="1920" height="1080" data-parallax="0.1"></div></figure>
+    <div class="feature-copy reveal" data-from="right">
+      <span class="feature-num">03</span>
+      <h3>Rain that changes everything</h3>
+      <p>Clouds roll in during the session, the first drops fall and the track turns dark and glossy. Water gathers in the dips, deep enough to aquaplane on, and storms bring lightning with the thunder a moment later. The full show is on PC; on the Vita you still feel the wet in the grip and hear the rain and the thunder.</p>
+    </div>
+  </article>
+
+  <article class="feature flip">
+    <figure class="feature-media reveal" data-from="right"><div class="pan"><img src="media/shots/01-dawn.jpg" alt="Sunrise over the pit straight" loading="lazy" width="1920" height="1080" data-parallax="0.1"></div></figure>
+    <div class="feature-copy reveal" data-from="left">
+      <span class="feature-num">04</span>
+      <h3>From dawn to night</h3>
+      <p>On PC, start at sunrise and watch the light change: shadows stretch across the grid, cloud shadows drift over the track, and at night the stars come out, your headlights really light the road and the dials glow in the cockpit.</p>
+    </div>
+  </article>
+
+  <article class="feature">
+    <figure class="feature-media reveal" data-from="left"><div class="pan"><img src="media/shots/09-pit-crew.jpg" alt="The pit crew at work in the rain" loading="lazy" width="1920" height="1080" data-parallax="0.1"></div></figure>
+    <div class="feature-copy reveal" data-from="right">
+      <span class="feature-num">05</span>
+      <h3>A pit crew that gets to work</h3>
+      <p>Come in for a stop and the mechanics jump to it: the car goes up on its jacks, wheels come off, fuel goes in, and you’re away. Open-wheelers, closed-wheel cars and stock cars each have their own crew, and on PC every AI car gets one too.</p>
+    </div>
+  </article>
+
+  <article class="feature flip">
+    <figure class="feature-media reveal" data-from="right"><div class="pan"><img src="media/shots/10-vita.jpg" alt="In the cockpit on the PS Vita" loading="lazy" width="960" height="544" data-parallax="0.1"></div></figure>
+    <div class="feature-copy reveal" data-from="left">
+      <span class="feature-num">06</span>
+      <h3><span translate="no">rFactor</span> in your hands</h3>
+      <p>Coming soon: the same game on the PS&nbsp;Vita and PS&nbsp;TV, with the console’s own graphics and controls. Your championship, wherever you are.</p>
+    </div>
+  </article>
+</section>
+
+<div class="kerb" aria-hidden="true"></div>
+
+<!-- The screenshots: media/shots/*.jpg, screenshots of the port (media/LICENSE.md). On a wide screen the row slides
+     sideways as the page scrolls (site.js); otherwise it scrolls sideways under the finger. A slide opens large. -->
+<section id="screenshots" class="section gallery">
+  <div class="gallery-head edge reveal" data-from="left">
+    <p class="eyebrow">Straight from the port</p>
+    <h2 class="section-title"><span>Screenshots</span></h2>
+  </div>
+  <div class="gallery-pin">
+    <div class="gallery-stage">
+      <div class="carousel" aria-roledescription="carousel" aria-label="Screenshots">
+        <div class="carousel-track" tabindex="0">
+          <figure class="slide"><a href="media/shots/01-dawn.jpg"><img src="media/shots/01-dawn.jpg" alt="Sunrise over the pit straight" loading="lazy" width="1920" height="1080"></a><figcaption>Sunrise over the pit straight. The sky follows the clock.</figcaption></figure>
+          <figure class="slide"><a href="media/shots/02-shadows.jpg"><img src="media/shots/02-shadows.jpg" alt="Morning sun on the pit buildings" loading="lazy" width="1920" height="1080"></a><figcaption>Morning sun on the pit buildings, clouds drifting overhead.</figcaption></figure>
+          <figure class="slide"><a href="media/shots/03-start.jpg"><img src="media/shots/03-start.jpg" alt="The field gets away from the grid" loading="lazy" width="1920" height="1080"></a><figcaption>Lights out, and the whole field gets away.</figcaption></figure>
+          <figure class="slide"><a href="media/shots/04-race.jpg"><img src="media/shots/04-race.jpg" alt="Into the trees with the pack behind" loading="lazy" width="1920" height="1080"></a><figcaption>Into the trees, with the pack right behind.</figcaption></figure>
+          <figure class="slide"><a href="media/shots/05-lightning.jpg"><img src="media/shots/05-lightning.jpg" alt="Lightning over the trees" loading="lazy" width="1920" height="1080"></a><figcaption>Here comes the storm. Count the seconds until the thunder.</figcaption></figure>
+          <figure class="slide"><a href="media/shots/06-rain.jpg"><img src="media/shots/06-rain.jpg" alt="Heavy rain on the back straight" loading="lazy" width="1920" height="1080"></a><figcaption>Heavy rain on the back straight. The track turns into a mirror.</figcaption></figure>
+          <figure class="slide"><a href="media/shots/07-aquaplaning.jpg"><img src="media/shots/07-aquaplaning.jpg" alt="A car off on the standing water" loading="lazy" width="1920" height="1080"></a><figcaption>A little too fast for the standing water.</figcaption></figure>
+          <figure class="slide"><a href="media/shots/08-wing.jpg"><img src="media/shots/08-wing.jpg" alt="A broken front wing" loading="lazy" width="1920" height="1080"></a><figcaption>That wing has seen better days.</figcaption></figure>
+          <figure class="slide"><a href="media/shots/09-pit-crew.jpg"><img src="media/shots/09-pit-crew.jpg" alt="The pit crew at work in the rain" loading="lazy" width="1920" height="1080"></a><figcaption>A wet pit stop. The crew doesn’t mind.</figcaption></figure>
+          <figure class="slide"><a href="media/shots/10-vita.jpg"><img src="media/shots/10-vita.jpg" alt="In the cockpit on the PS Vita" loading="lazy" width="960" height="544"></a><figcaption>The same race, on a PS&nbsp;Vita.</figcaption></figure>
+        </div>
+        <div class="carousel-nav edge">
+          <button class="carousel-btn" type="button" data-dir="-1" aria-label="Previous screenshot"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15 6-6 6 6 6"/></svg></button>
+          <div class="carousel-dots" role="tablist" aria-label="Choose a screenshot"></div>
+          <button class="carousel-btn" type="button" data-dir="1" aria-label="Next screenshot"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg></button>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<div class="kerb" aria-hidden="true"></div>
+
+<section id="download" class="section download">
+  <div class="download-head edge reveal" data-from="left">
+    <p class="eyebrow">Lights out</p>
+    <h2 class="section-title"><span>Get it and play</span></h2>
+    <p class="section-lead"><span translate="no">Open-rFactor</span> plays the <span translate="no">rFactor&nbsp;1</span> you already have, with all your mods, and never changes a single file of it. Nothing from the game is included, so <strong>you need your own copy of <span translate="no">rFactor&nbsp;1</span></strong>.</p>
+    <div class="notice">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 8h.01M11 12h1v5h1"/></svg>
+      <p>Get the latest version on the <a href="https://github.com/retromodding90/Open-rFactor/releases/latest">Releases</a> page: one program for the PC. The PS&nbsp;Vita and Android versions are in progress, coming soon.</p>
+    </div>
+  </div>
+  <div class="panels edge">
+    <article class="platform reveal" data-from="bottom">
+      <h3><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="12" rx="1.5"/><path d="M8 20h8M12 16v4"/></svg>Windows PC</h3>
+      <ol class="steps">
+        <li><b>Download</b> <code translate="no">Open-rFactor.exe</code> from the <a href="https://github.com/retromodding90/Open-rFactor/releases/latest">latest release</a> and run it.</li>
+        <li><b>Find</b> your <span translate="no">rFactor&nbsp;1</span>: the first start finds it (or you show it), then copies it to a new <span translate="no">Open-rFactor</span> folder with all your mods, and adds the port and rain tyres for the stock cars. Your own installation is only read, never changed.</li>
+        <li><b>Race</b>: start <b><span translate="no">Open-rFactor</span></b> again and it opens straight on your copy. Set the screen, resolution, anti-aliasing and VSync like <span translate="no">rF&nbsp;Config</span>, and the port’s own options in plain words, then <b>Play</b>. Repair, update, add or remove copies from “Your copies”.</li>
+      </ol>
+      <details>
+        <summary>Without the program</summary>
+        <ol class="steps">
+          <li><b>Build</b> <code translate="no">rfpc.exe</code>, the game engine, from its sources (below, “Build it yourself”).</li>
+          <li><b>Put</b> its <code translate="no">rfpc</code> folder into your <span translate="no">rFactor&nbsp;1</span> folder, next to <code translate="no">rFactor.exe</code>. It finds the game on its own. Keep it somewhere else? Tell it where the game is in <code translate="no">rfpc.ini</code> (<code translate="no">GameRoot=</code>).</li>
+          <li><b>Race</b>: run <code translate="no">rfpc.exe</code>. It keeps its own copy of your profiles, so your original game stays exactly as it was.</li>
+        </ol>
+      </details>
+    </article>
+    <article class="platform platform-soon reveal" data-from="bottom">
+      <h3><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="6" width="20" height="12" rx="6"/><rect x="7" y="8.5" width="10" height="7" rx="1"/></svg>PS&nbsp;Vita and PS&nbsp;TV <span class="soon">Soon</span></h3>
+      <p>In progress, coming soon. The same game on the PS&nbsp;Vita and PS&nbsp;TV, with the console’s own graphics and controls, playing your own <span translate="no">rFactor&nbsp;1</span> files.</p>
+    </article>
+    <article class="platform platform-soon reveal" data-from="bottom">
+      <h3><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="6" y="2" width="12" height="20" rx="2.5"/><path d="M10.5 18.5h3"/></svg>Android <span class="soon">Soon</span></h3>
+      <p>In progress, coming soon. The same game code on Android phones and tablets: your own <span translate="no">rFactor&nbsp;1</span> files copied over, touch controls and gamepads.</p>
+    </article>
+    <div class="build reveal" data-from="bottom">
+      <h3>Build it yourself</h3>
+      <p>On Windows, for the PC: Python&nbsp;3 with <code translate="no">pip install ziglang==0.16.0 ninja</code>, CMake&nbsp;3.25+, the Vulkan SDK and Git for Windows. CMake fetches SDL3, zlib and FFmpeg at fixed versions, each checked by its SHA-256.</p>
+      <div class="code"><pre><code translate="no">git clone https://github.com/retromodding90/Open-rFactor.git
+cd Open-rFactor
+powershell -File platforms\pc\build_pc.ps1</code></pre><button class="copy" type="button">Copy</button></div>
+      <p class="small">Every requirement and the checks to run: <a href="https://github.com/retromodding90/Open-rFactor#build-from-source">the README</a>.</p>
+    </div>
+    <div class="reqs reveal" data-from="bottom">
+      <h3>What you need</h3>
+      <table>
+        <thead><tr><th></th><th>PC</th></tr></thead>
+        <tbody>
+          <tr><th>Game</th><td data-label="PC">your own <span translate="no">rFactor&nbsp;1</span> (made and tested with the 1.255 update), mods welcome</td></tr>
+          <tr><th>System</th><td data-label="PC">Windows 10 or 11, 64-bit</td></tr>
+          <tr><th>Graphics</th><td data-label="PC">a graphics card with Vulkan&nbsp;1.3 drivers</td></tr>
+          <tr><th>Space</th><td data-label="PC">the program and its packs, and a copy of your game beside it</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </div>
+</section>
+
+<div class="kerb" aria-hidden="true" data-support hidden></div>
+
+<!-- Support: shown once the author's Patreon page is written in data-patreon (js/site.js; the launcher's build reads
+     the same attribute: the one place the address is written); a plain link, nothing loaded from Patreon. The
+     supporters' names: supporters.txt beside this page (one a line, copied from platforms/pc/launcher/supporters.txt
+     when the site is published), shown below the text, rolling unless the visitor asks for less motion; hidden without
+     a name. -->
+<section id="support" class="section support" data-patreon="" hidden>
+  <div class="support-band edge reveal" data-from="left">
+    <p class="eyebrow">Fuel stop</p>
+    <h2 class="section-title"><span>Support the project</span></h2>
+    <p class="section-lead"><span translate="no">Open-rFactor</span> is free and non-commercial: nothing is sold, and supporting it unlocks nothing in the game or in the launcher; the only thing it brings is your name among our thanks, on the launcher’s home page and on this site. If you enjoy it and want to be part of it, you can say thank you on <span translate="no">Patreon</span>: a gift is a thank-you, not a payment, and it gives the project more time.</p>
+    <a class="btn btn-primary" data-patreon-link href="#support">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 20s-7-4.35-7-10a4 4 0 0 1 7-2.65A4 4 0 0 1 19 10c0 5.65-7 10-7 10Z"/></svg>Say thanks on Patreon
+    </a>
+    <div class="supporters" data-supporters hidden>
+      <p class="supporters-title">Thanks to our supporters</p>
+      <div class="supporters-roll"><ul class="supporters-list" aria-label="Our supporters"></ul></div>
+    </div>
+  </div>
+</section>
+
+<div class="kerb" aria-hidden="true"></div>
+
+<section id="docs" class="section docs">
+  <div class="docs-head edge reveal" data-from="left">
+    <p class="eyebrow">Under the bonnet</p>
+    <h2 class="section-title"><span>Documentation</span></h2>
+    <p class="section-lead">Curious how it works? Every part of the game is written up: what the original does, where that was found, and how the port was checked against it.</p>
+  </div>
+  <div class="doc-grid edge">
+    <a class="doc reveal" data-from="bottom" href="https://github.com/retromodding90/Open-rFactor#readme"><b>README</b><span>the overview, installing, building</span></a>
+    <a class="doc reveal" data-from="bottom" href="https://github.com/retromodding90/Open-rFactor/blob/main/docs/PORTING.md"><b>The manual</b><span>every system, explained</span></a>
+    <a class="doc reveal" data-from="bottom" href="https://github.com/retromodding90/Open-rFactor/blob/main/docs/PORTING_PC.md"><b>The PC manual</b><span>Windows, Vulkan, wheels and pads</span></a>
+    <a class="doc reveal" data-from="bottom" href="https://github.com/retromodding90/Open-rFactor/tree/main/docs/specs"><b>Specifications</b><span><b data-stat="specs">79</b> write-ups of how the game behaves</span></a>
+    <a class="doc reveal" data-from="bottom" href="https://github.com/retromodding90/Open-rFactor/blob/main/docs/CONTRIBUTING.md"><b>Contributing</b><span>how to help, and how to report a problem</span></a>
+    <a class="doc reveal" data-from="bottom" href="https://github.com/retromodding90/Open-rFactor/blob/main/docs/MODDING_RAIN_TYRES.md"><b>Rain tyres for modders</b><span>give your cars proper wets</span></a>
+    <a class="doc reveal" data-from="bottom" href="https://github.com/retromodding90/Open-rFactor/blob/main/THIRD_PARTY_NOTICES.md"><b>Third-party notices</b><span>the libraries we use, and their licences</span></a>
+  </div>
+</section>
+
+</main>
+
+<div class="flag" aria-hidden="true"></div>
+<footer class="footer">
+  <div class="footer-inner edge">
+    <div class="footer-brand">
+      <img src="media/mark-light.png" alt="" width="44" height="44">
+      <p><b translate="no">Open-rFactor</b>, by <span translate="no">retromodding90</span><br><a href="https://github.com/retromodding90/Open-rFactor">Source on GitHub</a> &middot; <a href="https://github.com/retromodding90/Open-rFactor/issues">A problem? Open an issue</a><span data-support hidden> &middot; <a data-patreon-link href="#support">Say thanks on <span translate="no">Patreon</span></a></span><br><span class="small">The engine: GPL-3.0-or-later, with the terms of its <a href="https://github.com/retromodding90/Open-rFactor/blob/main/NOTICE">NOTICE</a>. The launcher and this site: all rights reserved.</span></p>
+    </div>
+    <div class="footer-text">
+      <p><b>Credits.</b> Pit crew: a mechanic made of MakeHuman assets (MakeHuman Team, Joel Palmius, culturalibre after kveidem), CC0&nbsp;1.0; coveralls “Elvs Male Coveralls&nbsp;1” by Elvaerwyn (MakeHuman community), CC-BY. Rain and thunder recorded by retromodding90, GPL-3.0-or-later. Logo by retromodding90. Screenshots from retromodding90’s trailer of the port, and from a PS&nbsp;Vita. Libraries: <a href="https://github.com/retromodding90/Open-rFactor/blob/main/THIRD_PARTY_NOTICES.md">third-party notices</a>.</p>
+      <p><span translate="no">Open-rFactor</span> is not affiliated with, endorsed by or connected to Image Space Incorporated, Studio&nbsp;397 or Motorsport Games. <span translate="no">rFactor</span> and all related names, logos and trademarks are the property of their respective owners. PlayStation and PS&nbsp;Vita are trademarks of Sony Interactive Entertainment. Android is a trademark of Google LLC. Its code contains none of the original game’s, and it ships none of the game’s files: the screenshots and pictures here were made with the port running its author’s own copy. You must own a legal copy of <span translate="no">rFactor&nbsp;1</span> to use it.</p>
+    </div>
+  </div>
+</footer>
+
+<dialog class="lightbox" aria-label="Screenshot">
+  <button class="lightbox-close" type="button" aria-label="Close"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg></button>
+  <button class="lightbox-btn prev" type="button" aria-label="Previous screenshot"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15 6-6 6 6 6"/></svg></button>
+  <figure><img alt=""><figcaption></figcaption></figure>
+  <button class="lightbox-btn next" type="button" aria-label="Next screenshot"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg></button>
+</dialog>
+
+<script src="js/site.js?v=1bf732bf7e"></script>
+</body>
+</html>
