@@ -229,6 +229,13 @@ A **security flaw** never goes in an issue: report it privately, as [SECURITY.md
 For now the project takes no pull requests: the issues are the way to help (bugs, differences with the real game,
 translations). Forks are free under the licence below. [docs/CONTRIBUTING.md](docs/CONTRIBUTING.md) says more.
 
+## Support
+
+Open-rFactor is free and non-commercial: nothing is sold, and supporting it unlocks nothing in the game or in the
+launcher; the only thing it brings is your name among our thanks, on the launcher's home page and on the site. If you
+enjoy it and want to be part of it, you can say thank you on [Patreon](https://www.patreon.com/cw/RetroModding): a gift is a thank-you, not a
+payment, and it gives the project more time.
+
 ## Licence
 
 The game engine, `rfpc.exe` and everything in this repository unless a file says otherwise, is free software:

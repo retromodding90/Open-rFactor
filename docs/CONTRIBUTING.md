@@ -31,3 +31,10 @@ GitHub runs them without any file of the game and without any secret (`.github/w
   checked by their SHA-256, and the Vulkan SDK's headers and `glslang.dll` at the SDK's version. Any warning fails it.
   The same on a Windows machine: `python -I tools/ci_pc.py vulkan-sdk <dir>`, then
   `python -I tools/ci_pc.py build --vulkan-sdk <dir>`.
+
+## Support
+
+Open-rFactor is free and non-commercial: nothing is sold, and supporting it unlocks nothing in the game or in the
+launcher; the only thing it brings is your name among our thanks, on the launcher's home page and on the site. If you
+enjoy it and want to be part of it, you can say thank you on [Patreon](https://www.patreon.com/cw/RetroModding): a gift is a thank-you, not a
+payment, and it gives the project more time.

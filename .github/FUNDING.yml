@@ -1,0 +1,3 @@
+# GitHub's "Sponsor" button. The address is filled by tools/make_public_release.py from data-patreon of
+# site/index.html (the one place it is written); while that is empty, the part below is left out of the public repository.
+custom: ["https://www.patreon.com/cw/RetroModding"]
