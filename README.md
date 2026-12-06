@@ -18,6 +18,8 @@ It's built to drive exactly like the original game, plus a few things we always 
 
 > **You need your own copy of rFactor 1.** Open-rFactor plays the game you already have. Nothing from the game comes
 > with it: no track, no car, no file of any kind. It only reads your installation and never changes it.
+> **A fresh, vanilla rFactor 1 is strongly recommended**: the game with its 1.255 update and no mod added to it
+> ([below](#download-and-play)).
 
 rFactor 1 came out in 2005 and many of us never really stopped playing it. Open-rFactor brings it to today's PCs with a
 brand new engine, written from scratch in C. It reads the game you own (its tracks, cars, mods, menus and profiles) and
@@ -94,8 +96,8 @@ will find what they need in [docs/MODDING_RAIN_TYRES.md](docs/MODDING_RAIN_TYRES
 
 ## What you need
 
-- **The game**: your own rFactor 1 (made and tested with the 1.255 update), **best a clean installation without mods**
-  (below); mods are welcome afterwards, as archives in the copy's `Mods` folder.
+- **The game**: your own rFactor 1 (made and tested with the 1.255 update); **a fresh, vanilla installation is strongly
+  recommended** (below); mods are welcome afterwards, as archives in the copy's `Mods` folder.
 - **The system**: Windows 10 or 11, 64-bit.
 - **The graphics**: a graphics card with Vulkan 1.3 drivers.
 
@@ -105,14 +107,14 @@ will find what they need in [docs/MODDING_RAIN_TYRES.md](docs/MODDING_RAIN_TYRES
    [latest release](https://github.com/retromodding90/Open-rFactor/releases/latest), extract it and run
    `Open-rFactor.exe`. At its first start it installs Open-rFactor, in your language (27 of them).
 2. **Find your rFactor 1 folder** (it guesses it), then **choose where Open-rFactor goes**: a new folder outside it,
-   with room for a copy of your game (it shows the size). It copies the game there with your mods, adds the port and,
+   with room for a copy of your game (it shows the size). It copies the game there, adds the port and,
    if you wish, rain tyres for the stock cars. **Your installation is only read: nothing in it changes.** Folders at its
    top that are not part of rFactor 1 are listed unticked: tick those you want copied too.
 
-   > **A clean rFactor 1 is strongly recommended for the installation**: the game as installed with its 1.255 update,
-   > with no mod added to it. Open-rFactor's copy starts from your installation as it is, so a file of the game that a
-   > mod has already replaced or changed (a car, a track, a physics, sound or shader file) would be copied changed and
-   > read as rFactor's own. Install your mods afterwards, as archives in the copy's `Mods` folder
+   > **A fresh, vanilla rFactor 1 is strongly recommended for the installation**: the game as installed with its 1.255
+   > update, with no mod added to it. Open-rFactor's copy starts from your installation as it is, so a file of the game
+   > that a mod has already replaced or changed (a car, a track, a physics, sound or shader file) would be copied
+   > changed and read as rFactor's own. Install your mods afterwards, as archives in the copy's `Mods` folder
    > ([docs/MODS.md](docs/MODS.md)).
 
 3. **Race**: the next starts open straight on **Play** (the program you downloaded, its shortcut, or
@@ -160,9 +162,9 @@ machine. The result, `dist\rfpc`, holds the program and its libraries, the four 
 
 To play with the program you built:
 
-1. Put the `rfpc` folder into your rFactor 1 folder, next to `rFactor.exe`. It finds the game on its own: it looks for
-   the first folder above it that holds `UIData\UI.OSC`. Keeping it somewhere else? Tell it where the game is with
-   `GameRoot=` in `rfpc.ini` (next to the program) or `--root <folder>`.
+1. Put the `rfpc` folder into your rFactor 1 folder (best a fresh, vanilla one, as above), next to `rFactor.exe`. It
+   finds the game on its own: it looks for the first folder above it that holds `UIData\UI.OSC`. Keeping it somewhere
+   else? Tell it where the game is with `GameRoot=` in `rfpc.ini` (next to the program) or `--root <folder>`.
 2. Run `rfpc.exe`. Your installation is only read: the PC version keeps its own copy of your profiles, its log and its
    caches in `run\` next to the program. Any key of `rfpc.ini` can also be given on the command line (`--Key value`).
 
