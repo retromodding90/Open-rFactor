@@ -1021,6 +1021,12 @@ the version the build uses, checked by its SHA-256 as the other dependencies are
 
 Items closed since the roadmap was written, with where their evidence is, so that no one opens them again.
 
+- **A PC's gamepad acts only through the player's bindings** (6 December 2026, the author's rule; `docs/PORTING_PC.md`
+  6.9.5.1, its inventory). Apart from the menus' navigation and the drone camera, a gamepad on the PC (an XInput pad or
+  any gamepad SDL sees) does only what the commands the player set give it, as in the game: its Start no longer opens
+  the box of Escape in the car nor ends an instant replay, its right stick no longer turns the driver's head (both the
+  Vita's alone now); the keyboard's Escape stays the game's. No binding of the port is made for a pad; the network's
+  identity is unchanged.
 - **The dedicated server, a closed program of the releases** (5 December 2026, the author's rule of the same evening,
   before the first publication: the engine's sources are given, what is around it is given as a program;
   `docs/MULTIPLAYER.md`, "Step 5: the dedicated server, a closed program"; `docs/PORTING_PC.md` §61.5). The dedicated

@@ -3129,8 +3129,12 @@ static void stepin_record(const ControlState *cs, const RaceInput *in, double cl
    the looks, the cameras and the car's once-a-frame commands. A driving frame (drive_frame) and a frame of the box of
    Escape (exit_menu_frame: the session paused under it, the game's world loop still running) read them alike. */
 static void car_input(const PlatPad *pad, const ControlState *cs, RaceInput *in) {
-    float rx = ((int)pad->rx - 128) / 127.0f;
-    float ry = ((int)pad->ry - 128) / 127.0f;
+    /* The free look of the pad's right stick is the Vita's alone, whose pad is its commands' device (~Vita Pad Bindings:
+       the game's pairs not read). A PC's gamepad acts in the car through the player's bindings only, as in the game: a
+       look there is a look command bound to the stick (docs/PORTING_PC.md, "XInput pads", 6.9.5.1). */
+    int vita_pad = !controls_game_pairs();
+    float rx = vita_pad ? ((int)pad->rx - 128) / 127.0f : 0.0f;
+    float ry = vita_pad ? ((int)pad->ry - 128) / 127.0f : 0.0f;
     int c;
     memset(in, 0, sizeof(*in));
     for (c = 0; c < CTL_COUNT; c++) {
@@ -3186,6 +3190,7 @@ static void car_input(const PlatPad *pad, const ControlState *cs, RaceInput *in)
         }
         if (in->look_yaw != 0.0f || any || cs->value[CTL_SWINGMAN_CAMERA] > 0.5f) in->look_x = in->look_y = 0;
     }
+    inputtest_padwatch_look(in->look_x, in->look_y);
     in->driving_cameras = cs->pressed[CTL_DRIVING_CAMERAS];
     in->swingman_camera = cs->pressed[CTL_SWINGMAN_CAMERA];
     in->onboard_cameras = cs->pressed[CTL_ONBOARD_CAMERAS];
@@ -9172,6 +9177,7 @@ int main(void) {
         /* "nopad" while driving: none of the game's devices either (controls.c: the three slots, the keyboard). */
         controls_test_no_devices(g_nopad && race_driving());
         inputtest_frame(root);
+        inputtest_padwatch(pad.buttons, pad.rx, pad.ry);
         g_shot_root = root;
         {
             /* The display (display.h): the zone against the screen's size, the menus' space for this frame, the focus,
@@ -9255,6 +9261,11 @@ int main(void) {
             const char *labels[4];
             int sel = 0;
             game_pointer_off();
+            /* A PC (the game's pairs, ~Vita Pad Bindings 0): the menus' pad presses nothing in the car, its buttons act
+               there only through the player's bindings (drive_frame's commands), as in the game; the keyboard's Escape
+               below and the test words' keys stay. The Vita's pad is its commands' device: its Start stays the PC's
+               Escape (docs/PORTING_PC.md, "XInput pads", 6.9.5.1). */
+            if (controls_game_pairs()) pressed &= ~(pad.buttons & ~prev_buttons);
             /* The game's Escape in the car is the Vita's Start (spec_pc_video 9.3). */
             if (keys & GK_ESCAPE) pressed |= PLAT_BTN_START;
             if (race_exit_menu(labels, 4, &sel) && !port_on(PORT_TOUCH_GESTURES)) exit_menu_mouse(labels);

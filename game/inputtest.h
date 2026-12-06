@@ -28,8 +28,18 @@
    - "padline[=S[:T]]": the same pad driven round the lap from the green by a simulated driver (the stick from the AI's
      dry line, pure pursuit, T 1 a thumb that pushes it fully over whenever the steering misses; the triggers from the
      game's Brake Help speeds times S, 1 by default; the gears by the revs): a line each lap ("padline: lap N time ...")
-     and every half second. */
+     and every half second;
+   - "padwatch": the menus' pad (PlatPad: a PC's first gamepad, the Vita's pad) against what it does outside the player's
+     commands, a line at each change of: its buttons and its right stick, by tenths ("padwatch: pad buttons 0x... right
+     stick x y"); the car driven, the box of Escape open, the session paused ("padwatch: in the car 1, box of Escape 0,
+     paused 0"); the free look the car's frame was given (car_input: "padwatch: free look x y"). With the window's
+     test pad (window.txt "xpad on", plat_pc_xinput.c) it shows the PC's pad acting in the car by the player's commands
+     alone (docs/PORTING_PC.md, "XInput pads": the pad in the car). */
 void inputtest_words(const char *text, void (*log)(const char *line));
+/* "padwatch": the frame's menus' pad, once a frame after its reading (buttons, right stick 0..255), and the free look
+   of each frame that reads the car's commands (-1..1). */
+void inputtest_padwatch(unsigned buttons, int rx, int ry);
+void inputtest_padwatch_look(float x, float y);
 /* "padline": the driver's gear change of this frame (+1 up, -1 down, 0 none; main.c gives it to the race's input). */
 int inputtest_shift(void);
 /* Once a frame in the main loop, after the pad's reading (root: the game's folder). */

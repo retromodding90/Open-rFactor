@@ -24,7 +24,7 @@
    without autotest.txt. */
 
 static void (*g_log)(const char *line);
-static int g_padcodes, g_capturetest, g_ffblog, g_ffbslider, g_done;
+static int g_padcodes, g_capturetest, g_ffblog, g_ffbslider, g_done, g_padwatch;
 static char g_ffbfile[64];
 static float g_slider_end; /* "ffbslider=<v>": the slider left at v; NAN: the keys given back */
 static float g_prev_joy[193], g_prev_key[256];
@@ -45,6 +45,7 @@ void inputtest_words(const char *text, void (*log)(const char *line)) {
     g_log = log;
     g_padcodes = strstr(text, "padcodes") != 0;
     g_capturetest = strstr(text, "capturetest") != 0;
+    g_padwatch = strstr(text, "padwatch") != 0;
     t = strstr(text, "ffbslider");
     g_ffbslider = t != 0;
     g_slider_end = t && t[9] == '=' ? (float)atof(t + 10) : NAN;
@@ -859,6 +860,36 @@ static void padsim_frame(void) {
     t.on[0] = 1;
     dev_apply(&t);
     given = 1;
+}
+
+/* "padwatch": the menus' pad and what it may do outside the player's commands (inputtest.h). */
+void inputtest_padwatch(unsigned buttons, int rx, int ry) {
+    static unsigned was_buttons = ~0u;
+    static int was_rx = -100, was_ry = -100, was_state = -1;
+    const char *labels[4];
+    int sel = 0, x = (rx - 128) * 10 / 127, y = (ry - 128) * 10 / 127, box, state;
+    if (!g_padwatch) return;
+    if (buttons != was_buttons || x != was_rx || y != was_ry) {
+        say("padwatch: pad buttons 0x%x right stick %.1f %.1f", buttons, x / 10.0, y / 10.0);
+        was_buttons = buttons;
+        was_rx = x;
+        was_ry = y;
+    }
+    box = race_driving() && race_exit_menu(labels, 4, &sel) > 0;
+    state = (race_driving() ? 1 : 0) | (box ? 2 : 0) | (race_paused() ? 4 : 0);
+    if (state != was_state) {
+        say("padwatch: in the car %d, box of Escape %d, paused %d", state & 1, (state >> 1) & 1, (state >> 2) & 1);
+        was_state = state;
+    }
+}
+
+void inputtest_padwatch_look(float x, float y) {
+    static int was_x = -1000, was_y = -1000;
+    int qx = (int)lrintf(x * 100.0f), qy = (int)lrintf(y * 100.0f);
+    if (!g_padwatch || (qx == was_x && qy == was_y)) return;
+    say("padwatch: free look %.2f %.2f", qx / 100.0, qy / 100.0);
+    was_x = qx;
+    was_y = qy;
 }
 
 void inputtest_frame(const char *root) {
