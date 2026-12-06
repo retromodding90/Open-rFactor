@@ -79,7 +79,7 @@
 </section>
 
 <div class="ribbon">
-  <p class="edge"><span class="ribbon-tag">Free, open-source engine</span> <strong>You need your own copy of <span translate="no">rFactor&nbsp;1</span>.</strong> <span translate="no">Open-rFactor</span> plays the game you already have: nothing from the game comes with it.</p>
+  <p class="edge"><span class="ribbon-tag">Free, open-source engine</span> <strong>You need your own copy of <span translate="no">rFactor&nbsp;1</span></strong>, best a fresh, vanilla install. <span translate="no">Open-rFactor</span> plays the game you already have: nothing from the game comes with it.</p>
 </div>
 
 <!-- The trailer: paste its YouTube link in data-youtube (for example https://www.youtube.com/watch?v=XXXXXXXXXXX); the
@@ -294,10 +294,14 @@
   <div class="download-head edge reveal" data-from="left">
     <p class="eyebrow">Lights out</p>
     <h2 class="section-title"><span>Get it and play</span></h2>
-    <p class="section-lead"><span translate="no">Open-rFactor</span> plays the <span translate="no">rFactor&nbsp;1</span> you already have, with all your mods, and never changes a single file of it. Nothing from the game is included, so <strong>you need your own copy of <span translate="no">rFactor&nbsp;1</span></strong>.</p>
+    <p class="section-lead"><span translate="no">Open-rFactor</span> plays the <span translate="no">rFactor&nbsp;1</span> you already have and never changes a single file of it. Nothing from the game is included, so <strong>you need your own copy of <span translate="no">rFactor&nbsp;1</span></strong>.</p>
     <div class="notice">
       <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 8h.01M11 12h1v5h1"/></svg>
       <p>Get the latest version on the <a href="https://github.com/retromodding90/Open-rFactor/releases/latest">Releases</a> page: one program for the PC. The PS&nbsp;Vita and Android versions are in progress, coming soon.</p>
+    </div>
+    <div class="notice">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 8h.01M11 12h1v5h1"/></svg>
+      <p><strong>A fresh, vanilla <span translate="no">rFactor&nbsp;1</span> is strongly recommended</strong>: the game installed with its 1.255 update and no mod added to it. <span translate="no">Open-rFactor</span> copies your installation as it is, so a file of the game that a mod has replaced or changed (a car, a track, a physics, sound or shader file) would be copied changed and read as <span translate="no">rFactor</span>’s own. Add your mods afterwards, as zips in the copy’s <code translate="no">Mods</code> folder.</p>
     </div>
   </div>
   <div class="panels edge">
@@ -305,14 +309,14 @@
       <h3><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="12" rx="1.5"/><path d="M8 20h8M12 16v4"/></svg>Windows PC</h3>
       <ol class="steps">
         <li><b>Download</b> <code translate="no">Open-rFactor.exe</code> from the <a href="https://github.com/retromodding90/Open-rFactor/releases/latest">latest release</a> and run it.</li>
-        <li><b>Find</b> your <span translate="no">rFactor&nbsp;1</span>: the first start finds it (or you show it), then copies it to a new <span translate="no">Open-rFactor</span> folder with all your mods, and adds the port and rain tyres for the stock cars. Your own installation is only read, never changed.</li>
+        <li><b>Find</b> your <span translate="no">rFactor&nbsp;1</span>, best a fresh one with no mod added: the first start finds it (or you show it), then copies it to a new <span translate="no">Open-rFactor</span> folder, and adds the port and rain tyres for the stock cars. Your own installation is only read, never changed.</li>
         <li><b>Race</b>: start <b><span translate="no">Open-rFactor</span></b> again and it opens straight on your copy. Set the screen, resolution, anti-aliasing and VSync like <span translate="no">rF&nbsp;Config</span>, and the port’s own options in plain words, then <b>Play</b>. Repair, update, add or remove copies from “Your copies”.</li>
       </ol>
       <details>
         <summary>Without the program</summary>
         <ol class="steps">
           <li><b>Build</b> <code translate="no">rfpc.exe</code>, the game engine, from its sources (below, “Build it yourself”).</li>
-          <li><b>Put</b> its <code translate="no">rfpc</code> folder into your <span translate="no">rFactor&nbsp;1</span> folder, next to <code translate="no">rFactor.exe</code>. It finds the game on its own. Keep it somewhere else? Tell it where the game is in <code translate="no">rfpc.ini</code> (<code translate="no">GameRoot=</code>).</li>
+          <li><b>Put</b> its <code translate="no">rfpc</code> folder into your <span translate="no">rFactor&nbsp;1</span> folder (best a fresh one with no mod added), next to <code translate="no">rFactor.exe</code>. It finds the game on its own. Keep it somewhere else? Tell it where the game is in <code translate="no">rfpc.ini</code> (<code translate="no">GameRoot=</code>).</li>
           <li><b>Race</b>: run <code translate="no">rfpc.exe</code>. It keeps its own copy of your profiles, so your original game stays exactly as it was.</li>
         </ol>
       </details>
@@ -338,7 +342,7 @@ powershell -File platforms\pc\build_pc.ps1</code></pre><button class="copy" type
       <table>
         <thead><tr><th></th><th>PC</th></tr></thead>
         <tbody>
-          <tr><th>Game</th><td data-label="PC">your own <span translate="no">rFactor&nbsp;1</span> (made and tested with the 1.255 update), mods welcome</td></tr>
+          <tr><th>Game</th><td data-label="PC">your own <span translate="no">rFactor&nbsp;1</span> (made and tested with the 1.255 update), a fresh, vanilla install strongly recommended; mods welcome afterwards, as zips</td></tr>
           <tr><th>System</th><td data-label="PC">Windows 10 or 11, 64-bit</td></tr>
           <tr><th>Graphics</th><td data-label="PC">a graphics card with Vulkan&nbsp;1.3 drivers</td></tr>
           <tr><th>Space</th><td data-label="PC">the program and its packs, and a copy of your game beside it</td></tr>
