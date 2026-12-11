@@ -1,4 +1,7 @@
-/* SPDX-License-Identifier: GPL-3.0-or-later */
+/* SPDX-License-Identifier: MPL-2.0 */
+/* Copyright (c) 2026 retromodding90 and the Open-rFactor contributors */
+/* The weather in a running session outside the physics (weather_fx.h): the storms, the cars' rain lights, the AI's
+   headlights and the safety car's. */
 #include "weather_fx.h"
 
 #include "common.h"
@@ -7,6 +10,7 @@
 #include "plat.h"
 #include "prof.h"
 #include "port.h"
+#include "scalar.h"
 #include "settings.h"
 #include "sky.h"
 #include "sound.h"
@@ -42,15 +46,11 @@ static struct {
 static unsigned g_rs = 0x3C6EF372u;
 
 static float rnd_u(void) {
-    unsigned x = g_rs;
-    x ^= x << 13;
-    x ^= x >> 17;
-    x ^= x << 5;
-    g_rs = x;
-    return (float)(x >> 8) * (1.0f / 16777216.0f);
+    return xorshift_unit(&g_rs);
 }
 
-static float rnd_n(void) {
+/* A normal draw (Box-Muller) with the C library's logarithm and cosine: the display's own. */
+static float normal_draw(void) {
     float a = rnd_u(), b = rnd_u();
     if (a < 1e-7f) a = 1e-7f;
     return sqrtf(-2.0f * logf(a)) * cosf(6.2831853f * b);
@@ -62,7 +62,7 @@ void wfx_session(int cars) {
     g_fx.on = 1;
     for (i = 0; i < CARS; i++) {
         g_fx.theta[i] = 0.01f + 0.14f * rnd_u();
-        g_fx.period[i] = 0.67f * (1.0f + rnd_n() / 32.0f);
+        g_fx.period[i] = 0.67f * (1.0f + normal_draw() / 32.0f);
         if (g_fx.period[i] < 0.34f) g_fx.period[i] = 0.34f;
         g_fx.head[i] = 0;
     }
@@ -160,9 +160,8 @@ int wfx_monitor_text(const char *kind, int imperial, char *out, size_t cap) {
         float c = track ? weather_track() : weather_air(), v = imperial ? (c + 40.0f) * 1.8f - 40.0f : c;
         float wbar = 0.5f * (weather_wet_on() + weather_wet_off());
         char wet[40] = "";
-        /* The game's texts (sub_4E03B0, sub_4E0450): "%d %s" with "C." / "F." through the dictionary, the value + 0.5
-           cut to an integer; the track's adds " (%s)" when wet: the text of "Wet", else that of "Wet Compound", else
-           "Wet" itself. */
+        /* The game's texts: "%d %s" with "C." / "F." through the dictionary, the value + 0.5 cut to an integer; the
+           track's adds " (%s)" when wet: the text of "Wet", else that of "Wet Compound", else "Wet" itself. */
         if (track && wbar > 0.05f) {
             const char *t = lang_tr("Wet");
             if (strcmp(t, "Wet") == 0) t = lang_tr("Wet Compound");
@@ -253,9 +252,9 @@ static int mode4_make(const char *root, const char *gdb_path, const Rfm *rfm, un
         g_fx.m4_text = 0;
         return 0;
     }
-    /* <LogDir>weather.txt (sub_5C6860: "%sweather.txt" with the log folder, the one of trace.txt and results.xml): one
-       file, written again at each track's load; the port's under its own folder for the game's (plat_own_root), never
-       the game's UserData. */
+    /* <LogDir>weather.txt ("%sweather.txt" with the log folder, the one of trace.txt and results.xml): one file,
+       written again at each track's load; the port's under its own folder for the game's (plat_own_root), never the
+       game's UserData. */
     {
         char rel[160], *c;
         const char *base = plat_own_root(root);

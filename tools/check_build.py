@@ -1,4 +1,5 @@
-# SPDX-License-Identifier: GPL-3.0-or-later
+# SPDX-License-Identifier: MPL-2.0
+# Copyright (c) 2026 retromodding90 and the Open-rFactor contributors
 """Compiles the common code and the physics harness on the host with zig cc, without any file of the game.
 
     python -I tools/check_build.py --zlib <zlib source folder> [--lua <lua.h's folder>] [--target x86_64-linux-gnu] [--ffmpeg-include DIR]
@@ -6,14 +7,16 @@
 What it checks: every C file of RFV_SOURCES_COMMON (cmake/sources.cmake) compiles (-std=gnu11 -Wall, as the builds), and
 those of Car Tool's lists (RFV_SOURCES_CARTOOL_PUBLIC, rfpc's piece; RFV_SOURCES_CARTOOL, cartool.exe's closed files,
 where they are) and the dedicated server's (RFV_SOURCES_DEDICATED_PUBLIC, rfpc's piece; RFV_SOURCES_DEDICATED,
-dedicated.exe's closed files, where they are), the files whose types the PC's definitions change (RFV_DEFINITIONS_PC) compile with them too, the PC's
-re-simulation copy (RFV_SOURCES_RESIM, in float too, and netreplay.c with RFV_DEFINITIONS_RESIM), and the physics
-harness (tools/simtest) compiles and links, in float, with -DMB_DOUBLE and with the PC's definitions. It runs nothing:
-running needs an rFactor 1 installation. bink.c
-needs FFmpeg's headers (--ffmpeg-include, a configured FFmpeg build folder and its source); without them it is skipped.
-The menu themes' files (theme.c, theme_api.c) need Lua's headers (--lua: Lua 5.4.8's src folder, cmake/lua.cmake; by
-default the PC build's fetched copy, build/pc/release/_deps/lua-src/src, when it is there); without them they are skipped.
-build_id.h, which the Vita and PC builds generate, is replaced by a stand-in. Used by .github/workflows/build-check.yml.
+dedicated.exe's closed files, where they are), the files whose types the PC's definitions change (RFV_DEFINITIONS_PC)
+compile with them too, the PC's re-simulation copy (RFV_SOURCES_RESIM, in float too, and netreplay.c with
+RFV_DEFINITIONS_RESIM), and the physics harness (tools/simtest) compiles and links, in float, with -DMB_DOUBLE and with
+the PC's definitions; the multibody's written-out solver is what its script gives (tools/gen_mbody_unrolled.py --check);
+and no figure of the code's readability is above its reference (tools/code_quality.py --check). It runs nothing: running
+needs an rFactor 1 installation. bink.c needs FFmpeg's headers (--ffmpeg-include, a configured FFmpeg build folder and
+its source); without them it is skipped. The menu themes' files (theme.c, theme_api.c) need Lua's headers (--lua: Lua
+5.4.8's src folder, cmake/lua.cmake; by default the PC build's fetched copy, build/pc/release/_deps/lua-src/src, when it
+is there); without them they are skipped. build_id.h, which the Vita and PC builds generate, is replaced by a stand-in.
+Used by .github/workflows/build-check.yml.
 """
 import argparse
 import os
@@ -41,13 +44,23 @@ def source_list(name):
 
 
 def common_sources():
-    return (source_list("RFV_SOURCES_COMMON") + source_list("RFV_SOURCES_VIDEO") + source_list("RFV_SOURCES_VIDEO_NONE")
+    return (source_list("RFV_SOURCES_COMMON") + source_list("RFV_SOURCES_CREW_KEY") + source_list("RFV_SOURCES_VIDEO")
+            + source_list("RFV_SOURCES_VIDEO_NONE")
             + source_list("RFV_SOURCES_CARTOOL_PUBLIC") + source_list("RFV_SOURCES_CARTOOL")
             + source_list("RFV_SOURCES_DEDICATED_PUBLIC") + source_list("RFV_SOURCES_DEDICATED"))
 
 
 # The common files the PC's definitions change (mbody.h's mbreal, simreal.h's preal, the AI's files' evaluation).
-PC_TYPED = ("mbody.c", "physics.c", "physrp.c", "physrp_mb.c", "objects.c", "port.c", "ai.c")
+PC_TYPED = ("mbody.c", "mbody_unrolled.c", "mbody_vector.c", "physics.c", "physrp.c", "physrp_mb.c", "objects.c",
+            "port.c", "ai.c")
+
+
+def pc_typed():
+    """PC_TYPED with the files physics.c and ai.c are split into (physics_*.c, ai_*.c; physics_harness.c is the
+    harness's own)."""
+    split = sorted(n for n in os.listdir(SRC) if n.startswith(("physics_", "ai_")) and n.endswith(".c")
+                   and n != "physics_harness.c")
+    return PC_TYPED + tuple(split)
 
 
 def resim():
@@ -112,7 +125,7 @@ def main(argv):
                 print(log)
         # The PC's build choices (RFV_DEFINITIONS_PC of cmake/sources.cmake: the multibody in double, the AI's files
         # evaluated at 53 bits) change these files: they are compiled that way too.
-        for name in PC_TYPED:
+        for name in pc_typed():
             code, log = zig(target + FLAGS + ["-D" + d for d in pc_definitions()] + inc +
                             ["-c", os.path.join(SRC, name), "-o", os.path.join(tmp, "x.o")])
             done += 1
@@ -120,8 +133,13 @@ def main(argv):
                 failed.append("game/%s (the PC's definitions)" % name)
                 print(log)
         harness = [os.path.join(HERE, "tools", "simtest", "sim.c")] + [
-            os.path.join(SRC, n) for n in ("physics.c", "mbody.c", "weather.c", "garage.c", "common.c", "vehrefs.c", "simmath.c", "deform.c",
-                                            "port.c", "water.c", "ffbmodel.c", "padsteer.c", "steerfile.c", "upfile.c")] + [os.path.join(HERE, "platforms", "pc", "shared", n) for n in ("orf_ffbcal.c", "orf_ffbtune.c")]
+            os.path.join(SRC, n) for n in sorted(os.listdir(SRC))
+            if n.startswith(("physics_", "garage_")) and n.endswith(".c")] + [
+            os.path.join(SRC, n) for n in ("physics.c", "mbody.c", "mbody_unrolled.c", "mbody_vector.c", "weather.c",
+                                            "garage.c", "common.c", "vehrefs.c", "simmath.c", "simmath_trig.c",
+                                            "deform.c", "port.c", "water.c", "ffbmodel.c", "padsteer.c", "steerfile.c",
+                                            "upfile.c")] + [
+            os.path.join(HERE, "platforms", "pc", "shared", n) for n in ("orf_ffbcal.c", "orf_ffbtune.c")]
         for extra, label in (([], "tools/simtest (harness)"), (["-DMB_DOUBLE"], "tools/simtest (harness, -DMB_DOUBLE)"),
                              (["-D" + d for d in pc_definitions()], "tools/simtest (harness, the PC's definitions)")):
             code, log = zig(target + ["-O1", "-Wall", "-ffp-contract=off", "-DPHYS_HARNESS"] + extra + ["-I" + SRC,
@@ -130,6 +148,19 @@ def main(argv):
             if code != 0:
                 failed.append(label)
                 print(log)
+        # The multibody's written-out solver (game/mbody_unrolled.c): what its script gives.
+        unrolled = subprocess.run([sys.executable, "-I", os.path.join(HERE, "tools", "gen_mbody_unrolled.py"),
+                                   "--check"], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, encoding="utf-8",
+                                  errors="replace")
+        if unrolled.returncode != 0:
+            failed.append("tools/gen_mbody_unrolled.py --check")
+            print(unrolled.stdout)
+        # The code's readability figures: none above its reference (tools/code_quality_baseline.txt).
+        quality = subprocess.run([sys.executable, "-I", os.path.join(HERE, "tools", "code_quality.py"), "--check"],
+                                 stdout=subprocess.PIPE, stderr=subprocess.STDOUT, encoding="utf-8", errors="replace")
+        if quality.returncode != 0:
+            failed.append("tools/code_quality.py --check")
+            print(quality.stdout)
         print("common sources compiled: %d, failed: %d%s" % (done, len(failed), "".join("\n  skipped: " + s for s in skipped)))
         for f in failed:
             print("  FAILED: " + f)

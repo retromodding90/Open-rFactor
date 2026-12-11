@@ -1,4 +1,7 @@
-/* SPDX-License-Identifier: GPL-3.0-or-later */
+/* SPDX-License-Identifier: MPL-2.0 */
+/* Copyright (c) 2026 retromodding90 and the Open-rFactor contributors */
+/* A mod's DX9 shaders read and analysed in common code (hlsl.c): the GFX file's ShaderName blocks and what the drawing
+   needs of each pass. */
 #pragma once
 
 #include "common.h"
@@ -24,7 +27,7 @@ typedef struct ShDef {
     int nst;
     /* SamplerState=(n, U, V, W) of the pixel shader of the pass drawn: the addressing of sampler n (gfx.h GFX_ADDR_SET
        with GFX_ADDR_WRAP, CLAMP or MIRROR per axis), copied by the game into the stage n of the material's level
-       (sub_5F97C0, sub_607DA0, applied by sub_602C40); 0 without the line. */
+       (applied when the level is set); 0 without the line. */
     uint8_t saddr[8];
     int vs_omni;            /* the vertex shader's constants have OmniLight: the engine writes the omni registers */
 } ShDef;
@@ -117,6 +120,10 @@ int hlsl_global(const char *line, HlslGlobal *g);
 void hlsl_inputs(char *text, const char *entry, void (*fn)(void *ctx, const char *name, const char *sem, char *colon, char *end), void *ctx);
 /* 1 when c may be part of an identifier. */
 int hlsl_ident_char(char c);
+/* p moved past blanks, comments and preprocessor lines (#line, #pragma) to the next token, or to the text's end. */
+const char *hlsl_skip_space(const char *p);
+/* The identifier at p into out (cut to cap - 1 characters; "" when p is not at one), and the place after it. */
+const char *hlsl_read_ident(const char *p, char *out, size_t cap);
 
 /* The constants of the game's registers for a draw (spec 1.5): matrices, eye, fog, material lighting. */
 /* fog_on: the view's fog applies to this material (the sky's too, spec_ciel 2.4); ref: the alpha reference of its test, 0 none. */

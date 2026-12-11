@@ -1,7 +1,11 @@
-/* SPDX-License-Identifier: GPL-3.0-or-later */
+/* SPDX-License-Identifier: MPL-2.0 */
+/* Copyright (c) 2026 retromodding90 and the Open-rFactor contributors */
+/* The files' helpers (fsutil.h): folder listings held during a scan, a file read whole, the stamps, the rotation of the
+   port's own files, names compared as Windows does. */
 #include "fsutil.h"
 
 #include "common.h"
+#include "hash.h"
 #include "plat.h"
 
 #include <strings.h>
@@ -29,15 +33,6 @@ static int g_fs_slot_cap;
 static int g_fs_on;
 static intptr_t g_fs_thread;
 static size_t g_fs_bytes;
-
-static unsigned fs_hash(const char *s) {
-    unsigned h = 2166136261u;
-    while (*s) {
-        h ^= (unsigned char)*s++;
-        h *= 16777619u;
-    }
-    return h;
-}
 
 /* Without case as name_fs_cmp compares (a name and its capitals in one bucket). */
 static unsigned fs_hash_ci(const char *s) {
@@ -153,7 +148,7 @@ static void fs_rehash(int cap) {
     memset(g_fs_slots, 0, (size_t)cap * sizeof(int));
     g_fs_slot_cap = cap;
     for (i = 0; i < g_fs_count; i++) {
-        unsigned h = fs_hash(g_fs_dirs[i].path) & (unsigned)(cap - 1);
+        unsigned h = fnv1a32_text(g_fs_dirs[i].path) & (unsigned)(cap - 1);
         while (g_fs_slots[h]) h = (h + 1) & (unsigned)(cap - 1);
         g_fs_slots[h] = i + 1;
     }
@@ -165,7 +160,7 @@ static const FsDir *fs_dir(const char *dir) {
     FsDir *d;
     size_t bytes;
     if (g_fs_count * 2 >= g_fs_slot_cap) fs_rehash(g_fs_slot_cap ? g_fs_slot_cap * 2 : 1024);
-    h = fs_hash(dir) & (unsigned)(g_fs_slot_cap - 1);
+    h = fnv1a32_text(dir) & (unsigned)(g_fs_slot_cap - 1);
     while (g_fs_slots[h]) {
         d = &g_fs_dirs[g_fs_slots[h] - 1];
         if (strcmp(d->path, dir) == 0) return d;
@@ -182,6 +177,10 @@ static const FsDir *fs_dir(const char *dir) {
     g_fs_bytes += bytes + strlen(dir) + 1 + sizeof(FsDir);
     g_fs_slots[h] = ++g_fs_count;
     return d;
+}
+
+int fs_cache_on(void) {
+    return fs_cached();
 }
 
 void fs_cache_begin(void) {
@@ -611,4 +610,46 @@ int fs_append(const char *path, const void *data, size_t size) {
     ok = plat_write(fd, data, size) == (int)size;
     plat_close(fd);
     return ok;
+}
+
+const char *path_base(const char *path) {
+    const char *base = path, *p;
+    if (!path) return "";
+    for (p = path; *p; p++) {
+        if (*p == '/' || *p == '\\') base = p + 1;
+    }
+    return base;
+}
+
+void path_stem(const char *path, char *out, size_t cap) {
+    char *dot;
+    str_copy(out, cap, path_base(path));
+    dot = strrchr(out, '.');
+    if (dot && dot != out) *dot = 0;
+}
+
+const char *path_under(const char *path, const char *root) {
+    size_t n = strlen(root), i;
+    if (!n) return 0;
+    for (i = 0; i < n; i++) {
+        char a = path[i], b = root[i];
+        if (!a) return 0;
+        if (a == '\\') a = '/';
+        if (b == '\\') b = '/';
+        if (a >= 'A' && a <= 'Z') a = (char)(a - 'A' + 'a');
+        if (b >= 'A' && b <= 'Z') b = (char)(b - 'A' + 'a');
+        if (a != b) return 0;
+    }
+    if (path[n] != '/' && path[n] != '\\') return 0;
+    return path + n + 1;
+}
+
+void port_dir_path(char *out, size_t cap, const char *name) {
+    snprintf(out, cap, "%s/%s", plat_port_dir(), name);
+}
+
+void path_forward_slashes(char *path) {
+    for (; *path; path++) {
+        if (*path == '\\') *path = '/';
+    }
 }

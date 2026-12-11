@@ -1,4 +1,5 @@
-/* SPDX-License-Identifier: GPL-3.0-or-later */
+/* SPDX-License-Identifier: MPL-2.0 */
+/* Copyright (c) 2026 retromodding90 and the Open-rFactor contributors */
 #pragma once
 
 /* Multibody core of the player's car (spec_multicorps 2, 4, 5, 6): rigid bodies held together by ball joints, hinges and
@@ -89,22 +90,22 @@ struct MbSys {
     int nfac, nfwd, nbwd;
     unsigned short fac[MB_PROG], fwd[MB_PROG / 2], bwd[MB_PROG / 2];
     int any_off;
-    /* An unrolled solver for this pattern of rows (spec 5.4: the game has three for its PMs), else the programs:
-       assembly, then factorisation and substitution. */
-    void (*gen_a)(struct MbSys *s);
-    void (*gen_f)(struct MbSys *s);
-    int motif;           /* its index, -1 none */
-    int compact;         /* 1: the programs even when an unrolled solver exists (the same operations, see mb_solve) */
+    /* The solver written out for this pattern of rows (mbody_unrolled.c; spec 5.4: the game has three for its PMs),
+       else the programs: assembly, then factorisation and substitution. */
+    void (*unrolled_assemble)(struct MbSys *s);
+    void (*unrolled_factor_and_solve)(struct MbSys *s);
+    int unrolled_pattern; /* its pattern's number in tools/gen_mbody_unrolled.py, -1 none */
+    int compact;         /* 1: the programs even when a written-out solver exists (the same operations, see mb_solve) */
     int fill;            /* fill-in entries created by the factorisation (0 for every installed PM) */
     int band;            /* half bandwidth of L */
     /* per-stage scratch: each body's free accelerations */
     mbreal acc[MB_BODIES][3], alp[MB_BODIES][3];
-    /* The vector form (port, mb_solve_vec): the same operations as the programs, each value with its own chain in the same
+    /* The vector form (port, mbody_vector.c): the same operations as the programs, each value with its own chain in the same
        order, laid out for the Cortex-A9's NEON (4 lanes, each the operations of one value). It fits when the rows are
        small fully dense groups (a wheel with its carrier, an axle) each tied to a run of rows of a fully dense trailing
        block (the bars on the body): every installed PM. Columns in elimination order (the groups one after the other,
        each in its rows' order, then the trailing block), rows stored with gaps after each group so that a lane past a
-       column's segment only meets zeros (see mb_build). */
+       column's segment only meets zeros (mb_vector_layout). */
     int vec;             /* the pattern fits */
     int vform;           /* 1: mb_solve takes the vector form */
     int vld, vD, vnst, ngrp, nseg, vds;   /* stored rows per column, first row of the trailing block, stored rows, groups,
@@ -129,8 +130,8 @@ struct MbSys {
     mbreal vids[MB_VMAX * 2 + 8] __attribute__((aligned(16)));  /* the same by stored rows, 0 in the gaps */
     mbreal vj[6][MB_VSOA] __attribute__((aligned(16)));  /* J by component, SoA (runs of each body, zeros between) */
     mbreal vk[6][MB_VSOA] __attribute__((aligned(16)));  /* M^-1 J likewise */
-    /* The rows (vec_rows): the links' points (bars' P side in row order, their N side from vpn, then the balls' P and N
-       sides), worked out per run of one body four at a time; then the bars four at a time. */
+    /* The rows (vector_rows): the links' points (bars' P side in row order, their N side from vpn, then the balls' P
+       and N sides), worked out per run of one body four at a time; then the bars four at a time. */
     int npt, nprun, nbar, nball, vpn, vpb;            /* points, runs, bars, balls, first N point of a bar, of a ball */
     unsigned char vpcon[MB_VPT][2];                   /* each point's link and side (0: P, lp; 1: N, ln) */
     unsigned char vprun[MB_VPT][3];                   /* runs of one body: body, first point, points */
@@ -165,8 +166,8 @@ void mb_set_w(MbBody *b, const mbreal w[3]);
 /* The links' reactions for the efforts in f, t of every body (added to them): geometry, free accelerations, right-hand
    side, assembly, factorisation, solve, reactions (spec 5.1, 5.5). */
 void mb_solve(MbSys *s);
-/* Port check: the older form (unrolled or programs, as s->compact says) and the vector form on the same efforts, their
-   results compared to the bit; returns the values that differ, the older form's results kept. */
+/* Port check: the scalar form (written out or programs, as s->compact says) and the vector form on the same efforts,
+   their results compared to the bit; returns the values that differ, the scalar form's results kept. */
 int mb_solve_check(MbSys *s);
 /* Port tool (the "prof phys:" line): called, when set, at the end of each part of mb_solve. */
 enum { MB_LAP_ROWS, MB_LAP_ASM, MB_LAP_FAC, MB_LAP_REACT };
@@ -181,12 +182,6 @@ void mb_stage2(MbBody *b, mbreal h);
 void mb_restore(MbBody *b);
 /* The game's check of a trial on a body (spec_integrateur 2.2): from the stage 1 totals (f1, t1) and those in f, t. */
 mbreal mb_ratio(const MbBody *b);
-
-#ifdef MB_GEN
-#include <stdio.h>
-/* Harness: the C of the unrolled solver of this system's pattern, as motif number id (see the end of mbody.c). */
-void mb_emit(const MbSys *s, int id, FILE *f);
-#endif
 
 /* Small helpers. */
 void mb_to_world(const mbreal r[9], const mbreal p[3], mbreal out[3]);

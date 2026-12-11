@@ -1,4 +1,7 @@
-/* SPDX-License-Identifier: GPL-3.0-or-later */
+/* SPDX-License-Identifier: MPL-2.0 */
+/* Copyright (c) 2026 retromodding90 and the Open-rFactor contributors */
+/* The track (track*.c): its scene loaded, its meshes and materials, its grid and pits, its ground and the queries the
+   race and the drawing make of it. */
 #pragma once
 
 #include "common.h"
@@ -10,7 +13,6 @@ typedef void (*TrackExtra)(void *ctx);
 
 int track_load(const char *gdb_path, TrackProgress progress, void *ctx);
 void track_unload(void);
-int track_loaded(void);
 const char *track_status(void);
 /* AIW [GRID] slot: position and yaw (radians, game convention). */
 int track_grid_count(void);
@@ -89,8 +91,8 @@ typedef struct TrackPoint {
        wp_galpha (the groove's alpha there, 0 without). */
     float path0, groove_lat, galpha;
     int locked;         /* wp_lockedLats: bit 1 the inside, bit 2 the outside */
-    /* wp_wpse first value 1 or 7 (sub_41CFE0): the waypoint's speed event is the pit lane's limit, for good (one or two
-       points of the pit branch in the installed AIWs, before the XPITIN line); no mark is ever posted on it. */
+    /* wp_wpse first value 1 or 7: the waypoint's speed event is the pit lane's limit, for good (one or two points of
+       the pit branch in the installed AIWs, before the XPITIN line); no mark is ever posted on it. */
     int wpse;
 } TrackPoint;
 /* Header values the driver reads. Missing keys keep the AI database defaults. */
@@ -103,7 +105,7 @@ typedef struct TrackAi {
     float fuel_use; /* FuelUse: engine work of one lap, 0 when the AIW has none */
     int lines;      /* drivinglines: 1 (most AIW) = one line, passing by lateral bounds */
     int pit_path;   /* pitlanepaths, its first value (7 without the key): the driving line asked for in the pit lane
-                       (sub_41CFE0 reads both values; the AI reads only the first, the second is never read) */
+                       (the game reads both values; the AI reads only the first, the second is never read) */
 } TrackAi;
 void track_ai(TrackAi *out);
 /* The game's search grid of the scene (spec_collisions_joueur 25): a coordinate's cell is (int)((v - x0) sx), held in
@@ -111,14 +113,14 @@ void track_ai(TrackAi *out);
 void track_search_grid(double *x0, double *sx, double *z0, double *sz);
 int track_line_count(void);
 /* The AIW header's pitlanes (0 when absent): the grid slots' one-point branches start after them (grid number +
-   pitlanes, sub_41B270). */
+   pitlanes). */
 int track_pitlanes(void);
-/* The game's nearest waypoint to p (sub_41AEE0, spec_aides 7.8): from hint (last time's, -1 none) on by its next ones
-   and back by its previous ones while the horizontal distance to wp_pos falls, kept when the point lies in its box
-   (sub_4322E0: past its widths, road or collision, along the segments past 0.51 of their length, 3 m off its plane);
-   else over every waypoint of the lap and the pit lanes (branch 2 only with pitlanes > 1) by a distance in which the
-   height counts four times, the nearest when its box holds the point, else the one whose box is overshot least. road:
-   the road widths instead of the collision widths (every call the game makes passes 0). -1 without waypoints. */
+/* The game's nearest waypoint to p (spec_aides 7.8): from hint (last time's, -1 none) on by its next ones and back by
+   its previous ones while the horizontal distance to wp_pos falls, kept when the point lies in its box (past its
+   widths, road or collision, along the segments past 0.51 of their length, 3 m off its plane); else over every waypoint
+   of the lap and the pit lanes (branch 2 only with pitlanes > 1) by a distance in which the height counts four times,
+   the nearest when its box holds the point, else the one whose box is overshot least. road: the road widths instead of
+   the collision widths (every call the game makes passes 0). -1 without waypoints. */
 int track_nearest_wp(const float p[3], int hint, int road);
 /* Port: a waypoint's x, z and branch as track_line (use_lat 0) or track_line_at (line point at lat) give them. */
 int track_line_xz(int index, int use_lat, float lat, float *x, float *z, int *branch);
@@ -127,14 +129,14 @@ int track_line(int index, TrackPoint *out);
    6.2): x,y,z and dry at lat, the unlocked inside and outside lines rebuilt from it, the locked ones where the file put
    them. */
 int track_line_at(int index, float lat, TrackPoint *out);
-/* The line adjustment's move (ai.c line_smooth, sub_41E7A0 as a landmark): line 0 puts the dry line's point of the
-   waypoint at lat (from wp_pos), a locked inside or outside staying put; line 1 puts a locked inside at lat. Kept while
-   the AIW is loaded. 0 when nothing moved. */
+/* The line adjustment's move (ai_lines.c line_smooth): line 0 puts the dry line's point of the waypoint at lat (from
+   wp_pos), a locked inside or outside staying put; line 1 puts a locked inside at lat. Kept while the AIW is loaded. 0
+   when nothing moved. */
 int track_line_move(int index, int line, float lat);
 /* A new number at each AIW read: the lines are again as the file gives them. */
 unsigned track_lines_serial(void);
-/* The pit side byte (+0x68) of an AIW waypoint (sub_41ACB0): 1 when the pit lane it belongs to (branch 1..pitlanes)
-   joins the lap on the negative side of the joined point's wp_perp, else 0 (and for any other point). */
+/* The pit side byte (+0x68) of an AIW waypoint: 1 when the pit lane it belongs to (branch 1..pitlanes) joins the lap on
+   the negative side of the joined point's wp_perp, else 0 (and for any other point). */
 int track_pit_side(int index);
 /* The AIW's lap_length, the game's track length (results, automap, HUD flags, lap distance wrap). An AIW without
    the key (none installed) gets the dry line summed from point 0. */
@@ -222,18 +224,18 @@ void track_test_watermap(float rain, float x, float z, float r);
 void track_test_drymap(float x, float z, float r);
 void track_surface_picture(const char *tag);
 int track_ground_mt(float x, float y, float z, float up, int *tri, float *y_out, float normal[3], const TrackTerrain **terrain);
-/* The same probe as the player's tyres ask it for the points of their lattice and under their contact (sub_5541F0;
-   spec_sol_hat 4.3): the triangle of last time is kept even when it lies over or under another (track_ground does not
-   keep such a triangle: the game's flag). The steps' thread only; track_ground_any_mt: the same answer for a worker
-   (the player's tyres on two threads: no counter, nothing written). */
+/* The same probe as the player's tyres ask it for the points of their lattice and under their contact (spec_sol_hat
+   4.3): the triangle of last time is kept even when it lies over or under another (track_ground does not keep such a
+   triangle: the game's flag). The steps' thread only; track_ground_any_mt: the same answer for a worker (the player's
+   tyres on two threads: no counter, nothing written). */
 int track_ground_any(float x, float y, float z, float up, int *tri, float *y_out, const TrackTerrain **terrain);
 int track_ground_any_mt(float x, float y, float z, float up, int *tri, float *y_out, const TrackTerrain **terrain);
 /* 1 when a triangle track_ground or track_ground_any gave (1 + its number) lies over or under another one (the game's
    flag: track_ground does not keep it as the triangle of last time). */
 int track_ground_flagged(int tri);
-/* The re-simulation's numbers of the grounds' materials (multiplayer, netreplay.c; physics.c phys_rp_take): 0 none, 1 the
-   port's road (a material without a block), 2 + n the scene's n-th; -1 a material that is not the scene's. And back:
-   the material of a number (*ok 0 when the scene has none of that number). */
+/* The re-simulation's numbers of the grounds' materials (multiplayer, netreplay.c; physics_resim.c phys_rp_take): 0
+   none, 1 the port's road (a material without a block), 2 + n the scene's n-th; -1 a material that is not the scene's.
+   And back: the material of a number (*ok 0 when the scene has none of that number). */
 int track_terrain_number(const TrackTerrain *t);
 const TrackTerrain *track_terrain_by_number(int n, int *ok);
 /* First collision surface met going from a to b: fraction along the segment and the surface normal facing a. */
@@ -242,10 +244,10 @@ int track_collide(const float a[3], const float b[3], float *t, float normal[3],
 /* Timing and pit triggers from the SCN (Response=VEHICLE,TIMING / PITSTOP instances). */
 enum { TRIGGER_FINISH = 1, TRIGGER_SECTOR1 = 2, TRIGGER_SECTOR2 = 4, TRIGGER_PITIN = 8, TRIGGER_PITOUT = 16, TRIGGER_N = 5 };
 int track_triggers(const float a[3], const float b[3]);
-/* The first cut of each line of want (TRIGGER_* bits) that the segments s -> ends[i] meet, in the game's order (a trigger
-   instance's triangles in their order, each against the segments in theirs: sub_5DD440, sub_5DC880, whose first cut
-   sends the response the scoring takes, sub_5E1410): out[k] for the bit 1 << k, the segment's index and its triangle's
-   plane (unit normal, the cut point). Returns the bits found. */
+/* The first cut of each line of want (TRIGGER_* bits) that the segments s -> ends[i] meet, in the game's order (a
+   trigger instance's triangles in their order, each against the segments in theirs; the first cut sends the response
+   the scoring takes): out[k] for the bit 1 << k, the segment's index and its triangle's plane (unit normal, the cut
+   point). Returns the bits found. */
 typedef struct TrackTriggerCut {
     int seg;
     float n[3], p[3];
@@ -253,7 +255,6 @@ typedef struct TrackTriggerCut {
 int track_trigger_cuts(const float s[3], const float (*ends)[3], int n, int want, TrackTriggerCut out[TRIGGER_N]);
 /* Port tool: the "prof track:" line, the physics' queries of the track per frame since the last call. */
 void track_prof_line(char *out, size_t cap, int frames);
-int track_has_triggers(void);
 
 /* Vertical FOV (degrees) and near plane for the next track_draw only; 0 keeps the SCN view's. */
 void track_set_lens(float fov_y, float near_plane);
@@ -271,8 +272,8 @@ void track_set_camera_up(const float *up);
 /* The main camera of the frame (spec_ciel 2.2): the sky is put over it once a frame, for the rear view too. */
 void track_sky_camera(const float eye[3]);
 /* The scene's group method of the frame (Group=, spec_scene_reflets 6), set by the camera as the game's cameras set it
-   at each frame: 0x2000 (Dynamic) for the trackside cameras (sub_43B2B0), 0x1000 (LinkSingle) for the car's cameras
-   (sub_43A4C0). Until a camera sets it, the SCN's GroupMethod. */
+   at each frame: 0x2000 (Dynamic) for the trackside cameras, 0x1000 (LinkSingle) for the car's cameras. Until a camera
+   sets it, the SCN's GroupMethod. */
 void track_group_method(int method);
 /* eye/target in world space; extra draws dynamic objects with the world view matrix current. */
 void track_draw(float x, float y, float w, float h, const float eye[3], const float target[3], TrackExtra extra, void *ctx);
@@ -292,8 +293,8 @@ typedef struct TrackStudio {
 void track_studio_draw(float x, float y, float w, float h, const TrackStudio *s, TrackExtra car, void *ctx);
 /* The scene's reflection mappers (ReflectionMapper=, spec_scene_reflets 5.4): their maps drawn again where their rule
    asks, before the frame's views (outside any view), from the main camera (eye, target, up, its vertical field in
-   degrees and planes); track_mapper_follow gives WORLDREF its car's place (sub_58D060: the car whose display mode last
-   became 0 or 2; 0: none); track_mappers the scene's count. */
+   degrees and planes); track_mapper_follow gives WORLDREF its car's place (the car whose display mode last became 0 or
+   2; 0: none); track_mappers the scene's count. */
 void track_mappers_frame(const float eye[3], const float target[3], const float up[3], float fov_y, float near_plane, float far_plane);
 void track_mapper_follow(const float pos[3]);
 int track_mappers(void);
@@ -393,7 +394,7 @@ float track_detail_factor(void);
 void track_test_detail(float f);
 /* Test word hatdump of autotest.txt: the ground's build written to hatdump.bin of the port's folder (tools/hatcheck.py). */
 void track_test_hat_dump(int on);
-/* Port tool, the track survey (test word "tracksurvey"; apps.c apps_track_survey, tools/tracksurvey_diff.py):
+/* Port tool, the track survey (test word "tracksurvey"; apps_surveys.c apps_track_survey, tools/tracksurvey_diff.py):
    track_survey_begin(1) before a track_load keeps what the scene's reading made of each instance, each MeshFile line,
    the file window and the maps asked for; track_survey_write then writes them, with the AIW's places, through out (one
    line a call), and gives the counts below; track_survey_begin(0) forgets them. */
@@ -430,9 +431,9 @@ float track_lens_fov(float fov_y);
 const float *track_view_mv(void);
 /* Starting gantry (0 off, 1 reds lit of count, 2 green) and whether the pit exit is closed. */
 void track_set_signals(int start_mode, int start_lit, int pit_closed);
-/* The steward's lamps (spec_circuits 11.2; sub_487D30, sub_489470 as landmarks): the ovals' CautionLight<NN> /
-   CautionGlow<NN> (0 off, 1 the caution, 2 the session stopped) and the pit entry's PITLIGHTIN / PITGLOWIN (1 from the
-   session's start). Put on at the next frame's track_publish. */
+/* The steward's lamps (spec_circuits 11.2): the ovals' CautionLight<NN> / CautionGlow<NN> (0 off, 1 the caution, 2 the
+   session stopped) and the pit entry's PITLIGHTIN / PITGLOWIN (1 from the session's start). Put on at the next frame's
+   track_publish. */
 void track_caution_lights(int state);
 void track_pitin_lights(int state);
 /* The number pylon's picture (pylon.h): the scene's batches whose base map is ScoreboardBackground show it. */
@@ -441,9 +442,6 @@ void track_set_scoreboard(unsigned tex);
 void track_anim_note(char *out, size_t cap);
 /* A number that changes at each view track_draw begins (the cars' animated maps step once per view). */
 unsigned track_view_serial(void);
-/* GDB RaceLaps / RaceTime (minutes), 0 when the track leaves them to the series. */
-int track_race_laps(void);
-float track_race_minutes(void);
 
 /* The GDB is a tree (spec_circuits 2.1): track keys are those of its head block only (the block named after the track);
    Weather, Qualifying, RaceEvents... are read by their own readers. track_gdb_value reads a number of the head block,
@@ -503,13 +501,12 @@ void track_tod_colours(int state, float amb[3], float sun[3]);
    and downpour planes, the port's sky's rain); *now (when given) the fog's whole extinction now. */
 float track_fog_mist(float *now);
 /* The clouds' maps of the scene (spec_ciel 4.2: the names drawn for WCCLOUDS and WCCLOUDR, "" none), as the replay
-   records them (class 1, sub-type 5); a replay's other names swap the WCCLOUD materials' maps at once (sub_5C19F0). */
+   records them (class 1, sub-type 5); a replay's other names swap the WCCLOUD materials' maps at once. */
 void track_cloud_maps(char *s, char *r, size_t cap);
 void track_cloud_maps_set(const char *s, const char *r);
 /* The scene's light of the frame: ambient and sun colours (0..1) and the light's direction (where it goes). */
 void track_light(float amb[3], float sun[3], float dir[3]);
 /* The weather's fog of the frame (spec_meteo 3.4): start, end, density. */
-float track_fog_end(void);
 void track_fog_planes(float out[3]);
 /* A map through the scene's files (the SCN's MAS window), during track_load only (the effects' textures). */
 unsigned track_texture(const char *name, int keep);
@@ -520,7 +517,7 @@ unsigned track_texture(const char *name, int keep);
 unsigned track_borrow_tex(const char *key);
 int track_return_tex(unsigned tex);
 /* 1 when the scene's registry holds a texture of that key (no hold taken): the kind a car's stage of that name gets
-   (spin.c tex_kind_of). */
+   (spin_textures.c tex_kind_of). */
 int track_tex_known(const char *key);
 /* For the log: the fog's states, the AIW keys read without effect in 1.255, the effects. */
 int track_weather_summary(char *out, size_t cap);

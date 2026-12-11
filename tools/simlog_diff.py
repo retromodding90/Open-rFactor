@@ -1,4 +1,5 @@
-# SPDX-License-Identifier: GPL-3.0-or-later
+# SPDX-License-Identifier: MPL-2.0
+# Copyright (c) 2026 retromodding90 and the Open-rFactor contributors
 """Compares the simulation lines ("sim N ...", autotest word "simlog") of two log.txt files: the PC's and the Vita's.
 
     python -I tools/simlog_diff.py <log A> <log B> [--until STEP]

@@ -1,6 +1,10 @@
-/* SPDX-License-Identifier: GPL-3.0-or-later */
+/* SPDX-License-Identifier: MPL-2.0 */
+/* Copyright (c) 2026 retromodding90 and the Open-rFactor contributors */
+/* The catalogue of the game's content (content.h): the vehicles and tracks found as the game scans them, their keys,
+   and the filters of the series. */
 #include "content.h"
 
+#include "byteorder.h"
 #include "plat.h"
 #include "texcache.h"
 
@@ -24,7 +28,7 @@ static const char *const k_vehicle_keys[] = {
     "HDVehicle", "Cameras", "HeadPhysics", "Sounds", "Driver1",
 };
 
-/* SettingsFolder: the garage's Settings folders of the mod's tracks (garage.c, sub_5BBFF0). */
+/* SettingsFolder: the garage's Settings folders of the mod's tracks (garage.c). */
 static const char *const k_track_keys[] = {
     "TrackName", "EventName", "VenueName", "Location", "Length", "TrackType", "Filter Properties", "Track Record",
     "SettingsFolder",
@@ -141,12 +145,6 @@ typedef struct PriceCache {
 static PriceCache *g_prices;
 static int g_price_count, g_price_cap;
 
-static int ends_with(const char *name, const char *ext) {
-    size_t n = strlen(name);
-    size_t e = strlen(ext);
-    return n >= e && strcasecmp(name + n - e, ext) == 0;
-}
-
 /* The keys of a file in one pass. A key is "Key[ ]=[ ]value" at a line start (blanks before it allowed); its first
    such line wins, even when empty. A quoted value keeps everything up to the closing quote (or the line end); a bare
    one stops at the line end or a // comment, trailing blanks off. */
@@ -207,8 +205,8 @@ const char *content_field(const CatalogItem *item, const char *key) {
 }
 
 /* ---- the catalogue's cache on the card (port choice, ux0:data/rfvita/cache/catalog.bin) ----
-   On the console, opening and reading the 458 VEH, GDB and Upgrades files of the scan took 2.1 of its 3.8 s
-   (2026-11-13). The cache keeps, for each file the scan read, the key values read_keys took from it, with the file's
+   On the console, opening and reading the 458 VEH, GDB and Upgrades files of the scan took 2.1 of its 3.8 s. The cache
+   keeps, for each file the scan read, the key values read_keys took from it, with the file's
    exact path and its stamp from the folder listing (size, modification and creation dates to the microsecond). The
    scan itself is unchanged: every folder is listed as before, in the system's order, so a VEH or GDB added, removed or
    renamed is seen; only the reading of a file whose path and stamp are those of a record is replaced by the record's
@@ -263,18 +261,6 @@ static void cb_u32(CatBuf *b, uint32_t v) {
     cb_put(b, &v, 4);
 }
 
-static uint32_t cat_u32(const uint8_t *p) {
-    uint32_t v;
-    memcpy(&v, p, 4);
-    return v;
-}
-
-static uint64_t cat_u64(const uint8_t *p) {
-    uint64_t v;
-    memcpy(&v, p, 8);
-    return v;
-}
-
 static void cat_ident(const char *root, char *out, size_t cap) {
     /* The catalogue's own sources (content.c, vehrefs.c, fsutil.c and their headers: build_id.cmake), not the whole
        port's: another build that leaves them alone keeps the cache (before, every new build read the 4 244 files of
@@ -302,18 +288,18 @@ static void cat_cache_open(const char *root) {
     ident_len = strlen(ident);
     /* Another build or install: "other build"; a file of this one that does not hold together: "damaged". */
     g_cat_note = "other build";
-    if (size < 8 + 4 + 4 + 4 || memcmp(data, k_cat_magic, 8) != 0 || cat_u32(data + 8) != ident_len || 12 + ident_len + 4 > size - 4 ||
-        memcmp(data + 12, ident, ident_len) != 0) {
+    if (size < 8 + 4 + 4 + 4 || memcmp(data, k_cat_magic, 8) != 0 || read_native32(data + 8) != ident_len ||
+        12 + ident_len + 4 > size - 4 || memcmp(data + 12, ident, ident_len) != 0) {
         free(data);
         return;
     }
     g_cat_note = "damaged";
-    if (cat_u32(data + size - 4) != (uint32_t)crc32(crc32(0L, Z_NULL, 0), data, (uInt)(size - 4))) {
+    if (read_native32(data + size - 4) != (uint32_t)crc32(crc32(0L, Z_NULL, 0), data, (uInt)(size - 4))) {
         free(data);
         return;
     }
     at = 12 + ident_len;
-    count = cat_u32(data + at);
+    count = read_native32(data + at);
     at += 4;
     if (count > (uint32_t)(size / CAT_REC_HEAD)) {
         free(data);
@@ -328,14 +314,14 @@ static void cat_cache_open(const char *root) {
         unsigned h;
         int k, nvals;
         if (at + CAT_REC_HEAD > size - 4) break;
-        len = cat_u32(data + at);
+        len = read_native32(data + at);
         end = at + len;
         if (len < CAT_REC_HEAD || end > size - 4) break;
         nvals = data[at + 5];
-        path_len = cat_u32(data + at + 32);
+        path_len = read_native32(data + at + 32);
         p = at + CAT_REC_HEAD + path_len;
         if (p > end) break;
-        for (k = 0; k < nvals && p + 4 <= end; k++) p += 4 + (size_t)cat_u32(data + p);
+        for (k = 0; k < nvals && p + 4 <= end; k++) p += 4 + (size_t)read_native32(data + p);
         if (k < nvals || p != end) break;
         h = cat_hash((const char *)data + at + CAT_REC_HEAD, path_len) & (g_cat_slot_cap - 1);
         while (g_cat_slots[h]) h = (h + 1) & (g_cat_slot_cap - 1);
@@ -362,9 +348,10 @@ static const uint8_t *cat_cache_find(int kind, const char *path, const FsStamp *
     h = cat_hash(path, path_len) & (g_cat_slot_cap - 1);
     while (g_cat_slots[h]) {
         const uint8_t *r = g_cat_old + g_cat_slots[h] - 1;
-        if (r[4] == kind && (nvals < 0 || r[5] == nvals) && cat_u32(r + 32) == path_len && cat_u64(r + 8) == st->size &&
-            cat_u64(r + 16) == st->mtime && cat_u64(r + 24) == st->ctime && memcmp(r + CAT_REC_HEAD, path, path_len) == 0) {
-            cb_put(&g_cat_new, r, cat_u32(r));
+        if (r[4] == kind && (nvals < 0 || r[5] == nvals) && read_native32(r + 32) == path_len &&
+            read_native64(r + 8) == st->size && read_native64(r + 16) == st->mtime &&
+            read_native64(r + 24) == st->ctime && memcmp(r + CAT_REC_HEAD, path, path_len) == 0) {
+            cb_put(&g_cat_new, r, read_native32(r));
             g_cat_new_count++;
             g_cat_hits++;
             return r;
@@ -379,9 +366,9 @@ static int cat_cache_get(int kind, const char *path, const FsStamp *st, const ch
     const uint8_t *r = cat_cache_find(kind, path, st, nvals), *p;
     int k;
     if (!r) return 0;
-    p = r + CAT_REC_HEAD + cat_u32(r + 32);
+    p = r + CAT_REC_HEAD + read_native32(r + 32);
     for (k = 0; k < nvals; k++) {
-        uint32_t n = cat_u32(p);
+        uint32_t n = read_native32(p);
         vals[k] = intern_n((const char *)p + 4, n);
         p += 4 + n;
     }
@@ -396,9 +383,9 @@ static int cat_cache_names(int kind, const char *path, const FsStamp *st, char *
     int k, n;
     if (!r) return -1;
     n = r[5];
-    p = r + CAT_REC_HEAD + cat_u32(r + 32);
+    p = r + CAT_REC_HEAD + read_native32(r + 32);
     for (k = 0; k < n; k++) {
-        uint32_t len = cat_u32(p);
+        uint32_t len = read_native32(p);
         if (used + len + 1 > cap) return -1;
         memcpy(out + used, p + 4, len);
         out[used + len] = 0;
@@ -669,8 +656,8 @@ static void add_track(const char *gdb, const char *scn_name, const FsStamp *st) 
     item->label = content_field(item, "TrackName")[0] ? content_field(item, "TrackName") : item->stem;
 }
 
-/* The walk's scenes and GDB (pool strings), paired once the walk is over: the game lists the *.scn files and opens
-   for each the GDB of the same path and name (sub_47CAF0, sub_47BA20); a GDB without its scene is no track. */
+/* The walk's scenes and GDB (pool strings), paired once the walk is over: the game lists the *.scn files and opens for
+   each the GDB of the same path and name; a GDB without its scene is no track. */
 typedef struct ScanGdb {
     const char *path;
     FsStamp st;
@@ -708,9 +695,9 @@ static void visit_vehicles(void *ctx, const char *path, const char *name, const 
     (void)ctx;
     /* Port, texture cache: the archives and the loose textures of the cars, with the stamps of this listing. */
     texcache_scan_file(path, name, st);
-    if (ends_with(name, ".veh")) {
+    if (str_ends_ci(name, ".veh")) {
         add_vehicle(path, name, st);
-    } else if (ends_with(name, ".tbc")) {
+    } else if (str_ends_ci(name, ".tbc")) {
         if (g_tbc_count >= g_tbc_cap) {
             g_tbc_cap = g_tbc_cap ? g_tbc_cap * 2 : 256;
             g_tbcs = xrealloc(g_tbcs, (size_t)g_tbc_cap * sizeof(*g_tbcs));
@@ -721,14 +708,14 @@ static void visit_vehicles(void *ctx, const char *path, const char *name, const 
 
 static void visit_tracks(void *ctx, const char *path, const char *name, const FsStamp *st) {
     (void)ctx;
-    if (ends_with(name, ".gdb")) {
+    if (str_ends_ci(name, ".gdb")) {
         if (g_scan_gdb_n >= g_scan_gdb_cap) {
             g_scan_gdb_cap = g_scan_gdb_cap ? g_scan_gdb_cap * 2 : 128;
             g_scan_gdb = xrealloc(g_scan_gdb, (size_t)g_scan_gdb_cap * sizeof(*g_scan_gdb));
         }
         g_scan_gdb[g_scan_gdb_n].path = intern(path);
         g_scan_gdb[g_scan_gdb_n++].st = *st;
-    } else if (ends_with(name, ".scn")) {
+    } else if (str_ends_ci(name, ".scn")) {
         if (g_scan_scn_n >= g_scan_scn_cap) {
             g_scan_scn_cap = g_scan_scn_cap ? g_scan_scn_cap * 2 : 128;
             g_scan_scn = xrealloc(g_scan_scn, (size_t)g_scan_scn_cap * sizeof(*g_scan_scn));
@@ -755,7 +742,7 @@ static const char *track_event(const CatalogItem *track) {
 }
 
 /* The game orders tracks by VenueName and EventName run together, compared case-sensitively. */
-static int cmp_track(const void *a, const void *b) {
+static int cmp_catalog_track(const void *a, const void *b) {
     const CatalogItem *left = &g_catalog.tracks[*(const int *)a];
     const CatalogItem *right = &g_catalog.tracks[*(const int *)b];
     char lkey[320];
@@ -1034,22 +1021,14 @@ static int under(const char *path, const char *dir) {
     return !dir[0] || (strncasecmp(path, dir, n) == 0 && (path[n] == '/' || path[n] == '\\'));
 }
 
-/* What the last filter's scan left out, by cause. */
-static int g_acc_listed, g_acc_count, g_acc_long, g_acc_same, g_acc_class, g_acc_refs;
+/* What the last filter's scan left out, by cause, and the pace cars it listed beside the Vehicle Filter. */
+static int g_acc_listed, g_acc_count, g_acc_long, g_acc_same, g_acc_class, g_acc_refs, g_acc_pace;
 /* The same for the scenes, and the first scene without its GDB (the game's warning). */
 static int g_scn_listed, g_scn_long, g_scn_filter, g_scn_same, g_scn_nogdb;
 static char g_scn_nogdb_first[PATH_CAP];
 
 int content_vehicle_accepted(const CatalogItem *vehicle) {
     return vehicle && vehicle->accepted;
-}
-
-static const char *file_name(const char *path) {
-    const char *base = path, *p;
-    for (p = path; *p; p++) {
-        if (*p == '/' || *p == '\\') base = p + 1;
-    }
-    return base;
 }
 
 static unsigned name_hash(const char *s) {
@@ -1063,22 +1042,29 @@ static unsigned name_hash(const char *s) {
 
 /* The mod's VEH scan (spec_shared 1.1.6), on the catalogue made once under GameData\Vehicles: in scan order, a VEH under
    VehiclesDir is left out when its file name (with .veh) has more than 23 characters, when it is the name of a VEH
-   accepted before it (without case; a VEH left out does not count), when its Classes do not pass the rFm's Vehicle
-   Filter, or when one of its references is missing under this VehiclesDir (found nowhere, or only above it). */
-static void accept_vehicles(Catalog *catalog, const char *vdir, const char *filter) {
+   listed before it (without case; a VEH left out does not count), when its Classes pass neither the rFm's Vehicle
+   Filter nor the class PaceCar (the game adds "|PACECAR" to the filter of its scan; "*" without a Vehicle Filter), or
+   when one of its references is missing under this VehiclesDir (found nowhere, or only above it). A VEH listed is
+   accepted when its Classes pass the Vehicle Filter itself: a pace car the filter leaves out is only in the game's own
+   list (its safety car). */
+static void accept_vehicles(Catalog *catalog, const char *vdir, const Rfm *rfm) {
+    const char *filter = rfm && rfm->vehicle_filter[0] ? rfm->vehicle_filter : "*";
+    char list_filter[sizeof(rfm->vehicle_filter) + 16];
     size_t vlen = strlen(vdir);
     unsigned cap = 64, i;
     const char **taken;
+    snprintf(list_filter, sizeof(list_filter), "%s%s", filter, rfm && rfm->vehicle_filter[0] ? "|PACECAR" : "");
     while (vlen > 1 && (vdir[vlen - 1] == '/' || vdir[vlen - 1] == '\\')) vlen--;
     while (cap < (unsigned)catalog->vehicle_count * 2u + 2u) cap *= 2;
     taken = xmalloc(cap * sizeof(*taken));
     memset(taken, 0, cap * sizeof(*taken));
-    g_acc_listed = g_acc_count = g_acc_long = g_acc_same = g_acc_class = g_acc_refs = 0;
+    g_acc_listed = g_acc_count = g_acc_long = g_acc_same = g_acc_class = g_acc_refs = g_acc_pace = 0;
+    catalog->list_head_known = 0;
     for (i = 0; i < (unsigned)catalog->vehicle_count; i++) {
         CatalogItem *car = &catalog->vehicles[i];
-        const char *name = file_name(car->path);
+        const char *name = path_base(car->path);
         unsigned h = name_hash(name) & (cap - 1);
-        car->accepted = 0;
+        car->listed = car->accepted = 0;
         if (!under(car->path, vdir)) continue;
         g_acc_listed++;
         if (strlen(name) > 23) {
@@ -1090,7 +1076,7 @@ static void accept_vehicles(Catalog *catalog, const char *vdir, const char *filt
             g_acc_same++;
             continue;
         }
-        if (!rfm_filter_match(filter, car->classes)) {
+        if (!rfm_filter_match(list_filter, car->classes)) {
             g_acc_class++;
             continue;
         }
@@ -1098,18 +1084,75 @@ static void accept_vehicles(Catalog *catalog, const char *vdir, const char *filt
             g_acc_refs++;
             continue;
         }
-        car->accepted = 1;
+        car->listed = 1;
         taken[h] = name;
-        g_acc_count++;
+        car->accepted = rfm_filter_match(filter, car->classes);
+        if (car->accepted) g_acc_count++;
+        else g_acc_pace++;
     }
     free(taken);
 }
 
+const CatalogItem *content_list_find(const Catalog *catalog, const char *file) {
+    int i;
+    for (i = 0; catalog && file && i < catalog->vehicle_count; i++) {
+        const CatalogItem *car = &catalog->vehicles[i];
+        if (car->listed && strcasecmp(path_base(car->path), file) == 0) return car;
+    }
+    return 0;
+}
+
+static size_t settings_line(const char *in, size_t n, char *out, size_t cap);
+static int skin_value(const char *line, const char *key, const char **value, size_t *n);
+
+/* A VEH's key in the order of the game's own list (spec_shared 1.1.6, point 5): its Category ("Misc" without one), a
+   comma, then its Team, both read from the file as the game's VEH reader reads them: each line as its settings reader
+   leaves it, a key only from a line "KEY=", the value without its quotes, an empty value skipped, the last line read
+   winning. */
+static void list_key(const CatalogItem *vehicle, char *out, size_t cap) {
+    char category[256] = "Misc", team[256] = "", line[800];
+    char *text = read_text(vehicle->path);
+    const char *p = text;
+    while (p && *p) {
+        size_t n = strcspn(p, "\n"), len;
+        const char *value;
+        settings_line(p, n, line, sizeof(line));
+        if (skin_value(line, "CATEGORY", &value, &len)) snprintf(category, sizeof(category), "%.*s", (int)len, value);
+        else if (skin_value(line, "TEAM", &value, &len)) snprintf(team, sizeof(team), "%.*s", (int)len, value);
+        p += n + (p[n] == '\n');
+    }
+    free(text);
+    snprintf(out, cap, "%s,%s", category, team);
+}
+
+/* The game sorts its list by that key, without case, once the scan is done: its first place is the first VEH in the
+   scan's order whose key is the smallest. Found the first time it is asked for after a content_filter (the listed VEH
+   files read again then), and kept. */
+const CatalogItem *content_list_head(Catalog *catalog) {
+    char best[600] = "", key[600];
+    int i;
+    if (!catalog) return 0;
+    if (!catalog->list_head_known) {
+        catalog->list_head = -1;
+        for (i = 0; i < catalog->vehicle_count; i++) {
+            if (!catalog->vehicles[i].listed) continue;
+            list_key(&catalog->vehicles[i], key, sizeof(key));
+            if (catalog->list_head < 0 || strcasecmp(key, best) < 0) {
+                catalog->list_head = i;
+                str_copy(best, sizeof(best), key);
+            }
+        }
+        catalog->list_head_known = 1;
+    }
+    return catalog->list_head >= 0 ? &catalog->vehicles[catalog->list_head] : 0;
+}
+
 void content_filter_report(char *out, size_t cap) {
-    int n = snprintf(out, cap, "rFm scan: %d VEH under VehiclesDir, %d accepted; left out: %d name over 23, %d same name, %d class filter, "
-                     "%d references; %d TBC in the registry; %d SCN under TracksDir, left out: %d name over 23, %d track filter, %d same name",
-                     g_acc_listed, g_acc_count, g_acc_long, g_acc_same, g_acc_class, g_acc_refs, vref_tbc_count(), g_scn_listed, g_scn_long,
-                     g_scn_filter, g_scn_same);
+    int n = snprintf(out, cap, "rFm scan: %d VEH under VehiclesDir, %d accepted, %d pace car listed beside; left out: %d name over 23, "
+                     "%d same name, %d class filter, %d references; %d TBC in the registry; %d SCN under TracksDir, left out: %d name over "
+                     "23, %d track filter, %d same name",
+                     g_acc_listed, g_acc_count, g_acc_pace, g_acc_long, g_acc_same, g_acc_class, g_acc_refs, vref_tbc_count(),
+                     g_scn_listed, g_scn_long, g_scn_filter, g_scn_same);
     /* The game's trace (setup.cpp): "WARNING: Unable to find track-specific gdb file for: %s.scn", here for the first. */
     if (g_scn_nogdb && n > 0 && (size_t)n < cap) {
         snprintf(out + n, cap - (size_t)n, "; %d without GDB (WARNING: Unable to find track-specific gdb file for: %s)", g_scn_nogdb,
@@ -1134,7 +1177,7 @@ void content_filter(Catalog *catalog, const Rfm *rfm, OwnedTest owned, void *ctx
     for (i = 0; i < g_tbc_count; i++) {
         if (under(g_tbcs[i], vdir)) vref_tbc_add(g_tbcs[i]);
     }
-    accept_vehicles(catalog, vdir, mod_filter);
+    accept_vehicles(catalog, vdir, rfm);
     snprintf(filter, sizeof(filter), "%s !AI_ONLY", mod_filter);
     catalog->visible_count = 0;
     for (i = 0; i < catalog->vehicle_count; i++) {
@@ -1150,12 +1193,12 @@ void content_filter(Catalog *catalog, const Rfm *rfm, OwnedTest owned, void *ctx
     if (catalog->visible_count > 1) {
         qsort(catalog->visible, (size_t)catalog->visible_count, sizeof(int), cmp_vehicle);
     }
-    /* The mod's scenes (setup.cpp, sub_47CAF0 and sub_47BA20; spec_petits_systemes 5), in the scan's order under
-       TracksDir: a scene whose file name (with .scn) has more than 23 characters is left out; a scene whose GDB does not
-       pass the rFm's Track Filter is left out; a scene of the same name (without case, without the extension) as one
-       taken before is left out without a word; a scene without its GDB is taken whatever the filter (its GDB tree is
-       empty), with the game's warning. (The game's test "matches an existing scene" compares a name with .scn to the
-       names kept without it: it never fires.) */
+    /* The mod's scenes (setup.cpp; spec_petits_systemes 5), in the scan's order under TracksDir: a scene whose file
+       name (with .scn) has more than 23 characters is left out; a scene whose GDB does not pass the rFm's Track Filter
+       is left out; a scene of the same name (without case, without the extension) as one taken before is left out
+       without a word; a scene without its GDB is taken whatever the filter (its GDB tree is empty), with the game's
+       warning. (The game's test "matches an existing scene" compares a name with .scn to the names kept without it: it
+       never fires.) */
     catalog->visible_track_count = 0;
     g_scn_listed = g_scn_long = g_scn_filter = g_scn_same = g_scn_nogdb = 0;
     g_scn_nogdb_first[0] = 0;
@@ -1192,11 +1235,11 @@ void content_filter(Catalog *catalog, const Rfm *rfm, OwnedTest owned, void *ctx
         catalog->visible_tracks[catalog->visible_track_count++] = i;
     }
     if (catalog->visible_track_count > 1) {
-        qsort(catalog->visible_tracks, (size_t)catalog->visible_track_count, sizeof(int), cmp_track);
+        qsort(catalog->visible_tracks, (size_t)catalog->visible_track_count, sizeof(int), cmp_catalog_track);
     }
     /* The track chosen stays chosen when the new list has it, the game's rule at a change of series (its scene kept by
-       name in the scenes read again, sub_4654D0 -> sub_47D2B0 -> sub_47C9A0): the place in the list is another track
-       when the series lists others (PORTING "Change of series (port choice)"). */
+       name in the scenes read again): the place in the list is another track when the series lists others (PORTING
+       "Change of series (port choice)"). */
     for (i = 0; keep_track[0] && i < catalog->visible_track_count; i++) {
         if (strcasecmp(catalog->tracks[catalog->visible_tracks[i]].path, keep_track) == 0) {
             catalog->track_pick = i;
@@ -1292,7 +1335,7 @@ int content_select_vehicle(Catalog *catalog, const char *path) {
     return 0;
 }
 
-/* ---- skins of a vehicle (spec_modeles_voiture 6.4.1, sub_47ADE0 as a landmark) ---- */
+/* ---- skins of a vehicle (spec_modeles_voiture 6.4.1) ---- */
 
 typedef struct SkinList {
     SkinEntry *entries;
@@ -1318,8 +1361,8 @@ static int name_order(const void *a, const void *b) {
     return c ? c : strcmp(l, r);
 }
 
-/* A line as the game's settings reader leaves it (sub_60AE60): cut at //, blanks off both ends, and outside quotes
-   upper case with the blanks between parentheses taken out; quoted text as written. */
+/* A line as the game's settings reader leaves it: cut at //, blanks off both ends, and outside quotes upper case with
+   the blanks between parentheses taken out; quoted text as written. */
 static size_t settings_line(const char *in, size_t n, char *out, size_t cap) {
     size_t i, len = 0, start = 0;
     int quoted = 0, parens = 0;
@@ -1347,8 +1390,8 @@ static size_t settings_line(const char *in, size_t n, char *out, size_t cap) {
     return len;
 }
 
-/* "KEY=value" of a normalized line (sub_60B1B0): the text after the first '=', its leading quotes skipped, up to the
-   next quote. 0 when the key differs or the value is empty. */
+/* "KEY=value" of a normalized line: the text after the first '=', its leading quotes skipped, up to the next quote. 0
+   when the key differs or the value is empty. */
 static int skin_value(const char *line, const char *key, const char **value, size_t *n) {
     size_t k = strlen(key);
     const char *v;

@@ -1,8 +1,5 @@
-/* SPDX-License-Identifier: GPL-3.0-or-later */
-#pragma once
-
-#include <stddef.h>
-
+/* SPDX-License-Identifier: MPL-2.0 */
+/* Copyright (c) 2026 retromodding90 and the Open-rFactor contributors */
 /* Player profiles (spec_menus_avant_piste 3): a profile is SaveDir\<name>\<name>.PLR (SaveDir = UserData), found by a
    recursive search of *.PLR under SaveDir. These are the copies on the console (ux0:data/rfvita/UserData), never the
    PC's files.
@@ -12,6 +9,9 @@
    file lacks is added at the end of its section (a section the file lacks is added at its end), or at the end of the
    file when the caller does not know the section. profile_save writes the file only when a line changed, through
    write_file (a .tmp put in place). */
+#pragma once
+
+#include <stddef.h>
 
 /* ---- the profiles on the card ---- */
 
@@ -51,8 +51,6 @@ int profile_set_text(const char *section, const char *key, const char *value);
    takes an integer when the value is whole, else 5 decimals (the player file's float form). Returns 1 when the line
    changed (the same text written again changes nothing). */
 int profile_set_number(const char *section, const char *key, float value);
-/* The number as profile_set_number would write it for this key (to compare with the file before writing). */
-void profile_format_number(const char *key, float value, char *out, size_t cap);
 /* Writes the PLR when a line changed since it was read or written; the hook follows each write (the game writes
    FavoriteAndFixedSetups.gal with the player file). */
 int profile_save(void);
@@ -61,7 +59,7 @@ void profile_set_save_hook(void (*fn)(void));
    player file): new files start with it. "" when neither has one. */
 const char *profile_header_line(const char *root);
 
-/* ---- creating and deleting (sub_4EB2B0; deletion M) ---- */
+/* ---- creating and deleting (deletion M) ---- */
 
 enum { PROFILE_CREATED = 1, PROFILE_EXISTS = -1, PROFILE_FAILED = 0 };
 /* A new profile: UserData\<name>\ and its PLR. The player file is the current profile's (its options stay those in

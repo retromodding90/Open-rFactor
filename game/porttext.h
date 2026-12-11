@@ -1,8 +1,5 @@
-/* SPDX-License-Identifier: GPL-3.0-or-later */
-#pragma once
-
-#include <stddef.h>
-
+/* SPDX-License-Identifier: MPL-2.0 */
+/* Copyright (c) 2026 retromodding90 and the Open-rFactor contributors */
 /* The port's own texts in the game's language (port choice ~Translated Port Texts; manual, "The port's texts in the
    game's language"). The lines the port adds to the game's pages (the multiplayer's: the creation page's boxes, the
    list's last line, the download box, the vote page's Request Replay, the port's messages and refusals) are written in
@@ -16,6 +13,10 @@
    entry, or a translation's printf conversions would differ from the key's (a format is never given other arguments).
    port_ui_tr: any text a page shows: the game's dictionary's when it has it (lang_tr), else the port's (port_tr); a text
    already translated comes back as it is. The themes' drawing calls it for the texts of the pages. */
+#pragma once
+
+#include <stddef.h>
+
 const char *port_tr(const char *english);
 const char *port_ui_tr(const char *text);
 

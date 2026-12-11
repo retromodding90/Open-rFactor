@@ -1,21 +1,5 @@
-/* SPDX-License-Identifier: GPL-3.0-or-later */
-#include "plat.h"
-#include "pc.h"
-#include "port.h"
-#include "controls.h"
-#include "ffb.h"
-#include "orf_wheels.h"
-
-#define DIRECTINPUT_VERSION 0x0800
-#define WIN32_LEAN_AND_MEAN
-#include <windows.h>
-#include <dbt.h>
-#include <dinput.h>
-
-#include <stdio.h>
-#include <stdlib.h>
-#include <string.h>
-
+/* SPDX-License-Identifier: MPL-2.0 */
+/* Copyright (c) 2026 retromodding90 and the Open-rFactor contributors */
 /* The game's input devices and force feedback on the PC (plat.h: "the game's input devices", "force feedback"), through
    DirectInput 8 itself, as the game uses it (spec_pc_entrees 1, 2, 3.1, 5, 6; docs/PORTING_PC.md, "Commands"):
 
@@ -51,10 +35,26 @@
    - the game's keyboard (plat_keys): DirectInput's system keyboard in its key format (DIK codes), its cooperative level
      from the controller file's Keyboard Flags (1 foreground, 4 the Windows key allowed: without it the key is blocked
      while the game is in front), the other way round once if refused, acquired again at once after a failed read
-     (sub_4A8140, sub_4A5920); never exclusive (bit 2), which would also stop the window messages the port's text boxes
+    ; never exclusive (bit 2), which would also stop the window messages the port's text boxes
      read (docs/PORTING_PC.md, "Commands"). Without the game's window, SDL's keyboard state (plat_pc_input.c).
    SDL does not see these devices (SDL_HINT_JOYSTICK_DIRECTINPUT is 0, plat_pc.c): its DirectInput joysticks would take
    the same devices exclusively, and its haptics differ from DirectInput's (docs/PORTING_PC.md, "Commands"). */
+#include "plat.h"
+#include "pc.h"
+#include "port.h"
+#include "controls.h"
+#include "ffb.h"
+#include "orf_wheels.h"
+
+#define DIRECTINPUT_VERSION 0x0800
+#define WIN32_LEAN_AND_MEAN
+#include <windows.h>
+#include <dbt.h>
+#include <dinput.h>
+
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
 
 static const DWORD k_axis_ofs[PLAT_JOY_AXES] = {DIJOFS_X,  DIJOFS_Y,  DIJOFS_Z,         DIJOFS_RX,
                                                 DIJOFS_RY, DIJOFS_RZ, DIJOFS_SLIDER(0), DIJOFS_SLIDER(1)};
@@ -280,7 +280,7 @@ static void helper_pump(void) {
     }
 }
 
-/* ---- opening the slots (HWInput::Setup, sub_4B3D70) ---- */
+/* ---- opening the slots (HWInput::Setup) ---- */
 
 /* The game controllers DirectInput lists (attached, in its order), or the test words' list (joysim). */
 #define LIST_MAX 32
@@ -555,12 +555,12 @@ static void mem_log(const char *what) {
     pc_log("rfpc: slots: %s %s: %s", what, g_mem_path, line[0] ? line : "no device");
 }
 
-/* The game's list of a device's actuators (sub_4A5580, EnumObjects on its axes): each axis object DirectInput flags as
-   an actuator, in the device's order, 8 at most, kept by its object (dwType: the game's springs name their axes by
-   object, DIEFF_OBJECTIDS). Its axis in the format is the one whose object it is (axis_id). Never its dwOfs: that is
-   the device's own offset, not the format's (a Cammus wheel base lists its X at 0x1C, slider 1's offset in the
-   format; read as an offset of the format it made the wheel's actuator slider 1, so no steering effect, and a spring
-   on slider 1 that DirectInput refused). */
+/* The game's list of a device's actuators (EnumObjects on its axes): each axis object DirectInput flags as an actuator,
+   in the device's order, 8 at most, kept by its object (dwType: the game's springs name their axes by object,
+   DIEFF_OBJECTIDS). Its axis in the format is the one whose object it is (axis_id). Never its dwOfs: that is the
+   device's own offset, not the format's (a Cammus wheel base lists its X at 0x1C, slider 1's offset in the format; read
+   as an offset of the format it made the wheel's actuator slider 1, so no steering effect, and a spring on slider 1
+   that DirectInput refused). */
 static BOOL CALLBACK actuator_cb(LPCDIDEVICEOBJECTINSTANCEW o, LPVOID ref) {
     Slot *sl = (Slot *)ref;
     PlatJoyInfo *ji = &sl->info;
@@ -583,8 +583,8 @@ static void utf8_of(const WCHAR *w, char *out, int cap) {
     out[cap - 1] = 0;
 }
 
-/* What the game reads of an opened device (sub_4A82D0): its product name, declared buttons and hats, force feedback,
-   which of the format's axes it has and the range of each (as the device gives it), its actuators in its own order. */
+/* What the game reads of an opened device: its product name, declared buttons and hats, force feedback, which of the
+   format's axes it has and the range of each (as the device gives it), its actuators in its own order. */
 static void slot_describe(Slot *sl, const DIDEVICEINSTANCEW *inst, const DIDEVCAPS *caps) {
     PlatJoyInfo *ji = &sl->info;
     int a;
@@ -962,7 +962,7 @@ int pc_joy_test_command(const char *line) {
     ReleaseSRWLockExclusive(&g_joy_lock);
     if (!known) return 0;
     if (again) {
-        /* The game's re-enumeration (sub_4BC3B0: the effects freed, the devices listed again, the effects made again). */
+        /* The game's re-enumeration (the effects freed, the devices listed again, the effects made again). */
         ffb_enumerate();
         ffb_reset();
     }
@@ -1129,7 +1129,7 @@ void pc_joy_start(void) {
     g_started = 1;
     /* The dedicated program imports no DirectInput (spec_multijoueur 7.4): no device, no force feedback, ever. */
     if (pc_dedicated()) return;
-    /* On unless rfpc.ini says ControllerHotPlug=0: on by default since 27 November 2026, the user's wish. */
+    /* On unless rfpc.ini says ControllerHotPlug=0: on by default, the user's wish. */
     g_hotplug = pc_setting_int("ControllerHotPlug", 1) != 0;
     /* The port's message-only window: DirectInput's cooperative window without the game's (Headless), and the device
        notices of the option ControllerHotPlug. With the game's window and without the option, none. */
@@ -1153,7 +1153,7 @@ void plat_joy_enumerate(void) {
     ReleaseSRWLockExclusive(&g_joy_lock);
 }
 
-/* ---- reading, once a frame (sub_4A80B0, sub_4A5F70) ---- */
+/* ---- reading, once a frame ---- */
 
 /* Poll and the device's state in the plain joystick format, into st (its lost flag untouched). */
 static int dev_read(IDirectInputDevice8W *dev, PlatJoyState *st) {
@@ -1333,9 +1333,9 @@ int plat_joy_xpad(int slot, PlatJoyState *rest) {
     return on;
 }
 
-/* The input thread's sample (Fixed Rate Inputs, sub_4AB950 -> sub_4A7CE0 -> sub_4A5F70): the slot's device read now,
-   as the frame's reading reads it (Poll and its state; an XInput pad through XInput itself); a failed read gives the
-   last values with lost set, as the game keeps them (the 3 s retry stays the frame's). */
+/* The input thread's sample (Fixed Rate Inputs): the slot's device read now, as the frame's reading reads it (Poll and
+   its state; an XInput pad through XInput itself); a failed read gives the last values with lost set, as the game keeps
+   them (the 3 s retry stays the frame's). */
 int plat_joy_sample(int slot, PlatJoyState *out) {
     int on;
     AcquireSRWLockExclusive(&g_joy_lock);
@@ -1360,7 +1360,7 @@ int plat_joy_can_sample(void) {
     return 1;
 }
 
-/* ---- force feedback (sub_4A84F0, sub_4AA060; spec_pc_entrees 5) ---- */
+/* ---- force feedback (spec_pc_entrees 5) ---- */
 
 #define FX_MAX 32
 static struct {
@@ -1385,7 +1385,7 @@ static DWORD level_of(int v) {
     return (DWORD)(v > 10000 ? 10000 : v);
 }
 
-/* The DIEFFECT of an effect as the game fills it (sub_4A84F0): cartesian direction on the axes' offsets in the format
+/* The DIEFFECT of an effect as the game fills it: cartesian direction on the axes' offsets in the format
    (DIEFF_OBJECTOFFSETS), a spring's on its actuators' objects (DIEFF_OBJECTIDS: the game's springs take the objects its
    enumeration of the device's actuators gave, axis k the actuator of rank k), the duration, the effect's gain, no
    trigger button, no start delay, the envelope when it has times, the type's own parameters. */
@@ -1470,8 +1470,8 @@ static Slot *ffb_slot(int slot) {
     return &g_slot[slot];
 }
 
-/* The first effect on a device (sub_4A84F0): unacquired, its gain set, the driver's centring spring off, acquired
-   again; without the centring off, no effect is made on it. */
+/* The first effect on a device: unacquired, its gain set, the driver's centring spring off, acquired again; without the
+   centring off, no effect is made on it. */
 int plat_ffb_device(int slot, int gain) {
     Slot *sl = ffb_slot(slot);
     DIPROPDWORD p;
@@ -1665,15 +1665,15 @@ int plat_ffb_device_info(int slot, PlatFfbDeviceInfo *out) {
     return 1;
 }
 
-/* The pause (sub_4AA060): the actuators off, the effects keep running, no force comes out; on again at the end. */
+/* The pause: the actuators off, the effects keep running, no force comes out; on again at the end. */
 void plat_ffb_actuators(int slot, int on) {
     Slot *sl = ffb_slot(slot);
     if (pc_xpad_in(slot)) pc_xpad_ffb_actuators(slot, on);
     if (sl && sl->info.ffb) IDirectInputDevice8_SendForceFeedbackCommand(sl->dev, on ? DISFFC_SETACTUATORSON : DISFFC_SETACTUATORSOFF);
 }
 
-/* The G27's rev lights (sub_4A4B90): the escape the game sends to Logitech's driver, command 0 with a block of 20 bytes:
-   its size, version 1, the engine's rpm, the rpm where the first light comes on, the rpm where all are lit. */
+/* The G27's rev lights: the escape the game sends to Logitech's driver, command 0 with a block of 20 bytes: its size,
+   version 1, the engine's rpm, the rpm where the first light comes on, the rpm where all are lit. */
 void plat_ffb_leds(int slot, float rpm, float rpm_first, float rpm_red) {
     Slot *sl = ffb_slot(slot);
     struct {
@@ -1702,10 +1702,10 @@ void plat_ffb_leds(int slot, float rpm, float rpm_first, float rpm_red) {
 
 /* ---- the game's window and keyboard ---- */
 
-/* The game's rule (sub_4A8140; spec_finitions_pc 2.4): exclusive with the flags' 2, else non-exclusive; foreground when
-   the flags' 1 differs from the game's WindowedMode (Config.ini, the kind of its window: byte_AAD7A8), background
-   otherwise; the Windows key blocked without the flags' 4; refused, foreground and background the other way round
-   once. The PC's window stands for WindowedMode: 1 while it is a window, 0 in full screen. */
+/* The game's rule (spec_finitions_pc 2.4): exclusive with the flags' 2, else non-exclusive; foreground when the flags'
+   1 differs from the game's WindowedMode (Config.ini, the kind of its window), background otherwise; the Windows key
+   blocked without the flags' 4; refused, foreground and background the other way round once. The PC's window stands for
+   WindowedMode: 1 while it is a window, 0 in full screen. */
 static void kbd_open(void) {
     static const DWORD k_side[2] = {DISCL_FOREGROUND, DISCL_BACKGROUND};
     DWORD rest = ((g_kbd_flags & 2) ? DISCL_EXCLUSIVE : DISCL_NONEXCLUSIVE) | ((g_kbd_flags & 4) ? 0 : DISCL_NOWINKEY);
@@ -1744,8 +1744,8 @@ static void kbd_open(void) {
            (g_kbd_flags & 4) ? "allowed" : "blocked while the game is in front");
 }
 
-/* The game opens its devices once its window exists (HWInput::Setup after VidMan::Enter, sub_463840), on that window:
-   so does the PC with a window (plat_start opens them only without one, Headless). */
+/* The game opens its devices once its window exists (HWInput::Setup after VidMan::Enter), on that window: so does the
+   PC with a window (plat_start opens them only without one, Headless). */
 void pc_joy_window(void *hwnd) {
     int s;
     g_game_hwnd = (HWND)hwnd;
@@ -1775,7 +1775,7 @@ int pc_kbd_read(unsigned char keys[256]) {
     int k;
     if (!g_kbd_ok) return 0;
     if (FAILED(IDirectInputDevice8_GetDeviceState(g_kbd, sizeof(buf), buf))) {
-        /* Acquired again at once (sub_4A5920), then read. */
+        /* Acquired again at once, then read. */
         IDirectInputDevice8_Acquire(g_kbd);
         if (FAILED(IDirectInputDevice8_GetDeviceState(g_kbd, sizeof(buf), buf))) memset(buf, 0, sizeof(buf));
     }

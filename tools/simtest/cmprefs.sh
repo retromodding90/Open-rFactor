@@ -1,5 +1,6 @@
 #!/bin/bash
-# SPDX-License-Identifier: GPL-3.0-or-later
+# SPDX-License-Identifier: MPL-2.0
+# Copyright (c) 2026 retromodding90 and the Open-rFactor contributors
 # cmprefs.sh <exe> <out dir> <reference dir>: the reference outputs of <exe> (refs.sh, with the environment as given)
 # compared file by file with a reference set made the same way (your baseline from main). Prints each file that differs
 # and the counts; exits 1 when one differs.

@@ -1,31 +1,40 @@
 Open-rFactor, by retromodding90
 https://github.com/retromodding90/Open-rFactor
 
-Open-rFactor's engine (rfpc and the code it is built from) is free software: you can redistribute it and/or modify it
-under the terms of the GNU General Public License as published by the Free Software Foundation, either version 3 of the
-License, or (at your option) any later version (the file LICENSE), with the additional terms below. It is distributed
-without any warranty (sections 15 and 16 of the licence).
+Open-rFactor's engine (rfpc and the code it is built from) is subject to the terms of the Mozilla Public License,
+version 2.0 (MPL-2.0, the file LICENSE), from version 0.8.1 on. Each of its files says so by its line
+"SPDX-License-Identifier: MPL-2.0" ("MPL-2.0 AND MIT" where a third party's code is in it), which stands for the
+licence's Exhibit A, here where one looks for it. Right after that line, each file carries its copyright notice,
+"Copyright (c) 2026 retromodding90 and the Open-rFactor contributors" (the closed files of the launcher's programs and
+of the site: "Copyright (c) 2026 retromodding90"); the licence's section 3.4 forbids removing or altering it in the
+sources, so a file taken from Open-rFactor keeps it, and a contributor may add their own beside it. Exhibit B is not
+attached: the engine is not "Incompatible With Secondary Licenses", and its files may be used in a work under the GNU
+licences as the MPL's section 3.3 allows. It is distributed without any warranty (sections 6 and 7 of the licence).
+
+The versions up to and including 0.8.0 were released under the GNU General Public License, version 3 or (at your
+option) any later version, with the additional terms of their NOTICE, and stay so. The author of the engine's files,
+retromodding90, changed the licence of the versions that follow.
 
 The code and the files of third parties that the repository holds or the builds fetch keep their own licences
-(THIRD_PARTY_NOTICES.md): the terms below are not added to them.
+(THIRD_PARTY_NOTICES.md). The copyright and licence notices the files carry are kept, as the licence's section 3.4
+asks. A release of Open-rFactor may also carry files under other terms beside the engine (THIRD_PARTY_NOTICES.md): the
+launcher's own programs, closed, and models bought for the project, sealed (docs/THIRD_PARTY_CONTENT.md).
 
 Open-rFactor is not affiliated with, nor endorsed by, Image Space Incorporated or Studio 397. It holds none of
 rFactor's files: it reads the player's own copy of rFactor 1.
 
 
-Additional terms (GNU General Public License version 3, section 7)
+The name "Open-rFactor"
 
-The authors of Open-rFactor add these two terms to the licence of their work, as its section 7 allows:
+The MPL gives no right to the project's name (its section 2.3). The name "Open-rFactor" and the mention
+"Open-rFactor, by retromodding90" are used so:
 
-(b) Attribution. Every copy and every modified version of the program, in source or in object form, keeps the mention
-    "Open-rFactor, by retromodding90" and the address of the public repository,
-    https://github.com/retromodding90/Open-rFactor, in the Appropriate Legal Notices the program displays (its page or
-    window "About", its log, or its start screen) and in the documentation that goes with it.
-
-(c) Modified versions. A modified version is marked as different from the original version in reasonable ways: its
-    name, or its Appropriate Legal Notices and its documentation, say that it is a modified version and who modified
-    it, and it is not presented as a release of Open-rFactor. A modified version may add its own name beside the
-    mention of (b); it does not remove it.
+- A copy of a version of Open-rFactor, unchanged, may use the name. It keeps the mention and the address of the public
+  repository, https://github.com/retromodding90/Open-rFactor, in the notices it shows (its page or window "About", its
+  log, or its start screen) and in the documentation that goes with it.
+- A modified version does not present itself as a version of Open-rFactor, nor as made or endorsed by its author: its
+  name, or its notices and its documentation, say that it is a modified version and who modified it. It may say what
+  it was made from ("modified from Open-rFactor, by retromodding90", with the address above).
 
 In the sources, game/project.h holds the mention the program displays: a modified version sets PROJECT_MODIFIED there
-to its own name.
+to its own name, so that its log says that it is a modified version.

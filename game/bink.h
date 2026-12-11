@@ -1,9 +1,5 @@
-/* SPDX-License-Identifier: GPL-3.0-or-later */
-#pragma once
-
-#include <stddef.h>
-#include <stdint.h>
-
+/* SPDX-License-Identifier: MPL-2.0 */
+/* Copyright (c) 2026 retromodding90 and the Open-rFactor contributors */
 /*
  * The game's Bink videos (.bik), read with FFmpeg (libavformat's bink demuxer, libavcodec's bink and binkaudio
  * decoders: LGPL 2.1, built by cmake/ffmpeg.cmake; PORTING "Bink videos"). What the game asks of binkw32.dll, nothing
@@ -11,6 +7,10 @@
  * The file is read through the platform's files (plat.h), never loaded whole. Common code; FFmpeg is called from one
  * thread at a time (the program's main thread: it is built without threads).
  */
+#pragma once
+
+#include <stddef.h>
+#include <stdint.h>
 
 typedef struct BinkFile BinkFile;
 

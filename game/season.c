@@ -1,4 +1,7 @@
-/* SPDX-License-Identifier: GPL-3.0-or-later */
+/* SPDX-License-Identifier: MPL-2.0 */
+/* Copyright (c) 2026 retromodding90 and the Open-rFactor contributors */
+/* The championship as the game runs it (season.h): the game's text files read as trees, the keys of the GDB and the
+   rFm, the points and the season's advance. */
 #include "season.h"
 
 #include "common.h"
@@ -11,9 +14,9 @@
 #include <string.h>
 #include <strings.h>
 
-/* ---------- the game's text files as trees (sub_5BE880's lookup) ----------
-   A line "Name = Value" or "Name" is a node; a "{" makes the node before it a parent until its "}"; "//" starts a
-   comment. Names and values are trimmed; the lookup compares names without case. */
+/* ---------- the game's text files as trees ---------- A line "Name = Value" or "Name" is a node; a "{" makes the node
+   before it a parent until its "}"; "//" starts a comment. Names and values are trimmed; the lookup compares names
+   without case. */
 typedef struct GNode {
     char *name, *value;
     int parent, child, last, next;
@@ -166,7 +169,7 @@ void season_lookup_set(const char *rfm_path, const char *gdb_path, const char *s
     str_copy(g_season_name, sizeof(g_season_name), season_name ? season_name : "");
 }
 
-/* sub_5BE880: the event's block, the season's, the rFm's root. tree: 0 the GDB, 1 the rFm. */
+/* The event's block, the season's, the rFm's root. tree: 0 the GDB, 1 the rFm. */
 static int lookup(const char *name, int *tree) {
     int ev = gdb_event(), sb, i;
     if (ev >= 0 && (i = tree_child(&g_gdb, ev, name)) >= 0) {
@@ -201,7 +204,7 @@ int season_gdb_section(const char *name) {
     return i;
 }
 
-/* sub_476CD0 without a section (sub_476C70(0)): a key of the current event's block only, as text; 0 when none. */
+/* The game's GDB lookup without a section: a key of the current event's block only, as text; 0 when none. */
 const char *season_gdb_key(const char *name) {
     int i = season_gdb_section(name);
     return i >= 0 && g_gdb.n[i].value ? g_gdb.n[i].value : 0;
@@ -246,7 +249,7 @@ const char *season_race_event(int r) {
     return s < 0 || r < 0 ? "" : season_child_name(s, r);
 }
 
-/* ---------- points (sub_46EAA0, sub_46EA10) ---------- */
+/* ---------- points ---------- */
 
 static float other_scoring(const char *key) {
     int s = season_section("OtherScoringInfo"), n, k;
@@ -258,8 +261,8 @@ static float other_scoring(const char *key) {
     return 0;
 }
 
-/* The minimum of laps (sub_46EA10): Min Lap Percentage (60) of the laps of the car at the first place (the second's
-   when that slot is empty), less by the root of the power ratio for a slower car; at least 1. */
+/* The minimum of laps: Min Lap Percentage (60) of the laps of the car at the first place (the second's when that slot
+   is empty), less by the root of the power ratio for a slower car; at least 1. */
 static int min_laps(const SeasonCar *cars, int n, int i) {
     const char *v = season_key("Min Lap Percentage");
     float pct = (v ? (float)atof(v) : 60.0f) / 100.0f, L = 0;
@@ -426,7 +429,7 @@ int season_standings(const CareerSeason *s, const char *(*team)(const char *veh_
 
 void season_status(const CareerSeason *s, char *out, size_t cap) {
     int races = season_race_count();
-    /* Each text through the dictionary (sub_4C8EB0; spec_langue 2.2). */
+    /* Each text through the dictionary (spec_langue 2.2). */
     str_copy(out, cap, lang_tr("N/A"));
     if (!s) return;
     if (s->status == 3) {
@@ -437,22 +440,14 @@ void season_status(const CareerSeason *s, char *out, size_t cap) {
     }
 }
 
-static int contains_ci(const char *hay, const char *needle) {
-    size_t n = strlen(needle);
-    if (!n) return 1;
-    for (; *hay; hay++) {
-        if (strncasecmp(hay, needle, n) == 0) return 1;
-    }
-    return 0;
-}
-
-/* sub_46E5E0: the points of the entries (player then the active opponents' range) whose team contains the name. */
+/* The points of the entries (player then the active opponents' range) whose team contains the name. */
 static float team_points(const CareerSeason *s, const char *name, const char *(*team)(const char *, void *), void *ctx) {
     int a = career_season_opponents(s), i;
     float p = 0;
     for (i = 0; i <= a; i++) {
         const SeasonEntry *e = i == 0 ? &s->entry[SEASON_PLAYER] : &s->entry[i - 1];
-        if (contains_ci(team ? team(e->veh_file, ctx) : "", name)) p += e->points;
+        const char *entry_team = team ? team(e->veh_file, ctx) : "";
+        if (!name[0] || str_contains_ci(entry_team, name)) p += e->points;
     }
     return p;
 }

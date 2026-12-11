@@ -1,13 +1,13 @@
-/* SPDX-License-Identifier: GPL-3.0-or-later */
-#pragma once
-
-#include <stdint.h>
-
+/* SPDX-License-Identifier: MPL-2.0 */
+/* Copyright (c) 2026 retromodding90 and the Open-rFactor contributors */
 /* The game's texture animations (spec_circuits 11): the <base>NN files of a material's animated stage, played by the
    engine. One clock per material name (materials are global by name in the game): every period (1 / the stage's rate)
    of game time, the clock is "due" for one frame, and each draw of a playing mesh in a view during that frame moves its
    counter one step by the stage's mode. The file shown is <base>00 while the animation is stopped, else the entry of
    the playback order at |counter|. */
+#pragma once
+
+#include <stdint.h>
 
 typedef struct TexAnim {
     int16_t clock;    /* its material's clock, -1 none (a plain texture) */
@@ -33,9 +33,9 @@ int texanim_drawn(TexAnim *a);
 /* The file number shown (0: <base>00). */
 int texanim_file(const TexAnim *a);
 /* The entry of the playback order the counter points at (|counter|, not bounded by this order: another stage of the
-   material reads its own order with it, sub_5D1350), -1 when stopped (every stage shows its file 00) or plain. */
+   material reads its own order with it), -1 when stopped (every stage shows its file 00) or plain. */
 int texanim_entry(const TexAnim *a);
-/* The engine's four calls on an animated material (sub_5D1640, sub_5D1770, sub_5D1510, sub_5D0950 as landmarks). */
+/* The engine's four calls on an animated material. */
 void texanim_play(TexAnim *a);
 void texanim_hold(TexAnim *a);
 void texanim_stop(TexAnim *a);

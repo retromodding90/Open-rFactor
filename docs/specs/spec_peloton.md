@@ -674,7 +674,7 @@ The block **never** touches the pedals or the steering directly. It goes through
 
 ## 6. Comparison with `game/ai.c`
 
-Corrected on 22 November 2026: today `ai.c` has some 13,300 lines and the pack is ported (manual "AI: ported blocks", **Pack**): `traffic_step` (one step of traffic per car: ceilings and bounds reset, then each neighbour by its place), `keep_gap` (the gap keeping of 4.9, with the walk of `spec_peloton2.md` §1.6), the overtaking with the free distance per side and per lateral step, the side by side, the pit lane and the multi-line AIW (`aiw_lines`); the line numbers and verdicts below are those of the time of the reading, kept as history; the function names that still exist (`pace_now`, `scale_aggression`, `ai_tick`) are authoritative.
+Corrected on 22 November 2026: today `ai_traffic.c` has some 13,300 lines and the pack is ported (manual "AI: ported blocks", **Pack**): `traffic_step` (one step of traffic per car: ceilings and bounds reset, then each neighbour by its place), `keep_gap` (the gap keeping of 4.9, with the walk of `spec_peloton2.md` §1.6), the overtaking with the free distance per side and per lateral step, the side by side, the pit lane and the multi-line AIW (`aiw_lines`); the line numbers and verdicts below are those of the time of the reading, kept as history; the function names that still exist (`pace_now`, `scale_aggression`, `ai_tick`) are authoritative.
 
 Line numbers read during the writing: the file was being edited elsewhere at the same time (2,239 lines at the time of the reading). The function names are authoritative.
 
@@ -797,4 +797,4 @@ Copy `p2_3` (`w01.txt`, `w02.txt`: `sub_4212B0`, `sub_421210`, `sub_420D50`, `su
 - For the human player's car, the 40 Hz object receives at each step the point of the car body brought back by its matrix (`spec_controle_ia` §10.1: the origin): it is this point that the others read.
   - Correction (21 November 2026, `spec_controle_ia` §16): that point is the body's CG + R·o, the whole car's CG aimed at
     by the placement, not the origin of the model.
-- Port (rfvita, 19 November 2026, evening): `ai.c` `gather_near` (CG of each AI, `cgw`), `pit_file` and `traffic_step` (λ of the step, gaps between CGs, g of the step).
+- Port (rfvita, 19 November 2026, evening): `ai_traffic.c` `gather_near` (CG of each AI, `cgw`), `pit_file` and `traffic_step` (λ of the step, gaps between CGs, g of the step).

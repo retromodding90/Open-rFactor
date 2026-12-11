@@ -1,6 +1,22 @@
-/* SPDX-License-Identifier: GPL-3.0-or-later */
+/* SPDX-License-Identifier: MPL-2.0 */
+/* Copyright (c) 2026 retromodding90 and the Open-rFactor contributors */
+/* The player's router (netgate.h). PCP and NAT-PMP are asked at once (one datagram each on the gateway's port 5351, a
+   NAT-PMP router answering a PCP request with its own version, RFC 6887 section 9), and UPnP IGD beside them (SSDP's
+   M-SEARCH sent to the gateway itself on port 1900, its device's description over HTTP, then SOAP); the first that has
+   both ports open wins. A lease of an hour, renewed every half hour while the server runs; given back at its end.
+
+   The public port (the rest of step 4): a router may give another public port than the one asked (a box
+   whose public address is shared between customers forwards only a range of ports; a NAT on the loopback cannot give the
+   same number). Each protocol says which: PCP and NAT-PMP answer with the public port (a PCP router that has no room for
+   the port suggested, NO_RESOURCES or CANNOT_PROVIDE_EXTERNAL, is asked again with no preference, RFC 6887 11.1); UPnP
+   IGD v2 has AddAnyPortMapping, asked when AddPortMapping is refused, which answers with the port it reserved; for an
+   AddPortMapping that succeeded, the router's own table is read back (GetSpecificPortMappingEntry) and a mapping that is
+   not there for this machine's port is not used ("the router answered ... but"). The ports used are the ones the router
+   names; net.c's hosting test then probes them from another node, and only then are they announced. A SOAP fault's
+   description is logged with its code. */
 #include "netgate.h"
 
+#include "byteorder.h"
 #include "common.h"
 #include "netaddr.h"
 
@@ -10,21 +26,6 @@
 #include <stdlib.h>
 #include <string.h>
 #include <strings.h>
-
-/* The player's router (netgate.h). PCP and NAT-PMP are asked at once (one datagram each on the gateway's port 5351, a
-   NAT-PMP router answering a PCP request with its own version, RFC 6887 section 9), and UPnP IGD beside them (SSDP's
-   M-SEARCH sent to the gateway itself on port 1900, its device's description over HTTP, then SOAP); the first that has
-   both ports open wins. A lease of an hour, renewed every half hour while the server runs; given back at its end.
-
-   The public port (1 December 2026, the rest of step 4): a router may give another public port than the one asked (a box
-   whose public address is shared between customers forwards only a range of ports; a NAT on the loopback cannot give the
-   same number). Each protocol says which: PCP and NAT-PMP answer with the public port (a PCP router that has no room for
-   the port suggested, NO_RESOURCES or CANNOT_PROVIDE_EXTERNAL, is asked again with no preference, RFC 6887 11.1); UPnP
-   IGD v2 has AddAnyPortMapping, asked when AddPortMapping is refused, which answers with the port it reserved; for an
-   AddPortMapping that succeeded, the router's own table is read back (GetSpecificPortMappingEntry) and a mapping that is
-   not there for this machine's port is not used ("the router answered ... but"). The ports used are the ones the router
-   names; net.c's hosting test then probes them from another node, and only then are they announced. A SOAP fault's
-   description is logged with its code. */
 
 #define RESP_MAX 65536
 #define LEASE 3600
@@ -73,13 +74,10 @@ static struct {
 } G = {.usock = -1, .ssock = -1, .tcp = -1, .sock6 = -1};
 
 static void say(const char *fmt, ...) {
-    char line[400];
     va_list ap;
-    if (!G.log) return;
     va_start(ap, fmt);
-    vsnprintf(line, sizeof(line), fmt, ap);
+    log_vline(G.log, 400, fmt, ap);
     va_end(ap);
-    G.log(line);
 }
 
 static void ip_text(const unsigned char ip[4], char *out, size_t cap) {
@@ -89,26 +87,6 @@ static void ip_text(const unsigned char ip[4], char *out, size_t cap) {
 static int private_ip(const unsigned char ip[4]) {
     return ip[0] == 10 || (ip[0] == 172 && (ip[1] & 0xF0) == 16) || (ip[0] == 192 && ip[1] == 168) || (ip[0] == 100 && (ip[1] & 0xC0) == 64) ||
            ip[0] == 127 || ip[0] == 0;
-}
-
-static uint16_t be16(const uint8_t *p) {
-    return (uint16_t)((p[0] << 8) | p[1]);
-}
-
-static uint32_t be32(const uint8_t *p) {
-    return ((uint32_t)p[0] << 24) | ((uint32_t)p[1] << 16) | ((uint32_t)p[2] << 8) | p[3];
-}
-
-static void put16(uint8_t *p, unsigned v) {
-    p[0] = (uint8_t)(v >> 8);
-    p[1] = (uint8_t)v;
-}
-
-static void put32(uint8_t *p, uint32_t v) {
-    p[0] = (uint8_t)(v >> 24);
-    p[1] = (uint8_t)(v >> 16);
-    p[2] = (uint8_t)(v >> 8);
-    p[3] = (uint8_t)v;
 }
 
 /* ---- the readers ---- */
@@ -339,7 +317,7 @@ int netgate_parse_natpmp(const uint8_t *d, int n, int *op, int *result, unsigned
                          unsigned char ext_ip[4]) {
     if (!d || n < 8 || d[0] != 0 || d[1] < 128) return 0;
     *op = d[1] - 128;
-    *result = be16(d + 2);
+    *result = read_be16(d + 2);
     if (*op == 0) {
         if (n < 12) return 0;
         memcpy(ext_ip, d + 8, 4);
@@ -347,9 +325,9 @@ int netgate_parse_natpmp(const uint8_t *d, int n, int *op, int *result, unsigned
     }
     if (*op == 1 || *op == 2) {
         if (n < 16) return *result != 0;
-        *internal = be16(d + 8);
-        *external = be16(d + 10);
-        *lifetime = be32(d + 12);
+        *internal = read_be16(d + 8);
+        *external = read_be16(d + 10);
+        *lifetime = read_be32(d + 12);
         return 1;
     }
     return *result != 0;
@@ -362,15 +340,15 @@ int netgate_parse_pcp(const uint8_t *d, int n, const uint8_t nonce[12], int *res
     *version = d[0];
     if (d[0] == 0) {
         /* a NAT-PMP router's answer to the version it does not know */
-        *result = n >= 4 ? be16(d + 2) : 1;
+        *result = n >= 4 ? read_be16(d + 2) : 1;
         return 1;
     }
     if (d[0] != 2 || n < 60 || d[1] != 0x81) return 0;
     *result = d[3];
-    *lifetime = be32(d + 4);
+    *lifetime = read_be32(d + 4);
     if (memcmp(d + 24, nonce, 12) != 0 || d[36] != 17) return 0;
-    *internal = be16(d + 40);
-    *external = be16(d + 42);
+    *internal = read_be16(d + 40);
+    *external = read_be16(d + 42);
     if (memcmp(d + 44, mapped, 12) == 0) memcpy(ext_ip, d + 56, 4);
     else memset(ext_ip, 0, 4);
     return 1;
@@ -387,23 +365,23 @@ static void pmp_send(int k, uint32_t life) {
         memset(b, 0, sizeof(b));
         b[0] = 2;
         b[1] = 1; /* MAP */
-        put32(b + 4, life);
+        write_be32(b + 4, life);
         b[18] = b[19] = 0xFF;
         memcpy(b + 20, G.local.ip, 4);
         memcpy(b + 24, G.nonce[k], 12);
         b[36] = 17; /* UDP */
-        put16(b + 40, G.port[k]);
+        write_be16(b + 40, G.port[k]);
         /* the suggested public port: the same number, or, once the router had no room for it, the one it gave (a
            renewal) or none (0: no preference, RFC 6887 11.1) */
-        put16(b + 42, G.pcp_nopref[k] ? (G.pmp_ok[k] ? G.r.ext_port[k] : 0) : G.port[k]);
+        write_be16(b + 42, G.pcp_nopref[k] ? (G.pmp_ok[k] ? G.r.ext_port[k] : 0) : G.port[k]);
         b[54] = b[55] = 0xFF; /* the suggested external address: ::ffff:0.0.0.0, any */
         plat_udp_send(G.usock, &to, b, 60);
     } else {
         memset(b, 0, 12);
         b[1] = 1; /* map UDP */
-        put16(b + 4, G.port[k]);
-        put16(b + 6, G.port[k]);
-        put32(b + 8, life);
+        write_be16(b + 4, G.port[k]);
+        write_be16(b + 6, G.port[k]);
+        write_be32(b + 8, life);
         plat_udp_send(G.usock, &to, b, 12);
         if (life) {
             uint8_t e[2] = {0, 0};
@@ -535,12 +513,12 @@ static void pcp6_send(int k, uint32_t life) {
     memset(b, 0, sizeof(b));
     b[0] = 2;
     b[1] = 1; /* MAP */
-    put32(b + 4, life);
+    write_be32(b + 4, life);
     memcpy(b + 8, G.r.local6.ip, 16); /* the client's own address: IPv6's whole */
     memcpy(b + 24, G.nonce6[k], 12);
     b[36] = 17; /* UDP */
-    put16(b + 40, G.port[k]);
-    put16(b + 42, G.port[k]); /* the same port outside: no NAT, a pinhole */
+    write_be16(b + 40, G.port[k]);
+    write_be16(b + 42, G.port[k]); /* the same port outside: no NAT, a pinhole */
     /* the suggested external address: IPv6's own (all zero: any, the router's choice; a firewall keeps this machine's) */
     plat_udp_send(G.sock6, &to, b, 60);
 }
@@ -827,173 +805,205 @@ static int tcp_frame(double now) {
     return G.resp_n > 0 ? 1 : -1;
 }
 
-static void upnp_frame(double now) {
-    if (G.up == UP_IDLE || G.up == UP_DONE || G.up == UP_FAIL) return;
-    if (G.up == UP_SSDP) {
-        uint8_t d[2048];
-        PlatAddr from;
-        int n;
-        char loc[300];
-        while (G.ssock >= 0 && (n = plat_udp_recv(G.ssock, &from, d, sizeof(d) - 1)) > 0) {
-            d[n] = 0;
-            if (memcmp(from.ip, G.gw.ip, 4) != 0) continue; /* only the gateway */
-            if (!netgate_parse_ssdp(d, n, G.gw.ip, loc, sizeof(loc))) continue;
-            if (!url_split(loc, G.gw.ip, &G.http_port, G.loc_path, sizeof(G.loc_path))) continue;
-            say("router: UPnP: the gateway's device at %s", loc);
-            G.up = UP_DESC;
-            tcp_start("GET", G.loc_path, 0, 0);
-            return;
-        }
-        if (now - G.up_t > 1.0) {
-            if (++G.ssdp_tries > 3) {
-                say("router: UPnP: no answer from the gateway's SSDP (port %u)", G.ssdp_port);
-                G.up = UP_FAIL;
-                return;
-            }
-            G.up_t = now;
-            ssdp_send();
-        }
+/* UPnP's discovery: the gateway's SSDP answer names its device, whose description is then asked over HTTP; the search
+   sent again each second, 3 times at most. */
+static void upnp_ssdp(double now) {
+    uint8_t d[2048];
+    PlatAddr from;
+    int n;
+    char loc[300];
+    while (G.ssock >= 0 && (n = plat_udp_recv(G.ssock, &from, d, sizeof(d) - 1)) > 0) {
+        d[n] = 0;
+        if (memcmp(from.ip, G.gw.ip, 4) != 0) continue; /* only the gateway */
+        if (!netgate_parse_ssdp(d, n, G.gw.ip, loc, sizeof(loc))) continue;
+        if (!url_split(loc, G.gw.ip, &G.http_port, G.loc_path, sizeof(G.loc_path))) continue;
+        say("router: UPnP: the gateway's device at %s", loc);
+        G.up = UP_DESC;
+        tcp_start("GET", G.loc_path, 0, 0);
         return;
     }
-    {
-        int r = tcp_frame(now), status = 0, bl = 0;
-        const uint8_t *body = 0;
-        if (r == 0) return;
-        if (r < 0 || !netgate_parse_http(G.resp, G.resp_n, &status, &body, &bl, G.scratch, RESP_MAX)) {
-            say("router: UPnP: no usable answer over HTTP from the gateway");
+    if (now - G.up_t > 1.0) {
+        if (++G.ssdp_tries > 3) {
+            say("router: UPnP: no answer from the gateway's SSDP (port %u)", G.ssdp_port);
             G.up = UP_FAIL;
             return;
         }
-        if (G.up == UP_DESC) {
-            if (G.v6 && status == 200 &&
-                netgate_parse_description6((const char *)body, bl, G.gw.ip, G.http_port, G.control6, sizeof(G.control6)))
-                say("router: ipv6: UPnP: %s at %s", k_services6[0], G.control6);
-            if (status != 200 ||
-                !netgate_parse_description((const char *)body, bl, G.gw.ip, G.http_port, G.control, sizeof(G.control), G.service, sizeof(G.service))) {
-                say("router: UPnP: the gateway's device has no WANIPConnection or WANPPPConnection on its own address");
-                G.up = UP_FAIL;
-                return;
-            }
-            say("router: UPnP: %s at %s", G.service, G.control);
-            G.v2 = strstr(G.service, "WANIPConnection:2") != 0;
-            G.up_ext[0] = G.port[0];
-            G.up_ext[1] = G.port[1];
-            G.up = UP_SOAP;
-            G.soap = SOAP_ADD0;
+        G.up_t = now;
+        ssdp_send();
+    }
+}
+
+/* The gateway's device description (HTTP status, its body of bl bytes): its WANIPConnection or WANPPPConnection (and
+   its IPv6 firewall's control), then the first AddPortMapping. */
+static void upnp_description(int status, const uint8_t *body, int bl) {
+    if (G.v6 && status == 200 &&
+        netgate_parse_description6((const char *)body, bl, G.gw.ip, G.http_port, G.control6, sizeof(G.control6)))
+        say("router: ipv6: UPnP: %s at %s", k_services6[0], G.control6);
+    if (status != 200 ||
+        !netgate_parse_description((const char *)body, bl, G.gw.ip, G.http_port, G.control, sizeof(G.control), G.service, sizeof(G.service))) {
+        say("router: UPnP: the gateway's device has no WANIPConnection or WANPPPConnection on its own address");
+        G.up = UP_FAIL;
+        return;
+    }
+    say("router: UPnP: %s at %s", G.service, G.control);
+    G.v2 = strstr(G.service, "WANIPConnection:2") != 0;
+    G.up_ext[0] = G.port[0];
+    G.up_ext[1] = G.port[1];
+    G.up = UP_SOAP;
+    G.soap = SOAP_ADD0;
+    soap_step();
+}
+
+/* An AddPortMapping or AddAnyPortMapping refused (HTTP status, UPnP error code and its description): asked again with a
+   permanent lease (v1), or the router asked to choose the public port (v2), else UPnP has failed. */
+static void upnp_refused(int status, int code, const char *desc) {
+    int any = G.soap >= SOAP_ANY0, k = any ? G.soap - SOAP_ANY0 : G.soap - SOAP_ADD0;
+    if (code == 725 && !G.lease0 && !G.v2) {
+        /* OnlyPermanentLeasesSupported (v1): asked again with a lease of 0, given back at the server's end */
+        G.lease0 = 1;
+        soap_step();
+        return;
+    }
+    say("router: UPnP refused to open UDP %u (%s, HTTP %d, error %d%s%s%s)", G.port[k], any ? "AddAnyPortMapping" : "AddPortMapping",
+        status, code, desc[0] ? ": \"" : "", desc, desc[0] ? "\"" : "");
+    if (!any && G.v2 && code != 606 && G.r.state == NETGATE_WORKING) {
+        /* v2: the router asked to choose the public port itself (a shared public address forwards a range) */
+        say("router: UPnP IGD v2: asking it for any public port to UDP %u (AddAnyPortMapping)", G.port[k]);
+        G.soap = SOAP_ANY0 + k;
+        soap_step();
+        return;
+    }
+    snprintf(G.r.why, sizeof(G.r.why), "the router refused UPnP (error %d%s%s)", code ? code : status, desc[0] ? ", " : "", desc);
+    G.up = UP_FAIL;
+}
+
+/* AddAnyPortMapping's answer (its body of bl bytes): the public port the router reserved. */
+static void upnp_reserved(const uint8_t *body, int bl) {
+    int k = G.soap - SOAP_ANY0;
+    char v[16];
+    long port = netgate_parse_soap_value((const char *)body, bl, "NewReservedPort", v, sizeof(v)) ? strtol(v, 0, 10) : 0;
+    if (port < 1 || port > 65535) {
+        say("router: UPnP: AddAnyPortMapping answered without a public port: not used");
+        snprintf(G.r.why, sizeof(G.r.why), "the router's AddAnyPortMapping named no public port");
+        G.up = UP_FAIL;
+        return;
+    }
+    G.up_ext[k] = (unsigned short)port;
+    say("router: UPnP: the router reserved public UDP %ld for UDP %u (asked %u)", port, G.port[k], G.port[k]);
+    G.soap = k == 0 ? SOAP_ADD1 : SOAP_EXT;
+    soap_step();
+}
+
+/* GetSpecificPortMappingEntry's answer: the table's entry for that public port is this machine's port, else the
+   router's word is not enough (what it may have opened given back). */
+static void upnp_checked(int status, int code, const char *desc, const uint8_t *body, int bl) {
+    int k = G.soap - SOAP_CHK0;
+    char vp[16] = "", vc[24] = "", ipl[20];
+    long in = netgate_parse_soap_value((const char *)body, bl, "NewInternalPort", vp, sizeof(vp)) ? strtol(vp, 0, 10) : -1;
+    netgate_parse_soap_value((const char *)body, bl, "NewInternalClient", vc, sizeof(vc));
+    ip_text(G.local.ip, ipl, sizeof(ipl));
+    if (status == 200 && !code && in == G.port[k] && (!vc[0] || strcmp(vc, ipl) == 0)) {
+        G.soap = k == 0 ? SOAP_ADD1 : SOAP_EXT;
+        soap_step();
+        return;
+    }
+    if ((status != 200 || code) && code != 714) {
+        /* a router that cannot be asked about its table (401 Invalid Action, 602 not implemented...): its word */
+        say("router: UPnP: its table cannot be read (HTTP %d, error %d%s%s%s): taken at its word for UDP %u", status, code,
+            desc[0] ? ": \"" : "", desc, desc[0] ? "\"" : "", G.up_ext[k]);
+        G.soap = k == 0 ? SOAP_ADD1 : SOAP_EXT;
+        soap_step();
+        return;
+    }
+    say("router: UPnP answered that public UDP %u is open to UDP %u, but its table %s: not used (another public port than the one "
+        "asked, which UPnP IGD v1 does not tell)",
+        G.up_ext[k], G.port[k], code == 714 ? "has no such entry" : "sends it to another machine or port");
+    snprintf(G.r.why, sizeof(G.r.why), "the router's UPnP said public UDP %u was open, but its table does not send it to this machine",
+             G.up_ext[k]);
+    /* what it may have opened given back (DeletePortMapping), then UPnP has failed */
+    G.undo = 1;
+    G.soap = SOAP_DEL0;
+    soap_step();
+}
+
+/* The answer to the SOAP action under way (HTTP status, its body of bl bytes), then the next action: the ports opened,
+   checked in the router's table, the public address read, or given back. */
+static void upnp_soap(double now, int status, const uint8_t *body, int bl) {
+    int code = 0;
+    unsigned char ext[4] = {0, 0, 0, 0};
+    char desc[96] = "";
+    netgate_parse_soap((const char *)body, bl, &code, ext);
+    if (status != 200 || code) netgate_parse_soap_value((const char *)body, bl, "errorDescription", desc, sizeof(desc));
+    if ((G.soap <= SOAP_ADD1 || G.soap == SOAP_ANY0 || G.soap == SOAP_ANY1) && (status != 200 || code)) {
+        upnp_refused(status, code, desc);
+        return;
+    }
+    if (G.soap == SOAP_ANY0 || G.soap == SOAP_ANY1) {
+        upnp_reserved(body, bl);
+        return;
+    }
+    if (G.soap == SOAP_CHK0 || G.soap == SOAP_CHK1) {
+        upnp_checked(status, code, desc, body, bl);
+        return;
+    }
+    if (G.soap == SOAP_EXT && status == 200 && (ext[0] || ext[1] || ext[2] || ext[3])) {
+        memcpy(G.r.external, ext, 4);
+        G.r.external_known = 1;
+    }
+    if (G.soap >= SOAP_DEL0) {
+        if (G.soap == SOAP_DEL1) {
+            say("router: UPnP: public UDP %u and %u (to %u and %u) given back", G.up_ext[0], G.up_ext[1], G.port[0], G.port[1]);
+            G.up = G.undo ? UP_FAIL : UP_DONE;
+            return;
+        }
+        G.soap++;
+        soap_step();
+        return;
+    }
+    if (G.soap == SOAP_EXT) {
+        unsigned short ext2[2] = {G.up_ext[0], G.up_ext[1]};
+        G.up = UP_DONE;
+        if (G.r.state == NETGATE_WORKING) opened(NETGATE_UPNP, ext2, now);
+        return;
+    }
+    if (G.soap == SOAP_ADD0 || G.soap == SOAP_ADD1) {
+        /* opened by AddPortMapping: the table read back before it is used (a renewal needs no check) */
+        if (G.r.state == NETGATE_WORKING) {
+            G.soap = SOAP_CHK0 + (G.soap - SOAP_ADD0);
             soap_step();
             return;
         }
-        if (G.up == UP_SOAP) {
-            int code = 0;
-            unsigned char ext[4] = {0, 0, 0, 0};
-            char desc[96] = "";
-            netgate_parse_soap((const char *)body, bl, &code, ext);
-            if (status != 200 || code) netgate_parse_soap_value((const char *)body, bl, "errorDescription", desc, sizeof(desc));
-            if ((G.soap <= SOAP_ADD1 || G.soap == SOAP_ANY0 || G.soap == SOAP_ANY1) && (status != 200 || code)) {
-                int any = G.soap >= SOAP_ANY0, k = any ? G.soap - SOAP_ANY0 : G.soap - SOAP_ADD0;
-                if (code == 725 && !G.lease0 && !G.v2) {
-                    /* OnlyPermanentLeasesSupported (v1): asked again with a lease of 0, given back at the server's end */
-                    G.lease0 = 1;
-                    soap_step();
-                    return;
-                }
-                say("router: UPnP refused to open UDP %u (%s, HTTP %d, error %d%s%s%s)", G.port[k], any ? "AddAnyPortMapping" : "AddPortMapping",
-                    status, code, desc[0] ? ": \"" : "", desc, desc[0] ? "\"" : "");
-                if (!any && G.v2 && code != 606 && G.r.state == NETGATE_WORKING) {
-                    /* v2: the router asked to choose the public port itself (a shared public address forwards a range) */
-                    say("router: UPnP IGD v2: asking it for any public port to UDP %u (AddAnyPortMapping)", G.port[k]);
-                    G.soap = SOAP_ANY0 + k;
-                    soap_step();
-                    return;
-                }
-                snprintf(G.r.why, sizeof(G.r.why), "the router refused UPnP (error %d%s%s)", code ? code : status, desc[0] ? ", " : "", desc);
-                G.up = UP_FAIL;
-                return;
-            }
-            if (G.soap == SOAP_ANY0 || G.soap == SOAP_ANY1) {
-                /* its answer: the public port it reserved */
-                int k = G.soap - SOAP_ANY0;
-                char v[16];
-                long port = netgate_parse_soap_value((const char *)body, bl, "NewReservedPort", v, sizeof(v)) ? strtol(v, 0, 10) : 0;
-                if (port < 1 || port > 65535) {
-                    say("router: UPnP: AddAnyPortMapping answered without a public port: not used");
-                    snprintf(G.r.why, sizeof(G.r.why), "the router's AddAnyPortMapping named no public port");
-                    G.up = UP_FAIL;
-                    return;
-                }
-                G.up_ext[k] = (unsigned short)port;
-                say("router: UPnP: the router reserved public UDP %ld for UDP %u (asked %u)", port, G.port[k], G.port[k]);
-                G.soap = k == 0 ? SOAP_ADD1 : SOAP_EXT;
-                soap_step();
-                return;
-            }
-            if (G.soap == SOAP_CHK0 || G.soap == SOAP_CHK1) {
-                /* the table's entry for that public port: this machine's port, else the router's word is not enough */
-                int k = G.soap - SOAP_CHK0;
-                char vp[16] = "", vc[24] = "", ipl[20];
-                long in = netgate_parse_soap_value((const char *)body, bl, "NewInternalPort", vp, sizeof(vp)) ? strtol(vp, 0, 10) : -1;
-                netgate_parse_soap_value((const char *)body, bl, "NewInternalClient", vc, sizeof(vc));
-                ip_text(G.local.ip, ipl, sizeof(ipl));
-                if (status == 200 && !code && in == G.port[k] && (!vc[0] || strcmp(vc, ipl) == 0)) {
-                    G.soap = k == 0 ? SOAP_ADD1 : SOAP_EXT;
-                    soap_step();
-                    return;
-                }
-                if ((status != 200 || code) && code != 714) {
-                    /* a router that cannot be asked about its table (401 Invalid Action, 602 not implemented...): its word */
-                    say("router: UPnP: its table cannot be read (HTTP %d, error %d%s%s%s): taken at its word for UDP %u", status, code,
-                        desc[0] ? ": \"" : "", desc, desc[0] ? "\"" : "", G.up_ext[k]);
-                    G.soap = k == 0 ? SOAP_ADD1 : SOAP_EXT;
-                    soap_step();
-                    return;
-                }
-                say("router: UPnP answered that public UDP %u is open to UDP %u, but its table %s: not used (another public port than the one "
-                    "asked, which UPnP IGD v1 does not tell)",
-                    G.up_ext[k], G.port[k], code == 714 ? "has no such entry" : "sends it to another machine or port");
-                snprintf(G.r.why, sizeof(G.r.why), "the router's UPnP said public UDP %u was open, but its table does not send it to this machine",
-                         G.up_ext[k]);
-                /* what it may have opened given back (DeletePortMapping), then UPnP has failed */
-                G.undo = 1;
-                G.soap = SOAP_DEL0;
-                soap_step();
-                return;
-            }
-            if (G.soap == SOAP_EXT && status == 200 && (ext[0] || ext[1] || ext[2] || ext[3])) {
-                memcpy(G.r.external, ext, 4);
-                G.r.external_known = 1;
-            }
-            if (G.soap >= SOAP_DEL0) {
-                if (G.soap == SOAP_DEL1) {
-                    say("router: UPnP: public UDP %u and %u (to %u and %u) given back", G.up_ext[0], G.up_ext[1], G.port[0], G.port[1]);
-                    G.up = G.undo ? UP_FAIL : UP_DONE;
-                    return;
-                }
-                G.soap++;
-                soap_step();
-                return;
-            }
-            if (G.soap == SOAP_EXT) {
-                unsigned short ext2[2] = {G.up_ext[0], G.up_ext[1]};
-                G.up = UP_DONE;
-                if (G.r.state == NETGATE_WORKING) opened(NETGATE_UPNP, ext2, now);
-                return;
-            }
-            if (G.soap == SOAP_ADD0 || G.soap == SOAP_ADD1) {
-                /* opened by AddPortMapping: the table read back before it is used (a renewal needs no check) */
-                if (G.r.state == NETGATE_WORKING) {
-                    G.soap = SOAP_CHK0 + (G.soap - SOAP_ADD0);
-                    soap_step();
-                    return;
-                }
-                if (G.soap == SOAP_ADD1) {
-                    G.up = UP_DONE;
-                    return;
-                }
-            }
-            G.soap++;
-            soap_step();
+        if (G.soap == SOAP_ADD1) {
+            G.up = UP_DONE;
+            return;
         }
     }
+    G.soap++;
+    soap_step();
+}
+
+/* UPnP's exchange with the gateway, a step each frame: its discovery, then its answers over HTTP (the device's
+   description, the SOAP actions). */
+static void upnp_frame(double now) {
+    int r, status = 0, bl = 0;
+    const uint8_t *body = 0;
+    if (G.up == UP_IDLE || G.up == UP_DONE || G.up == UP_FAIL) return;
+    if (G.up == UP_SSDP) {
+        upnp_ssdp(now);
+        return;
+    }
+    r = tcp_frame(now);
+    if (r == 0) return;
+    if (r < 0 || !netgate_parse_http(G.resp, G.resp_n, &status, &body, &bl, G.scratch, RESP_MAX)) {
+        say("router: UPnP: no usable answer over HTTP from the gateway");
+        G.up = UP_FAIL;
+        return;
+    }
+    if (G.up == UP_DESC) {
+        upnp_description(status, body, bl);
+        return;
+    }
+    if (G.up == UP_SOAP) upnp_soap(now, status, body, bl);
 }
 
 /* ---- the whole ---- */
@@ -1088,8 +1098,8 @@ void netgate_open(const unsigned short port[2], const char *test, int v6, const 
         G.pmp_port = (unsigned short)(p + 1);
         any.ip[0] = 127, any.ip[3] = 1;
     } else if (g_gate_loop_only) {
-        /* A test run reaches nothing outside this machine: not the real router either (1 December 2026: a test host
-           without "mpgateway=" asked this PC's own router, which refused). */
+        /* A test run reaches nothing outside this machine: not the real router either (a test host without "mpgateway="
+           asked this PC's own router, which refused). */
         G.r.state = NETGATE_FAILED;
         str_copy(G.r.why, sizeof(G.r.why), "a test run asks no router but a test's on the loopback (mpgateway=127.0.0.1:P)");
         say("router: not asked: a test run asks no router but a test's on the loopback (mpgateway=127.0.0.1:P)");

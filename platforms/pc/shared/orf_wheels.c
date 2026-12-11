@@ -1,17 +1,13 @@
-/* SPDX-License-Identifier: GPL-3.0-or-later */
+/* SPDX-License-Identifier: MPL-2.0 */
+/* Copyright (c) 2026 retromodding90 and the Open-rFactor contributors */
 /* The wheels pack's reader and its rule of recognition (orf_wheels.h; packs/wheels/README.md). */
 #include "orf_wheels.h"
+#include "ascii.h"
 
 #include <ctype.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-
-static int ieq(const char *a, const char *b) {
-    for (; *a && *b; a++, b++)
-        if (tolower((unsigned char)*a) != tolower((unsigned char)*b)) return 0;
-    return *a == *b;
-}
 
 int orf_has_word(const char *name, const char *w) {
     size_t n = strlen(w);
@@ -58,25 +54,25 @@ static void put(char *dst, size_t cap, const char *s) {
 }
 
 static double num(const char *v) {
-    if (ieq(v, "unlimited")) return -1;
+    if (ascii_ieq(v, "unlimited")) return -1;
     return atof(v);
 }
 
 static void set_key(OrfWheelModel *m, const char *k, const char *v) {
-    if (ieq(k, "Maker")) put(m->maker, sizeof(m->maker), v);
-    else if (ieq(k, "Words")) put(m->words, sizeof(m->words), v);
-    else if (ieq(k, "Not")) put(m->not_words, sizeof(m->not_words), v);
-    else if (ieq(k, "Software")) put(m->software, sizeof(m->software), v);
-    else if (ieq(k, "PeakTorque")) m->peak = num(v);
-    else if (ieq(k, "PeakTorqueAlt")) m->peak_alt = num(v);
-    else if (ieq(k, "HoldingTorque")) m->holding = num(v);
-    else if (ieq(k, "RotationMax")) m->rot_max = num(v);
-    else if (ieq(k, "RotationMin")) m->rot_min = num(v);
-    else if (ieq(k, "RotationDefault")) m->rot_default = num(v);
-    else if (ieq(k, "Drive")) {
-        m->drive = ieq(v, "gear") ? ORF_DRIVE_GEAR : ieq(v, "belt") ? ORF_DRIVE_BELT : ieq(v, "hybrid") ? ORF_DRIVE_HYBRID : ieq(v, "direct") ? ORF_DRIVE_DIRECT
+    if (ascii_ieq(k, "Maker")) put(m->maker, sizeof(m->maker), v);
+    else if (ascii_ieq(k, "Words")) put(m->words, sizeof(m->words), v);
+    else if (ascii_ieq(k, "Not")) put(m->not_words, sizeof(m->not_words), v);
+    else if (ascii_ieq(k, "Software")) put(m->software, sizeof(m->software), v);
+    else if (ascii_ieq(k, "PeakTorque")) m->peak = num(v);
+    else if (ascii_ieq(k, "PeakTorqueAlt")) m->peak_alt = num(v);
+    else if (ascii_ieq(k, "HoldingTorque")) m->holding = num(v);
+    else if (ascii_ieq(k, "RotationMax")) m->rot_max = num(v);
+    else if (ascii_ieq(k, "RotationMin")) m->rot_min = num(v);
+    else if (ascii_ieq(k, "RotationDefault")) m->rot_default = num(v);
+    else if (ascii_ieq(k, "Drive")) {
+        m->drive = ascii_ieq(v, "gear") ? ORF_DRIVE_GEAR : ascii_ieq(v, "belt") ? ORF_DRIVE_BELT : ascii_ieq(v, "hybrid") ? ORF_DRIVE_HYBRID : ascii_ieq(v, "direct") ? ORF_DRIVE_DIRECT
                                                                                                                                                   : ORF_DRIVE_UNKNOWN;
-    } else if (ieq(k, "Usb")) {
+    } else if (ascii_ieq(k, "Usb")) {
         /* VVVV:PPPP, hexadecimal, spaces between them */
         const char *p = v;
         while (*p && m->nusb < ORF_WHEEL_USB_MAX) {
@@ -92,7 +88,7 @@ static void set_key(OrfWheelModel *m, const char *k, const char *v) {
             m->nusb++;
             p = e;
         }
-    } else if (ieq(k, "Traits")) {
+    } else if (ascii_ieq(k, "Traits")) {
         if (words_in(v, "sine_only", 1)) m->traits |= ORF_TRAIT_SINE_ONLY;
     }
 }
@@ -147,11 +143,6 @@ int orf_wheels_parse(OrfWheelTable *t, const char *text, const char *file) {
         }
     }
     return added;
-}
-
-void orf_wheels_free(OrfWheelTable *t) {
-    free(t->m);
-    memset(t, 0, sizeof(*t));
 }
 
 static int usb_listed(const OrfWheelModel *m, unsigned vendor, unsigned product) {

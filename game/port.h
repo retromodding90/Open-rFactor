@@ -1,14 +1,14 @@
-/* SPDX-License-Identifier: GPL-3.0-or-later */
-#pragma once
-
-#include <stddef.h>
-
+/* SPDX-License-Identifier: MPL-2.0 */
+/* Copyright (c) 2026 retromodding90 and the Open-rFactor contributors */
 /* The port's choices (port tool, not in the game; PORTING "Platform layer and the port's choices per platform"): what
    the port does to fit the game in the console, apart from the game's own behaviour. One table, one column per
    machine: on the Vita each choice keeps the value it had; on the PC every one is off, the game's behaviour.
    A choice with a key reads it in rfvita_options.ini first (the port's keys start with '~'), as before; the
    machine's value is the key's default. A choice without a key is read before that file is, or never changes in a
    run: only the machine's value counts. */
+#pragma once
+
+#include <stddef.h>
 
 /* The Vita's values the program needs before main runs (the heap's block, the large-block space): the table's Vita
    column takes them from here. */
@@ -78,11 +78,10 @@ typedef enum PortChoice {
     PORT_ALL_CONTROLLERS,       /* ~All Game Controllers (a PC): every game controller the system lists takes a slot,
                                    those after the first three as JOY4, JOY5... (up to PLAT_JOY_SLOTS_MAX), each bound
                                    with the port's pair (2, 1000 n + c), n its JOY number, c the game's code of the
-                                   same element on JOY1: the game reads such a pair as bound to nothing (sub_4A6680,
-                                   its name none: sub_4A6EB0), so the file stays the game's (a separate shifter after a
-                                   wheel, its pedals and a handbrake); 0 the game's: the first three, the next ones
-                                   ignored (spec_pc_entrees 1.1). Read at each enumeration of the devices (the start:
-                                   the machine's value) */
+                                   same element on JOY1: the game reads such a pair as bound to nothing, so the file
+                                   stays the game's (a separate shifter after a wheel, its pedals and a handbrake); 0
+                                   the game's: the first three, the next ones ignored (spec_pc_entrees 1.1). Read at
+                                   each enumeration of the devices (the start: the machine's value) */
     PORT_KEEP_CONTROLLER_SLOTS, /* ~Controllers Keep Their Slots (a PC): each game controller goes back to the slot
                                    (JOY1, JOY2...) it held for the profile, whatever the order the system lists the
                                    devices in: the profile remembers the device of each slot (its DirectInput instance,
@@ -183,11 +182,11 @@ typedef enum PortChoice {
                                    are those of the wheel's maker's figure times it. Its motion cannot tell it (a force
                                    and an inertia scale together): the player reads it in his software. */
     PORT_RF_CAR_SIGN,           /* ~Real Feel Car Sign: Real Feel (~Force Feedback Model 2) for a car its file has no
-                                   section of: MaxForceAtSteeringRack takes the sign the car's rack force needs (its sign
-                                   against the bars' torque towards Steer Left, from the car's physics), so that the
-                                   force pulls the way the steering does (the PC's default, the user's choice of 1 December
-                                   2026: Real Feel's own default sign pulled a third of the cars the wrong way); 0 Real
-                                   Feel's (its default's sign for every car: the player reverses a car with its keys) */
+                                   section of: MaxForceAtSteeringRack takes the sign the car's rack force needs (its
+                                   sign against the bars' torque towards Steer Left, from the car's physics), so that
+                                   the force pulls the way the steering does (the PC's default, the user's choice: Real
+                                   Feel's own default sign pulled a third of the cars the wrong way); 0 Real Feel's (its
+                                   default's sign for every car: the player reverses a car with its keys) */
     PORT_WHEEL_FIRMWARE,        /* ~Wheel Firmware Fixes: the steering wheels' firmware particularities the port acts on
                                    (docs/PORTING_PC.md, "The wheels' makers"; packs/wheels): every periodic effect a sine
                                    on a wheel whose firmware plays only sines (its pack's trait sine_only, or a waveform
@@ -253,28 +252,28 @@ typedef enum PortChoice {
     PORT_PAD_SKIPS_VIDEOS,      /* ~Pad Skips Videos: a button of the pad (or the touch screen) ends a full-screen video,
                                    the console having no keyboard; 0 the game's: a key of the keyboard only (spec_pc_video
                                    9.15) */
-    PORT_EXIT_BOX_KEYS,         /* ~Exit Box Keys: the menu of Escape in the car is driven by the pad (cross pad,
-                                   Cross, Start or Circle) and a keyboard's arrows, Enter and Escape; 0 the game's: only
-                                   the mouse while it is open (sub_4BD440, spec_interface_restante 1.5). 1 on the Vita
-                                   (no mouse) */
-    PORT_SKIP_FORMATION_PAD,    /* ~Skip Formation Pad: the Vita's rear touch pad stands for the keyboard's Space of "Press
-                                   SPACE To Skip Formation Lap" (sub_48B200, spec_formation 3.8), the console having no
+    PORT_EXIT_BOX_KEYS,         /* ~Exit Box Keys: the menu of Escape in the car is driven by the pad (cross pad, Cross,
+                                   Start or Circle) and a keyboard's arrows, Enter and Escape; 0 the game's: only the
+                                   mouse while it is open (spec_interface_restante 1.5). 1 on the Vita (no mouse) */
+    PORT_SKIP_FORMATION_PAD,    /* ~Skip Formation Pad: the Vita's rear touch pad stands for the keyboard's Space of
+                                   "Press SPACE To Skip Formation Lap" (spec_formation 3.8), the console having no
                                    keyboard and every button a command of the race; 0 the game's: the Space key only */
     PORT_KIOSK_PAD_RETURN,      /* ~Kiosk Pad Return: a kiosk's session ([AUTOLAUNCH] QuickRace) goes back to the main
                                    menu at any button or touch of the console, which has no keyboard; 0 the game's: the
-                                   Escape key of the keyboard only (sub_4BD440: code 1 of the keyboard's queue), or the
-                                   automatic return of No AI Control 0 */
-    PORT_STUDIO_PAD_UNDO,       /* ~Studio Pad Undo: in the Replay Studio, Square stands for the keyboard's Ctrl+Z (undo)
-                                   and R held with Square for Ctrl+Y (redo), once a press (sub_53F730, sub_53F790): the
-                                   console has no keyboard, and Square has nothing to do in the menus (the d-pad moves the
-                                   cursor, Cross presses, Circle goes back, Triangle the cameras, Select the pictures, Start
-                                   exits, L and R scroll a list, which the studio has none of); 0 the game's: the keys only */
+                                   Escape key of the keyboard only (code 1 of the keyboard's queue), or the automatic
+                                   return of No AI Control 0 */
+    PORT_STUDIO_PAD_UNDO,       /* ~Studio Pad Undo: in the Replay Studio, Square stands for the keyboard's Ctrl+Z
+                                   (undo) and R held with Square for Ctrl+Y (redo), once a press: the console has no
+                                   keyboard, and Square has nothing to do in the menus (the d-pad moves the cursor,
+                                   Cross presses, Circle goes back, Triangle the cameras, Select the pictures, Start
+                                   exits, L and R scroll a list, which the studio has none of); 0 the game's: the keys
+                                   only */
     PORT_HELP_BAND,             /* ~Help Band: the menus' help line is the port's dark band across the bottom (y 577),
                                    with the tooltip of the widget under the finger; 0 the game's: each
-                                   GENERIC_TOOLTIPGIZMO of the layer shows the TOOLTIP of the widget under the pointer in
-                                   its own rectangle, font and justification, without a band, nothing when no widget is
-                                   under it (sub_500400, spec_interface_restante 10.1). The port's own messages (status,
-                                   the championship's) keep their band on both machines. 1 on the Vita (no hover) */
+                                   GENERIC_TOOLTIPGIZMO of the layer shows the TOOLTIP of the widget under the pointer
+                                   in its own rectangle, font and justification, without a band, nothing when no widget
+                                   is under it (spec_interface_restante 10.1). The port's own messages (status, the
+                                   championship's) keep their band on both machines. 1 on the Vita (no hover) */
     PORT_STILL_MENU_VIDEOS,     /* ~Still Menu Videos: the menus' Bink backgrounds keep their first frame, as with UI
                                    Background Animation off (none decoded after it); 0 the game's: animated. 0 on both
                                    machines: a key for a console that would not keep up (prof movie:) */
@@ -293,6 +292,12 @@ typedef enum PortChoice {
                                    game (every car's own sounds) */
     PORT_LAZY_INSIDE_SOUNDS,    /* ~Lazy Inside Sounds: the other cars' inside samples are read when a camera first
                                    rides in one of them; 0 with the car, as the game */
+    PORT_OPPONENT_SOUNDS_AT_LOAD, /* ~Opponent Sounds At The Load (docs/PORTING_PC.md "No load during the race"): the
+                                   files of every field car's sounds read with the session's field, at once on the
+                                   worker threads; their banks are still made when each car first sounds, from them
+                                   (the same banks, the same samples). 0: each car's files read when it first sounds
+                                   (when it leaves its garage: a frame of 1.5 s for a bank of 40 MiB). The Vita 0: its
+                                   ~Opponent Sound Banks keeps one, and its memory reads only what sounds */
     PORT_MONO_SOUNDS,           /* ~Mono Sounds: a stereo sample of a car or of the scene is kept as one channel (the mean
                                    of the two), half the memory; 0 the game's: both channels kept, each at its side's
                                    level of the voice (AIL_set_sample_volume_levels, spec_son 13) */
@@ -313,15 +318,15 @@ typedef enum PortChoice {
                                    none, as the game */
     PORT_ONE_VIEW,              /* ~One View: Config.ini's SubViews = 2 not applied: one 3D view (the side views are two
                                    more whole drawings of the scene, spec_pc_video 9.10); 0 the game's three views */
-    PORT_AI_TURNS_INTO_STALL,   /* ~AI Turns Into Its Stall: an AI car (the player's under the AI included) whose stall has
-                                   no stall stub in the AIW (its stall waypoint is a lane point, without a link: every
-                                   pit of Brianza_JR) turns into its box and stops on it, as at a stall with a stub (ai.c
-                                   approach_stall: the walk slows for the lane point nearest PitPos, the latitude
-                                   imposed from 1.34 K, the brake under 0.5 m; the port's approach until 23 November
-                                   2026). 0 the game's rule (sub_429D50): the car drives past its stall in the lane,
-                                   brakes once its waypoint is 10 m beyond the stall's, stops there and is set on PitPos
-                                   at rest (a jump of 15 to 44 m at Brianza_JR). The user's choice, 23 November 2026.
-                                   Changes where the AI stops. Read at each session's start */
+    PORT_AI_TURNS_INTO_STALL,   /* ~AI Turns Into Its Stall: an AI car (the player's under the AI included) whose stall
+                                   has no stall stub in the AIW (its stall waypoint is a lane point, without a link:
+                                   every pit of Brianza_JR) turns into its box and stops on it, as at a stall with a
+                                   stub (ai.c approach_stall: the walk slows for the lane point nearest PitPos, the
+                                   latitude imposed from 1.34 K, the brake under 0.5 m). 0 the game's rule: the car
+                                   drives past its stall in the lane, brakes once its waypoint is 10 m beyond the
+                                   stall's, stops there and is set on PitPos at rest (a jump of 15 to 44 m at
+                                   Brianza_JR). The user's choice. Changes where the AI stops. Read at each session's
+                                   start */
     PORT_AI_PARKS_ON_GRID_SLOT, /* ~AI Parks On Its Grid Slot: in a formation before a standing start, an AI car (the
                                    player's under the AI included) whose grid slot has no one-point branch in the AIW
                                    (grid number + pitlanes: Brianza_JR has none) aims at its slot all the same, as at a
@@ -329,41 +334,81 @@ typedef enum PortChoice {
                                    loop's point before it (ai.c slot_wp_of, Bot.slot_in, the walk's last hop): the walk
                                    brakes to 0 m/s on the slot, the approach sets the car on it within 0.5 m, and the
                                    lights wait for the field lined up (the game's rule, spec_formation 3.6.2). 0 the
-                                   game's rule (sub_41B270 finds no slot, 0x57BC stays 0): the field drives on at the
-                                   file law, lap after lap, and the lights come only with Space (the real game's
-                                   recording 042). A slot with its branch is the game's whatever the value. The user's
-                                   choice, 23 November 2026. Changes where the AI stops. Read at each formation's start
-                                   (the field) and each session's start (the player's car) */
-    PORT_AI_GRID_PARK_DECEL,    /* ~AI Grid Park Deceleration: with ~AI Parks On Its Grid Slot at 1, on a slot without its
-                                   branch, the deceleration (m/s^2) of the speed profile each car follows down to its
-                                   slot in the formation's phase (ai.c park_speed: from Vf at this rate to a walking
-                                   pace of 2 m/s, 6 m at that pace, a stop at 1 m/s^2, 0.25 m short of the slot, the
-                                   car set on it once under 0.1 m/s): 2, about what a single-seater loses lifting off
-                                   at 100 km/h, a quarter of the AI's full braking. The user's request, 23 November
-                                   2026 ("slow the cars down progressively, park them gently"). 0 the port's first
-                                   approach (the walk's hop braking at the AI's full rate 49 to 61 m short, the game's
-                                   approach setting the car on its slot at 5 to 7.5 m/s). Not the game's (no rule of the
-                                   game parks a car on a slot without its branch). Read at each formation's start */
+                                   game's rule (the game finds no slot, 0x57BC stays 0): the field drives on at the file
+                                   law, lap after lap, and the lights come only with Space (the real game's recording
+                                   042). A slot with its branch is the game's whatever the value. The user's choice.
+                                   Changes where the AI stops. Read at each formation's start (the field) and each
+                                   session's start (the player's car) */
+    PORT_AI_GRID_PARK_DECEL,    /* ~AI Grid Park Deceleration: with ~AI Parks On Its Grid Slot at 1, on a slot without
+                                   its branch, the deceleration (m/s^2) of the speed profile each car follows down to
+                                   its slot in the formation's phase (ai.c park_speed: from Vf at this rate to a walking
+                                   pace of 2 m/s, 6 m at that pace, a stop at 1 m/s^2, 0.25 m short of the slot, the car
+                                   set on it once under 0.1 m/s): 2, about what a single-seater loses lifting off at 100
+                                   km/h, a quarter of the AI's full braking. The user's request ("slow the cars down
+                                   progressively, park them gently"). 0 the port's first approach (the walk's hop
+                                   braking at the AI's full rate 49 to 61 m short, the game's approach setting the car
+                                   on its slot at 5 to 7.5 m/s). Not the game's (no rule of the game parks a car on a
+                                   slot without its branch). Read at each formation's start */
     PORT_SESSION_END_LIKE_RACE, /* ~Session End Like A Race: at the end of a practice, a qualifying or a warm-up (phase
                                    8), an AI car of the field still in the lane on its way out comes back in at its
                                    first pit entry (ai.c advance): every car finishes the lap it is on, comes in and
                                    parks, as after a race's flag. 0 the game's rule (spec_stands 12.5): such a car
                                    finishes at its out lap's crossing and parks after one more lap. A car waiting in its
-                                   garage at the end no longer goes out at either value (the real game, 27 November
-                                   2026: ai.c end_holds_garage, spec_stands 12.8). The player's car under the AI keeps
-                                   the game's rule. The user's choice, 23 November 2026. Changes the session's end. Read
-                                   at each test */
-    PORT_SHARED_STALL_WAITS,    /* ~Shared Stall Waits A Lap: two cars of one pit (PitGroup) share its stall, and the game
-                                   lets the second drive into the first (its queue holds a car's decision only while
-                                   another of its pit has asked for its stop and is not yet in the lane; its approach
-                                   ignores a car standing at its stall). With 1 an AI car (the player's under the AI
-                                   included) whose decision 2 s past the line, or under a caution, asks for its stop
-                                   while another car of its pit (the player's car included) has asked for its own, is in
-                                   the lane for the stall, is served, stands on it or leaves it, asks nothing then and
-                                   decides again a lap later, if its fuel reaches that lap (ai.c stall_wait_lap); one that
-                                   comes in all the same holds on the lane short of its stall while the stall is taken
-                                   (hold_for_stall). 0 the game's rule. The user's idea, 23 November 2026. Changes when
-                                   and where the AI stops. Read at each decision and each tick of an approach */
+                                   garage at the end no longer goes out at either value (the real game: ai.c
+                                   end_holds_garage, spec_stands 12.8). The player's car under the AI keeps the game's
+                                   rule. The user's choice. Changes the session's end. Read at each test */
+    PORT_SHARED_STALL_WAITS,    /* ~Shared Stall Waits A Lap: two cars of one pit (PitGroup) share its stall, and the
+                                   game lets the second drive into the first (its queue holds a car's decision only
+                                   while another of its pit has asked for its stop and is not yet in the lane; its
+                                   approach ignores a car standing at its stall). With 1 an AI car (the player's under
+                                   the AI included) whose decision 2 s past the line, or under a caution, asks for its
+                                   stop while another car of its pit (the player's car included) has asked for its own,
+                                   is in the lane for the stall, is served, stands on it or leaves it, asks nothing then
+                                   and decides again a lap later, if its fuel reaches that lap (ai.c stall_wait_lap);
+                                   one that comes in all the same holds on the lane short of its stall while the stall
+                                   is taken (hold_for_stall). 0 the game's rule. The user's idea. Changes when and where
+                                   the AI stops. Read at each decision and each tick of an approach */
+    PORT_FORMATION_GUIDE,       /* ~Formation Guide (docs/PORTING.md "The places kept in the formation's queue"; the
+                                   author's request of 7 December 2026: a visual guide to the car to stay behind): in
+                                   the formation and under a caution, while the player drives in the queue, a green
+                                   chevron pointing down over the car he must follow (the safety car when he heads the
+                                   queue behind it), the same car the game's "Stay Behind" message names; its size
+                                   falls with the distance as the vehicles' labels' (race_follow_mark, hud.c), shown
+                                   from 3 to 400 m in the picture's margins, whatever Display Vehicle Labels; on an
+                                   online client the car the server's race control names (protocol 24). 0 the game's
+                                   (the message alone). Hidden in the launcher */
+    PORT_QUEUE_PLACES_KEPT,     /* ~Queue Places Kept (docs/PORTING.md "The places kept in the formation's queue"; the
+                                   author's request of 7 December 2026: no car passes another in the formation or
+                                   under the safety car, the players' cars included): in a formation's two files, the
+                                   car of a row with the later grid place (the human player's partner too) goes at most
+                                   2 m ahead of its row partner, from 2 m behind it on (the partner's speed a second
+                                   ahead plus 0.4 of the signed gap along the lap, +2 m), while that partner is within
+                                   80 m behind it and is a car to follow (a player out of place is not,
+                                   spec_drapeaux_joueur 3.8); and in any two files the law on the car the row partner
+                                   follows keeps the signed gap when the car is ahead of it; under a caution, a car
+                                   out of the pits (its counter set from the safety car's) takes its place in its file
+                                   by its place on the track, not the tail, and keeps its next crossing of the line
+                                   (ai_yellow.c file_place, line_count). 0 the game's rule
+                                   (spec_drapeaux 3.4.6, spec_safetycar 3.5): the heads settle 20 m behind the safety
+                                   car whatever their partner does, and the partner's law reads the 3D distance, which
+                                   has no sign, so a car beside or ahead of that car reads a gap behind it; a pole
+                                   player holding 30 m behind the safety car has the second of the grid 10 m ahead of
+                                   him; a car out of the pits goes to the tail, the cars it came out ahead of take it
+                                   for a car they lap and pass it at 0.8 Vf at least (spec_peloton 4.13), and its next
+                                   crossing is taken back as any car's out of the file (spec_safetycar 3.5.1): it reads
+                                   the car it follows a lap farther, 2 Vf through the queue (Mills_Long, F1 2000: past
+                                   6 cars at 53 to 69 m/s). Changes the AI's speed and order in the two files and under
+                                   a caution. Hidden in the launcher */
+    PORT_SAFETY_CAR_PICKUP,     /* ~Safety Car Pickup (docs/PORTING.md, the same): under a caution, the safety car's
+                                   place in the queue (its frozen counter x L + its lap distance in its timing sector,
+                                   spec_safetycar 3.5.3) stays continuous when its lap distance passes the AIW's start
+                                   while its timing sector is the 1 the caution set (its start from [AUX] 1 before the
+                                   line, through the lane): its counter goes up by one lap, so the field follows it at
+                                   once. 0 the spec's rule: its place drops by a lap there, the head of the queue reads
+                                   the safety car a lap behind it and crawls at the law's floor (5 m/s) until the safety
+                                   car has come round the whole lap to pass the queue (Mills_Long, F1 2000: 121 s at
+                                   17 km/h). A car out of the pits under the caution takes the safety car's counter
+                                   (0 in the game). Changes the AI's speed under a caution. Hidden in the launcher */
     PORT_AI_CAREFUL_IN_LANE,    /* ~AI Careful In Pit Lane: on the pit branch going in and in the pit lane (the game's
                                    states 8 on the branch and 9) an AI car (the player's under the AI included) keeps
                                    behind any car in its path ahead (the human player's included; a car at its garage's
@@ -376,21 +421,21 @@ typedef enum PortChoice {
                                    gap, T = min(v_o^2 / 2 b, its stall's distance), v_o its speed. 0 the game's rule
                                    (spec_peloton2 9.2): the lane's file at 7 m with a floor of 5 m/s (0.9 Vp before
                                    XPITIN), which takes a car into one that brakes to a stop or turns into its stall.
-                                   The user's request, 23 November 2026. Changes the AI's following in the lane. Read at
-                                   each tick of a car there */
+                                   The user's request. Changes the AI's following in the lane. Read at each tick of a
+                                   car there */
     PORT_AI_WEATHER_TYRES,      /* ~AI Weather Tyre Stops: an AI car (the player's under the AI included) changes at a
                                    stop between its dry compound and the rain compound the game's preparation would take
-                                   (the game's names: Intermediate, Wet or Monsoon Compound; sub_4225A0): toward the one
-                                   whose AI grip at the track's wetness on the path is the larger (the TBC's DryLatLong
-                                   and WetLatLong, spec_ia_pneus 3.4), when the time it gains over the laps left (each
-                                   set's grip as the game's AI tyre computes it: the fitted one worn and warm, the new one
+                                   (the game's names: Intermediate, Wet or Monsoon Compound): toward the one whose AI
+                                   grip at the track's wetness on the path is the larger (the TBC's DryLatLong and
+                                   WetLatLong, spec_ia_pneus 3.4), when the time it gains over the laps left (each set's
+                                   grip as the game's AI tyre computes it: the fitted one worn and warm, the new one
                                    cold) pays the stop's cost (the pit branch at the lane's limit, the four tyres) times
-                                   its driver's margin by its Aggression (1 + a before rain tyres, 2 - a before dry ones).
-                                   Its decision 2 s past the line asks for the stop, in its pit's queue and with ~Shared
-                                   Stall Waits A Lap (ai.c weather_tyres, wx_pays); its crew fits the wanted compound at
-                                   any stop (weather_service). A TBC without the game's rain names never changes (every
-                                   installed series). 0 the game's rule (spec_meteo 6.1): the rain compound at the
-                                   preparation only. The user's request, 24 November 2026. Changes the AI's stops in the
+                                   its driver's margin by its Aggression (1 + a before rain tyres, 2 - a before dry
+                                   ones). Its decision 2 s past the line asks for the stop, in its pit's queue and with
+                                   ~Shared Stall Waits A Lap (ai.c weather_tyres, wx_pays); its crew fits the wanted
+                                   compound at any stop (weather_service). A TBC without the game's rain names never
+                                   changes (every installed series). 0 the game's rule (spec_meteo 6.1): the rain
+                                   compound at the preparation only. The user's request. Changes the AI's stops in the
                                    rain. Read at each decision and each stop */
     PORT_ANIMATED_PIT_CREW,     /* ~Animated Pit Crew (a function of the port, not of the game: crew.h, PORTING "Animated
                                    pit crew"): with a crew set installed in the port's own folder
@@ -420,40 +465,42 @@ typedef enum PortChoice {
                                    (tyres, fuel, repairs, settings, everything it counts) and the time the crew's work
                                    needs, the jacks held up until each wheel's man is done, the fuel's flow started once
                                    the nozzle is in, the release once the work is done; a long service keeps its own
-                                   length. The player's stop, the AI's stop of the player's car and (with ~AI Pit Crews)
+                                   length. A set with TyresAfterFuel (the GT set) lifts the car only once the nozzle is
+                                   out: its fuel and its tyres add up (the user's choice of 8 December 2026, from a real
+                                   GT stop). The player's stop, the AI's stop of the player's car and (with ~AI Pit Crews)
                                    the AI cars' stops. 0: the game's service exactly, the gestures squeezed into it (1 to
                                    3 times faster). Changes the stops' durations. Read at each stop */
-    PORT_PIT_CREW_FULL_DETAIL,  /* ~Pit Crew Full Detail: the PLR's Pitcrew Detail read as 2, whatever the player's value
-                                   or the graphics preset (settings.c settings_pitcrew_detail; Basic and Normal write 0,
-                                   High 1): the game's crew (STARTBOX.GMT) and the lane's workers loaded at every
-                                   track (track.c actors_load), so the animated crew too (crew.c), and the grid's
+    PORT_PIT_CREW_FULL_DETAIL,  /* ~Pit Crew Full Detail: the PLR's Pitcrew Detail read as 2, whatever the player's
+                                   value or the graphics preset (settings.c settings_pitcrew_detail; Basic and Normal
+                                   write 0, High 1): the game's crew (STARTBOX.GMT) and the lane's workers loaded at
+                                   every track (track.c actors_load), so the animated crew too (crew.c), and the grid's
                                    hostesses all made, posed as the game poses them at 2 (race.c girls_place). Every
                                    player sees the crew, and the stops last as long for everyone: with ~Pit Crew Sets
-                                   The Minimum Stop a stop's length depends on a crew being loaded (two players of 5
-                                   December 2026 in a race, one at 0: no crew, shorter stops). The menu keeps showing
-                                   and saving the player's value. 0: the PLR's value, as the game. Read at a track's
-                                   load */
+                                   The Minimum Stop a stop's length depends on a crew being loaded (two players in a
+                                   race, one at 0: no crew, shorter stops). The menu keeps showing and saving the
+                                   player's value. 0: the PLR's value, as the game. Read at a track's load */
     PORT_PIT_CREW_OPEN_PACE,    /* ~Pit Crew Open-Wheel Pace: with ~Pit Crew Sets The Minimum Stop, the speed the open-wheel
                                    set (crew.ini Kind=Open) plays its service's gestures at (1 the clips' own speed; the
                                    closed-wheel set always plays them at 1): the open-wheelers' stops are the quicker ones.
                                    1.5 makes the F1 set's four-tyre work (10.5 s at its clips' speed) fit an installed F1
                                    car's refuelling stop (BMW F1 2007: TireTime 5.5 s, about 7 s with its fuel) */
-    PORT_PIT_CREW_CLOSED_PACE,  /* ~Pit Crew Closed-Wheel Pace: the same for the closed-wheel set (Kind=Closed) on a closed
-                                   car. Its clips do a side's front wheel then its rear one with two men a side, so a
-                                   four-tyre change takes 24.9 s at the clips' speed, twice the 7 to 12 s of the installed
-                                   closed cars' services; 2 brings it to about 12.5 s (the user's choice, 22 November 2026) */
+    PORT_PIT_CREW_CLOSED_PACE,  /* ~Pit Crew Closed-Wheel Pace: the same for the closed-wheel set (Kind=Closed) on a
+                                   closed car. Its clips do a side's front wheel then its rear one with two men a side,
+                                   so a four-tyre change takes 24.9 s at the clips' speed, twice the 7 to 12 s of the
+                                   installed closed cars' services; 2 brings it to about 12.5 s (the user's choice) */
     PORT_PIT_CREW_STOCK_CARS,   /* ~Pit Crew Stock Cars: with ~Pit Crew Car Kind, a car that is not an open-wheeler and whose
                                    HDV applies the game's stock car rules ([GENERAL] Rules=1, the garage's rules for stock
                                    cars, spec_garage_moniteur 3.6) is a stock car: the stock-car set (crew.ini Kind=Stock),
                                    else the closed-wheel set. rFactor has no other stock-car key; installed: the three
                                    NSC06 HDVs only. 0: a closed car. Read at each stop */
-    PORT_PIT_CREW_STOCK_PACE,   /* ~Pit Crew Stock-Car Pace: with ~Pit Crew Sets The Minimum Stop, the speed the stock-car set
-                                   (Kind=Stock) plays its service's gestures at on a stock car. Its four wheel men each do
-                                   one wheel in the game's own jacks' windows (NSC06 TireTime 6.5 s two tyres, 11.5 s four:
-                                   the right side lifted 1.2 to 6.5 s, the left 6.2 to 11.5 s, sub_563220); the men of the
-                                   side served first take 9.80 s (garage on the clips' side) or 10.50 s (mirrored) at the
-                                   clips' speed to close and work, 6.4 s from the service's start to that side's drop:
-                                   from 1.64 on every tyre stays inside the game's windows on either side; 1.65 */
+    PORT_PIT_CREW_STOCK_PACE,   /* ~Pit Crew Stock-Car Pace: with ~Pit Crew Sets The Minimum Stop, the speed the
+                                   stock-car set (Kind=Stock) plays its service's gestures at on a stock car. Its four
+                                   wheel men each do one wheel in the game's own jacks' windows (NSC06 TireTime 6.5 s
+                                   two tyres, 11.5 s four: the right side lifted 1.2 to 6.5 s, the left 6.2 to 11.5 s);
+                                   the men of the side served first take 9.80 s (garage on the clips' side) or 10.50 s
+                                   (mirrored) at the clips' speed to close and work, 6.4 s from the service's start to
+                                   that side's drop: from 1.64 on every tyre stays inside the game's windows on either
+                                   side; 1.65 */
     PORT_PIT_CREW_TEAM_COLOURS, /* ~Pit Crew Team Colours: the animated crew of each car (the player's, the AI cars' with ~AI
                                    Pit Crews) dressed in its car's colours: its coveralls and helmet (crew.ini TeamSuit=,
                                    TeamHelmet=) coloured on one fixed motif with the two or three most present colours of
@@ -467,8 +514,19 @@ typedef enum PortChoice {
                                    atmosphere of the game's hour and sun, the moon, the stars, volumetric clouds from the
                                    weather, the lightning, the scene's fog at the horizon; 0 the game's sky pictures. The
                                    Vita keeps the game's (its GPU has no room for the march). Read at a session's start */
+    PORT_SKY_AFTER_SCENE,       /* ~Sky After The Scene (docs/PORTING_PC.md "The sky after the scene"): the sky's buckets
+                                   (the dome's clouds, the sky's lots) drawn after the opaque scene and the cars, at the
+                                   far plane where nothing covers them, instead of first under everything: the same
+                                   picture, the clouds' march only where the sky shows. 0 first, as the game. The Vita
+                                   keeps the game's order (its tiles hide what is covered by themselves) */
     PORT_SKY_CLOUD_STEPS,       /* ~Sky Cloud Steps: the samples of the clouds' march per pixel (8..256): the quality and
                                    the cost of ~Dynamic Sky */
+    PORT_SKY_CLOUD_DEFINITION,  /* ~Sky Cloud Definition (docs/PORTING_PC.md "The cheaper versions of the effects"): the
+                                   dynamic sky's march made at the main view's definition (1), or at half (2) or a
+                                   quarter (4) of its width and height in a picture of its own before the view, then
+                                   laid on the dome (bilinear) where the sky shows: the same volumetric clouds, softer,
+                                   for a quarter or a sixteenth of their pixels; the low presets'. The Vita has no
+                                   march */
     PORT_SKY_CLOUD_VOLUME,      /* ~Sky Cloud Volume (PORTING "Dynamic sky, clouds, weathers and storms (the port's own)"):
                                    the clouds' light resolved at their surface: the march steps back and goes on at a
                                    quarter of its step where it meets a cloud, the sun's light marched from 25 m in
@@ -595,6 +653,11 @@ typedef enum PortChoice {
     PORT_AO_RADIUS,             /* ~Ambient Occlusion Radius: how far (metres) a surface looks for what hides its sky */
     PORT_AO_STRENGTH,           /* ~Ambient Occlusion Strength: the occlusion to this power (1 the measure, 2 twice as
                                    dark in its own terms) */
+    PORT_AO_HALF,               /* ~Ambient Occlusion Half (docs/PORTING_PC.md "Ambient occlusion at half definition"):
+                                   its measure (the costly pass) at half the screen's definition on each side, then its
+                                   blur brings it back to the screen's pixels, each pixel taking the measures whose
+                                   points lie on its own plane (a bilateral upsampling): a quarter of the measure's
+                                   cost. 0 the measure at every pixel of the screen */
     PORT_MOD_SHADER_SHADOWS,    /* ~Mod Shader Shadows: a mod's own HLSL shader (RallyWorld's tracks) reads the sun's
                                    cascades and the clouds' map as the port's programs do: its pixel shader is wrapped by
                                    the backend, which finds the pixel's point from its depth and gives the shader the
@@ -623,6 +686,12 @@ typedef enum PortChoice {
                                    scenery's details at half their distances, our car and the others that look big
                                    enough; no sky, no effects), its depth marched along the reflected ray where the
                                    march in the last picture finds nothing. 0 the last picture alone */
+    PORT_WET_REFLECTION_STEPS,  /* ~Wet Reflection Steps (docs/PORTING_PC.md "The cheaper versions of the effects"): the
+                                   steps of ~Wet Reflections' march along the reflected ray in the last picture, 28
+                                   (each step of the full march), 14 or 7 (every second or fourth of the same march:
+                                   as far, coarser; its bisection at the hit kept) and ~Wet Mirror View's 24, 12 or 6
+                                   alike; the cheaper reflections of the low presets. 0 the full march. The Vita has
+                                   no march */
     PORT_PUDDLES,               /* ~Puddles: the standing water of ~Standing Water's map drawn on the wet ground where it
                                    lies (a texture of its depth, the same water the physics finds): flat water that
                                    mirrors the scene, the rain's rings in it, a fixed noise only roughening its edges;
@@ -748,7 +817,7 @@ typedef enum PortChoice {
                                    (its textures) to every later car's */
     PORT_TREAD_PER_WHEEL,       /* ~Tread Per Wheel (the same section): each wheel's TREAD materials show the image of
                                    the compound mounted on that wheel (a front and a rear compound may differ). 0 the
-                                   game's: one image for the car, the compound mounted last (sub_588B50) */
+                                   game's: one image for the car, the compound mounted last */
     PORT_HEADLIGHTS_IN_RAIN,    /* ~Headlights In Rain: the cars' headlamps light the port's rain in their cones (the
                                    streaks brighter, a glow of the mist), the tail lamps about them. 0 the scene's light
                                    only */
@@ -771,12 +840,27 @@ typedef enum PortChoice {
     PORT_RAIN_SPLASH_PIXELS,    /* ~Rain Splash Pixels: the least width on the screen (pixels) of a splash's crown drawn
                                    by itself; a smaller one goes to the veil. The reach of the splashes drawn one by one
                                    follows the screen's definition and the view's angle */
+    PORT_RAIN_SPLASH_DEFINITION, /* ~Rain Splash Definition (docs/PORTING_PC.md "The cheaper versions of the effects"):
+                                   the splashes, the spray and their veil drawn at the main view's definition and
+                                   samples (1), or (2) in a picture of half its width and height with one sample, laid
+                                   over the view by their depths (each pixel the half picture's nearest texels whose
+                                   depth is like its own): the same effects, a quarter of their pixels; the low
+                                   presets'. The Vita draws them as 1 */
+    PORT_RAIN_SPLASH_ONE_SAMPLE, /* ~Rain Splash One Sample (docs/PORTING_PC.md "The splashes in a picture of one
+                                   sample"): at ~Rain Splash Definition 1 on a screen of several samples (FSAA), the
+                                   splashes, the spray and their veil drawn at the view's definition into a picture of
+                                   one sample, tested against the screen's depth, then laid over the view once a pixel:
+                                   each of their layers blended once a pixel, not once a sample (a soft mist needs no
+                                   anti-aliasing). 0 (the PC's): drawn in the screen, at its samples; 1 is not the same
+                                   picture (a dense mist up to 61 levels of 255 brighter: its many faint layers summed
+                                   with 10 bits of mantissa in the picture, 6 in the screen's R11G11B10F) nor faster on
+                                   the bench. The Vita has one sample */
     PORT_RAIN_SPLASH_BUDGET,    /* ~Rain Splash Budget: the most splashes drawn one by one in a frame (the processor
                                    builds each): past it, the least drop drawn by itself grows with the distance (the
                                    others go to the veil) */
     PORT_RAIN_SPLASH_WORKERS,   /* ~Rain Splash Workers: worker threads that build the splashes beside the drawing thread
-                                   (each a fixed share: the same splashes whatever the count); -1 the machine's cores but
-                                   one, four at most; 0 the drawing thread alone */
+                                   (the same splashes whatever the count); -1 the machine's cores but one, twelve at
+                                   most; 0 the drawing thread alone */
     PORT_SPRAY_DROPS,           /* ~Spray Drops (PORTING "The cars' spray: drops thrown by the wheels (port choice)"):
                                    with ~Rain Splashes, the cars' spray as drops thrown by each wheel where it is, by the
                                    water under it then (~Dry Line's cells, else the game's wetness, and the standing
@@ -911,6 +995,11 @@ typedef enum PortChoice {
     /* The console's resources: these act only when it runs short. */
     PORT_GPU_MEMORY_BUDGET,     /* ~GPU Memory Budget: levels added to the textures while the GPU heaps cannot hold the
                                    game's, memory held back, the track's maps raised again after the load */
+    PORT_LOT_RUN_LIST,          /* ~Lot Run List (docs/PORTING_PC.md "The track's merged draws grow with the frame"): the
+                                   room of a frame's list of merged draws (the visible stretches of the lots of one
+                                   material copied one after the other, one draw for them all), thousands of indices;
+                                   past it the frame's other stretches are drawn one by one. 0: the list grows to the
+                                   most a frame asked for (a quarter more), the draws the same, fewer of them */
     PORT_LOAD_PAUSES,           /* ~Load Pauses: frames of the port during a race load, for vitaGL to give memory back (six
                                    once the showroom's car is gone, every 6 MiB of textures sent, before each plan of the
                                    budget): the game's loading screen presented again as it stands (loadbar.h), black
@@ -938,9 +1027,9 @@ typedef enum PortChoice {
     PORT_GROUND_PLANES,         /* ~Ground Planes: 0 the game's ground (hat.h: the triangles cut, smoothed and put back
                                    together, each with its surface of the second degree), and a track whose ground finds
                                    no memory does not load; 1 the scene's triangles as they are, each its plane (the
-                                   port's ground before 16 November 2026: for comparisons); 2 the game's ground, and
-                                   the planes when the memory to build it is short (the console), instead of the load
-                                   failing. Read when a track loads */
+                                   port's former ground: for comparisons); 2 the game's ground, and the planes when the
+                                   memory to build it is short (the console), instead of the load failing. Read when a
+                                   track loads */
     PORT_SHADOW_MAP_MAX_SIZE,   /* ~Shadow Map Max Size: a shadow map's side capped at this many texels (shadows.c,
                                    spec_ombres 3.1: the size written on the caster's line, 32 to 2 048, and the Shadow
                                    Cache's): the console's GPU memory (a map is an RGBA target: 64 KiB at 128, 1 MiB
@@ -996,137 +1085,140 @@ typedef enum PortChoice {
                                    it stands against the stock white picture, at the same luminance; a white picture
                                    keeps the warm white; the light on the ground, in the air and the wet glints. 0 the
                                    warm white for every car. No cost a frame: 1 on the Vita too, where ~Beam Light is 0 */
-    PORT_PROJECTOR_PER_CAR,     /* ~Projector Per Car (PORTING "Headlight beams as light (port choice)"; the user's wish,
-                                   27 November 2026): each car's headlight projector picture is the file its own GEN's
-                                   window finds for its Texmap (an archive and its member, or a loose file), so two cars
-                                   whose pictures differ keep their own, and with ~Beam Colour From The Mod their own
-                                   lamps' colour; two cars that find the same file share it. 0 the game's: one picture
-                                   per name for the whole scene, the first car loaded that names it giving it to every
-                                   other (spec_phares 14). 1 on the Vita too (a few small pictures more at a load,
-                                   nothing a frame). Hidden in the launcher (no switch wanted) */
-    PORT_MOD_ARCHIVES,          /* ~Mod Archives (PORTING "Mod archives (port choice)"; the player's wish, 27 November
-                                   2026; modfs.h): the .zip and .7z files of the game's Mods folder read as if they were
-                                   unpacked in the game's folders, and never written: a stored member read in place, a
-                                   compressed one unpacked once into the port's cache. 1 the .zip files only, 2 the .zip
-                                   and .7z files, 0 none: the game's folders alone, as the game. Without an archive in
-                                   Mods nothing changes. Read at the start: the machine's value or rfpc.ini's line. The
-                                   Vita's 1: a 7z block's decoder holds its dictionary, 16 to 64 MiB, in the console's
-                                   heap */
-    PORT_MOD_MENUS,             /* ~Mod Menus (PORTING "Mod archives (port choice)", its conflicts; the player's choice,
-                                   28 November 2026): the menus of the series' archive, its files under UIData (UI.OSC
-                                   and its MAS files), read in place of the game's, as in the game with the mod unpacked
-                                   over its folder. 0 the game's menus whatever the series; the rest of the series'
+    PORT_PROJECTOR_PER_CAR,     /* ~Projector Per Car (PORTING "Headlight beams as light (port choice)"; the user's
+                                   wish): each car's headlight projector picture is the file its own GEN's window finds
+                                   for its Texmap (an archive and its member, or a loose file), so two cars whose
+                                   pictures differ keep their own, and with ~Beam Colour From The Mod their own lamps'
+                                   colour; two cars that find the same file share it. 0 the game's: one picture per name
+                                   for the whole scene, the first car loaded that names it giving it to every other
+                                   (spec_phares 14). 1 on the Vita too (a few small pictures more at a load, nothing a
+                                   frame). Hidden in the launcher (no switch wanted) */
+    PORT_MOD_ARCHIVES,          /* ~Mod Archives (PORTING "Mod archives (port choice)"; the player's wish; modfs.h):
+                                   the .zip files of the game's Mods folder read as if they were unpacked in the game's
+                                   folders, and never written: a stored member read in place, a compressed one unpacked
+                                   once into the port's cache. 1 on, 0 none: the game's folders alone, as the game.
+                                   Without an archive in Mods nothing changes. A 7z is never mounted (the author's
+                                   decision of 8 December 2026: its blocks are unpacked whole before any of its files is
+                                   read, minutes at a first start on a laptop; Open-rFactor.exe converts it to a zip at
+                                   its start). Read at the start: the machine's value or rfpc.ini's line */
+    PORT_MOD_MENUS,             /* ~Mod Menus (PORTING "Mod archives (port choice)", its conflicts; the player's
+                                   choice): the menus of the series' archive, its files under UIData (UI.OSC
+                                   and its MAS files, or the menus' file its rFm's OptionsDir and OSCFile name: apps.c
+                                   apps_menus_file), read in place of the game's, as in the game with the mod unpacked
+                                   over its folder, and read again at each change of series that changes them
+                                   (main.c menus_reload; PORTING "Change of series (port choice)"). 0 the game's
+                                   menus whatever the series; the rest of the series'
                                    archive's rule is unchanged. Read at the start: the machine's value or rfpc.ini's
                                    line */
-    PORT_MODS_FOLDER_ONLY,      /* ~Mods Folder Only (PORTING "Mods folder only (port choice)"; the user's wish, 3 December
-                                   2026; modfs.h, stocklist.h): under rFm, GameData\Vehicles, GameData\Locations and
+    PORT_MODS_FOLDER_ONLY,      /* (no key) Mods folder only (PORTING "Mods folder only (port choice)"; the user's wish,
+                                   always applied since 0.8.1, when the user took its switch away; modfs.h,
+                                   stocklist.h): under rFm, GameData\Vehicles, GameData\Locations and
                                    GameData\Talent only rFactor's own content (the names of a clean rFactor 1.255) and
-                                   the archives of the Mods folder are read, offline, online and on the dedicated
-                                   server. A mod installed loose there (its folder, its rFm, a VEH or a GDB added to a
-                                   folder of the game, its talents) is left out, with one line of log.txt each, and no
-                                   longer comes before an archive's file; the rest of the game's folder is read as
-                                   before. Open-rFactor.exe's Mods page tidies such a mod into a zip of Mods. 0 the
-                                   game's: every loose file read. Read at the start: the machine's value or rfpc.ini's
-                                   line */
+                                   the mods of the Mods folder are read, offline, online and on the dedicated server. A
+                                   mod installed loose there (its folder, its rFm, a VEH or a GDB added to a folder of
+                                   the game, its talents) is left out, with one line of log.txt each, and never comes
+                                   before an archive's file; the rest of the game's folder is read as before.
+                                   Open-rFactor.exe's Mods page lists such mods and says how to put them into Mods. 0
+                                   the game's: every loose file read (no line of rfpc.ini sets it any more) */
     PORT_MOD_FOLDERS,           /* ~Mod Folders (PORTING "Mod archives (port choice)", "A folder of Mods as a mod"; the
-                                   user's wish of 4 December 2026, docs/MODS.md "A mod as a folder (for modders)";
-                                   modfs.h): a folder at the top of the Mods folder (Mods\<name>\) read as a mod, exactly
-                                   as its archive would be (the same roots, the same rules), its files read where they
-                                   are each time they are opened, never written; the archive of the same name left for
-                                   it. Offline only (the user's decision of 4 December 2026): the multiplayer, hosted,
-                                   joined or dedicated, reads the archives alone. 0: the folders of Mods are not read,
-                                   as before. With ~Mod Archives 0 no folder either. Read at the start: the machine's
-                                   value or rfpc.ini's line */
-    PORT_MENU_THEME,            /* ~Menu Theme (PORTING "Menu themes (port choice)"; docs/MODDING_THEMES.md; the user's wish,
-                                   1 December 2026): the menus, the monitor and the loading screen drawn by a theme, Lua
-                                   scripts of a folder of the themes' folder (plat_themes_dir: themes beside rfpc.exe, the
-                                   VPK's app0:themes or ux0:data/rfvita/themes), the one rfpc.ini's MenuTheme names (on
-                                   the Vita ~Menu Theme Name of rfvita_options.ini): every page of UI.OSC and the port's
-                                   own, each with all its functions, through the same functions as the OSC pages (theme.c,
-                                   theme_api.c). 0 the game's menus, as the game; ~Mod Menus 1 comes first (the series'
-                                   menus, no theme). A theme not found, refused or stopped by an error gives the game's
-                                   menus back, a line in log.txt and a message on the screen. Read at the start: the
-                                   machine's value or rfpc.ini's line */
+                                   user's wish, docs/MODS.md "A mod as a folder (for modders)"; modfs.h): a folder at
+                                   the top of the Mods folder (Mods\<name>\) read as a mod, exactly as its archive would
+                                   be (the same roots, the same rules), its files read where they are each time they are
+                                   opened, never written; the archive of the same name left for it. Offline only (the
+                                   user's decision): the multiplayer, hosted, joined or dedicated, reads the archives
+                                   alone. 0: the folders of Mods are not read, as before. With ~Mod Archives 0 no folder
+                                   either. Read at the start: the machine's value or rfpc.ini's line */
+    PORT_MENU_THEME,            /* ~Menu Theme (PORTING "Menu themes (port choice)"; docs/MODDING_THEMES.md; the user's
+                                   wish): the menus, the monitor and the loading screen drawn by a theme, Lua scripts of
+                                   a folder of the themes' folder (plat_themes_dir: themes beside rfpc.exe, the VPK's
+                                   app0:themes or ux0:data/rfvita/themes), the one rfpc.ini's MenuTheme names (on the
+                                   Vita ~Menu Theme Name of rfvita_options.ini): every page of UI.OSC and the port's
+                                   own, each with all its functions, through the same functions as the OSC pages
+                                   (theme.c, theme_api.c). 0 the game's menus, as the game; ~Mod Menus 1 comes first
+                                   (the series' menus, no theme). A theme not found, refused or stopped by an error
+                                   gives the game's menus back, a line in log.txt and a message on the screen. Read at
+                                   the start: the machine's value or rfpc.ini's line */
     PORT_THEME_SCREENS,         /* ~Theme Screens (docs/MODDING_THEMES.md, "Screen classes and the safe zone"): the screens
                                    the picture spans, for a theme's layout: 0 guessed from the ratio (4.2 and wider:
                                    three), 1 one, 3 three (three 5:4 screens make 3.75, which the ratio takes for one wide
                                    screen). Nothing without a menu theme */
-    PORT_SERIES_REFRESH,        /* ~Series Refresh (PORTING "Change of series (port choice)"; the user's decision, 30
-                                   November 2026: "at a change of series everything must be refreshed correctly", "if
-                                   we must do better than the real game, we do"): a series chosen in the menus after
-                                   the start is drawn and heard as a start on it would: the shaders of its ShadersDir
-                                   and every program made again (shaders.c shaders_series_reset), the car models let go
-                                   of (the showroom's loaded again, with its VehiclesDir's vview.scn), the menus' sounds
-                                   of its OptionsSounds, the pictures read from the game's folders. 0 the game's: the
-                                   shaders and the menus' sounds of the series the program started with, kept for the
-                                   whole run (VidMan::Enter, sub_48E5E0; spec_reglages E.4), so that the materials of
-                                   another series' shaders fall to their lower levels (the reflections of Shift Street's
-                                   cars gone after a start on F1 2000). 1 on the Vita too. Hidden in the launcher (no
-                                   switch wanted) */
-    PORT_MOD_DOWNLOADS,         /* ~Mod Downloads (PORTING "The downloads"; the user's wish, 1 December 2026: "the
+    PORT_SERIES_REFRESH,        /* ~Series Refresh (PORTING "Change of series (port choice)"; the user's decision: "at a
+                                   change of series everything must be refreshed correctly", "if we must do better than
+                                   the real game, we do"): a series chosen in the menus after the start is drawn and
+                                   heard as a start on it would: the shaders of its ShadersDir and every program made
+                                   again (shaders.c shaders_series_reset), the car models let go of (the showroom's
+                                   loaded again, with its VehiclesDir's vview.scn), the menus' sounds of its
+                                   OptionsSounds, its MusicDir's music at once (sound.c music_series_switch: the track
+                                   of the series left goes out over a second), the pictures read from the game's
+                                   folders. 0 the game's: the shaders
+                                   and the menus' sounds of the series the program started with, kept for the whole run
+                                   (VidMan::Enter; spec_reglages E.4), so that the materials of another series' shaders
+                                   fall to their lower levels (the reflections of Shift Street's cars gone after a start
+                                   on F1 2000). 1 on the Vita too. Hidden in the launcher (no switch wanted) */
+    PORT_MOD_DOWNLOADS,         /* ~Mod Downloads (PORTING "The downloads"; the user's wish: "the
                                    Autodownloads must always be on by default"): a server offers its joiners the files
                                    they lack and a client asks for them whatever Multiplayer.ini says (the game's Enable
                                    Autodownloads and Request Autodownloads, both 0 by default and both needed,
                                    spec_multijoueur 14). The download box still asks the player at each join, with the
                                    same list of the files allowed and the same checks. 0 the game's: the two keys of
                                    Multiplayer.ini decide */
-    PORT_DOWNLOAD_RATE_LIMIT,   /* ~Download Rate Limit (docs/MULTIPLAYER.md, "The downloads' speed"; the author's trial of 2
-                                   December 2026: a mod of 689 MiB would have taken 35 hours inside the game's budget):
-                                   the files' bytes of the mod downloads travel in a flow of their own (netflow.h),
-                                   outside the budget the game gives a client (spec_multijoueur 10.3, kept for the race),
-                                   under a congestion control that finds the line's speed by itself (LEDBAT's delay
-                                   target with TCP's slow start and loss recovery; quiet while a race runs on either
-                                   machine). This is its ceiling in KiB/s: a server's for all its downloads together, a
-                                   client's for its own; 0 none (automatic), the default on the PC and the Vita: nothing
-                                   to set. Hidden in the launcher */
-    PORT_INTERNET_LIST,         /* ~Internet List (docs/MULTIPLAYER.md, step 4; manual, "The Internet list (step 4)"; the
-                                   author's decisions of 1 December 2026: "the list must fill by itself", independent of
-                                   any service): the game's Internet list came from ISI's matchmaker, closed
-                                   (spec_multijoueur 16); the port finds its servers in BitTorrent's DHT (netdht.c,
-                                   netfind.c): a server announces its query port there, the server list looks it up when
-                                   it opens (Multiplayer Enum Type 1, the game's default) with the servers already seen,
-                                   the LAN and the favourites at once. The first start alone asks the public bootstrap
-                                   nodes of the BitTorrent programs (an empty node cache), never again. 0: no DHT, the
-                                   LAN, the favourites and the addresses typed only. Hidden in the launcher (the list's
-                                   REFRESH LIST TYPE, Multiplayer Enum Type, chooses the LAN alone) */
-    PORT_ROUTER_PORT,           /* ~Router Port (docs/MULTIPLAYER.md, step 4, "Home routers"; the author's decision of 1
-                                   December 2026: a box of the creation page, ticked by default and kept): a server asks
-                                   the player's own router, its default gateway and no other machine, to forward its two
-                                   UDP ports to this machine (PCP, NAT-PMP or UPnP IGD, netgate.c) and gives them back at
-                                   its end; then another port node is asked to reach them (the game's Hosting Test, made
-                                   by the port). 0: the router is not asked: the ports forwarded by hand, as in the game.
-                                   The box writes the profile's rfvita_options.ini. Hidden in the launcher (the creation
+    PORT_DOWNLOAD_RATE_LIMIT,   /* ~Download Rate Limit (docs/MULTIPLAYER.md, "The downloads' speed"; the author's
+                                   trial: a mod of 689 MiB would have taken 35 hours inside the game's budget): the
+                                   files' bytes of the mod downloads travel in a flow of their own (netflow.h), outside
+                                   the budget the game gives a client (spec_multijoueur 10.3, kept for the race), under
+                                   a congestion control that finds the line's speed by itself (LEDBAT's delay target
+                                   with TCP's slow start and loss recovery; quiet while a race runs on either machine).
+                                   This is its ceiling in KiB/s: a server's for all its downloads together, a client's
+                                   for its own; 0 none (automatic), the default on the PC and the Vita: nothing to set.
+                                   Hidden in the launcher */
+    PORT_INTERNET_LIST,         /* ~Internet List (docs/MULTIPLAYER.md, step 4; manual, "The Internet list (step 4)";
+                                   the author's decisions: "the list must fill by itself", independent of any service):
+                                   the game's Internet list came from ISI's matchmaker, closed (spec_multijoueur 16);
+                                   the port finds its servers in BitTorrent's DHT (netdht.c, netfind.c): a server
+                                   announces its query port there, the server list looks it up when it opens
+                                   (Multiplayer Enum Type 1, the game's default) with the servers already seen, the LAN
+                                   and the favourites at once. The first start alone asks the public bootstrap nodes of
+                                   the BitTorrent programs (an empty node cache), never again. 0: no DHT, the LAN, the
+                                   favourites and the addresses typed only. Hidden in the launcher (the list's REFRESH
+                                   LIST TYPE, Multiplayer Enum Type, chooses the LAN alone) */
+    PORT_ROUTER_PORT,           /* ~Router Port (docs/MULTIPLAYER.md, step 4, "Home routers"; the author's decision: a
+                                   box of the creation page, ticked by default and kept): a server asks the player's own
+                                   router, its default gateway and no other machine, to forward its two UDP ports to
+                                   this machine (PCP, NAT-PMP or UPnP IGD, netgate.c) and gives them back at its end;
+                                   then another port node is asked to reach them (the game's Hosting Test, made by the
+                                   port). 0: the router is not asked: the ports forwarded by hand, as in the game. The
+                                   box writes the profile's rfvita_options.ini. Hidden in the launcher (the creation
                                    page's box) */
-    PORT_ONLINE_MONITOR_REPLAY, /* ~Online Monitor Replay (the user's trial of 2 December 2026: a client back at the monitor
-                                   vanished from the host's screen every 2 s): the monitor's instant replay (Auto Monitor
-                                   Replay, the Instant Replay command there) in a multiplayer session. The game plays it
-                                   while the session goes on (sub_44DDE0: online only at the monitor, never paused); the
-                                   port plays it with the session waiting (its replay poses the player's car, the one the
-                                   network sends), which online stops the session's clock and the car's states. 0: not
-                                   played online, the monitor stays live; 1: played, the session waiting (as before 2
-                                   December 2026). Hidden in the launcher */
-    PORT_MP_BOX_KEYS,           /* ~MP Box Keys (the user's trial of 2 December 2026: "Join timed out." could not be closed):
-                                   the multiplayer's boxes the game's menus give no key (JOIN FAILURE PAGE,
+    PORT_ONLINE_MONITOR_REPLAY, /* ~Online Monitor Replay (the user's trial: a client back at the monitor vanished from
+                                   the host's screen every 2 s): the monitor's instant replay (Auto Monitor Replay, the
+                                   Instant Replay command there) in a multiplayer session. The game plays it while the
+                                   session goes on (online only at the monitor, never paused); the port plays it with
+                                   the session waiting (its replay poses the player's car, the one the network sends),
+                                   which online stops the session's clock and the car's states. 0: not played online,
+                                   the monitor stays live; 1: played, the session waiting (the port's former way).
+                                   Hidden in the launcher */
+    PORT_MP_BOX_KEYS,           /* ~MP Box Keys (the user's trial: "Join timed out." could not be closed): the
+                                   multiplayer's boxes the game's menus give no key (JOIN FAILURE PAGE,
                                    NO_PLAYER_CARS_PAGE, MULTI CLIENT PASSWORD ENTRY: no EnterTarget, no EscTarget) close
                                    with the keyboard and the pad, in the game's menus and under a theme: Enter or Cross
                                    (A) presses the message's button, Escape or Circle (B) goes back to the server list;
                                    the port's download box (main.c dlbox_input) takes Enter (Download), Escape (Refuse)
                                    and the pad's Cross at the pointer. 0: the game's, their button with the mouse only
                                    (and the pad's pointer). Hidden in the launcher */
-    PORT_DHT_RENDEZVOUS,        /* ~DHT Rendezvous (docs/MULTIPLAYER.md, "Step 4: the rendezvous"; the author's request of 1
-                                   December 2026: play with a friend at home without setting anything, his box refusing
-                                   UPnP; the DHT alone, no rendezvous service, no relay, no third player): a client that
-                                   cannot reach a server of the Internet list announces its own address under a key of
-                                   that server in the DHT (netfind.h), the server reads its keys every few seconds and
-                                   both send at once (hole punching), for the list and then for the join; tried after
-                                   the direct way and before an introducer. 0: the direct way and the introducers only.
-                                   Hidden in the launcher */
-    PORT_IPV6,                  /* ~IPv6 (docs/MULTIPLAYER.md, "Step 4: IPv6"; the author's request of 1 December 2026: his line has
-                                   IPv6, his box refuses UPnP in IPv4): every socket of the multiplayer has an IPv6 side
+    PORT_DHT_RENDEZVOUS,        /* ~DHT Rendezvous (docs/MULTIPLAYER.md, "Step 4: the rendezvous"; the author's request:
+                                   play with a friend at home without setting anything, his box refusing UPnP; the DHT
+                                   alone, no rendezvous service, no relay, no third player): a client that cannot reach
+                                   a server of the Internet list announces its own address under a key of that server in
+                                   the DHT (netfind.h), the server reads its keys every few seconds and both send at
+                                   once (hole punching), for the list and then for the join; tried after the direct way
+                                   and before an introducer. 0: the direct way and the introducers only. Hidden in the
+                                   launcher */
+    PORT_IPV6,                  /* ~IPv6 (docs/MULTIPLAYER.md, "Step 4: IPv6"; the author's request: his line has IPv6,
+                                   his box refuses UPnP in IPv4): every socket of the multiplayer has an IPv6 side
                                    beside its IPv4 one at the same port (plat.h's PLAT_UDP_BOTH); the DHT runs a node in
-                                   each family (BEP 32), a server is announced in both and the list shows it once
-                                   (its identifier), IPv6 tried first when both sides have it, the same rendezvous and
-                                   hole punching through IPv6's firewall, its pinholes asked of the router (PCP, UPnP's
+                                   each family (BEP 32), a server is announced in both and the list shows it once (its
+                                   identifier), IPv6 tried first when both sides have it, the same rendezvous and hole
+                                   punching through IPv6's firewall, its pinholes asked of the router (PCP, UPnP's
                                    WANIPv6FirewallControl) beside the IPv4 ports. 0: IPv4 alone. The PS Vita's network
                                    library has no IPv6: 0 there. Hidden in the launcher */
     PORT_NAT_KEEPALIVE,         /* ~NAT Keepalive (same request): the seconds between two datagrams that keep a way a
@@ -1134,44 +1226,44 @@ typedef enum PortChoice {
                                    the DHT's nodes again); home routers forget a UDP way after 30 s to 2 minutes (RFC
                                    4787's REQ-5 asks 2 minutes; many keep 30 s), so 15. A session sends every second
                                    anyway. Hidden in the launcher */
-    PORT_DHT_AT_START,          /* ~DHT At Start (docs/MULTIPLAYER.md, "The DHT made reliable"; the author's request of 2
-                                   December 2026: "find the list faster"): the Internet list's DHT node starts in the
-                                   background at the main menu (its cache's nodes asked again, the dead ones left out,
-                                   this player's signed record put), so that its table is full when the list opens; 0:
-                                   it starts when the multiplayer is first used, as before. The PS Vita: 0 (its network
-                                   only when the multiplayer is used). A test run starts it only with "mpdhtboot=".
-                                   Hidden in the launcher */
-    PORT_TRANSLATED_PORT_TEXTS, /* ~Translated Port Texts (manual, "The port's texts in the game's language"; the author's request of 1
-                                   December 2026): the lines the port adds to the game's pages (the multiplayer's boxes,
-                                   lines, messages and refusals) in the language of the game's dictionary (its eight:
-                                   English UK and USA, French, German, Italian, Spanish, Brazilian Portuguese, Czech; porttext.c),
-                                   English for another; the game's own texts stay its dictionary's. 0: the port's texts in
-                                   English. Hidden in the launcher */
-    PORT_HOST_MIGRATION,        /* ~Host Migration (docs/MULTIPLAYER.md step 5, manual "Multiplayer: the server that moves
-                                   and the driver who comes back"; the author's request): the server names a backup among
-                                   its clients that passed its checks (a PC first), sends it its state each second, and
-                                   when its host leaves (he quits, his program ends, his line is cut) the backup takes the
-                                   server within 1 to 2 s: the same session, its clock, race control, standings, weather,
-                                   the AI cars driven on from where they were; the clients follow it with a short line and
-                                   no menu. Only for a server a player opened from the game: a server of the dedicated
-                                   program never moves (the author's rule of 3 December 2026). 0: the game's, the
+    PORT_DHT_AT_START,          /* ~DHT At Start (docs/MULTIPLAYER.md, "The DHT made reliable"; the author's request:
+                                   "find the list faster"): the Internet list's DHT node starts in the background at the
+                                   main menu (its cache's nodes asked again, the dead ones left out, this player's
+                                   signed record put), so that its table is full when the list opens; 0: it starts when
+                                   the multiplayer is first used, as before. The PS Vita: 0 (its network only when the
+                                   multiplayer is used). A test run starts it only with "mpdhtboot=". Hidden in the
+                                   launcher */
+    PORT_TRANSLATED_PORT_TEXTS, /* ~Translated Port Texts (manual, "The port's texts in the game's language"; the
+                                   author's request): the lines the port adds to the game's pages (the multiplayer's
+                                   boxes, lines, messages and refusals) in the language of the game's dictionary (its
+                                   eight: English UK and USA, French, German, Italian, Spanish, Brazilian Portuguese,
+                                   Czech; porttext.c), English for another; the game's own texts stay its dictionary's.
+                                   0: the port's texts in English. Hidden in the launcher */
+    PORT_HOST_MIGRATION,        /* ~Host Migration (docs/MULTIPLAYER.md step 5, manual "Multiplayer: the server that
+                                   moves and the driver who comes back"; the author's request): the server names a
+                                   backup among its clients that passed its checks (a PC first), sends it its state each
+                                   second, and when its host leaves (he quits, his program ends, his line is cut) the
+                                   backup takes the server within 1 to 2 s: the same session, its clock, race control,
+                                   standings, weather, the AI cars driven on from where they were; the clients follow it
+                                   with a short line and no menu. Only for a server a player opened from the game: a
+                                   server of the dedicated program never moves (the author's rule). 0: the game's, the
                                    server closes with its host (spec_multijoueur 8.8.1: "Connection lost", the main menu
                                    5 s later). Hidden in the launcher */
-    PORT_MP_CAR_HOLD,           /* ~MP Car Hold (step 5; the author's answer of 1 December 2026: 5 minutes): seconds the
-                                   server's AI drives the car of a driver who left a race (his line cut, his program
-                                   ended), his place kept (in a race only: the author's rule of 3 December 2026; in the
-                                   other sessions the game's rule at once); he takes it back from his machine with the
-                                   secret his join received or his player key, his machine taking the car where it is.
-                                   Past it the game's rule (spec_multijoueur 8.8): the car removed, its laps kept for his
-                                   return. 0: the game's at once. The host sets it (rfpc.ini or rfvita_options.ini). Hidden in the launcher */
+    PORT_MP_CAR_HOLD,           /* ~MP Car Hold (step 5; the author's answer: 5 minutes): seconds the server's AI drives
+                                   the car of a driver who left a race (his line cut, his program ended), his place kept
+                                   (in a race only: the author's rule; in the other sessions the game's rule at once);
+                                   he takes it back from his machine with the secret his join received or his player
+                                   key, his machine taking the car where it is. Past it the game's rule
+                                   (spec_multijoueur 8.8): the car removed, its laps kept for his return. 0: the game's
+                                   at once. The host sets it (rfpc.ini or rfvita_options.ini). Hidden in the launcher */
     PORT_MP_NET_RATE,           /* ~MP Net Rate (docs/MULTIPLAYER.md, "The modern network"; manual "Multiplayer: the
-                                   modern network"; the author's choice of 4 December 2026: one modern network, no
-                                   choice of the game's): states a second, NET_HZ_MIN to NET_HZ_MAX. A client's car goes
-                                   to its server at the lower of its own and its server's, and the server sends every
-                                   other car to each client at the lower of its own and that client's, each stream at
-                                   what its line carries (netflow.h, NetFlowRate: the rate starts at the full one, drops
-                                   at losses or a queue that grows, comes back slowly), never under the game's slowest
-                                   (4 Hz a client's car, 6 the relay); when the bytes run short, the game's order
+                                   modern network"; the author's choice: one modern network, no choice of the game's):
+                                   states a second, NET_HZ_MIN to NET_HZ_MAX. A client's car goes to its server at the
+                                   lower of its own and its server's, and the server sends every other car to each
+                                   client at the lower of its own and that client's, each stream at what its line
+                                   carries (netflow.h, NetFlowRate: the rate starts at the full one, drops at losses or
+                                   a queue that grows, comes back slowly), never under the game's slowest (4 Hz a
+                                   client's car, 6 the relay); when the bytes run short, the game's order
                                    (spec_multijoueur 10.4: the nearest first, in full then in the short form). The
                                    declared connection of Multiplayer.ini (Net Connection Type, Upstream and Downstream
                                    Rated KBPS, /set upload, /set download: 10.1 to 10.3) is ignored, and its rows are
@@ -1181,40 +1273,56 @@ typedef enum PortChoice {
                                    client's clock taken from the answer of the shortest round trip among its last 8 (the
                                    others carry the line's jitter) and corrected at 2 % of the time, 10 % while more
                                    than 100 ms is left (the game shifts it at once each second, spec_multijoueur 11.1,
-                                   sub_52A1C0: every remote car jumped by its speed times the shift); the relay's and a
-                                   client's sends on their due times (the game's next one from the frame that sent: a
-                                   frame's lateness lost each time); a remote car's pose
-                                   carried between the springs' sub-steps by the shown car's own velocity (the game's by
-                                   the target's, 11.3, sub_5BF780: a saw-tooth at 40 Hz while the springs pull). 0: the
-                                   game's. Hidden in the launcher */
+                                   every remote car jumped by its speed times the shift); the relay's and a client's
+                                   sends on their due times (the game's next one from the frame that sent: a frame's
+                                   lateness lost each time); a remote car's pose carried between the springs' sub-steps
+                                   by the shown car's own velocity (the game's by the target's, 11.3, a saw-tooth at 40
+                                   Hz while the springs pull). 0: the game's. Hidden in the launcher */
     PORT_MP_CHEAT_CHECKS,       /* ~MP Cheat Checks (docs/MULTIPLAYER.md, "Cheating"; manual "Multiplayer: the cheating
-                                   checks"; the author's request of 3 December 2026): the server reads each state a client
-                                   sends of its own car, and each line it crosses, against what a car can do (netcheat.h:
-                                   a move longer than its speeds allow to no place the game puts a car, a speed above its
-                                   gearing's, positions that disagree with its speeds, a car high over the ground without
-                                   falling, a clock ahead of the server's, the lap's line crossed far from it, a lap far
-                                   shorter than the track or faster than the car's top speed allows), with margins an
-                                   honest car never passes; a car past one is reported (the server's log, its host's
-                                   screen, its administrators' chat), with its numbers. The game checks none of these
+                                   checks"; the author's request): the server reads each state a client sends of its own
+                                   car, and each line it crosses, against what a car can do (netcheat.h: a move longer
+                                   than its speeds allow to no place the game puts a car, a speed above its gearing's,
+                                   positions that disagree with its speeds, a car high over the ground without falling,
+                                   a clock ahead of the server's, the lap's line crossed far from it, a lap far shorter
+                                   than the track or faster than the car's top speed allows), with margins an honest car
+                                   never passes; a car past one is reported (the server's log, its host's screen, its
+                                   administrators' chat), with its numbers. The game checks none of these
                                    (spec_multijoueur 12.1, 12.2). 0: the game's, nothing checked. The Vita never hosts a
                                    server: 0 there */
     PORT_MP_CHEAT_KICK,         /* ~MP Cheat Kick (the same): a driver kicked by the server once his car was reported this
                                    many times (each report at least 10 s after the last of its kind), as the
                                    administrator's /kick. 0 (the default): never, the reports only (the people decide, as
                                    in the game: /kick, /ban, the votes) */
-    PORT_MP_USED_CARS,          /* ~MP Used Cars (docs/MULTIPLAYER.md, "The cars in use"; the author's request of 4
-                                   December 2026): a server with Unique Vehicle Check says which cars are in use and by
-                                   whom (protocol 19: asked from the Join page, kept up to date in the session); the
-                                   client's vehicle list marks them, refuses one with the game's message line, and a car
-                                   the server still refuses (two drivers at once) brings the driver back to the vehicle
-                                   choice instead of the plain disconnection. 0: the game's (no list, the server's
-                                   refusal only). Hidden in the launcher */
+    PORT_MP_USED_CARS,          /* ~MP Used Cars (docs/MULTIPLAYER.md, "The cars in use"; the author's request): a
+                                   server with Unique Vehicle Check says which cars are in use and by whom (protocol 19:
+                                   asked from the Join page, kept up to date in the session); the client's vehicle list
+                                   marks them, refuses one with the game's message line, and a car the server still
+                                   refuses (two drivers at once) brings the driver back to the vehicle choice instead of
+                                   the plain disconnection. 0: the game's (no list, the server's refusal only). Hidden
+                                   in the launcher */
+    PORT_MP_READY_START,        /* ~MP Ready Start (docs/MULTIPLAYER.md, "The start when every driver is ready"; manual
+                                   "Multiplayer: the race's joiner and the start when every driver is ready"; the
+                                   author's request of 7 December 2026; protocol 23): an online race's start waits for
+                                   its drivers. Each one says he is ready (DRIVE at the monitor, or the READY button the
+                                   port draws on it), every ready driver gets into his car on the grid at the same
+                                   moment once all are ready, and the countdown (~MP Ready Countdown) ends the wait: a
+                                   driver not ready then stays in his garage, disqualified ("Not ready for the start").
+                                   A driver who joins during the countdown gets a car and is waited for. The game's
+                                   clock rule follows it (spec_multijoueur 8.9: no start before 32 or 35 s of the
+                                   session; 3 s for every car to be in place). The server's choice and countdown decide
+                                   for every machine and platform; a race with reconnaissance laps keeps the game's
+                                   start. 0: the game's, the start on the session's clock whoever is in his car
+                                   (spec_multijoueur 2 has no setting for it). The host sets it on the creation page, a
+                                   dedicated server on the launcher's Dedicated page. Hidden in the launcher */
+    PORT_MP_READY_COUNTDOWN,    /* ~MP Ready Countdown (the same): the seconds the start waits at most, from the race's
+                                   loading (its session's clock: a dedicated server paused without players waits with
+                                   it), NET_READY_MIN to NET_READY_MAX; 90 (the author's "1 min or 1 min 30"). Hidden
+                                   in the launcher */
     PORT_MP_SERVER_COPIES_DAYS, /* ~MP Server Copies Days (docs/MULTIPLAYER.md, "The servers' copies cleaned"; the
-                                   author's request of 5 December 2026): a server's archive kept apart in Mods/Servers
-                                   (protocol 21) that no session read for this many days is deleted by the game, at its
-                                   start or back at the menus after an online session (srvcopy.h); the next session on
-                                   its server downloads it again. 0: never by its age. 30 on both. Hidden in the
-                                   launcher */
+                                   author's request): a server's archive kept apart in Mods/Servers (protocol 21) that
+                                   no session read for this many days is deleted by the game, at its start or back at
+                                   the menus after an online session (srvcopy.h); the next session on its server
+                                   downloads it again. 0: never by its age. 30 on both. Hidden in the launcher */
     PORT_MP_SERVER_COPIES_MAX,  /* ~MP Server Copies Max (the same): GiB the servers' copies may take; above it the
                                    least recently read are deleted first until they are back under it (a download is
                                    never refused for it: the cleaning comes after, at the menus). 0: no limit. 10 on
@@ -1306,13 +1414,13 @@ typedef enum PortChoice {
                                    sun; the low sun's red never counted as a cast; an overcast sky slightly warmed): the
                                    sunset stays orange, the shade and the cockpit stay bluer. 0 ~Sky Grading's own degree
                                    (CIECAM02's, about 0.9 by day: nearly the whole cast taken out). The Vita has none */
-    PORT_REPLAY_REQUEST_BUTTON, /* ~Replay Request Button (docs/MULTIPLAYER.md, step 3, "the server's replay"): the game has a
-                                   Request Replay (APP_Button_Multiplayer_Request_Replay, sub_4C2540 code 166: the server's
-                                   replay brought to the client, spec_multijoueur 14) that its own VOTE_REMOTE_SERVER does
-                                   not place; the port draws it on that page, below its left column ("REPLAY", "Request
-                                   Replay": the game's words), on a client, when the page has no such gizmo (a mod's UI
-                                   may place the game's own). 0: only a page that places the game's gizmo has it. Hidden in
-                                   the launcher */
+    PORT_REPLAY_REQUEST_BUTTON, /* ~Replay Request Button (docs/MULTIPLAYER.md, step 3, "the server's replay"): the game
+                                   has a Request Replay (APP_Button_Multiplayer_Request_Replay, code 166: the server's
+                                   replay brought to the client, spec_multijoueur 14) that its own VOTE_REMOTE_SERVER
+                                   does not place; the port draws it on that page, below its left column ("REPLAY",
+                                   "Request Replay": the game's words), on a client, when the page has no such gizmo (a
+                                   mod's UI may place the game's own). 0: only a page that places the game's gizmo has
+                                   it. Hidden in the launcher */
     PORT_ACCEPT_PLATFORMS,      /* ~Accept Platforms (docs/MULTIPLAYER.md, "The decisions": the creator ticks the platforms
                                    accepted, a filter and not a security): the machines a server takes, 1 the PC, 2 the PS
                                    Vita, 4 Android (7 all), in its information; a list shows only the servers that take its
@@ -1342,19 +1450,19 @@ typedef enum PortChoice {
                                    rfpc.ini sets it. Hidden in the launcher */
     PORT_DRONE_MIN_HEIGHT,      /* ~Drone Min Height (the same): the drone's least height over the ground under it, metres,
                                    joined smoothly (0.1 at the least). Hidden in the launcher */
-    PORT_DRONE_LOOK_FOLLOWS_SPEED, /* ~Drone Look Follows Speed (the same; the user's wish of 4 December 2026 after trying
+    PORT_DRONE_LOOK_FOLLOWS_SPEED, /* ~Drone Look Follows Speed (the same; the user's wish after trying
                                    the drone): the mouse's look follows the speed's step, so that a slow shot also turns
                                    slowly and smoothly: the turn per pixel times the square root of the speed over the
                                    default step's 8 m/s (0.18 at step 0, 2 at most from step 14) and the view's easing
                                    divided by the square root of that (0.36 s at step 0, 0.11 s from step 14); Shift
                                    does not change it. 0: the same look at every speed. Hidden in the launcher */
-    PORT_DRONE_SLOW_RAMP,       /* ~Drone Slow Ramp (the same; the user's wish of 5 December 2026: "at its least speed,
-                                   5 seconds to reach its speed in a move, for a very smooth flight"): at the speed's
-                                   step 0 the keys' velocity is itself eased in and out before the inertia, a ramp
-                                   after which the drone has 98 % of its speed (or has stopped) in that many seconds
-                                   (times ~Drone Smoothing), with no jolt at the start; the ramp shortens with the
-                                   square root of the speed and is gone from step 10 (8 m/s), where the inertia alone
-                                   remains (0.35 s). 0: the inertia alone at every step. Hidden in the launcher */
+    PORT_DRONE_SLOW_RAMP,       /* ~Drone Slow Ramp (the same; the user's wish: "at its least speed, 5 seconds to reach
+                                   its speed in a move, for a very smooth flight"): at the speed's step 0 the keys'
+                                   velocity is itself eased in and out before the inertia, a ramp after which the drone
+                                   has 98 % of its speed (or has stopped) in that many seconds (times ~Drone Smoothing),
+                                   with no jolt at the start; the ramp shortens with the square root of the speed and is
+                                   gone from step 10 (8 m/s), where the inertia alone remains (0.35 s). 0: the inertia
+                                   alone at every step. Hidden in the launcher */
     PORT_VIEW_NO_CLEAR,         /* (no key) a view whose SCN says Clear=False (251 of the 270 installed): the game clears
                                    its depth only and leaves the colour as it was (spec_scene_reflets 8: what the last
                                    picture left, undefined from one picture to the next with Direct3D's discarded

@@ -1,8 +1,10 @@
-/* SPDX-License-Identifier: GPL-3.0-or-later */
+/* SPDX-License-Identifier: MPL-2.0 */
+/* Copyright (c) 2026 retromodding90 and the Open-rFactor contributors */
 /* The game's ground: construction and queries (hat.h; spec_sol_hat). The game's functions are named as landmarks only;
    every operation is written in the order the game computes it, in double, so that the heights come out as the game's
    (checked against the files it writes, tools/hatcheck.py). */
 #include "hat.h"
+#include "hash.h"
 
 #include <stdlib.h>
 #include <string.h>
@@ -133,7 +135,7 @@ static int pool_rehash(List *l, int pool, int size) {
     return 1;
 }
 
-/* The node of a pool with this x, z and height, made when it is not there (sub_552C70). -1 without memory. */
+/* The node of a pool with this x, z and height, made when it is not there. -1 without memory. */
 static int pool_node(List *l, int pool, const Pt *p) {
     uint32_t k;
     Node *nd;
@@ -182,7 +184,7 @@ static int list_reserve(List *l, int recs, int corners, int mids) {
     return 1;
 }
 
-/* The middle of two points (sub_551920): each coordinate the mean, x and z rounded to float. */
+/* The middle of two points: each coordinate the mean, x and z rounded to float. */
 static Pt pt_mid(const Pt *a, const Pt *b) {
     Pt m;
     m.x = (float)(((double)a->x + (double)b->x) * 0.5);
@@ -191,8 +193,8 @@ static Pt pt_mid(const Pt *a, const Pt *b) {
     return m;
 }
 
-/* A triangle joins a list (sub_552DC0): its corners and the middles of its sides are the pools' nodes; mids, when
-   given, become the heights of the three middles. 0 without memory. */
+/* A triangle joins a list: its corners and the middles of its sides are the pools' nodes; mids, when given, become the
+   heights of the three middles. 0 without memory. */
 static int list_add(List *l, const Pt *a, const Pt *b, const Pt *c, int ter, int pit, const double *mids) {
     Rec *r;
     Pt m01 = pt_mid(a, b), m12 = pt_mid(b, c), m20 = pt_mid(c, a);
@@ -235,15 +237,15 @@ static Pt node_pt(const Node *n) {
     return p;
 }
 
-/* The square of the distance of two points (sub_551960, sub_551990): the differences of x and z rounded to float. */
+/* The square of the distance of two points: the differences of x and z rounded to float. */
 static double pt_dist2(const Pt *a, const Pt *b) {
     float dx = (float)((double)a->x - (double)b->x), dz = (float)((double)a->z - (double)b->z);
     double dh = a->h - b->h;
     return (double)dz * (double)dz + (double)dx * (double)dx + dh * dh;
 }
 
-/* A triangle of the scene joins the first list (sub_553BC0): while its longest side is over 150 m it is cut in two at
-   that side's middle. */
+/* A triangle of the scene joins the first list: while its longest side is over 150 m it is cut in two at that side's
+   middle. */
 static int list_add_cut(List *l, const Pt *a, const Pt *b, const Pt *c, int ter, int pit, int *cuts) {
     double d01 = pt_dist2(a, b), d12 = pt_dist2(b, c), d20 = pt_dist2(c, a);
     Pt m;
@@ -265,7 +267,7 @@ static int list_add_cut(List *l, const Pt *a, const Pt *b, const Pt *c, int ter,
     return list_add_cut(l, a, b, &m, ter, pit, cuts) && list_add_cut(l, a, &m, c, ter, pit, cuts);
 }
 
-/* ---------- smoothing (sub_552650, sub_551DD0) ---------- */
+/* ---------- smoothing ---------- */
 
 #define NODE_TRIS 11 /* the game keeps a node's first 11 triangles, and smooths no node with more */
 
@@ -683,10 +685,10 @@ typedef struct Near {
     int key, node, prev, next;
 } Near;
 
-/* A node's smoothed height (sub_551DD0): from the triangles around it that are not steep (their normal's y at least
-   0.7) and for each neighbour node along their sides, the height at which the line joining the neighbour before and
-   the neighbour after passes over (or under) the line from the node to that neighbour, weighed down to nothing as the
-   fold between the two sides reaches 0.15 rad. Half the sum, kept within 2.5 cm, is added to the node's height. */
+/* A node's smoothed height: from the triangles around it that are not steep (their normal's y at least 0.7) and for
+   each neighbour node along their sides, the height at which the line joining the neighbour before and the neighbour
+   after passes over (or under) the line from the node to that neighbour, weighed down to nothing as the fold between
+   the two sides reaches 0.15 rad. Half the sum, kept within 2.5 cm, is added to the node's height. */
 static void node_smooth(List *l, const int *adj, int ni) {
     Node *N = &l->nd[ni];
     Near e[4 * NODE_TRIS];
@@ -783,8 +785,8 @@ static void node_smooth(List *l, const int *adj, int ni) {
     N->h16 = sum + N->h4;
 }
 
-/* The smoothing of a list (sub_552650): every node's height; then a middle's is the mean of that and of the mean of
-   its side's two smoothed corners. 0 without memory. */
+/* The smoothing of a list: every node's height; then a middle's is the mean of that and of the mean of its side's two
+   smoothed corners. 0 without memory. */
 static int list_smooth(List *l) {
     int *adj = list_adjacency(l), i;
     if (!adj) return 0;
@@ -815,10 +817,10 @@ static int list_smooth(List *l) {
     return 1;
 }
 
-/* ---------- the surface of a triangle (sub_554420) ---------- */
+/* ---------- the surface of a triangle ---------- */
 
-/* Gauss-Jordan as the game does it (sub_60CD10): no choice of pivot, a row is swapped in only for a pivot that is
-   exactly 0; the row is scaled by the pivot's inverse; a zero term is passed over. rows of n + 1 terms. */
+/* Gauss-Jordan as the game does it: no choice of pivot, a row is swapped in only for a pivot that is exactly 0; the row
+   is scaled by the pivot's inverse; a zero term is passed over. rows of n + 1 terms. */
 static int solve(double m[6][7], int n) {
     int k, j, i;
     for (k = 0; k < n; k++) {
@@ -849,20 +851,37 @@ static int solve(double m[6][7], int n) {
     return 0;
 }
 
-/* The surface's height at (x, z), in the game's order (sub_5533A0). */
+/* The surface's height at (x, z), in the game's order. */
 static inline double poly_h(const double *c, double x, double z) {
     return x * (c[2] * z + c[0] * x + c[3]) + z * (c[1] * z + c[4]) + c[5];
 }
 
-/* A side of a triangle from corner (ax, az) to corner (bx, bz), the game's terms (sub_554420): A = az - bz,
-   B = bx - ax, C = B' az + ax A, B' the difference in double, each rounded to float; cd is C before its rounding. The
-   build and every query work them out here, so that they are the same floats (hat.h: they are not kept). */
+/* A side of a triangle from corner (ax, az) to corner (bx, bz), the game's terms: A = az - bz, B = bx - ax, C = B' az +
+   ax A, B' the difference in double, each rounded to float; cd is C before its rounding. The build and every query work
+   them out here, so that they are the same floats (hat.h: they are not kept). */
 static inline void side_terms(float ax, float az, float bx, float bz, float *A, float *B, float *C, double *cd) {
     double bd = (double)bx - (double)ax;
     *A = (float)((double)az - (double)bz);
     *B = (float)bd;
     *cd = bd * (double)az + (double)ax * (double)*A;
     *C = (float)*cd;
+}
+
+/* The plane through the three corners (the second degree's terms 0): 1, or -1 when the corners give none. */
+static int plane_fit(double c[6], double m[6][7], const Node *cn[3]) {
+    int k;
+    for (k = 0; k < 3; k++) {
+        m[k][0] = cn[k]->x;
+        m[k][1] = cn[k]->z;
+        m[k][2] = 1.0;
+        m[k][3] = cn[k]->h16;
+    }
+    if (solve(m, 3) != 0) return -1;
+    c[0] = c[1] = c[2] = 0.0;
+    c[3] = m[0][3];
+    c[4] = m[1][3];
+    c[5] = m[2][3];
+    return 1;
 }
 
 /* The second degree surface through the three corners and the three middles (the plane of the corners when it misses
@@ -896,7 +915,7 @@ static int poly_fit(double c[6], uint8_t *turn, const Node *n0, const Node *m01,
         if (0.0 == e[3]) return -1;
         if (-1.0 / (double)e[3] * (double)e[0] * (double)e[4] + (double)e[1] == 0.0) return -1;
     }
-    if (plane) goto flat;
+    if (plane) return plane_fit(c, m, cn);
     mx[0] = ((double)n1->x + (double)n0->x) * 0.5;
     mz[0] = ((double)n1->z + (double)n0->z) * 0.5;
     mx[1] = ((double)n2->x + (double)n1->x) * 0.5;
@@ -925,34 +944,20 @@ static int poly_fit(double c[6], uint8_t *turn, const Node *n0, const Node *m01,
     for (k = 0; k < 3; k++) {
         if (fabs(poly_h(c, (double)cn[k]->x, (double)cn[k]->z) - cn[k]->h16) > 0.001 || fabs(poly_h(c, mx[k], mz[k]) - md[k]->h16) > 0.001) break;
     }
-    if (k < 3) {
-    flat:
-        for (k = 0; k < 3; k++) {
-            m[k][0] = cn[k]->x;
-            m[k][1] = cn[k]->z;
-            m[k][2] = 1.0;
-            m[k][3] = cn[k]->h16;
-        }
-        if (solve(m, 3) != 0) return -1;
-        c[0] = c[1] = c[2] = 0.0;
-        c[3] = m[0][3];
-        c[4] = m[1][3];
-        c[5] = m[2][3];
-        return 1;
-    }
+    if (k < 3) return plane_fit(c, m, cn);
     return 0;
 }
 
-/* ---------- the filter (sub_555990, sub_555720) ---------- */
+/* ---------- the filter ---------- */
 
-/* Two surfaces agree at a node (sub_553E80): within half a millimetre. */
+/* Two surfaces agree at a node: within half a millimetre. */
 static int poly_agree(const double *p, const double *q, const Node *n) {
     double x = n->x, z = n->z;
     return fabs(z * (p[1] * z + p[4]) + x * (p[2] * z + p[0] * x + p[3]) + p[5] - (z * (q[1] * z + q[4]) + x * (q[2] * z + q[0] * x + q[3]) + q[5])) <
            0.0005;
 }
 
-/* The six nodes of the triangle the four pieces g[0..3] were cut from (sub_553D60). */
+/* The six nodes of the triangle the four pieces g[0..3] were cut from. */
 static void whole_nodes(const Rec *g, int n[6]) {
     n[0] = g[0].n[0];
     n[1] = g[0].n[2];
@@ -963,7 +968,7 @@ static void whole_nodes(const Rec *g, int n[6]) {
 }
 
 /* The six nodes of one of the two halves of that triangle, cut from the middle of side `side` (1 to 3) to the corner
-   opposite (sub_553DA0). */
+   opposite. */
 static void half_nodes(const Rec *g, int side, int second, int n[6]) {
     int r = side - 1, a = side % 3, b = (side + 1) % 3;
     if (second) {
@@ -989,10 +994,9 @@ static int fit_nodes(const List *l, const int n[6], double c[6]) {
     return poly_fit(c, &turn, &nd[n[0]], &nd[n[1]], &nd[n[2]], &nd[n[3]], &nd[n[4]], &nd[n[5]], 0);
 }
 
-/* What becomes of the four pieces of a triangle (sub_555720): 4, the triangle whole again (its surface agrees with
-   the pieces' at the quarters of its sides and inside); 1 to 3, two halves, when only that side is bent; 0, the four
-   pieces. p: the four pieces' surfaces. q: the last surface fitted (the game's own buffer: a fit that fails leaves the
-   one before). */
+/* What becomes of the four pieces of a triangle: 4, the triangle whole again (its surface agrees with the pieces' at
+   the quarters of its sides and inside); 1 to 3, two halves, when only that side is bent; 0, the four pieces. p: the
+   four pieces' surfaces. q: the last surface fitted (the game's own buffer: a fit that fails leaves the one before). */
 static int group_kind(const List *l, const Rec *g, double p[4][6], double q[6]) {
     int bent[3] = {0, 0, 0}, nb = 0, k, s, n[6];
     const Node *nd = l->nd;
@@ -1051,9 +1055,9 @@ static void fin_set(Fin *f, const List *s, const int n[6], const Rec *from) {
     f->pit = from->pit;
 }
 
-/* ---------- triangles over one another (sub_552730, sub_552560) ---------- */
+/* ---------- triangles over one another ---------- */
 
-/* A triangle's sides, each moved 1 mm inwards (sub_551BC0). */
+/* A triangle's sides, each moved 1 mm inwards. */
 static void shrunk_sides(const List *l, const Rec *t, double s[9]) {
     int i;
     for (i = 0; i < 3; i++) {
@@ -1079,7 +1083,7 @@ static int inside_shrunk(const double s[9], const Node *p) {
     return 1;
 }
 
-/* Two sides cross away from their ends (sub_552390): more than 1 mm from each end of both. */
+/* Two sides cross away from their ends: more than 1 mm from each end of both. */
 static int sides_cross(const List *l, int i1, int i2, int i3, int i4) {
     const Node *p1 = &l->nd[i1], *p2 = &l->nd[i2], *p3 = &l->nd[i3], *p4 = &l->nd[i4];
     double x1, z1, dx, dz, x3, dz2, inv, dx2, k, den, t, u, len, len2;
@@ -1116,8 +1120,8 @@ static int sides_cross(const List *l, int i1, int i2, int i3, int i4) {
     return t * len2 > 0.001 && t * len2 < len2 - 0.001;
 }
 
-/* Triangle a lies over triangle b (sub_552560): a corner of one strictly inside the other shrunk by 1 mm, or sides
-   that cross. The game compares each side of a with the side of b of the same rank only. */
+/* Triangle a lies over triangle b: a corner of one strictly inside the other shrunk by 1 mm, or sides that cross. The
+   game compares each side of a with the side of b of the same rank only. */
 static int tris_overlap(const List *l, const Rec *a, const Rec *b) {
     double s[9];
     int k;
@@ -1156,7 +1160,7 @@ static void rec_box(const List *l, const Rec *r, Box *b) {
     b->z1 = a->z > c->z ? (a->z > d->z ? a->z : d->z) : (c->z > d->z ? c->z : d->z);
 }
 
-/* The flag of every triangle of the final list (sub_552730). 0 without memory. */
+/* The flag of every triangle of the final list. 0 without memory. */
 static int list_flags(List *l) {
     Box *bx = mem_get(l->mem, (size_t)(l->n + 1) * sizeof(Box));
     int i, j;
@@ -1320,34 +1324,26 @@ void hat_free(Hat *hat) {
     memset(hat, 0, sizeof(*hat));
 }
 
-int hat_build(Hat *hat, const HatIn *in, int n, const float *dry, const float *sink, int ter_count, int planes, HatCheck **check,
-              HatAlloc alloc) {
+/* What a build holds until its end, built or not: its memory, its three lists (the scene's triangles, the cut ones,
+   the final ones) and the tables it fills; hat_build gives back what is left of them. */
+typedef struct HatBuild {
     Mem mem;
     List a, s, f;
-    uint8_t *kind = 0;
-    float *box = 0;
-    int *remap = 0;
-    Fin *fin = 0;
-    HatCheck *chk = 0;
-    int i, k, ok = 0, groups, nfin = 0;
-    double q[6] = {0, 0, 0, 0, 0, 0};
-    memset(&mem, 0, sizeof(mem));
-    mem.alloc = alloc;
-    memset(&a, 0, sizeof(a));
-    memset(&s, 0, sizeof(s));
-    memset(&f, 0, sizeof(f));
-    a.mem = s.mem = f.mem = &mem;
-    memset(hat, 0, sizeof(*hat));
-    if (check) *check = 0;
-    hat->in_count = n;
-    hat->planes_only = planes;
-    /* The scene's triangles (sub_5569B0): those whose material has a terrain block with a Dry that is not 0, and
-       whose normal (P0 - P1) x (P2 - P1), normed, has a y of 0.001 or more. The normal's function (sub_587C20) gives
-       up unless 0 < l2 (its x87 test, fcomp then "test ah, 5" and jp: equal and unordered fail alike): a triangle with
-       a vertex that is not a number is left out as a flat one is. Until 1 December 2026 the port left out l2 <= 0 only:
-       such a triangle (two NaN corners in a mesh of RallyWorld's BalcondeBizkaia/Goiuriaoiz) went on to the cut of the
-       long sides, whose comparisons never end with a NaN, and the load ended in a stack overflow. */
-    if (!list_reserve(&a, n, n / 2 + n / 8 + 64, n + n / 2 + n / 8 + 64)) goto done;
+    uint8_t *kind;
+    float *box;
+    int *remap;
+    Fin *fin;
+    HatCheck *chk;
+} HatBuild;
+
+/* The scene's triangles of the ground into the first list (0: out of memory). */
+static int hat_scene_list(Hat *hat, HatBuild *build, const HatIn *in, int n, const float *dry, int ter_count) {
+    int i;
+    /* The scene's triangles: those whose material has a terrain block with a Dry that is not 0, and whose normal (P0 -
+       P1) x (P2 - P1), normed, has a y of 0.001 or more. The normal's function gives up unless 0 < l2 (its x87 test,
+       fcomp then "test ah, 5" and jp: equal and unordered fail alike): a triangle with a vertex that is not a number is
+       left out as a flat one is. */
+    if (!list_reserve(&build->a, n, n / 2 + n / 8 + 64, n + n / 2 + n / 8 + 64)) return 0;
     for (i = 0; i < n; i++) {
         const float *p = in[i].p;
         double ax = (double)p[0] - (double)p[3], ay = (double)p[1] - (double)p[4], az = (double)p[2] - (double)p[5];
@@ -1368,148 +1364,165 @@ int hat_build(Hat *hat, const HatIn *in, int n, const float *dry, const float *s
         pc.h = p[7];
         pc.z = p[8];
         hat->used++;
-        if (!list_add_cut(&a, &pa, &pb, &pc, in[i].ter, in[i].pit, &hat->cut)) goto done;
+        if (!list_add_cut(&build->a, &pa, &pb, &pc, in[i].ter, in[i].pit, &hat->cut)) return 0;
     }
-    if (a.n == 0) {
+    if (build->a.n == 0) {
         /* The game then makes one triangle of a centimetre at the origin. */
         Pt pa = {0.0, 0.0f, 0.0f}, pb = {0.0, 0.01f, 0.0f}, pc = {0.0, 0.0f, 0.01f};
-        if (!list_add(&a, &pa, &pb, &pc, 0, 0, 0)) goto done;
+        if (!list_add(&build->a, &pa, &pb, &pc, 0, 0, 0)) return 0;
     }
-    list_seal(&a);
-    if (planes) {
-        /* The port's fallback (hat.h): the scene's triangles as they are, each one its plane. */
-        f = a;
-        memset(&a, 0, sizeof(a));
-        a.mem = &mem;
-        hat->kept1 = f.n;
-    } else {
-        /* The first smoothing, then every triangle cut in four at the middles of its sides (sub_555990). */
-        if (!list_smooth(&a)) goto done;
-        if (!list_reserve(&s, 4 * a.n, a.nn + a.nn / 16 + 64, 6 * a.n + a.n / 2 + 64)) goto done;
-        for (i = 0; i < a.n; i++) {
-            const Rec *r = &a.r[i];
-            Pt p[6];
-            for (k = 0; k < 6; k++) p[k] = node_pt(&a.nd[r->n[k]]);
-            if (!list_add(&s, &p[0], &p[1], &p[5], r->ter, r->pit, 0) || !list_add(&s, &p[1], &p[2], &p[3], r->ter, r->pit, 0) ||
-                !list_add(&s, &p[5], &p[3], &p[4], r->ter, r->pit, 0) || !list_add(&s, &p[3], &p[5], &p[1], r->ter, r->pit, 0)) {
-                goto done;
-            }
+    list_seal(&build->a);
+    return 1;
+}
+
+/* The first smoothing, every triangle cut in four, the second smoothing, then the groups that go back together and
+   the final list (0: out of memory). */
+static int hat_smooth_and_cut(Hat *hat, HatBuild *build) {
+    int i, k, groups, nfin = 0;
+    double q[6] = {0, 0, 0, 0, 0, 0};
+    /* The first smoothing, then every triangle cut in four at the middles of its sides. */
+    if (!list_smooth(&build->a)) return 0;
+    if (!list_reserve(&build->s, 4 * build->a.n, build->a.nn + build->a.nn / 16 + 64,
+                      6 * build->a.n + build->a.n / 2 + 64))
+        return 0;
+    for (i = 0; i < build->a.n; i++) {
+        const Rec *r = &build->a.r[i];
+        Pt p[6];
+        for (k = 0; k < 6; k++) p[k] = node_pt(&build->a.nd[r->n[k]]);
+        if (!list_add(&build->s, &p[0], &p[1], &p[5], r->ter, r->pit, 0) || !list_add(&build->s, &p[1], &p[2], &p[3], r->ter, r->pit, 0) ||
+            !list_add(&build->s, &p[5], &p[3], &p[4], r->ter, r->pit, 0) || !list_add(&build->s, &p[3], &p[5], &p[1], r->ter, r->pit, 0)) {
+            return 0;
         }
-        groups = a.n;
-        list_free(&a);
-        list_seal(&s);
-        if (!list_smooth(&s)) goto done;
-        kind = mem_get(&mem, (size_t)groups + 1);
-        if (!kind) goto done;
-        for (i = 0; i < groups; i++) {
-            const Rec *g = &s.r[4 * i];
-            double p[4][6];
-            for (k = 0; k < 4; k++) {
-                if (fit_nodes(&s, g[k].n, p[k]) < 0) break;
-            }
-            kind[i] = k < 4 ? 4 : (uint8_t)group_kind(&s, g, p, q);
-            nfin += kind[i] == 0 ? 4 : kind[i] == 4 ? 1 : 2;
+    }
+    groups = build->a.n;
+    list_free(&build->a);
+    list_seal(&build->s);
+    if (!list_smooth(&build->s)) return 0;
+    build->kind = mem_get(&build->mem, (size_t)groups + 1);
+    if (!build->kind) return 0;
+    for (i = 0; i < groups; i++) {
+        const Rec *g = &build->s.r[4 * i];
+        double p[4][6];
+        for (k = 0; k < 4; k++) {
+            if (fit_nodes(&build->s, g[k].n, p[k]) < 0) break;
         }
-        /* Where pieces go back together, the heights at the quarters of the whole triangle's sides are its surface's,
-           but for the side that stays bent. */
-        for (i = 0; i < groups; i++) {
-            const Rec *g = &s.r[4 * i];
-            int nn[6];
-            Node *nd = s.nd;
-            if (!kind[i]) continue;
+        build->kind[i] = k < 4 ? 4 : (uint8_t)group_kind(&build->s, g, p, q);
+        nfin += build->kind[i] == 0 ? 4 : build->kind[i] == 4 ? 1 : 2;
+    }
+    /* Where pieces go back together, the heights at the quarters of the whole triangle's sides are its surface's,
+       but for the side that stays bent. */
+    for (i = 0; i < groups; i++) {
+        const Rec *g = &build->s.r[4 * i];
+        int nn[6];
+        Node *nd = build->s.nd;
+        if (!build->kind[i]) continue;
+        whole_nodes(g, nn);
+        fit_nodes(&build->s, nn, q);
+        if (build->kind[i] != 1) {
+            nd[g[0].n[1]].h16 = poly_h(q, (double)nd[g[0].n[1]].x, (double)nd[g[0].n[1]].z);
+            nd[g[1].n[1]].h16 = poly_h(q, (double)nd[g[1].n[1]].x, (double)nd[g[1].n[1]].z);
+        }
+        if (build->kind[i] != 2) {
+            nd[g[1].n[3]].h16 = poly_h(q, (double)nd[g[1].n[3]].x, (double)nd[g[1].n[3]].z);
+            nd[g[2].n[3]].h16 = poly_h(q, (double)nd[g[2].n[3]].x, (double)nd[g[2].n[3]].z);
+        }
+        if (build->kind[i] != 3) {
+            nd[g[2].n[5]].h16 = poly_h(q, (double)nd[g[2].n[5]].x, (double)nd[g[2].n[5]].z);
+            nd[g[0].n[5]].h16 = poly_h(q, (double)nd[g[0].n[5]].x, (double)nd[g[0].n[5]].z);
+        }
+    }
+    /* The final list's triangles, set aside while the cut list goes. */
+    build->fin = mem_get(&build->mem, (size_t)(nfin + 1) * sizeof(Fin));
+    if (!build->fin) return 0;
+    nfin = 0;
+    for (i = 0; i < groups; i++) {
+        const Rec *g = &build->s.r[4 * i];
+        int nn[6];
+        switch (build->kind[i]) {
+        case 0:
+            hat->kept4++;
+            for (k = 0; k < 4; k++) fin_set(&build->fin[nfin++], &build->s, g[k].n, g);
+            break;
+        case 1:
+        case 2:
+        case 3:
+            hat->kept2++;
+            for (k = 0; k < 2; k++) {
+                half_nodes(g, build->kind[i], k, nn);
+                fin_set(&build->fin[nfin++], &build->s, nn, g);
+            }
+            break;
+        default:
+            hat->kept1++;
             whole_nodes(g, nn);
-            fit_nodes(&s, nn, q);
-            if (kind[i] != 1) {
-                nd[g[0].n[1]].h16 = poly_h(q, (double)nd[g[0].n[1]].x, (double)nd[g[0].n[1]].z);
-                nd[g[1].n[1]].h16 = poly_h(q, (double)nd[g[1].n[1]].x, (double)nd[g[1].n[1]].z);
-            }
-            if (kind[i] != 2) {
-                nd[g[1].n[3]].h16 = poly_h(q, (double)nd[g[1].n[3]].x, (double)nd[g[1].n[3]].z);
-                nd[g[2].n[3]].h16 = poly_h(q, (double)nd[g[2].n[3]].x, (double)nd[g[2].n[3]].z);
-            }
-            if (kind[i] != 3) {
-                nd[g[2].n[5]].h16 = poly_h(q, (double)nd[g[2].n[5]].x, (double)nd[g[2].n[5]].z);
-                nd[g[0].n[5]].h16 = poly_h(q, (double)nd[g[0].n[5]].x, (double)nd[g[0].n[5]].z);
-            }
+            fin_set(&build->fin[nfin++], &build->s, nn, g);
+            break;
         }
-        /* The final list's triangles, set aside while the cut list goes. */
-        fin = mem_get(&mem, (size_t)(nfin + 1) * sizeof(Fin));
-        if (!fin) goto done;
-        nfin = 0;
-        for (i = 0; i < groups; i++) {
-            const Rec *g = &s.r[4 * i];
-            int nn[6];
-            switch (kind[i]) {
-            case 0:
-                hat->kept4++;
-                for (k = 0; k < 4; k++) fin_set(&fin[nfin++], &s, g[k].n, g);
-                break;
-            case 1:
-            case 2:
-            case 3:
-                hat->kept2++;
-                for (k = 0; k < 2; k++) {
-                    half_nodes(g, kind[i], k, nn);
-                    fin_set(&fin[nfin++], &s, nn, g);
-                }
-                break;
-            default:
-                hat->kept1++;
-                whole_nodes(g, nn);
-                fin_set(&fin[nfin++], &s, nn, g);
-                break;
-            }
-        }
-        mem_put(&mem, kind);
-        kind = 0;
-        list_free(&s);
-        if (!list_reserve(&f, nfin, nfin / 2 + nfin / 8 + 64, nfin + nfin / 2 + nfin / 8 + 64)) goto done;
-        for (i = 0; i < nfin; i++) {
-            if (!list_add(&f, &fin[i].p[0], &fin[i].p[1], &fin[i].p[2], fin[i].ter, fin[i].pit, fin[i].m)) goto done;
-        }
-        mem_put(&mem, fin);
-        fin = 0;
-        list_seal(&f);
     }
-    /* A triangle with two corners at the same (x, z) goes: the last one takes its place, and is not looked at
-       (sub_551CF0). */
-    for (i = 0; i < f.n; i++) {
-        const Node *p0 = &f.nd[f.r[i].n[0]], *p1 = &f.nd[f.r[i].n[2]], *p2 = &f.nd[f.r[i].n[4]];
+    mem_put(&build->mem, build->kind);
+    build->kind = 0;
+    list_free(&build->s);
+    if (!list_reserve(&build->f, nfin, nfin / 2 + nfin / 8 + 64, nfin + nfin / 2 + nfin / 8 + 64)) return 0;
+    for (i = 0; i < nfin; i++) {
+        if (!list_add(&build->f, &build->fin[i].p[0], &build->fin[i].p[1], &build->fin[i].p[2], build->fin[i].ter,
+                      build->fin[i].pit, build->fin[i].m))
+            return 0;
+    }
+    mem_put(&build->mem, build->fin);
+    build->fin = 0;
+    list_seal(&build->f);
+    return 1;
+}
+
+/* The final list's triangles without area in (x, z) removed, their flags, and their corners, each node once (0: out
+   of memory). */
+static int hat_final_corners(Hat *hat, HatBuild *build) {
+    int i, k;
+    /* A triangle with two corners at the same (x, z) goes: the last one takes its place, and is not looked at. */
+    for (i = 0; i < build->f.n; i++) {
+        const Node *p0 = &build->f.nd[build->f.r[i].n[0]], *p1 = &build->f.nd[build->f.r[i].n[2]],
+                   *p2 = &build->f.nd[build->f.r[i].n[4]];
         if ((p1->x == p0->x && p1->z == p0->z) || (p2->x == p1->x && p2->z == p1->z) || (p0->x == p2->x && p0->z == p2->z)) {
-            f.r[i] = f.r[f.n - 1];
-            f.n--;
+            build->f.r[i] = build->f.r[build->f.n - 1];
+            build->f.n--;
             hat->removed++;
         }
     }
-    if (!list_flags(&f)) goto done;
+    if (!list_flags(&build->f)) return 0;
     /* The corners, each node once, in the order the triangles first name them (hat.h: the sides and the boxes are
        worked out from them). */
-    remap = mem_get(&mem, (size_t)(f.nn + 1) * sizeof(int));
-    if (!remap) goto done;
-    for (i = 0; i < f.nn; i++) remap[i] = -1;
-    for (i = 0; i < f.n; i++) {
+    build->remap = mem_get(&build->mem, (size_t)(build->f.nn + 1) * sizeof(int));
+    if (!build->remap) return 0;
+    for (i = 0; i < build->f.nn; i++) build->remap[i] = -1;
+    for (i = 0; i < build->f.n; i++) {
         for (k = 0; k < 3; k++) {
-            int c = f.r[i].n[2 * k];
-            if (remap[c] < 0) remap[c] = hat->vcount++;
+            int c = build->f.r[i].n[2 * k];
+            if (build->remap[c] < 0) build->remap[c] = hat->vcount++;
         }
     }
-    hat->vxz = mem_get(&mem, ((size_t)hat->vcount + 1) * 2 * sizeof(float));
-    if (!hat->vxz) goto done;
-    for (i = 0; i < f.nn; i++) {
-        if (remap[i] < 0) continue;
-        hat->vxz[2 * remap[i]] = f.nd[i].x;
-        hat->vxz[2 * remap[i] + 1] = f.nd[i].z;
+    hat->vxz = mem_get(&build->mem, ((size_t)hat->vcount + 1) * 2 * sizeof(float));
+    if (!hat->vxz) return 0;
+    for (i = 0; i < build->f.nn; i++) {
+        if (build->remap[i] < 0) continue;
+        hat->vxz[2 * build->remap[i]] = build->f.nd[i].x;
+        hat->vxz[2 * build->remap[i] + 1] = build->f.nd[i].z;
     }
-    /* The surfaces, lowered by the material's Sink (sub_554420 as the tree's leaves call it). */
-    hat->tri = mem_get(&mem, (size_t)(f.n + 1) * sizeof(HatTri));
-    box = mem_get(&mem, (size_t)(f.n + 1) * 4 * sizeof(float));
-    if (check) chk = mem_get(&mem, (size_t)(f.n + 1) * sizeof(HatCheck));
-    if (!hat->tri || !box || (check && !chk)) goto done;
-    memset(hat->tri, 0, (size_t)(f.n + 1) * sizeof(HatTri)); /* the bytes between the fields too: hat_write */
-    for (i = 0; i < f.n; i++) {
-        const Rec *r = &f.r[i];
+    return 1;
+}
+
+/* The final triangles' surfaces, their boxes and the cells (0: out of memory). */
+static int hat_surfaces(Hat *hat, HatBuild *build, const float *sink, int ter_count, int planes, HatCheck **check) {
+    int i, k;
+    /* The surfaces, lowered by the material's Sink (as the tree's leaves apply it). */
+    hat->tri = mem_get(&build->mem, (size_t)(build->f.n + 1) * sizeof(HatTri));
+    build->box = mem_get(&build->mem, (size_t)(build->f.n + 1) * 4 * sizeof(float));
+    if (check) build->chk = mem_get(&build->mem, (size_t)(build->f.n + 1) * sizeof(HatCheck));
+    if (!hat->tri || !build->box || (check && !build->chk)) return 0;
+    memset(hat->tri, 0, (size_t)(build->f.n + 1) * sizeof(HatTri)); /* the bytes between the fields too: hat_write */
+    for (i = 0; i < build->f.n; i++) {
+        const Rec *r = &build->f.r[i];
         HatTri *t = &hat->tri[hat->count];
-        const Node *nd = f.nd;
+        const Node *nd = build->f.nd;
         int fit = poly_fit(t->c, &t->turn, &nd[r->n[0]], &nd[r->n[1]], &nd[r->n[2]], &nd[r->n[3]], &nd[r->n[4]], &nd[r->n[5]], planes);
         if (fit < 0) {
             /* No area in (x, z): no point is inside it. */
@@ -1521,12 +1534,13 @@ int hat_build(Hat *hat, const HatIn *in, int n, const float *dry, const float *s
         t->ter = r->ter;
         t->pit = r->pit;
         t->flag = r->flag;
-        for (k = 0; k < 3; k++) t->v[k] = remap[r->n[2 * k]];
+        for (k = 0; k < 3; k++) t->v[k] = build->remap[r->n[2 * k]];
         hat->flagged += r->flag;
         /* Port: the box the cells reject on, wider than anything the sides' rounding lets in. */
-        tri_box(hat->vxz + 2 * t->v[0], hat->vxz + 2 * t->v[1], hat->vxz + 2 * t->v[2], box + (size_t)hat->count * 4);
-        if (chk) {
-            HatCheck *c = &chk[hat->count];
+        tri_box(hat->vxz + 2 * t->v[0], hat->vxz + 2 * t->v[1], hat->vxz + 2 * t->v[2],
+                build->box + (size_t)hat->count * 4);
+        if (build->chk) {
+            HatCheck *c = &build->chk[hat->count];
             for (k = 0; k < 3; k++) {
                 c->x[k] = nd[r->n[2 * k]].x;
                 c->z[k] = nd[r->n[2 * k]].z;
@@ -1536,27 +1550,57 @@ int hat_build(Hat *hat, const HatIn *in, int n, const float *dry, const float *s
         }
         hat->count++;
     }
-    mem_put(&mem, remap);
-    remap = 0;
-    list_free(&f);
-    if (!hat_cells(hat, &mem, box)) goto done;
-    ok = 1;
-done:
-    mem_put(&mem, kind);
-    mem_put(&mem, box);
-    mem_put(&mem, remap);
-    mem_put(&mem, fin);
-    list_free(&a);
-    list_free(&s);
-    list_free(&f);
-    hat->peak_kib = (unsigned)(mem.peak / 1024u);
+    mem_put(&build->mem, build->remap);
+    build->remap = 0;
+    list_free(&build->f);
+    if (!hat_cells(hat, &build->mem, build->box)) return 0;
+    return 1;
+}
+
+/* The build's steps (0: out of memory). */
+static int hat_build_steps(Hat *hat, HatBuild *build, const HatIn *in, int n, const float *dry, const float *sink,
+                           int ter_count, int planes, HatCheck **check) {
+    if (!hat_scene_list(hat, build, in, n, dry, ter_count)) return 0;
+    if (planes) {
+        /* The port's fallback (hat.h): the scene's triangles as they are, each one its plane. */
+        build->f = build->a;
+        memset(&build->a, 0, sizeof(build->a));
+        build->a.mem = &build->mem;
+        hat->kept1 = build->f.n;
+    } else if (!hat_smooth_and_cut(hat, build)) {
+        return 0;
+    }
+    if (!hat_final_corners(hat, build)) return 0;
+    return hat_surfaces(hat, build, sink, ter_count, planes, check);
+}
+
+int hat_build(Hat *hat, const HatIn *in, int n, const float *dry, const float *sink, int ter_count, int planes, HatCheck **check,
+              HatAlloc alloc) {
+    HatBuild build;
+    int ok;
+    memset(&build, 0, sizeof(build));
+    build.mem.alloc = alloc;
+    build.a.mem = build.s.mem = build.f.mem = &build.mem;
+    memset(hat, 0, sizeof(*hat));
+    if (check) *check = 0;
+    hat->in_count = n;
+    hat->planes_only = planes;
+    ok = hat_build_steps(hat, &build, in, n, dry, sink, ter_count, planes, check);
+    mem_put(&build.mem, build.kind);
+    mem_put(&build.mem, build.box);
+    mem_put(&build.mem, build.remap);
+    mem_put(&build.mem, build.fin);
+    list_free(&build.a);
+    list_free(&build.s);
+    list_free(&build.f);
+    hat->peak_kib = (unsigned)(build.mem.peak / 1024u);
     if (!ok) {
-        mem_put(&mem, chk);
-        mem_put(&mem, hat->tri);
-        mem_put(&mem, hat->vxz);
-        mem_put(&mem, hat->start);
-        mem_put(&mem, hat->items);
-        mem_put(&mem, hat->kbox);
+        mem_put(&build.mem, build.chk);
+        mem_put(&build.mem, hat->tri);
+        mem_put(&build.mem, hat->vxz);
+        mem_put(&build.mem, hat->start);
+        mem_put(&build.mem, hat->items);
+        mem_put(&build.mem, hat->kbox);
         hat->tri = 0;
         hat->vxz = 0;
         hat->vcount = 0;
@@ -1565,7 +1609,7 @@ done:
         hat->count = 0;
         return 0;
     }
-    if (check) *check = chk;
+    if (check) *check = build.chk;
     return 1;
 }
 
@@ -1577,16 +1621,9 @@ typedef struct HatFile {
     uint32_t stats[10];
 } HatFile;
 
-static uint32_t sum_bytes(uint32_t h, const void *p, size_t n) {
-    const uint8_t *b = p;
-    size_t i;
-    for (i = 0; i < n; i++) h = (h ^ b[i]) * 16777619u;
-    return h;
-}
-
 int hat_write(const Hat *hat, HatIo out, void *ctx) {
     HatFile f;
-    uint32_t sum = 2166136261u;
+    uint32_t sum = FNV1A32_START;
     size_t cells = (size_t)hat->w * (size_t)hat->h + 1, items, vb = (size_t)hat->vcount * 2 * sizeof(float);
     if (!hat->tri || !hat->start || !hat->vxz) return 0;
     items = (size_t)hat->start[cells - 1];
@@ -1611,12 +1648,12 @@ int hat_write(const Hat *hat, HatIo out, void *ctx) {
     f.stats[7] = (uint32_t)hat->flagged;
     f.stats[8] = (uint32_t)hat->planes;
     f.stats[9] = (uint32_t)hat->failed;
-    sum = sum_bytes(sum, &f, sizeof(f));
-    sum = sum_bytes(sum, hat->tri, (size_t)hat->count * sizeof(HatTri));
-    sum = sum_bytes(sum, hat->vxz, vb);
-    sum = sum_bytes(sum, hat->start, cells * sizeof(int));
-    sum = sum_bytes(sum, hat->items, items * sizeof(int));
-    sum = sum_bytes(sum, hat->kbox, items * 4 * sizeof(uint16_t));
+    sum = fnv1a32(sum, &f, sizeof(f));
+    sum = fnv1a32(sum, hat->tri, (size_t)hat->count * sizeof(HatTri));
+    sum = fnv1a32(sum, hat->vxz, vb);
+    sum = fnv1a32(sum, hat->start, cells * sizeof(int));
+    sum = fnv1a32(sum, hat->items, items * sizeof(int));
+    sum = fnv1a32(sum, hat->kbox, items * 4 * sizeof(uint16_t));
     return out(ctx, &f, sizeof(f)) && out(ctx, hat->tri, (size_t)hat->count * sizeof(HatTri)) && out(ctx, hat->vxz, vb) &&
            out(ctx, hat->start, cells * sizeof(int)) && out(ctx, hat->items, items * sizeof(int)) &&
            out(ctx, hat->kbox, items * 4 * sizeof(uint16_t)) && out(ctx, &sum, sizeof(sum));
@@ -1625,7 +1662,7 @@ int hat_write(const Hat *hat, HatIo out, void *ctx) {
 int hat_read(Hat *hat, HatIo in, void *ctx, HatAlloc alloc) {
     Mem mem;
     HatFile f;
-    uint32_t sum = 2166136261u, want = 0;
+    uint32_t sum = FNV1A32_START, want = 0;
     size_t cells, items, vb;
     memset(&mem, 0, sizeof(mem));
     mem.alloc = alloc;
@@ -1645,12 +1682,12 @@ int hat_read(Hat *hat, HatIo in, void *ctx, HatAlloc alloc) {
     if (hat->tri && hat->vxz && hat->start && hat->items && hat->kbox && in(ctx, hat->tri, (size_t)f.count * sizeof(HatTri)) &&
         in(ctx, hat->vxz, vb) && in(ctx, hat->start, cells * sizeof(int)) && in(ctx, hat->items, items * sizeof(int)) &&
         in(ctx, hat->kbox, items * 4 * sizeof(uint16_t)) && in(ctx, &want, sizeof(want))) {
-        sum = sum_bytes(sum, &f, sizeof(f));
-        sum = sum_bytes(sum, hat->tri, (size_t)f.count * sizeof(HatTri));
-        sum = sum_bytes(sum, hat->vxz, vb);
-        sum = sum_bytes(sum, hat->start, cells * sizeof(int));
-        sum = sum_bytes(sum, hat->items, items * sizeof(int));
-        sum = sum_bytes(sum, hat->kbox, items * 4 * sizeof(uint16_t));
+        sum = fnv1a32(sum, &f, sizeof(f));
+        sum = fnv1a32(sum, hat->tri, (size_t)f.count * sizeof(HatTri));
+        sum = fnv1a32(sum, hat->vxz, vb);
+        sum = fnv1a32(sum, hat->start, cells * sizeof(int));
+        sum = fnv1a32(sum, hat->items, items * sizeof(int));
+        sum = fnv1a32(sum, hat->kbox, items * 4 * sizeof(uint16_t));
         if (sum == want && (size_t)hat->start[cells - 1] == items) {
             hat->count = (int)f.count;
             hat->vcount = (int)f.vcount;
@@ -1684,9 +1721,9 @@ int hat_read(Hat *hat, HatIo in, void *ctx, HatAlloc alloc) {
 
 /* ---------- queries ---------- */
 
-/* One triangle against the query (sub_5533A0): the point inside its three sides (on a side is inside), its surface
-   not higher than y + up, and nearer y than the best so far. The sides come from the corners (side_terms), turned as
-   the build found them: the floats the build had. */
+/* One triangle against the query: the point inside its three sides (on a side is inside), its surface not higher than y
+   + up, and nearer y than the best so far. The sides come from the corners (side_terms), turned as the build found
+   them: the floats the build had. */
 static inline int tri_try(const Hat *hat, const HatTri *t, double x, double y, double z, double up, double *best, double *h) {
     const float *p[3];
     double hh, dh, cd;

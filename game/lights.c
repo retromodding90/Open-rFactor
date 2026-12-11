@@ -1,16 +1,22 @@
-/* SPDX-License-Identifier: GPL-3.0-or-later */
+/* SPDX-License-Identifier: MPL-2.0 */
+/* Copyright (c) 2026 retromodding90 and the Open-rFactor contributors */
+/* The headlights' beams (lights.h): each car's projector picked, its picture cast on the track and the cars, the lamps
+   the rain and the air show. */
 #include "lights.h"
 
 #include "common.h"
 #include "glview.h"
+#include "mat4.h"
 #include "plat.h"
 #include "port.h"
 #include "prof.h"
+#include "projcam.h"
 #include "settings.h"
 #include "shaders.h"
 #include "sky.h"
 #include "spin.h"
 #include "track.h"
+#include "vec3.h"
 
 #include <math.h>
 #include <stdio.h>
@@ -103,10 +109,6 @@ typedef struct AirView {
 static AirView g_airv[AIR_VIEWS];
 static unsigned g_air_count;
 
-static float lum3(const float c[3]) {
-    return 0.2126f * c[0] + 0.7152f * c[1] + 0.0722f * c[2];
-}
-
 static float nat_lux(float sine) {
     float deg = asinf(sine < -1.0f ? -1.0f : sine > 1.0f ? 1.0f : sine) * 57.29578f, lg;
     int i;
@@ -123,23 +125,23 @@ static float nat_lux(float sine) {
 /* The eye's exposure of the hour: the scene's light per lux. The game's picture is each hour's light as an eye adapted
    to it sees it. Its two ends are known: its full day (the GDB's day ambient plus its day sun on level ground) is the
    clear sky's 115,000 lux, its night (the night ambient plus the moon's directional light) the moonlit night's 0.25
-   lux. Between them the eye adapts as the natural light by the power that joins the two (about 0.83 on the ISI
-   tracks: (5,10,23) and (30,30,30) at night, (80,89,126) and (255,255,255) by day), never beyond the night's.
-   The weather: the light the scene is drawn with, not the hour alone (30 November 2026, the user's report: "in full
-   day, even when it is dark, they hardly light"). By that law the picture's light k E goes as E^(1 - a): a scene the
-   port's sky draws at r times the clear sky's light of the same hour (sky.c sky_light_ratio: the ambient and the sun
-   on level ground, the clouds' and the rain's dimming) shows a natural light r^(1 / (1 - a)) times the clear sky's
-   one, and the eye adapts to that. Until then an overcast sky let a quarter of the light through whatever the scene
-   showed, and the rain nothing more: Mills_Long in the rain at 13:00 (the scene at 0.26 of the clear sky's light)
-   had 3.77e-5 per lux, the beams 0.1 % of the road's luminance ahead; now 2.55e-3, 3.9 %. */
+   lux. Between them the eye adapts as the natural light by the power that joins the two (about 0.83 on the ISI tracks:
+   (5,10,23) and (30,30,30) at night, (80,89,126) and (255,255,255) by day), never beyond the night's. The weather: the
+   light the scene is drawn with, not the hour alone (the user's report: "in full day, even when it is dark, they hardly
+   light"). By that law the picture's light k E goes as E^(1 - a): a scene the port's sky draws at r times the clear
+   sky's light of the same hour (sky.c sky_light_ratio: the ambient and the sun on level ground, the clouds' and the
+   rain's dimming) shows a natural light r^(1 / (1 - a)) times the clear sky's one, and the eye adapts to that. Without
+   it, an overcast sky would let a quarter of the light through whatever the scene showed, and the rain nothing more:
+   Mills_Long in the rain at 13:00 (the scene at 0.26 of the clear sky's light) would have 3.77e-5 per lux, the beams
+   0.1 % of the road's luminance ahead, instead of 2.55e-3 and 3.9 %. */
 /* The game's law of adaptation (above): kd and kn its full day's and its night's exposures, a the power that joins
    them; 0 when the GDB's night is not darker than its day (no law: kd alone). */
 static int adapt_law(float *kd, float *kn, float *a) {
     float da[3], ds[3], na[3], ns[3];
     track_tod_colours(2, da, ds);
     track_tod_colours(0, na, ns);
-    *kd = (lum3(da) + lum3(ds)) / NAT_DAY_LUX;
-    *kn = (lum3(na) + lum3(ns)) / NAT_MOON_LUX;
+    *kd = (light_luminance(da) + light_luminance(ds)) / NAT_DAY_LUX;
+    *kn = (light_luminance(na) + light_luminance(ns)) / NAT_MOON_LUX;
     *a = 0.0f;
     if (!(*kd > 0.0f)) *kd = 1.0f / NAT_DAY_LUX;
     if (!(*kn > *kd)) return 0;
@@ -207,8 +209,8 @@ void lights_frame_begin(int mirror_beams) {
 
 void lights_car(int id, const LightsProjector *proj, const float pos[3], const float rot[9], int on, int watched) {
     Car *c;
-    /* The headlights switch the beam of a car with both head lamp instances; another keeps its Active= (sub_58D890,
-       spec_phares 6.1). */
+    /* The headlights switch the beam of a car with both head lamp instances; another keeps its Active= (spec_phares
+       6.1). */
     if (proj && proj->fixed >= 0) on = proj->fixed;
     if (!on || !proj || !proj->valid || !proj->tex || g_ncar >= (int)(sizeof(g_car) / sizeof(g_car[0]))) return;
     c = &g_car[g_ncar++];
@@ -221,11 +223,6 @@ void lights_car(int id, const LightsProjector *proj, const float pos[3], const f
        lights the track alone (the port's choice PORT_NO_BEAMS_ON_CARS). */
     if (proj->dyn && settings_value("Headlights On Cars", 1.0f) > 0.0f && !port_on(PORT_NO_BEAMS_ON_CARS)) g_cars_lit = 1;
 }
-
-static float dot3(const float a[3], const float b[3]);
-static void cross3(const float a[3], const float b[3], float out[3]);
-static int norm3(float v[3]);
-static void rot_vec(const float rot[9], const float v[3], float out[3]);
 
 /* A car's lamps in the world: each side's head and tail lamp (the same place twice for one lamp), the car's forward (its
    projector's direction on the car's level), up and right axes, and the tangent of the beam's half width: three
@@ -254,11 +251,11 @@ static float car_hot(const LightsProjector *p) {
     int k;
     head_mid(p, hm);
     memcpy(d, p->dir, sizeof(d));
-    if (!norm3(d) || !(p->radius > 0.0f)) return BEAM_HOT_TAN;
+    if (!v3_made_unit(d, 1e-8f) || !(p->radius > 0.0f)) return BEAM_HOT_TAN;
     u[0] = d[0];
     u[1] = -d[2];
     u[2] = d[1];
-    norm3(u);
+    v3_unit(u, 1e-8f);
     for (k = 0; k < 3; k++) top[k] = p->pos[k] + u[k] * 1.3f * p->radius;
     if (d[1] > -0.01f) return BEAM_HOT_TAN;
     t = (p->floor - top[1]) / d[1];
@@ -279,16 +276,16 @@ static void car_lamps(const Car *c, Lamps *l) {
     f[0] = c->proj.dir[0];
     f[1] = 0.0f;
     f[2] = c->proj.dir[2];
-    if (!norm3(f)) {
+    if (!v3_made_unit(f, 1e-8f)) {
         f[0] = f[1] = 0.0f;
         f[2] = -1.0f;
     }
-    rot_vec(c->rot, f, l->fwd);
-    rot_vec(c->rot, k_up, l->up);
-    cross3(l->fwd, l->up, l->right);
+    v3_rotate(l->fwd, c->rot, f);
+    v3_rotate(l->up, c->rot, k_up);
+    v3_cross(l->right, l->fwd, l->up);
     for (s = 0; s < 2; s++) {
-        rot_vec(c->rot, c->proj.head[s], l->head[s]);
-        rot_vec(c->rot, c->proj.tail[s], l->tail[s]);
+        v3_rotate(l->head[s], c->rot, c->proj.head[s]);
+        v3_rotate(l->tail[s], c->rot, c->proj.tail[s]);
         for (k = 0; k < 3; k++) {
             l->head[s][k] += c->pos[k];
             l->tail[s][k] += c->pos[k];
@@ -313,7 +310,7 @@ int lights_lamps_some(const float eye[3], LightsLamp *out, int max, int heads) {
     for (i = 0; i < g_ncar; i++) {
         float d[3];
         for (k = 0; k < 3; k++) d[k] = g_car[i].pos[k] - eye[k];
-        d2[i] = dot3(d, d);
+        d2[i] = v3_dot(d, d);
         for (j = n; j > 0 && d2[order[j - 1]] > d2[i]; j--) order[j] = order[j - 1];
         order[j] = i;
         n++;
@@ -321,16 +318,16 @@ int lights_lamps_some(const float eye[3], LightsLamp *out, int max, int heads) {
     for (i = 0; i < n && got + (heads ? 2 : 1) <= max; i++) {
         Lamps l;
         if (!g_light) {
-            /* Without ~Beam Light, the lamps as the port had them before it: the projector as a headlamp (its place and
-               direction, the cosine of its opening, spec_phares 6.2: tan = 1.3 Radius / Offset) and a tail lamp (the
-               projector's place mirrored to the car's rear across its origin along the projector's direction). */
+            /* Without ~Beam Light, the simpler lamps: the projector as a headlamp (its place and direction, the cosine
+               of its opening, spec_phares 6.2: tan = 1.3 Radius / Offset) and a tail lamp (the projector's place
+               mirrored to the car's rear across its origin along the projector's direction). */
             const Car *c = &g_car[order[i]];
             float dl[3], fwd, back[3], t, tn;
             memcpy(dl, c->proj.dir, sizeof(dl));
-            if (!norm3(dl)) continue;
+            if (!v3_made_unit(dl, 1e-8f)) continue;
             if (heads) {
-                rot_vec(c->rot, c->proj.pos, out[got].pos);
-                rot_vec(c->rot, dl, out[got].dir);
+                v3_rotate(out[got].pos, c->rot, c->proj.pos);
+                v3_rotate(out[got].dir, c->rot, dl);
                 for (k = 0; k < 3; k++) out[got].pos[k] += c->pos[k];
                 t = c->proj.offset > 1e-3f ? 1.3f * c->proj.radius / c->proj.offset : 0.5f;
                 tn = 1.0f / sqrtf(1.0f + t * t);
@@ -343,10 +340,10 @@ int lights_lamps_some(const float eye[3], LightsLamp *out, int max, int heads) {
                 out[got].phys = 0;
                 got++;
             }
-            fwd = dot3(c->proj.pos, dl);
+            fwd = v3_dot(c->proj.pos, dl);
             for (k = 0; k < 3; k++) back[k] = c->proj.pos[k] - 2.0f * fwd * dl[k];
-            rot_vec(c->rot, back, out[got].pos);
-            rot_vec(c->rot, dl, out[got].dir);
+            v3_rotate(out[got].pos, c->rot, back);
+            v3_rotate(out[got].dir, c->rot, dl);
             for (k = 0; k < 3; k++) {
                 out[got].pos[k] += c->pos[k];
                 out[got].dir[k] = -out[got].dir[k];
@@ -367,7 +364,7 @@ int lights_lamps_some(const float eye[3], LightsLamp *out, int max, int heads) {
             memcpy(out[got].pos, l.head[0], sizeof(out[got].pos));
             memcpy(out[got].pos2, l.head[1], sizeof(out[got].pos2));
             for (k = 0; k < 3; k++) out[got].dir[k] = l.fwd[k] - l.hot * l.up[k];
-            norm3(out[got].dir);
+            v3_unit(out[got].dir, 1e-8f);
             out[got].cosine = 1.0f / sqrtf(1.0f + l.tan_w * l.tan_w);
             /* the car's lamps' colour, as their light on the ground (~Beam Colour From The Mod) */
             memcpy(out[got].colour, car_colour(&g_car[order[i]].proj), sizeof(out[got].colour));
@@ -403,18 +400,18 @@ int lights_lamps_some(const float eye[3], LightsLamp *out, int max, int heads) {
     return got;
 }
 
-/* ---- the lamps' light on the rain's water (~Headlights In Rain with ~Beam Light) ----
-   The rain lit by the lamps as the road is (30 November 2026, the user's report: "we see the drops too much and not
-   enough of the road with the headlights on"). The road takes k E x its colour, E = I V H cos / d^2 (above). Water
-   under the same lamp: a drop scatters the light it intercepts (twice its cross-section: large drops' extinction
-   efficiency 2, half of it the diffraction peak) by its phase function p (the air's droplets', AIR_G..: 0.9 HG(0.8) +
-   0.1 HG(-0.3), the usual fit of water drops'), so it looks as bright as k E x 2 pi p(theta): about 0.16 of a white
-   surface facing the lamp seen from behind the lamps (theta 180 degrees, one's own lamps), many times it against the
-   light (an oncoming car's lamps). The same intensity I, profile V (nothing above the cut-off but the glare's 3 %, a
-   tenth under the hot spot at 5 m) and H (the stencil's half width), and the same exposure k as the beams: by day
-   nothing, at night the drops within some ten metres of the lamps. Until then the drops took the lamps' colour x 6 /
-   (1 + d^2 / (0.06 x 39^2)) whatever the hour and wherever above or below the cut-off: at 10 m 2.9 for each lamp of a
-   pair, by day as by night, and the rain over the road ahead a curtain of lit streaks to 50 m. */
+/* ---- the lamps' light on the rain's water (~Headlights In Rain with ~Beam Light) ---- The rain lit by the lamps as
+   the road is (the user's report: "we see the drops too much and not enough of the road with the headlights on"). The
+   road takes k E x its colour, E = I V H cos / d^2 (above). Water under the same lamp: a drop scatters the light it
+   intercepts (twice its cross-section: large drops' extinction efficiency 2, half of it the diffraction peak) by its
+   phase function p (the air's droplets', AIR_G..: 0.9 HG(0.8) + 0.1 HG(-0.3), the usual fit of water drops'), so it
+   looks as bright as k E x 2 pi p(theta): about 0.16 of a white surface facing the lamp seen from behind the lamps
+   (theta 180 degrees, one's own lamps), many times it against the light (an oncoming car's lamps). The same intensity
+   I, profile V (nothing above the cut-off but the glare's 3 %, a tenth under the hot spot at 5 m) and H (the stencil's
+   half width), and the same exposure k as the beams: by day nothing, at night the drops within some ten metres of the
+   lamps. Without it, the drops would take the lamps' colour x 6 / (1 + d^2 / (0.06 x 39^2)) whatever the hour and
+   wherever above or below the cut-off: at 10 m 2.9 for each lamp of a pair, by day as by night, and the rain over the
+   road ahead a curtain of lit streaks to 50 m. */
 static float drop_phase(float c) {
     float a = 1.0f + AIR_G * AIR_G - 2.0f * AIR_G * c, b = 1.0f + AIR_GB * AIR_GB - 2.0f * AIR_GB * c;
     a = a > 1e-4f ? a : 1e-4f;
@@ -431,16 +428,16 @@ float lights_drop_light(const LightsLamp *l, int second, const float p[3], const
         lv[k] = p[k] - lp[k];
         ev[k] = eye[k] - p[k];
     }
-    r2 = dot3(lv, lv);
+    r2 = v3_dot(lv, lv);
     if (r2 < 0.0025f) r2 = 0.0025f;
     r = sqrtf(r2);
-    el = sqrtf(dot3(ev, ev));
-    c = el > 1e-3f ? dot3(lv, ev) / (r * el) : 1.0f;
+    el = sqrtf(v3_dot(ev, ev));
+    c = el > 1e-3f ? v3_dot(lv, ev) / (r * el) : 1.0f;
     if (l->head) {
-        float rt[3], f = dot3(lv, l->fwd), dr, hz, tn, vp, hp, a;
+        float rt[3], f = v3_dot(lv, l->fwd), dr, hz, tn, vp, hp, a;
         if (!(f > 0.0f)) return 0.0f;
-        cross3(l->fwd, l->up, rt);
-        dr = -dot3(lv, l->up);
+        v3_cross(rt, l->fwd, l->up);
+        dr = -v3_dot(lv, l->up);
         hz = r2 - dr * dr;
         hz = sqrtf(hz > 1e-4f ? hz : 1e-4f);
         tn = dr / hz;
@@ -450,7 +447,7 @@ float lights_drop_light(const LightsLamp *l, int second, const float p[3], const
             float t1 = 0.67f * l->hot, s1 = tn <= 0.0f ? 0.0f : tn >= t1 ? 1.0f : (tn / t1) * (tn / t1) * (3.0f - 2.0f * (tn / t1));
             vp = (BEAM_GLARE * (1.0f - g0) + (1.0f - BEAM_GLARE * (1.0f - g0)) * s1) * (tn > l->hot ? l->hot / tn : 1.0f);
         }
-        a = fabsf(dot3(lv, rt)) / f;
+        a = fabsf(v3_dot(lv, rt)) / f;
         {
             float e0 = 0.55f * l->tan_w, e1 = l->tan_w, t = a <= e0 ? 0.0f : a >= e1 ? 1.0f : (a - e0) / (e1 - e0);
             hp = 1.0f - t * t * (3.0f - 2.0f * t);
@@ -458,7 +455,7 @@ float lights_drop_light(const LightsLamp *l, int second, const float p[3], const
         prof = vp * hp;
     } else {
         /* a tail lamp: its half space toward the rear, softly */
-        float cs = dot3(lv, l->fwd) / r, t = cs <= -0.1f ? 0.0f : cs >= 0.6f ? 1.0f : (cs + 0.1f) / 0.7f;
+        float cs = v3_dot(lv, l->fwd) / r, t = cs <= -0.1f ? 0.0f : cs >= 0.6f ? 1.0f : (cs + 0.1f) / 0.7f;
         prof = t * t * (3.0f - 2.0f * t);
     }
     return l->light * prof / r2 * 3.14159265f * drop_phase(c);
@@ -521,93 +518,35 @@ int lights_cars_lit(void) {
     return g_ncar > 0 && g_cars_lit;
 }
 
-static float dot3(const float a[3], const float b[3]) {
-    return a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
-}
-
-static void cross3(const float a[3], const float b[3], float out[3]) {
-    out[0] = a[1] * b[2] - a[2] * b[1];
-    out[1] = a[2] * b[0] - a[0] * b[2];
-    out[2] = a[0] * b[1] - a[1] * b[0];
-}
-
-static int norm3(float v[3]) {
-    float l = sqrtf(dot3(v, v));
-    if (!(l > 1e-8f)) return 0;
-    v[0] /= l;
-    v[1] /= l;
-    v[2] /= l;
-    return 1;
-}
-
-/* car space -> world (the physics' rotation, column-major as spin.c's rot_apply reads it) */
-static void rot_vec(const float rot[9], const float v[3], float out[3]) {
-    int k;
-    for (k = 0; k < 3; k++) out[k] = rot[k] * v[0] + rot[3 + k] * v[1] + rot[6 + k] * v[2];
-}
-
 /* A projector's camera in the world (spec_phares 6.2): right, up, forward axes, the apex A = Pos - Offset x forward,
-   tan of the half opening 1.3 R / Offset, near and far distances from the apex. */
-typedef struct Cam {
-    float r[3], u[3], f[3], a[3], pos[3];
-    float tanh, near_d, far_d;
-} Cam;
+   tan of the half opening 1.3 R / Offset, near and far distances from the apex (projcam.h). */
 
-static int beam_camera(const Car *c, Cam *k) {
+static int beam_camera(const Car *c, ProjCam *k) {
     const LightsProjector *p = &c->proj;
     float d[3], up[3], dw[3], uw[3];
     int i;
     memcpy(d, p->dir, sizeof(d));
-    if (!norm3(d) || !(p->offset > 0.0f) || !(p->radius > 0.0f)) return 0;
+    if (!v3_made_unit(d, 1e-8f) || !(p->offset > 0.0f) || !(p->radius > 0.0f)) return 0;
     /* The up axis: the direction turned a quarter turn about x (up and forward for a beam that goes down). */
     up[0] = d[0];
     up[1] = -d[2];
     up[2] = d[1];
-    rot_vec(c->rot, d, dw);
-    rot_vec(c->rot, up, uw);
-    rot_vec(c->rot, p->pos, k->pos);
-    for (i = 0; i < 3; i++) k->pos[i] += c->pos[i];
+    v3_rotate(dw, c->rot, d);
+    v3_rotate(uw, c->rot, up);
+    v3_rotate(k->point, c->rot, p->pos);
+    for (i = 0; i < 3; i++) k->point[i] += c->pos[i];
     /* right = forward x up, forward again = up x right (the game's order). */
-    cross3(dw, uw, k->r);
-    if (!norm3(k->r)) return 0;
+    v3_cross(k->r, dw, uw);
+    if (!v3_made_unit(k->r, 1e-8f)) return 0;
     memcpy(k->u, uw, sizeof(k->u));
-    norm3(k->u);
-    cross3(k->u, k->r, k->f);
-    if (!norm3(k->f)) return 0;
-    for (i = 0; i < 3; i++) k->a[i] = k->pos[i] - k->f[i] * p->offset;
+    v3_unit(k->u, 1e-8f);
+    v3_cross(k->f, k->u, k->r);
+    if (!v3_made_unit(k->f, 1e-8f)) return 0;
+    for (i = 0; i < 3; i++) k->a[i] = k->point[i] - k->f[i] * p->offset;
     k->tanh = 1.3f * p->radius / p->offset;
     k->near_d = p->offset - 2.5f * p->radius;
     k->far_d = p->offset + 150.0f * p->radius;
     return k->tanh > 0.0f;
-}
-
-/* The volume's planes, inside where n.p + d >= 0. */
-static void beam_planes(const Cam *k, float pl[6][4]) {
-    float n[3];
-    int i, j;
-    for (j = 0; j < 4; j++) {
-        /* x <= t z, x >= -t z, y <= t z, y >= -t z */
-        const float *ax = j < 2 ? k->r : k->u;
-        float s = (j & 1) ? 1.0f : -1.0f;
-        for (i = 0; i < 3; i++) n[i] = k->f[i] * k->tanh + s * ax[i];
-        norm3(n);
-        memcpy(pl[j], n, sizeof(n));
-        pl[j][3] = -dot3(n, k->a);
-    }
-    memcpy(pl[4], k->f, sizeof(float) * 3);
-    pl[4][3] = -(dot3(k->f, k->a) + k->near_d);
-    for (i = 0; i < 3; i++) pl[5][i] = -k->f[i];
-    pl[5][3] = dot3(k->f, k->a) + k->far_d;
-}
-
-/* The eight corners of the volume. */
-static void beam_corners(const Cam *k, float out[8][3]) {
-    int c, i;
-    for (c = 0; c < 8; c++) {
-        float z = (c & 4) ? k->far_d : k->near_d, h = z * k->tanh;
-        float sx = (c & 1) ? h : -h, sy = (c & 2) ? h : -h;
-        for (i = 0; i < 3; i++) out[c][i] = k->a[i] + k->f[i] * z + k->r[i] * sx + k->u[i] * sy;
-    }
 }
 
 int lights_box_out(const LightsBeam *b, const float c[3], const float e[3]) {
@@ -637,32 +576,9 @@ int lights_sphere_out_then(const LightsBeam *b, const float c[3], float r) {
     return 0;
 }
 
-/* GL column-major out = a x b. */
-static void mat_mul(float out[16], const float a[16], const float b[16]) {
-    float t[16];
-    int r, c;
-    for (c = 0; c < 4; c++) {
-        for (r = 0; r < 4; r++) {
-            t[c * 4 + r] = a[r] * b[c * 4] + a[4 + r] * b[c * 4 + 1] + a[8 + r] * b[c * 4 + 2] + a[12 + r] * b[c * 4 + 3];
-        }
-    }
-    memcpy(out, t, sizeof(t));
-}
-
-/* The view's inverse (its 3x3 is orthonormal, a mirror included: the transpose). */
-static void view_inverse(const float v[16], float out[16]) {
-    int i, j;
-    memset(out, 0, 16 * sizeof(float));
-    for (i = 0; i < 3; i++) {
-        for (j = 0; j < 3; j++) out[j * 4 + i] = v[i * 4 + j];
-    }
-    for (i = 0; i < 3; i++) out[12 + i] = -(out[i] * v[12] + out[4 + i] * v[13] + out[8 + i] * v[14]);
-    out[15] = 1.0f;
-}
-
 /* The texture matrix (spec_phares 6.2): q.x = (0.5 / t) x + (0.5 + 0.5 / W) z, q.y = -(0.5 / t) y + (0.5 + 0.5 / H) z,
    q.w = z, with x, y, z the point's coordinates on the projector's axes from its apex; then from eye space. */
-static void beam_texture(const Cam *k, const LightsProjector *p, const float inv_view[16], float out[16]) {
+static void beam_texture(const ProjCam *k, const LightsProjector *p, const float inv_view[16], float out[16]) {
     float w[16], ox = 0.5f + 0.5f / (float)(p->tex_w > 0 ? p->tex_w : 512), oy = 0.5f + 0.5f / (float)(p->tex_h > 0 ? p->tex_h : 512);
     float sx = 0.5f / k->tanh, row[3][3];
     int i;
@@ -677,17 +593,49 @@ static void beam_texture(const Cam *k, const LightsProjector *p, const float inv
         w[i * 4 + 1] = row[1][i];
         w[i * 4 + 3] = row[2][i];
     }
-    w[12] = -dot3(row[0], k->a);
-    w[13] = -dot3(row[1], k->a);
-    w[15] = -dot3(row[2], k->a);
-    mat_mul(out, w, inv_view);
+    w[12] = -v3_dot(row[0], k->a);
+    w[13] = -v3_dot(row[1], k->a);
+    w[15] = -v3_dot(row[2], k->a);
+    m4_mul(out, w, inv_view);
 }
 
 typedef struct Pick {
     int car;
     float key;
-    Cam cam;
+    ProjCam cam;
 } Pick;
+
+/* ~Beam Light: each side's lamp's place, the car's up and forward axes in the view's eye space; one lamp's colour x its
+   peak intensity x the eye's exposure; the stencil, the picture's smooth copy (spin_projectors.c beam_stencil) */
+static void beam_light_params(const Car *c, const ProjCam *k, const float view[16], LightsBeam *b) {
+    Lamps l;
+    int j;
+    car_lamps(c, &l);
+    for (j = 0; j < 3; j++) {
+        b->pp.lamp[j] = view[j] * l.head[0][0] + view[4 + j] * l.head[0][1] + view[8 + j] * l.head[0][2] + view[12 + j];
+        b->pp.lamp2[j] = view[j] * l.head[1][0] + view[4 + j] * l.head[1][1] + view[8 + j] * l.head[1][2] + view[12 + j];
+        b->pp.up[j] = view[j] * l.up[0] + view[4 + j] * l.up[1] + view[8 + j] * l.up[2];
+        b->pp.fwd[j] = view[j] * l.fwd[0] + view[4 + j] * l.fwd[1] + view[8 + j] * l.fwd[2];
+        b->pp.col[j] = car_colour(&c->proj)[j] * g_light_cd * g_exposure;
+    }
+    /* lamp2.w: 1 the stencil is the smooth copy, 0 the picture itself (no copy: its brightness held in the
+       program) */
+    b->pp.lamp2[3] = c->proj.stencil ? 1.0f : 0.0f;
+    if (c->proj.stencil) b->tex = c->proj.stencil;
+    b->pp.lamp[3] = l.hot;
+    b->pp.up[3] = BEAM_GLARE;
+    {
+        /* Each lamp casts the picture from its own place: moved by its offset from the pair's middle, in the
+           picture's coordinates (spec_phares 6.2: u = 0.5 + 0.5 x / (z tan), v = 0.5 - 0.5 y / (z tan), x, y,
+           z on the projector's right, up and forward axes from its apex; z taken at its Pos, Offset away: the
+           almost parallel projection's, within 1 % over the ground it lights). The second lamp's is the
+           opposite. */
+        float half[3], zt = c->proj.offset * k->tanh;
+        for (j = 0; j < 3; j++) half[j] = 0.5f * (l.head[0][j] - l.head[1][j]);
+        b->pp.fwd[3] = zt > 1e-3f ? -0.5f * v3_dot(half, k->r) / zt : 0.0f;
+        b->pp.col[3] = zt > 1e-3f ? 0.5f * v3_dot(half, k->u) / zt : 0.0f;
+    }
+}
 
 int lights_view_pass(const float eye[3], const float view[16], int in_mirror) {
     Pick pick[GAME_SLOTS + 1];
@@ -712,12 +660,12 @@ int lights_view_pass(const float eye[3], const float view[16], int in_mirror) {
         if (!beam_camera(c, &pk->cam)) continue;
         /* Within LODOut x the view's multiplier of the camera (spec_phares 6.3), and not wholly outside a side of the
            view. */
-        dx = pk->cam.pos[0] - eye[0];
-        dy = pk->cam.pos[1] - eye[1];
-        dz = pk->cam.pos[2] - eye[2];
+        dx = pk->cam.point[0] - eye[0];
+        dy = pk->cam.point[1] - eye[1];
+        dz = pk->cam.point[2] - eye[2];
         d2 = dx * dx + dy * dy + dz * dz;
         if (d2 * bias > c->proj.lod_out * c->proj.lod_out) continue;
-        beam_corners(&pk->cam, corners);
+        projcam_corners(&pk->cam, corners);
         if (track_points_out_of_view(corners, 8)) continue;
         pk->car = i;
         pk->key = c->watched ? 0.0f : d2;
@@ -744,7 +692,7 @@ int lights_view_pass(const float eye[3], const float view[16], int in_mirror) {
         g_st.us += prof_now() - t0;
         return 0;
     }
-    view_inverse(view, inv);
+    m4_view_inverse(inv, view);
     /* The view's planes moved by +0.0008 and +0.01, as the game's pass sets them; depth tested, not written. */
     glview_projection_planes(glview_scene_near_plane() + 0.0008f, glview_scene_far_plane() + 0.01f, proj);
     shader_proj_frame(proj);
@@ -754,13 +702,13 @@ int lights_view_pass(const float eye[3], const float view[16], int in_mirror) {
     gfx_blend(1);
     for (i = 0; i < n; i++) {
         const Car *c = &g_car[pick[i].car];
-        const Cam *k = &pick[i].cam;
+        const ProjCam *k = &pick[i].cam;
         LightsBeam b;
         float lw[3], le[3];
         memset(&b, 0, sizeof(b));
         b.car = c->id;
         b.dyn = c->proj.dyn && g_cars_lit;
-        beam_planes(k, b.plane);
+        projcam_planes(k, b.plane);
         if (c->id + 2 >= 0 && c->id + 2 < (int)(sizeof(g_beam_state) / sizeof(g_beam_state[0]))) {
             /* The projector's stopwatch: its lists are made again now, or kept. */
             BeamState *bs = &g_beam_state[c->id + 2];
@@ -782,7 +730,7 @@ int lights_view_pass(const float eye[3], const float view[16], int in_mirror) {
         /* Towards the lamp, eye space: the view's rotation of -forward. */
         for (j = 0; j < 3; j++) lw[j] = -k->f[j];
         for (j = 0; j < 3; j++) le[j] = view[j] * lw[0] + view[4 + j] * lw[1] + view[8 + j] * lw[2];
-        norm3(le);
+        v3_unit(le, 1e-8f);
         memcpy(b.pp.dir, le, sizeof(le));
         b.pp.dir[3] = 0;
         b.pp.alpha = 1.0f;
@@ -791,35 +739,7 @@ int lights_view_pass(const float eye[3], const float view[16], int in_mirror) {
         b.dst = c->proj.dst;
         b.light = g_light;
         if (g_light) {
-            /* ~Beam Light: each side's lamp's place, the car's up and forward axes in the view's eye space; one lamp's
-               colour x its peak intensity x the eye's exposure; the stencil, the picture's smooth copy (spin.c
-               beam_stencil) */
-            Lamps l;
-            car_lamps(c, &l);
-            for (j = 0; j < 3; j++) {
-                b.pp.lamp[j] = view[j] * l.head[0][0] + view[4 + j] * l.head[0][1] + view[8 + j] * l.head[0][2] + view[12 + j];
-                b.pp.lamp2[j] = view[j] * l.head[1][0] + view[4 + j] * l.head[1][1] + view[8 + j] * l.head[1][2] + view[12 + j];
-                b.pp.up[j] = view[j] * l.up[0] + view[4 + j] * l.up[1] + view[8 + j] * l.up[2];
-                b.pp.fwd[j] = view[j] * l.fwd[0] + view[4 + j] * l.fwd[1] + view[8 + j] * l.fwd[2];
-                b.pp.col[j] = car_colour(&c->proj)[j] * g_light_cd * g_exposure;
-            }
-            /* lamp2.w: 1 the stencil is the smooth copy, 0 the picture itself (no copy: its brightness held in the
-               program) */
-            b.pp.lamp2[3] = c->proj.stencil ? 1.0f : 0.0f;
-            if (c->proj.stencil) b.tex = c->proj.stencil;
-            b.pp.lamp[3] = l.hot;
-            b.pp.up[3] = BEAM_GLARE;
-            {
-                /* Each lamp casts the picture from its own place: moved by its offset from the pair's middle, in the
-                   picture's coordinates (spec_phares 6.2: u = 0.5 + 0.5 x / (z tan), v = 0.5 - 0.5 y / (z tan), x, y,
-                   z on the projector's right, up and forward axes from its apex; z taken at its Pos, Offset away: the
-                   almost parallel projection's, within 1 % over the ground it lights). The second lamp's is the
-                   opposite. */
-                float half[3], zt = c->proj.offset * k->tanh;
-                for (j = 0; j < 3; j++) half[j] = 0.5f * (l.head[0][j] - l.head[1][j]);
-                b.pp.fwd[3] = zt > 1e-3f ? -0.5f * dot3(half, k->r) / zt : 0.0f;
-                b.pp.col[3] = zt > 1e-3f ? 0.5f * dot3(half, k->u) / zt : 0.0f;
-            }
+            beam_light_params(c, k, view, &b);
             if (air) air->car[air->n++] = pick[i].car;
         }
         {
@@ -968,7 +888,7 @@ static int air_view_rows(const AirView *a, GfxSkyParams *sp) {
         const Car *c = &g_car[a->car[i]];
         float d[3];
         for (k = 0; k < 3; k++) d[k] = c->pos[k] - a->eye[k];
-        d2[i] = dot3(d, d);
+        d2[i] = v3_dot(d, d);
         for (j = n; j > 0 && d2[order[j - 1]] > d2[i]; j--) order[j] = order[j - 1];
         order[j] = i;
         n++;
@@ -1013,7 +933,8 @@ void lights_air_draw(int views, const float *rect) {
     uint64_t t0;
     static int tried, ok;
     if (!g_light || !g_air_count || views <= 0 || !port_on(PORT_BEAM_IN_AIR)) return;
-    /* The frame's last `views` pictures are those of the main view just drawn, in their order (race.c main_views). */
+    /* The frame's last `views` pictures are those of the main view just drawn, in their order (race_draw.c main_views).
+       */
     if (views > AIR_VIEWS) views = AIR_VIEWS;
     if ((unsigned)views > g_air_count) views = (int)g_air_count;
     first = (int)(g_air_count - (unsigned)views);
@@ -1053,8 +974,8 @@ void lights_air_draw(int views, const float *rect) {
     gfx_cull(0);
     gfx_blend(1);
     gfx_blend_func(GFX_ONE, GFX_ONE);
-    /* Each picture with its own camera, over its own rectangle of the one depth's copy (the three views of SubViews:
-       until 27 November 2026 the centre's camera was used across the whole screen). */
+    /* Each picture with its own camera, over its own rectangle of the one depth's copy (the three views of SubViews,
+       not the centre's camera across the whole screen). */
     for (v = 0; v < views; v++) {
         const AirView *a = &g_airv[(first + v) % AIR_VIEWS];
         float x = rect[v * 4], y = rect[v * 4 + 1], w = rect[v * 4 + 2], h = rect[v * 4 + 3];

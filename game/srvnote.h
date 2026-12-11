@@ -1,9 +1,5 @@
-/* SPDX-License-Identifier: GPL-3.0-or-later */
-#pragma once
-
-#include <stddef.h>
-#include <stdint.h>
-
+/* SPDX-License-Identifier: MPL-2.0 */
+/* Copyright (c) 2026 retromodding90 and the Open-rFactor contributors */
 /* The note of a server's copy (docs/MULTIPLAYER.md, "The servers' copies cleaned"; srvcopy.h). A server's archive kept
    apart from the player's of that name (protocol 21: Mods/Servers/<its fingerprint's first 8 bytes>/<its name>, or an
    item's files that differ, Mods/Servers/<its download's key>/<its name> (downloaded).zip) has beside it, in its folder,
@@ -25,6 +21,10 @@
        Last read=YYYY-MM-DD hh:mm:ss UTC
    This file is plain C without the machine (no plat.h): rfpc, the launcher and the fuzz target (tools/filefuzz) build
    it as it is. */
+#pragma once
+
+#include <stddef.h>
+#include <stdint.h>
 
 #define SRVNOTE_FILE "copy.ini"
 #define SRVNOTE_MAX 4096

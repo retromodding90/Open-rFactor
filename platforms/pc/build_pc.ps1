@@ -1,4 +1,5 @@
-# SPDX-License-Identifier: GPL-3.0-or-later
+# SPDX-License-Identifier: MPL-2.0
+# Copyright (c) 2026 retromodding90 and the Open-rFactor contributors
 # Builds the PC version: dist\rfpc\rfpc.exe (Release) or dist\rfpc-debug\rfpc.exe (-Config Debug, validation layer on),
 # at the repository's root.
 #   powershell -File platforms\pc\build_pc.ps1 [-Config Release|Debug] [-Clean] [-Public]
@@ -54,8 +55,10 @@ $cache = Join-Path $build 'CMakeCache.txt'
 $known = (Test-Path $cache) -and (-not $cargo -or (Select-String -Path $cache -SimpleMatch -Quiet ("ORF_CARGO:FILEPATH=" + $cargo.Replace('\', '/'))))
 # (-Public or not: the cache's ORF_PUBLIC the same, else configured again)
 if ($known -and $launcher) { $known = Select-String -Path $cache -SimpleMatch -Quiet ("ORF_PUBLIC:BOOL=" + $publicValue) }
+# (the build with the fuel trolley adds its option here: docs\THIRD_PARTY_CONTENT.md)
+$trolleyArg = @()
 if (-not (Test-Path (Join-Path $build 'build.ninja')) -or -not $known) {
-    & cmake -G Ninja -S $here -B $build "-DCMAKE_TOOLCHAIN_FILE=$here\cmake\zig-toolchain.cmake" "-DCMAKE_BUILD_TYPE=$Config" @cargoArg @publicArg
+    & cmake -G Ninja -S $here -B $build "-DCMAKE_TOOLCHAIN_FILE=$here\cmake\zig-toolchain.cmake" "-DCMAKE_BUILD_TYPE=$Config" @cargoArg @publicArg @trolleyArg
     if ($LASTEXITCODE -ne 0) { throw 'cmake: the configuration failed' }
 }
 & cmake --build $build
@@ -102,6 +105,9 @@ if (-not (Test-Path $ini)) {
         ';NoFocusPause=0',
         ';   ControllerHotPlug=1 (the default): a game controller plugged in while the game runs takes its slot or an empty one at once; 0: the game''s (only at a re-enumeration).',
         ';ControllerHotPlug=1',
+        ';   NoOverlays=1: the implicit Vulkan layers (the overlays'': Steam, Discord, OBS, RivaTuner...) turned off for this program',
+        ';   and Car Tool alone (the launcher''s "Start without overlays"; it ticks it itself after a crash at the start).',
+        ';NoOverlays=0',
         '; The animated pit crew (a function of the port, not of the game: docs\PORTING.md, "Animated pit crew"): the folder of the crew sets',
         '; (one folder per set: crew.ini and its glTF models; never the game''s files), absolute or relative to rfpc.exe. Without',
         '; this key: pitcrew, the pack the build copies beside rfpc.exe (packs\pitcrew, its licences in pitcrew\LICENSE.md).',
@@ -124,6 +130,8 @@ if (-not (Test-Path $ini)) {
         'Headless=0',
         '; Tests (an autotest.txt in RunDir): the sound output turned down to this per cent (100: as it is).',
         ';TestVolume=2',
+        '; Tests: a full screen asked drawn in a window of 1280x720 at most, the exclusive full screen''s steps run but its display mode not set.',
+        ';TestWindowed=0',
         '; The port''s choices (game/port.h), as the Open-rFactor launcher writes them: ~Name=value is the choice''s value on this',
         '; PC (0: the real game''s); a profile''s rfvita_options.ini keeps the priority. Without a line: the PC''s value of the table.',
         ';~Dynamic Shadows=1'

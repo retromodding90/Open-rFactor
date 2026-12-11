@@ -1,4 +1,5 @@
-/* SPDX-License-Identifier: GPL-3.0-or-later */
+/* SPDX-License-Identifier: MPL-2.0 */
+/* Copyright (c) 2026 retromodding90 and the Open-rFactor contributors */
 #pragma once
 
 /* The cars as a tree: the one list of the cars of the launcher's steering per car (steer_manager.c, over its scan
@@ -48,5 +49,4 @@ void ct_select(CarTree *t, int row);
 int ct_selected(const CarTree *t);   /* the row chosen, -1 */
 int ct_car(const CarTree *t);        /* the car chosen, -1 */
 void ct_select_car(CarTree *t, int car);
-void ct_expand_all(CarTree *t); /* every group open (the tests' list) */
 void ct_free(CarTree *t);

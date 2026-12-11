@@ -1,6 +1,9 @@
-/* SPDX-License-Identifier: GPL-3.0-or-later */
+/* SPDX-License-Identifier: MPL-2.0 */
+/* Copyright (c) 2026 retromodding90 and the Open-rFactor contributors */
+/* The force feedback's recorder (ffbrec.h; PC manual, "The force feedback's recorder"). */
 #include "ffbrec.h"
 
+#include "byteorder.h"
 #include "common.h"
 #include "plat.h"
 
@@ -11,8 +14,6 @@
 #include <string.h>
 #include <time.h>
 #include <zlib.h>
-
-/* The force feedback's recorder (ffbrec.h; PC manual, "The force feedback's recorder"). */
 
 /* ---- the streams' fields: name, scale (the value stored is the value over it, an int32), unit ---- */
 
@@ -231,10 +232,6 @@ void ffbrec_kv(char *buf, size_t cap, const char *key, const char *fmt, ...) {
 
 /* ---- the writer ---- */
 
-static void put_u32(unsigned char *p, uint32_t v) {
-    p[0] = (unsigned char)v, p[1] = (unsigned char)(v >> 8), p[2] = (unsigned char)(v >> 16), p[3] = (unsigned char)(v >> 24);
-}
-
 static int write_at(uint64_t off, const void *buf, size_t n) {
     if (R.failed || R.fd < 0) return 0;
     if (plat_sys_seek(R.fd, (int64_t)off, PLAT_SEEK_SET) < 0 || plat_write(R.fd, buf, n) != (int)n) {
@@ -252,9 +249,9 @@ static uint64_t slot_offset(unsigned no) {
 
 static void slot_header(void) {
     memcpy(R.slot_hdr, "ORSL", 4);
-    put_u32(R.slot_hdr + 4, R.slot_no);
-    put_u32(R.slot_hdr + 8, R.slot_used);
-    put_u32(R.slot_hdr + 12, 0);
+    write_le32(R.slot_hdr + 4, R.slot_no);
+    write_le32(R.slot_hdr + 8, R.slot_used);
+    write_le32(R.slot_hdr + 12, 0);
     write_at(slot_offset(R.slot_no), R.slot_hdr, 16);
 }
 
@@ -270,10 +267,10 @@ static void put_chunk(int stream, unsigned count, uint32_t raw_len, const unsign
     }
     memcpy(h, "ORCH", 4);
     h[4] = (unsigned char)stream, h[5] = h[6] = h[7] = 0;
-    put_u32(h + 8, R.chunk_no[stream]++);
-    put_u32(h + 12, count);
-    put_u32(h + 16, raw_len);
-    put_u32(h + 20, z_len);
+    write_le32(h + 8, R.chunk_no[stream]++);
+    write_le32(h + 12, count);
+    write_le32(h + 16, raw_len);
+    write_le32(h + 20, z_len);
     memcpy(h + 24, &t0, 8);
     write_at(slot_offset(R.slot_no) + R.slot_used, h, 32);
     write_at(slot_offset(R.slot_no) + R.slot_used + 32, z, z_len);
@@ -314,7 +311,7 @@ static void put_columns(int stream, const void *recs, unsigned n) {
             else if (x < -2147483647.0) q = -INT32_MAX;
             else q = (int32_t)lrint(x);
             u = (uint32_t)q;
-            put_u32((unsigned char *)&R.cols[(size_t)j * n + i], u - prev);
+            write_le32((unsigned char *)&R.cols[(size_t)j * n + i], u - prev);
             prev = u;
         }
     }
@@ -504,8 +501,8 @@ int ffbrec_open(const char *header) {
     fields_line(text, FFBREC_HEADER_BYTES - 16, "fields.frames", k_frame_f, FRAME_NF);
     tl = strlen(text);
     memcpy(hb, "ORFFBREC", 8);
-    put_u32(hb + 8, 1);
-    put_u32(hb + 12, (uint32_t)tl);
+    write_le32(hb + 8, 1);
+    write_le32(hb + 12, (uint32_t)tl);
     memcpy(hb + 16, text, tl);
     R.written = 0;
     write_at(0, hb, FFBREC_HEADER_BYTES);

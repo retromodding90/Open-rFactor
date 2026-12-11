@@ -1,4 +1,7 @@
-/* SPDX-License-Identifier: GPL-3.0-or-later */
+/* SPDX-License-Identifier: MPL-2.0 */
+/* Copyright (c) 2026 retromodding90 and the Open-rFactor contributors */
+/* The vehicles' upgrades and the career (career.h): the upgrade classes and levels as the game reads them, the career's
+   file and the vehicles the player owns. */
 #include "career.h"
 
 #include "common.h"
@@ -25,22 +28,6 @@ static void strip_comment(char *line) {
             return;
         }
     }
-}
-
-static void unquote(char *dst, size_t cap, const char *src) {
-    char tmp[256];
-    char *t;
-    str_copy(tmp, sizeof(tmp), src);
-    t = str_trim(tmp);
-    if (t[0] == '"') {
-        char *end;
-        t++;
-        end = strchr(t, '"');
-        if (end) {
-            *end = 0;
-        }
-    }
-    str_copy(dst, cap, t);
 }
 
 static int split_key(char *line, char **key, char **value) {
@@ -101,9 +88,9 @@ int upgrades_load(const char *path, UpgradeSet *set) {
     return 1;
 }
 
-/* A class's MaxScoreForClass, else the Prices of its AIList (sub_585C00): each type of the file at the level its AIList
-   gives (0 when not listed; held under the type's count), that level's Price, or the Prices of levels 1 to it for an
-   Incremental type. */
+/* A class's MaxScoreForClass, else the Prices of its AIList: each type of the file at the level its AIList gives (0
+   when not listed; held under the type's count), that level's Price, or the Prices of levels 1 to it for an Incremental
+   type. */
 static int class_max_score(const UpgradeSet *set, const UpgradeClass *cls) {
     int t, k, sum = 0;
     if (cls->max_score >= 0) return cls->max_score;
@@ -169,8 +156,8 @@ const char *upgrades_class(const UpgradeSet *set, const OwnedVehicle *owned, con
     if (set->display_class[0]) return set->display_class;
     c = upgrades_score_class(set, owned);
     if (c[0]) return c;
-    /* The last element of the VEH's Category (sub_4760F0: the game keeps "Category,Team" and takes the element before
-       the last comma), "Misc" without one; 31 characters at most. */
+    /* The last element of the VEH's Category (the game keeps "Category,Team" and takes the element before the last
+       comma), "Misc" without one; 31 characters at most. */
     start = category && category[0] ? category : "Misc";
     for (p = strchr(start, ','); p; p = strchr(p + 1, ',')) start = p + 1;
     while (*start == ' ') start++;
@@ -279,7 +266,7 @@ int career_level_installed(const OwnedVehicle *owned, const char *type) {
     return 0;
 }
 
-/* The game's conversion (sub_433340, spec_carriere 2.1): to the nearest, ties to even. */
+/* The game's conversion (spec_carriere 2.1): to the nearest, ties to even. */
 static int round_money(float value) {
     return career_round(value);
 }
@@ -327,8 +314,8 @@ static OwnedVehicle *add_owned(Career *career, const char *veh_path, int price, 
     int n = career->vehicle_count;
     int id = 0;
     int i;
-    /* The smallest ID >= 0 no owned vehicle uses (sub_474570, spec_carriere 2.10): one of 0..n is free; a mark for each
-       of them, the same ID as the game's search in one pass (a mod's every car can be owned). */
+    /* The smallest ID >= 0 no owned vehicle uses (spec_carriere 2.10): one of 0..n is free; a mark for each of them,
+       the same ID as the game's search in one pass (a mod's every car can be owned). */
     used = xmalloc((size_t)n + 1);
     memset(used, 0, (size_t)n + 1);
     for (i = 0; i < n; i++) {
@@ -368,7 +355,7 @@ static void grant_starting_vehicles(Career *career, const Rfm *rfm, const Vehicl
                 if (n > 4 && strcasecmp(names[count] + n - 4, ".veh") == 0) {
                     names[count][n - 4] = 0;
                 }
-                /* Only a word naming exactly the file of a known vehicle stays in the draw (sub_474BE0). */
+                /* Only a word naming exactly the file of a known vehicle stays in the draw. */
                 for (d = 0; d < deal_count && !known; d++) known = strcasecmp(deals[d].stem, names[count]) == 0;
                 if (known) count++;
             }
@@ -414,7 +401,7 @@ typedef enum { SEC_NONE, SEC_CAREER, SEC_VEHICLE, SEC_SEASON, SEC_SEASON_SUB, SE
 /* One line of a [CAREERSEASON] block (spec_reglages E.3): the season's state and the 26 championship options. */
 static void season_key(CareerSeason *season, const char *key, const char *value) {
     int i, real;
-    if (strcasecmp(key, "Name") == 0) unquote(season->name, sizeof(season->name), value);
+    if (strcasecmp(key, "Name") == 0) str_unquote(season->name, sizeof(season->name), value);
     else if (strcasecmp(key, "SeasonStatus") == 0) season->status = atoi(value);
     else if (strcasecmp(key, "RaceSession") == 0) season->race_session = atoi(value);
     else if (strcasecmp(key, "RaceOver") == 0) season->race_over = atoi(value);
@@ -431,7 +418,7 @@ static void season_key(CareerSeason *season, const char *key, const char *value)
     }
 }
 
-/* An entry reset (sub_46D8D0): no race, no points, no control, inactive; the names and OriginalGridPosition stay. */
+/* An entry reset: no race, no points, no control, inactive; the names and OriginalGridPosition stay. */
 static void entry_reset(SeasonEntry *e) {
     int r;
     for (r = 0; r < SEASON_RACES; r++) {
@@ -455,8 +442,8 @@ static CareerSeason *new_season(Career *career) {
     }
     season = &career->seasons[career->season_count++];
     memset(season, 0, sizeof(*season));
-    /* A new season (the game's constructor sub_470D60): no name, status 0, no race yet, first session, its entries
-       reset (OriginalGridPosition, which the game leaves as it was, 0 here). */
+    /* A new season (the game's constructor): no name, status 0, no race yet, first session, its entries reset
+       (OriginalGridPosition, which the game leaves as it was, 0 here). */
     season->current_race = -1;
     season->race_session = 1;
     season->player_vehicle = -1;
@@ -472,16 +459,16 @@ static void season_free(CareerSeason *season) {
     season->entry = 0;
 }
 
-/* The season at rank i taken out of the list (sub_470350): the others move up. */
+/* The season at rank i taken out of the list: the others move up. */
 static void season_remove(Career *career, int i) {
     season_free(&career->seasons[i]);
     memmove(&career->seasons[i], &career->seasons[i + 1], (size_t)(career->season_count - i - 1) * sizeof(CareerSeason));
     career->season_count--;
 }
 
-/* A line of an entry block as the game's reader sees it (sub_60AE60, spec_championnat 13 No. 2): blanks and CR / LF
-   off at both ends; outside quotes in capitals, the blanks inside parentheses taken out and "//" a comment; inside
-   quotes as it is. */
+/* A line of an entry block as the game's reader sees it (spec_championnat 13 No. 2): blanks and CR / LF off at both
+   ends; outside quotes in capitals, the blanks inside parentheses taken out and "//" a comment; inside quotes as it
+   is. */
 static void entry_norm(const char *in, char *out, size_t cap) {
     size_t n = 0;
     int quoted = 0, paren = 0;
@@ -539,7 +526,7 @@ static int entry_race_key(const char *line, const char *key, const char *name) {
     return strcmp(want, key) == 0 ? n : -1;
 }
 
-/* One line of a [PLAYER] / [OPPONENTnn] block (sub_46D490), already normalized. */
+/* One line of a [PLAYER] / [OPPONENTnn] block, already normalized. */
 static void entry_line(SeasonEntry *e, const char *line) {
     const char *eq = strchr(line, '=');
     char key[64];
@@ -584,7 +571,7 @@ int career_season_opponents(const CareerSeason *season) {
     return n;
 }
 
-/* sub_5BD740 (and sub_5BD6C0 with the thousands): rounded to one decimal, ".0" taken off. */
+/* The game's number text (and its variant with the thousands): rounded to one decimal, ".0" taken off. */
 void career_number(float value, int thousands, char *out, size_t cap) {
     char raw[64], *dot;
     size_t n, i, start, o = 0;
@@ -643,20 +630,20 @@ static CareerClassRecord *track_record(CareerTrack *t, const char *cls) {
     return r;
 }
 
-/* One line of a [PLAYERTRACKSTAT] block (sub_4734E0): Trackname, TrackFile, the old TotalNumLaps / BestLapTime ("*"),
+/* One line of a [PLAYERTRACKSTAT] block: Trackname, TrackFile, the old TotalNumLaps / BestLapTime ("*"),
    ClassRecord="<class>",laps,best,qualifying,race (four values, else the line is ignored). A block whose track is
    already known is dropped. */
 static void track_line(Career *career, CareerTrack **cur, int *drop, char *name_pending, const char *key, const char *value) {
     if (strcasecmp(key, "TrackName") == 0) {
         char name[96];
-        unquote(name, sizeof(name), value);
+        str_unquote(name, sizeof(name), value);
         *drop = track_find(career, name, 0, 0) != 0;
         *cur = *drop ? 0 : track_find(career, name, "", 1);
         (void)name_pending;
     } else if (!*cur) {
         return;
     } else if (strcasecmp(key, "TrackFile") == 0) {
-        unquote((*cur)->file, sizeof((*cur)->file), value);
+        str_unquote((*cur)->file, sizeof((*cur)->file), value);
     } else if (strcasecmp(key, "TotalNumLaps") == 0) {
         int n = atoi(value);
         if (n >= 0) track_record(*cur, "*")->laps = n;
@@ -709,8 +696,7 @@ static void parse_career(Career *career, char *text) {
         str_copy(raw, sizeof(raw), line);
         trim = str_trim(line);
         if (sec == SEC_SEASON_SUB) {
-            /* [PLAYER] / [OPPONENTnn] of a season (sub_46D490): its lines up to its empty line, "}" and comments
-               skipped. */
+            /* [PLAYER] / [OPPONENTnn] of a season: its lines up to its empty line, "}" and comments skipped. */
             if (!trim[0]) {
                 sec = SEC_SEASON;
             } else if (entry && !(trim[0] == '/' && trim[1] == '/')) {
@@ -789,9 +775,9 @@ static void parse_career(Career *career, char *text) {
                 else if (strcasecmp(key, "AvgFinishPosition") == 0) career->avg_finish = (float)atof(value);
                 else if (strcasecmp(key, "AvgRaceDistance") == 0) career->avg_dist = (float)atof(value);
                 else if (strcasecmp(key, "AvgOpponentStrength") == 0) career->avg_opp = (float)atof(value);
-                else if (strcasecmp(key, "SinglePlayerVehicle") == 0) unquote(career->single_player_vehicle, sizeof(career->single_player_vehicle), value);
-                else if (strcasecmp(key, "SinglePlayerFilter") == 0) unquote(career->sp_filter, sizeof(career->sp_filter), value);
-                else if (strcasecmp(key, "MultiPlayerFilter") == 0) unquote(career->mp_filter, sizeof(career->mp_filter), value);
+                else if (strcasecmp(key, "SinglePlayerVehicle") == 0) str_unquote(career->single_player_vehicle, sizeof(career->single_player_vehicle), value);
+                else if (strcasecmp(key, "SinglePlayerFilter") == 0) str_unquote(career->sp_filter, sizeof(career->sp_filter), value);
+                else if (strcasecmp(key, "MultiPlayerFilter") == 0) str_unquote(career->mp_filter, sizeof(career->mp_filter), value);
             }
         } else if (strncasecmp(trim, "UpgradeList:", 12) == 0) {
             in_upgrades = owned != 0;
@@ -810,8 +796,8 @@ static void parse_career(Career *career, char *text) {
                 }
             } else if (owned) {
                 if (strcasecmp(key, "ID") == 0) owned->id = atoi(value);
-                else if (strcasecmp(key, "File") == 0) unquote(owned->file, sizeof(owned->file), value);
-                else if (strcasecmp(key, "Skin") == 0) unquote(owned->skin, sizeof(owned->skin), value);
+                else if (strcasecmp(key, "File") == 0) str_unquote(owned->file, sizeof(owned->file), value);
+                else if (strcasecmp(key, "Skin") == 0) str_unquote(owned->skin, sizeof(owned->skin), value);
                 else if (strcasecmp(key, "MetersDriven") == 0) owned->meters_driven = atoi(value);
                 else if (strcasecmp(key, "MoneySpent") == 0) owned->money_spent = atoi(value);
                 else if (strcasecmp(key, "FreeVehicle") == 0) owned->free_vehicle = atoi(value);
@@ -844,12 +830,6 @@ void career_season_from_settings(Career *career) {
 void career_season_to_settings(const Career *career) {
     const CareerSeason *season = career_current_season(career);
     settings_season_fill(season ? season->set : 0, season ? season->have : 0);
-}
-
-/* A [CAREER] integer counter by its key (TotalChampionships...). */
-void career_counter_add(Career *career, const char *key, int delta) {
-    int *f = strcasecmp(key, "TotalChampionships") == 0 ? &career->total_champ : strcasecmp(key, "TotalWins") == 0 ? &career->total_wins : 0;
-    if (f) *f += delta;
 }
 
 void career_add_exp(Career *career, int d) {
@@ -913,7 +893,7 @@ int career_create_season(Career *career, const char *name, int vehicle_id, const
     CareerSeason *season;
     SeasonEntry *pe;
     int i, k;
-    /* The first season of that name still running (status 2) is removed first (sub_472BE0); finished ones stay. */
+    /* The first season of that name still running (status 2) is removed first; finished ones stay. */
     for (i = 0; i < career->season_count; i++) {
         if (career->seasons[i].status == 2 && strcasecmp(career->seasons[i].name, name) == 0) {
             season_remove(career, i);
@@ -931,7 +911,7 @@ int career_create_season(Career *career, const char *name, int vehicle_id, const
         season->have[i] = 1;
     }
     season->set[21] = (float)opponents;
-    /* Every entry reset (sub_46D8D0), then the player and the opponents drawn (sub_4727F0). */
+    /* Every entry reset, then the player and the opponents drawn. */
     for (i = 0; i < SEASON_ENTRIES; i++) entry_reset(&season->entry[i]);
     pe = &season->entry[SEASON_PLAYER];
     str_copy(pe->name, 32, player ? player : "");
@@ -981,10 +961,10 @@ int career_season_index(const Career *career, const char *name, int status) {
     return -1;
 }
 
-/* The game's sort of a list by name (sub_470570, its merge sub_46EFC0, its test sub_46D430): the list split after its
-   first half (count / 2 entries), each half sorted, then merged taking the left entry when its name comes first without
-   case and the right one otherwise (two equal names come out right first). idx holds n entries' indices, name(i) their
-   names; tmp has room for n. */
+/* The game's sort of a list by name (its merge, its test): the list split after its first half (count / 2 entries),
+   each half sorted, then merged taking the left entry when its name comes first without case and the right one
+   otherwise (two equal names come out right first). idx holds n entries' indices, name(i) their names; tmp has room for
+   n. */
 static void name_sort(int *idx, int *tmp, int n, const char *(*name)(const void *ctx, int i), const void *ctx) {
     int h = n / 2, a = 0, b = h, k = 0;
     if (n < 2) return;
@@ -1014,8 +994,8 @@ void career_track_stats(const Career *career, void (*fn)(void *ctx, const char *
     order = xmalloc((size_t)most * 3 * sizeof(int));
     rec = order + most;
     tmp = rec + most;
-    /* The statistics page sorts the tracks by their name, then each track's records by their class (sub_472010 at
-       sub_4CDBF0's start): "*" before "2006 rF3", "BMW 2007", "rtSchool" (real game, 21 November 2026). */
+    /* The statistics page sorts the tracks by their name, then each track's records by their class (at the page's
+       start): "*" before "2006 rF3", "BMW 2007", "rtSchool" (real game). */
     for (i = 0; i < career->track_count; i++) order[i] = i;
     name_sort(order, tmp, career->track_count, track_name_at, career->tracks);
     for (i = 0; i < career->track_count; i++) {
@@ -1076,8 +1056,8 @@ int career_save(const Career *career) {
     if (career->head) out_lines(&o, career->head);
     out_line(&o, "[CAREER]");
     {
-        /* The 22 keys in the game's order and formats (sub_46F310); AIRealism and the AI strengths are those of the
-           player file when it gives them (the game copies them at each save, spec_reglages E.3). */
+        /* The 22 keys in the game's order and formats; AIRealism and the AI strengths are those of the player file when
+           it gives them (the game copies them at each save, spec_reglages E.3). */
         float v;
         char pts[48];
         out_line(&o, "Experience=%d", career->experience);
@@ -1120,7 +1100,7 @@ int career_save(const Career *career) {
         out_line(&o, "Mirror=(%.3f,%.3f)", v->mirror[0], v->mirror[1]);
         out_line(&o, "UpgradeList:");
         for (u = 0; u < v->upgrade_count; u++) {
-            /* sub_585740: the type, its installed level and the two words of its owned levels, as signed numbers. */
+            /* The type, its installed level and the two words of its owned levels, as signed numbers. */
             out_line(&o, "%s=%d,%d,%d", v->upgrades[u].type, v->upgrades[u].installed, (int)v->upgrades[u].mask[0],
                      (int)v->upgrades[u].mask[1]);
         }
@@ -1145,7 +1125,7 @@ int career_save(const Career *career) {
             if (real) out_line(&o, "%s=%f", key, v);
             else out_line(&o, "%s=%d", key, (int)lrintf(v));
         }
-        /* [PLAYER] always, then each active opponent by its entry's number (sub_46D730). */
+        /* [PLAYER] always, then each active opponent by its entry's number. */
         for (k = -1; k < SEASON_PLAYER; k++) {
             const SeasonEntry *e = k < 0 ? &season->entry[SEASON_PLAYER] : &season->entry[k];
             char num[64];
@@ -1173,7 +1153,7 @@ int career_save(const Career *career) {
         }
         out_line(&o, "");
     }
-    /* [PLAYERTRACKSTAT] blocks, no empty line between them (sub_474F20). */
+    /* [PLAYERTRACKSTAT] blocks, no empty line between them. */
     for (i = 0; i < career->track_count; i++) {
         const CareerTrack *t = &career->tracks[i];
         int k;
@@ -1226,8 +1206,8 @@ int career_open(Career *career, const char *root, const char *player, const Rfm 
         free(text);
         return 1;
     }
-    /* A new career (sub_4738D0): the rFm's starting experience, money and vehicles, the header line of the game's
-       text files, CurSeasIndex 0 as the game writes it without a season. */
+    /* A new career: the rFm's starting experience, money and vehicles, the header line of the game's text files,
+       CurSeasIndex 0 as the game writes it without a season. */
     {
         const char *head = profile_header_line(root);
         size_t len = 0;
@@ -1287,14 +1267,14 @@ int career_sell_vehicle(Career *career, const VehicleDeal *deal, const UpgradeSe
     return 1;
 }
 
-/* The credits with an amount added as the game adds it (sub_46EDE0): held at the int's bounds. */
+/* The credits with an amount added as the game adds it: held at the int's bounds. */
 static void money_add(Career *career, int delta) {
     long long v = (long long)career->money + delta;
     career->money = v > 2147483647LL ? 2147483647 : v < -2147483647LL - 1 ? (int)(-2147483647 - 1) : (int)v;
 }
 
-/* A level owned and installed (sub_586570): the type's record made when it has none, its level 0 owned from the start;
-   the level's bit set, the installed level set to it. */
+/* A level owned and installed: the type's record made when it has none, its level 0 owned from the start; the level's
+   bit set, the installed level set to it. */
 static int own_and_install(OwnedVehicle *owned, const char *type, int level) {
     OwnedUpgrade *up = owned_upgrade(owned, type, 0);
     if (!up) {
@@ -1323,7 +1303,7 @@ int career_upgrade_test(const Career *career, const VehicleDeal *deal, const Upg
     }
     t = &set->types[type];
     if (action == 0) {
-        /* Buy (sub_46FA70). */
+        /* Buy. */
         int k;
         if (level < 0 || level >= t->level_count) {
             if (msg) str_copy(msg, cap, "Upgrade level doesn't exist");
@@ -1350,7 +1330,7 @@ int career_upgrade_test(const Career *career, const VehicleDeal *deal, const Upg
         return 0;
     }
     if (action == 1) {
-        /* Sell (sub_46E880). */
+        /* Sell. */
         if (level == 0) {
             if (msg) str_copy(msg, cap, "Cannot sell base level");
             return 0;
@@ -1361,7 +1341,7 @@ int career_upgrade_test(const Career *career, const VehicleDeal *deal, const Upg
         }
         return 1;
     }
-    /* Install (sub_46E910). */
+    /* Install. */
     if (career_level_installed(owned, t->name) == level) {
         if (msg) str_copy(msg, cap, "Upgrade is already installed");
         return 0;
@@ -1369,7 +1349,7 @@ int career_upgrade_test(const Career *career, const VehicleDeal *deal, const Upg
     return 1;
 }
 
-/* The actions without their test nor the file's writing: buy (sub_46FBB0), sell (sub_46FC20), install (sub_46E9D0). */
+/* The actions without their test nor the file's writing: buy, sell, install. */
 static void do_buy(Career *career, OwnedVehicle *owned, const UpgradeType *t, int level) {
     int price = t->levels[level].price;
     /* MoneySpent up by the price, the credits down by it, the level owned and installed. */
@@ -1383,7 +1363,7 @@ static void do_sell(Career *career, OwnedVehicle *owned, const UpgradeType *t, i
     int price = t->levels[level].price, j;
     if (!up) return;
     /* MoneySpent down by the price, the credits up by the price x ResaleValue (the game's conversion); the level no
-       longer owned and the installed level the highest still owned (sub_585880), whichever was installed. */
+       longer owned and the installed level the highest still owned, whichever was installed. */
     owned->money_spent -= price;
     money_add(career, round_money((float)price * t->resale));
     up->mask[level >> 5] &= ~(1u << (level & 31));
@@ -1409,7 +1389,6 @@ int career_sell_upgrade(Career *career, const VehicleDeal *deal, const UpgradeSe
 
 int career_install_upgrade(Career *career, const VehicleDeal *deal, const UpgradeSet *set, int type, int level, char *msg, size_t cap) {
     if (!career_upgrade_test(career, deal, set, 2, type, level, msg, cap)) return 0;
-    /* sub_46E9D0. */
     own_and_install(career_owned(career, deal->path), set->types[type].name, level);
     career_save(career);
     return 1;
@@ -1443,8 +1422,8 @@ int upgrades_net_levels(const UpgradeSet *set, const OwnedVehicle *owned, int fi
     for (t = 0; t < set->type_count; t++) levels[t] = career_level_installed(owned, set->types[t].name);
     if (!fixed || !owned) return -1;
     {
-        /* sub_52C6E0: the class the installed levels score (sub_585940), when it names one of the file's classes, gives
-           every type its AIList level (a type it does not name: 0). */
+        /* The class the installed levels score, when it names one of the file's classes, gives every type its AIList
+           level (a type it does not name: 0). */
         const char *name = upgrades_score_class(set, owned);
         for (t = 0; name[0] && t < set->class_count && cls < 0; t++) {
             if (strcasecmp(set->classes[t].name, name) == 0) cls = t;
@@ -1460,8 +1439,8 @@ int career_package_price(const Career *career, const VehicleDeal *deal, const Up
     const OwnedVehicle *owned = deal ? career_owned((Career *)career, deal->path) : 0;
     int t, i, sum = 0;
     if (!set || cls < 0 || cls >= set->class_count) return 0;
-    /* sub_4E1420: for each type, its class level (an Incremental type's levels from 0 to it), the levels the owned car
-       does not own, each its Price (a level the type does not have counts nothing). */
+    /* For each type, its class level (an Incremental type's levels from 0 to it), the levels the owned car does not
+       own, each its Price (a level the type does not have counts nothing). */
     for (t = 0; t < set->type_count; t++) {
         const UpgradeType *ty = &set->types[t];
         int lv = upgrades_class_level(set, cls, ty->name);
@@ -1482,9 +1461,8 @@ int career_package_test(const Career *career, const VehicleDeal *deal, const Upg
         const UpgradeType *ty = &set->types[t];
         int lv = upgrades_class_level(set, cls, ty->name);
         if (action == 0) {
-            /* Buy (sub_46FC90): a type whose class level is not owned costs that level's Price, an Incremental type's
-               the Prices of its levels from 0 to it (owned or not); the credits, less those costs type after type, never
-               below 0. */
+            /* Buy: a type whose class level is not owned costs that level's Price, an Incremental type's the Prices of
+               its levels from 0 to it (owned or not); the credits, less those costs type after type, never below 0. */
             if (career_level_owned(owned, ty->name, lv)) continue;
             all = 0;
             for (i = ty->incremental ? 0 : lv; i <= lv; i++) {
@@ -1493,10 +1471,10 @@ int career_package_test(const Career *career, const VehicleDeal *deal, const Upg
                 if (money < 0) return 0;
             }
         } else if (action == 1) {
-            /* Sell (sub_46FE10): some type's class level can be sold. */
+            /* Sell: some type's class level can be sold. */
             if (lv >= 0 && lv < ty->level_count && career_upgrade_test(career, deal, set, 1, t, lv, 0, 0)) any = 1;
         } else {
-            /* Install (sub_46FEF0): every type owns its class level, some type has another installed. */
+            /* Install: every type owns its class level, some type has another installed. */
             if (!career_level_owned(owned, ty->name, lv)) return 0;
             if (career_level_installed(owned, ty->name) != lv) all = 0;
         }
@@ -1516,16 +1494,16 @@ int career_package_action(Career *career, const VehicleDeal *deal, const Upgrade
         int lv = upgrades_class_level(set, cls, ty->name);
         if (action == 0) {
             /* Each level from 0 (an Incremental type) or the class level up to it: bought when the game's test lets it,
-               then installed when it may be (sub_46FBB0, sub_46E9D0). */
+               then installed when it may be. */
             for (i = ty->incremental ? 0 : lv; i <= lv; i++) {
                 if (career_upgrade_test(career, deal, set, 0, t, i, 0, 0)) do_buy(career, owned, ty, i);
                 if (career_upgrade_test(career, deal, set, 2, t, i, 0, 0)) own_and_install(owned, ty->name, i);
             }
         } else if (action == 1) {
-            /* Each type's class level sold when it may be (sub_46FC20). */
+            /* Each type's class level sold when it may be. */
             if (lv >= 0 && lv < ty->level_count && career_upgrade_test(career, deal, set, 1, t, lv, 0, 0)) do_sell(career, owned, ty, lv);
         } else {
-            /* Each type's class level installed (sub_586570). */
+            /* Each type's class level installed. */
             own_and_install(owned, ty->name, lv);
         }
     }

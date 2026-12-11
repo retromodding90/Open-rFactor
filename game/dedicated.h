@@ -1,19 +1,19 @@
-/* SPDX-License-Identifier: GPL-3.0-or-later */
-#pragma once
-
-#include <stddef.h>
-
+/* SPDX-License-Identifier: MPL-2.0 */
+/* Copyright (c) 2026 retromodding90 and the Open-rFactor contributors */
 /* The dedicated server (spec_multijoueur 7; docs/MULTIPLAYER.md, "Step 5: the dedicated server and its votes" and "Step
    5: the dedicated server, a closed program"; manual, "Multiplayer: the dedicated server and its votes"):
-   dedicated.exe, a closed program of Open-rFactor's releases beside rfpc.exe (the author's decision of 5 December 2026:
-   the engine's sources are given, what is around it is given as a program), which the launcher's "Dedicated server"
-   page starts with the game's words (+dedicated, +profile "<name>", +nowindow). It is the engine's objects and its own
-   files (cmake/sources.cmake RFV_SOURCES_DEDICATED: the program, its circuits and its votes, the game's rules that need
-   no session, its window). rfpc.exe, in the working repository too, and the Vita link dedicated_public.c instead: this
+   dedicated.exe, a closed program of Open-rFactor's releases beside rfpc.exe (the author's decision: the engine's
+   sources are given, what is around it is given as a program), which the launcher's "Dedicated server" page starts with
+   the game's words (+dedicated, +profile "<name>", +nowindow). It is the engine's objects and its own files
+   (cmake/sources.cmake RFV_SOURCES_DEDICATED: the program, its circuits and its votes, the game's rules that need no
+   session, its window). rfpc.exe, in the working repository too, and the Vita link dedicated_public.c instead: this
    interface with the dedicated server absent (+dedicated says so in the log and in a box, and the program ends). The
    engine keeps what a server without a car of its own is (net.h net_ded_set: no car, the dedicated bit, no migration)
    and what a player's game needs of a dedicated server: its join again at the next circuit (BYE 7, net_rejoin_take),
    its /vote and /callvote sent to it, the votes' buttons. */
+#pragma once
+
+#include <stddef.h>
 
 /* What main.c gives the dedicated program at its start. */
 typedef struct DedHost {

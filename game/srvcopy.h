@@ -1,8 +1,9 @@
-/* SPDX-License-Identifier: GPL-3.0-or-later */
+/* SPDX-License-Identifier: MPL-2.0 */
+/* Copyright (c) 2026 retromodding90 and the Open-rFactor contributors */
 #pragma once
 
-/* The servers' copies cleaned (docs/MULTIPLAYER.md, "The servers' copies cleaned"; the author's request of 5 December
-   2026). A server's archive the player has another of that name of is kept apart in Mods/Servers (protocol 21, netdl.c:
+/* The servers' copies cleaned (docs/MULTIPLAYER.md, "The servers' copies cleaned"; the author's request).
+   A server's archive the player has another of that name of is kept apart in Mods/Servers (protocol 21, netdl.c:
    Mods/Servers/<its fingerprint's first 8 bytes>/<its name>, or an item's files that differ in
    Mods/Servers/<its download's key>/<its name> (downloaded).zip), read only in that server's sessions (modfs.h
    modfs_session). Each copy has its note beside it (srvnote.h: copy.ini, which archive, which server, when downloaded,
@@ -27,7 +28,7 @@ typedef void (*SrvCopyLog)(const char *line);
 /* A copy a download just made (netdl.c): Mods/<rel>, rel "Servers/<key>/<name>"; its note written (its fingerprint read
    from the file), downloaded and last read now, from server ("" not known). */
 void srvcopy_made(const char *root, const char *rel, const char *server, SrvCopyLog log);
-/* The session's archives (apps.c apps_net_session: the paths under Mods modfs_session reads): each copy among them
+/* The session's archives (apps_mp.c apps_net_session: the paths under Mods modfs_session reads): each copy among them
    (under Servers) read now: its note's last read set to now (a copy without a note adopted), the server's name noted.
    They are in use, never deleted, until the next call (n 0: the session over). */
 void srvcopy_session(const char *root, const char *const *rels, int n, const char *server, SrvCopyLog log);

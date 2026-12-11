@@ -1,4 +1,5 @@
-/* SPDX-License-Identifier: GPL-3.0-or-later */
+/* SPDX-License-Identifier: MPL-2.0 */
+/* Copyright (c) 2026 retromodding90 and the Open-rFactor contributors */
 /* The game's texture animations (texanim.h; spec_circuits 11). Own code after the behaviour read in the exe. */
 #include "texanim.h"
 

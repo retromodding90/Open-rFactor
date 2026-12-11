@@ -17,7 +17,7 @@ Game files checked: `GameData\Vehicles\AE86_N2` (HDV, PM, GEN Levin, GMT), `Game
    therefore **at the nose** (§3.3).
 3. Expressed in the model's frame, the location falls at `Q = (CGx − GOx, front ground, zmin + CGz − GOz)`. For the AE86
    Levin: **Q ≈ (0; −0.09; −2.34 m)**. The origin of the model is therefore placed **2.34 m behind** the location (§3.7).
-4. (Corrected on 22 November 2026: points 4 and 5 and §4, §5 describe the port before phase 3; today `physics.c` `phys_place_aiw` puts the point of the body's front (`front_z`, measured from the model, `spin.c` `measure`) on the AIW location, on the CG axis, the origin behind it, and sits the car on the ground under its wheels, for the player and for the AIs (`ai.c` with `b->front_z`; manual "Phase 3: multibody (13 November 2026, `spec_multicorps.md` §2–§10, §14, §15; `spec_placement.md` §3.4, §3.5)", §7 of this spec).) The port placed the origin of the model **on** the location: all the cars are too far forward by `−Q.z` (≈ 2.3 m for
+4. (Corrected on 22 November 2026: points 4 and 5 and §4, §5 describe the port before phase 3; today `physics.c` `phys_place_aiw` puts the point of the body's front (`front_z`, measured from the model, `spin_meshes.c` `measure`) on the AIW location, on the CG axis, the origin behind it, and sits the car on the ground under its wheels, for the player and for the AIs (`ai.c` with `b->front_z`; manual "Phase 3: multibody (13 November 2026, `spec_multicorps.md` §2–§10, §14, §15; `spec_placement.md` §3.4, §3.5)", §7 of this spec).) The port placed the origin of the model **on** the location: all the cars are too far forward by `−Q.z` (≈ 2.3 m for
    the AE86), in the garage, on the grid and at the stall, for the player as for the AI.
 5. At the start of a session, at the return to the garage and at the placing on the grid, the car is then **set back on the ground** by probing
    under the **four wheels** (§3.5). The recovery teleports do not set it back (§3.6).
@@ -109,7 +109,7 @@ The height layer (HAT) of the circuit, queried per point (`sub_554130`) for the 
 - The tyre instance's place before its centring is its pose: the last `MeshFile` of its block, the meshes in that pose,
   whatever their own pivot (`spec_modeles_voiture.md` §3.9); the box is that of its meshes of the best mark in their
   own frame, x moved by the cockpit info's `WheelOffsets`.
-- Port: followed (29 November 2026, `spin.c` `piece_finish`, `wheel_centres`, `wheel_transform`): `W_i` is the race
+- Port: followed (29 November 2026, `spin_pieces.c` `piece_finish`, `wheel_centres`, `spin_car.c` `wheel_transform`): `W_i` is the race
   model's tyre instance's origin after that centring (`wheel_centre`), the one value the physics reads
   (`spin_wheel_geom`, the wheel's `visual`) and the drawn tyre and its spindle are placed at and turned about, as the
   game places the instance at the wheel (`sub_588E20`, `sub_588D50`). At rest the drawn tyre stays where its meshes
@@ -218,21 +218,21 @@ Example **AE86 Levin** (`AE86_Levin_N2_Upgrades.gen`, `AE86_N2.hdv`):
 
 ## 4. Comparison with the port
 
-(Corrected on 22 November 2026: the port before phase 3, kept as history with §5; today `physics.c` `phys_place_aiw` puts the point of the body's front (`front_z`, measured from the model, `spin.c` `measure`) on the AIW location, on the CG axis, the origin behind it, and sits the car on the ground under its wheels, for the player and for the AIs (`ai.c` with `b->front_z`; manual "Phase 3: multibody (13 November 2026, `spec_multicorps.md` §2–§10, §14, §15; `spec_placement.md` §3.4, §3.5)", §7 of this spec).)
+(Corrected on 22 November 2026: the port before phase 3, kept as history with §5; today `physics.c` `phys_place_aiw` puts the point of the body's front (`front_z`, measured from the model, `spin_meshes.c` `measure`) on the AIW location, on the CG axis, the origin behind it, and sits the car on the ground under its wheels, for the player and for the AIs (`ai.c` with `b->front_z`; manual "Phase 3: multibody (13 November 2026, `spec_multicorps.md` §2–§10, §14, §15; `spec_placement.md` §3.4, §3.5)", §7 of this spec).)
 
 | Subject | rFactor | Port (file: lines) | Difference |
 |---|---|---|---|
 | Point placed on the location | R = nose (zmin) on the CG's axis, at front ground level; the origin of the model is at `P − M·Q` | `physics.c` 1938–1977 `phys_place`: `c->pos` (origin of the model) = AIW `pos` in x and z (1962, 1964) | **origin too far forward by −Q.z** (≈ 2.34 m for the AE86) |
 | Drawing | GEN drawn at `CG + M·d` = origin of the model (`sub_588BB0`) | `spin.c` 3262–3267: model drawn at `pos` = physical origin | **identical**, nothing to change |
-| Ground probing | 4 wheel supports, after the pose; closest surface, at most 1.2 m above | `physics.c` 1949: a single probe **at the AIW point** (the nose), highest surface under `y+2`; `ai.c` 279–297 `snap`: the same at the AIW point, rejected outside [−2, +1.5] m | the probe falls at the nose, even outside the garage (door sill, slope of the lane) |
+| Ground probing | 4 wheel supports, after the pose; closest surface, at most 1.2 m above | `physics.c` 1949: a single probe **at the AIW point** (the nose), highest surface under `y+2`; `ai_lines.c` 279–297 `snap`: the same at the AIW point, rejected outside [−2, +1.5] m | the probe falls at the nose, even outside the garage (door sill, slope of the lane) |
 | Final height (flat) | `ground + GOy + max RideHeight` (AE86 0.0945) | `physics.c` 1950–1963: `ground + mean(radius − hub_y)` (AE86 ≈ 0.1025); `ai.c` 292: `ground + spin_ground_lift()` (= −miny of the model, `spin.c` 1446) | ~1 cm, secondary; `GOy` ignored |
 | Orientation | `Ry(b)·Rx(a)·Rz(c)`, pitch and roll of the AIW kept | `physics.c` 1946–1948, `ai.c` 203–216: yaw `b` alone, same direction (nose towards (−sin b, 0, −cos b)); `track.c` 1209–1210, 1605–1606, 1612–1614 indeed read the 2nd component (3rd for `GarOri`) | conforming for the yaw; pitch and roll neglected (≤ 0.005 rad at Brianza) |
-| Grid | stored by `GridIndex`, holes extrapolated | `track.c` 1199–1213 `aiw_slot`: order of the file, `GridIndex` ignored; `track_grid` 1777–1791 returns location 0 out of bounds | without effect on the well-ordered stock AIW |
-| Garage, stall | same pose R | `race.c` 885–909 `to_start` → `phys_place` (898); `race.c` 1001–1010 grid; `ai.c` 1259–1272 (`b->pos` = AIW then `snap`), 945–958 `plant` → `phys_place`; `ai.c` 1544–1556 `park_home`, 1593–1598 `begin_stop` | same offset everywhere, player and AI |
+| Grid | stored by `GridIndex`, holes extrapolated | `track_aiw.c` 1199–1213 `aiw_slot`: order of the file, `GridIndex` ignored; `track_grid` 1777–1791 returns location 0 out of bounds | without effect on the well-ordered stock AIW |
+| Garage, stall | same pose R | `race_session.c` 885–909 `to_start` → `phys_place` (898); `race.c` 1001–1010 grid; `ai_lines.c` 1259–1272 (`b->pos` = AIW then `snap`), 945–958 `plant` → `phys_place`; `ai_pits.c` 1544–1556 `park_home`, 1593–1598 `begin_stop` | same offset everywhere, player and AI |
 | AI "home" memory | — | `ai.c` 1273–1282: `home` = raw AIW for an AI on the grid; 1305–1307: `home` = physical pose (origin) for an AI in the garage | two conventions mixed: trap of a double conversion |
-| Detection of the stall | |R − PitPos| (§3.8) | `race.c` 556–565 `slot_offset` and 858–865: origin `g_pos` against `PitPos`, "along" window [−5; +1.5] | measured on the wrong point; tolerant, therefore masked |
+| Detection of the stall | |R − PitPos| (§3.8) | `race_start.c` 556–565 `slot_offset` and 858–865: origin `g_pos` against `PitPos`, "along" window [−5; +1.5] | measured on the wrong point; tolerant, therefore masked |
 | Position of the CG | `CGx = xG + fD·(xD − xG)`, `fD` = share on the **right**; `CGz` without fuel | `physics.c` 1081, 1180, 1256: `CGRight` treated as the share on the **left**; 1148–1156 and 1258: z with fuel | lateral mirror if `CGRight ≠ 0,5` (off topic, to be noted) |
-| Bounding box | root (LOD 0) + tyres + spindles + FWING + RWING | `spin.c` 1415–1446 `measure`: all the exterior pieces; only the centre and the radius are kept | `zmin` absent, to be added |
+| Bounding box | root (LOD 0) + tyres + spindles + FWING + RWING | `spin_meshes.c` 1415–1446 `measure`: all the exterior pieces; only the centre and the radius are kept | `zmin` absent, to be added |
 
 ---
 
@@ -259,7 +259,7 @@ Example **AE86 Levin** (`AE86_Levin_N2_Upgrades.gen`, `AE86_N2.hdv`):
    - at the entry of the physical placement: either a variant dedicated to the AIW poses, or a conversion made by
      the caller, but not both;
    - on the player's side: garage, rescue teleport and grid (`race.c` 895–898, 1004–1005);
-   - on the AI's side: start (`ai.c` 1259–1272, before `snap` and `plant`), `park_home` (1544–1556), `begin_stop` (1593–1598).
+   - on the AI's side: start (`ai_lines.c` 1259–1272, before `snap` and `plant`), `park_home` (1544–1556), `begin_stop` (1593–1598).
    - **Make `home` uniform**: store it everywhere as an AIW pose and always convert, or everywhere as an origin and never
      convert again. Today the lines 1273–1282 and 1305–1307 mix the two.
 5. **Stall and garage tests** (`race.c` 556–565, 858–865, and the AI's stall logic): compare the world position
@@ -292,9 +292,9 @@ Example **AE86 Levin** (`AE86_Levin_N2_Upgrades.gen`, `AE86_N2.hdv`):
 
 ## 7. Uncertainties resolved (16 November 2026, third pass, copy `p2_3`)
 
-- **Filter of the root's box** (`sub_589310`, `sub_5893A0`) [H]: each mesh receives a score: 0 if its `LODIn` (+224) is not 0; otherwise 4, or 2 with the flag 0x200 (shadow object created), minus 1 with 0x100000 (`CollTarget`); only the meshes of the best score of the instance count (the same rule as the feelers, `spec_contact` §13). The front `zmin` is the smallest z of the union of this box, of the four tyres, of the four spindles, of `FWING` and `RWING`. Ported (`spin.c` `measure`, with the box of the port's feelers): at Brianza_JR, the front of the safety car's Hammer moves back by 17 cm (a mesh outside these instances went further), that of the rTrainers does not change.
+- **Filter of the root's box** (`sub_589310`, `sub_5893A0`) [H]: each mesh receives a score: 0 if its `LODIn` (+224) is not 0; otherwise 4, or 2 with the flag 0x200 (shadow object created), minus 1 with 0x100000 (`CollTarget`); only the meshes of the best score of the instance count (the same rule as the feelers, `spec_contact` §13). The front `zmin` is the smallest z of the union of this box, of the four tyres, of the four spindles, of `FWING` and `RWING`. Ported (`spin_meshes.c` `measure`, with the box of the port's feelers): at Brianza_JR, the front of the safety car's Hammer moves back by 17 cm (a mesh outside these instances went further), that of the rTrainers does not change.
 - **Particular branch of `sub_5A1630`** [H for the test, M for the meaning]: the vehicle whose object is `dword_B1DADC` (the one that carries the full model, the player's car) takes `d` = its kept values (+702 to +704) minus `dbl_B1CD60` to `dbl_B1CD70` (the offset of the body of the full model). Neither the safety car nor a network instance. The port places the player's car through its multibody model (`phys_place_aiw`): nothing to change.
-- **Trigger of the service at the stall** (`sub_563750` state 2 → `sub_562FD0` → state 3 → `sub_562CA0`) [H]: R less than 5 m from `PitPos` (3-D); along the rear axis of `PitOri` (third column of the matrix of `sub_60BE80`), a = (R − PitPos) · rear: a > 1.5 → not yet; a < −5 → missed; lateral |·left| > 1.5 → not yet (a ≥ 0) or missed; heading (rear axis of the car · that of the stall) < 0.85 → not yet or missed; speed at most 0.2 m/s before the mark (a ≥ 0), 2 m/s after. Then the service starts when |v|² ≤ 0.04, tried at each frame without the window. Missed with Autopit (`dword_752CEC`): stop cancelled (state 4). The port had the window the wrong way round (5 m before, 1.5 m after): corrected (`race.c`, `g_pit_arrived`).
+- **Trigger of the service at the stall** (`sub_563750` state 2 → `sub_562FD0` → state 3 → `sub_562CA0`) [H]: R less than 5 m from `PitPos` (3-D); along the rear axis of `PitOri` (third column of the matrix of `sub_60BE80`), a = (R − PitPos) · rear: a > 1.5 → not yet; a < −5 → missed; lateral |·left| > 1.5 → not yet (a ≥ 0) or missed; heading (rear axis of the car · that of the stall) < 0.85 → not yet or missed; speed at most 0.2 m/s before the mark (a ≥ 0), 2 m/s after. Then the service starts when |v|² ≤ 0.04, tried at each frame without the window. Missed with Autopit (`dword_752CEC`): stop cancelled (state 4). The port had the window the wrong way round (5 m before, 1.5 m after): corrected (`race_start.c`, `g_pit_arrived`).
 
 ## 8. The place by session, and an open stage (1 December 2026, copy `tr_1`)
 

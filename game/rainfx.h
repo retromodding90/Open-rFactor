@@ -1,4 +1,7 @@
-/* SPDX-License-Identifier: GPL-3.0-or-later */
+/* SPDX-License-Identifier: MPL-2.0 */
+/* Copyright (c) 2026 retromodding90 and the Open-rFactor contributors */
+/* The port's rain on the cars (rainfx*.c; port choices ~Rain Car Wetness, ~Rain Car Drops): their wetness, the drops on
+   the windscreen and the body, the wipers' clearing. */
 #ifndef RFV_RAINFX_H
 #define RFV_RAINFX_H
 
@@ -208,22 +211,22 @@ int rainfx_glass_closed(int id);
    its top): the cars' drips are not drawn there. */
 int rainfx_glass_cabin_holds(const float p[3]);
 
-/* ---- the wipers (rainfx_glass.c; ~Rain Wipers, the spec's 10) ----
-   rFactor 1.255 turns a car's WIPERLEFT and WIPERFIGHT instances (sub_58D890, every frame, every car: from their first
-   angle to their second at their second rate and back, whatever the weather; WIPERREAR stays; spin.c
-   spin_wipers_step); no car of the game's or of the mods tried names them, so the port draws its own, deduced from
-   each model's windscreen (the spec's procedural wipers, 18.4: "described per car"): the windscreen the glass facing
-   ahead (its outward normal 0.4 or more along the car's -z, not facing down), at least 0.12 m^2, 0.5 m wide and 0.25 m
-   high in its middle, a closed cockpit's; its plane through its area's centre along its mean normal; one blade, as on
-   most racing cars, turning about the plane's normal from a pivot 3 cm under the glass's lowest edge in its middle,
-   from 8 degrees above the glass's bottom on one side to 8 degrees above it on the other (164 degrees), its arm as
-   long as the glass lets it be (its middle's height less 8 cm, half its width less 6 cm), the blade on its outer 65 %,
-   wiping 12 mm either side of its line; drawn along the glass (its height over the plane on a grid of 48 x 32), black.
-   Its sweep (1 - cos 2 pi phase) / 2 of the 164 degrees, parked at its start; each car's start delayed by its own
-   share of a cycle (the port's, so that the field's wipers do not beat together). A model's own wipers, when it has
-   them, replace the port's: their sweep as the game turns them, about its y axis, the surface each wipes between its
-   blade's own line at its first angle and at its second (off: spin.c wiper_line, the piece's vertices within its
-   reach). A wiper file (wiperfile.h) gives up to 8, of either law, each on its own glass. */
+/* ---- the wipers (rainfx_glass.c; ~Rain Wipers, the spec's 10) ---- rFactor 1.255 turns a car's WIPERLEFT and
+   WIPERFIGHT instances (every frame, every car: from their first angle to their second at their second rate and back,
+   whatever the weather; WIPERREAR stays; spin_draw.c spin_wipers_step); no car of the game's or of the mods tried names
+   them, so the port draws its own, deduced from each model's windscreen (the spec's procedural wipers, 18.4: "described
+   per car"): the windscreen the glass facing ahead (its outward normal 0.4 or more along the car's -z, not facing
+   down), at least 0.12 m^2, 0.5 m wide and 0.25 m high in its middle, a closed cockpit's; its plane through its area's
+   centre along its mean normal; one blade, as on most racing cars, turning about the plane's normal from a pivot 3 cm
+   under the glass's lowest edge in its middle, from 8 degrees above the glass's bottom on one side to 8 degrees above
+   it on the other (164 degrees), its arm as long as the glass lets it be (its middle's height less 8 cm, half its width
+   less 6 cm), the blade on its outer 65 %, wiping 12 mm either side of its line; drawn along the glass (its height over
+   the plane on a grid of 48 x 32), black. Its sweep (1 - cos 2 pi phase) / 2 of the 164 degrees, parked at its start;
+   each car's start delayed by its own share of a cycle (the port's, so that the field's wipers do not beat together). A
+   model's own wipers, when it has them, replace the port's: their sweep as the game turns them, about its y axis, the
+   surface each wipes between its blade's own line at its first angle and at its second (off: spin_wipers.c wiper_line,
+   the piece's vertices within its reach). A wiper file (wiperfile.h) gives up to 8, of either law, each on its own
+   glass. */
 #define RAIN_WIPERS 8
 typedef struct RainWiper {
     float pivot[3];   /* the turn's centre (car space) */
@@ -254,11 +257,17 @@ typedef struct RainWiperNow {
 void rainfx_glass_set_wipers(RainGlassModel *g, const RainWiper *w, int n, float period);
 /* The wipers deduced from its windscreen back in place of its own or its file's (the wiper tool's changes). */
 void rainfx_glass_reset_wipers(RainGlassModel *g);
-/* The point of its glass nearest p (car space) in q; 0 none (the side a turned blade's glass lies on: spin.c
+/* The point of its glass nearest p (car space) in q; 0 none (the side a turned blade's glass lies on: spin_wipers.c
    wiper_line). */
 int rainfx_glass_nearest(const RainGlassModel *g, const float p[3], float q[3]);
 /* The wipers deduced from its windscreen, whatever takes their place now (0 none: no windscreen). */
 int rainfx_glass_deduced(const RainGlassModel *g, RainWiper out[RAIN_WIPERS]);
+/* Its windscreen as the wipers' deduction measured it, or the pit crew's own measure where no wiper was deduced (a
+   steeper glass: rainfx_glass.c glass_crew_screen), in car space: frame its plane's point, then across it level towards
+   the car's left, up its slope and outward; span the glass's extent on it (across from, to; up from, to); h (n x n) the
+   glass's height over the plane over that span, up by rows. 0 when no windscreen was found, or none beyond doubt
+   (rainfx_glass.c windscreen_doubt): the pit crew's windscreen man then never lays his cloth on a guess. */
+int rainfx_glass_windscreen(const RainGlassModel *g, float frame[12], float span[4], float *h, int n);
 /* The model's wipers (0 none: the choice off, or no windscreen), its own or the port's. */
 int rainfx_glass_wipers(const RainGlassModel *g, RainWiper out[RAIN_WIPERS]);
 /* The wipers of the car of draw id `id` now, moved on the sky's clock (once a frame, whoever asks first); own: its
@@ -296,8 +305,8 @@ typedef struct RainLensIn {
 int rainfx_lens_draw(const RainLensIn *in);
 /* The "prof" line of the drops on the lens and on the mirror since the last one (its counters cleared). */
 void rainfx_lens_prof_line(char *out, size_t cap);
-/* The program's text of the sky's kinds 9 (the lens) and 10 (the mirror) (sky.c sky_program_text), CG syntax: the
-   bytes written. */
+/* The program's text of the sky's kinds 9 (the lens) and 10 (the mirror) (sky_program.c sky_program_text), CG syntax:
+   the bytes written. */
 size_t rainfx_lens_program_text(int kind, char *out, size_t cap);
 
 /* ---- the drops on the rear view's mirror (rainfx_lens.c; ~Rain Mirror Drops, the spec's 11.2) ----

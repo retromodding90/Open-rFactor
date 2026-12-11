@@ -1,28 +1,20 @@
-/* SPDX-License-Identifier: GPL-3.0-or-later */
+/* SPDX-License-Identifier: MPL-2.0 */
+/* Copyright (c) 2026 retromodding90 and the Open-rFactor contributors */
+/* The reader of a setup file from the network (netsvm.h). No allocation: the caller gives the output. */
 #include "netsvm.h"
 
+#include "ascii.h"
 #include "nethash.h"
+#include "reason.h"
 
 #include <stdio.h>
 #include <string.h>
-
-/* The reader of a setup file from the network (netsvm.h). No allocation: the caller gives the output. */
-
-static void why_set(char *why, size_t wcap, const char *text, int line) {
-    if (!why || !wcap) return;
-    if (line > 0) snprintf(why, wcap, "line %d: %s", line, text);
-    else snprintf(why, wcap, "%s", text);
-}
-
-static int lower(int c) {
-    return c >= 'A' && c <= 'Z' ? c + 32 : c;
-}
 
 static int eq_ci(const char *a, int na, const char *b) {
     int i;
     if (na != (int)strlen(b)) return 0;
     for (i = 0; i < na; i++) {
-        if (lower((unsigned char)a[i]) != lower((unsigned char)b[i])) return 0;
+        if (ascii_lower((unsigned char)a[i]) != ascii_lower((unsigned char)b[i])) return 0;
     }
     return 1;
 }
@@ -137,9 +129,9 @@ static int line_ok(const char *s, const char *e, const char **fault) {
 
 int netsvm_check(const char *in, int n, char *out, int cap, int blank_notes, char *why, size_t wcap) {
     int at = 0, o = 0, lines = 0, keys = 0;
-    why_set(why, wcap, "", 0);
+    reason_at_line(why, wcap, "", 0);
     if (!in || !out || n <= 0 || n > NET_SVM_MAX || cap < n + 2) {
-        why_set(why, wcap, "empty or larger than a setup file", 0);
+        reason_at_line(why, wcap, "empty or larger than a setup file", 0);
         return 0;
     }
     while (at < n) {
@@ -150,17 +142,17 @@ int netsvm_check(const char *in, int n, char *out, int cap, int blank_notes, cha
         if (at < n) at++;
         if (e > s && in[e - 1] == '\r') e--;
         if (++lines > NETSVM_LINES) {
-            why_set(why, wcap, "more lines than a setup file has", 0);
+            reason_at_line(why, wcap, "more lines than a setup file has", 0);
             return 0;
         }
         if (e - s > NETSVM_LINE) {
-            why_set(why, wcap, "a line too long", lines);
+            reason_at_line(why, wcap, "a line too long", lines);
             return 0;
         }
         for (k = s; k < e; k++) {
             unsigned char c = (unsigned char)in[k];
             if ((c < 32 && c != '\t') || c == 127) {
-                why_set(why, wcap, "a control character", lines);
+                reason_at_line(why, wcap, "a control character", lines);
                 return 0;
             }
         }
@@ -173,7 +165,7 @@ int netsvm_check(const char *in, int n, char *out, int cap, int blank_notes, cha
             if (q < e && in[q] == '=') {
                 static const char blank[] = "Notes=\"\"";
                 if (o + (int)sizeof(blank) > cap - 1) {
-                    why_set(why, wcap, "no room", 0);
+                    reason_at_line(why, wcap, "no room", 0);
                     return 0;
                 }
                 memcpy(out + o, blank, sizeof(blank) - 1);
@@ -185,12 +177,12 @@ int netsvm_check(const char *in, int n, char *out, int cap, int blank_notes, cha
         }
         r = line_ok(in + s, in + e, &fault);
         if (!r) {
-            why_set(why, wcap, fault, lines);
+            reason_at_line(why, wcap, fault, lines);
             return 0;
         }
         keys += r == 2;
         if (o + (e - s) + 1 > cap - 1) {
-            why_set(why, wcap, "no room", 0);
+            reason_at_line(why, wcap, "no room", 0);
             return 0;
         }
         memcpy(out + o, in + s, (size_t)(e - s));
@@ -199,7 +191,7 @@ int netsvm_check(const char *in, int n, char *out, int cap, int blank_notes, cha
     }
     out[o] = 0;
     if (!keys) {
-        why_set(why, wcap, "no setting in it", 0);
+        reason_at_line(why, wcap, "no setting in it", 0);
         return 0;
     }
     return o;

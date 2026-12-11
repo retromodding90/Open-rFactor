@@ -1,4 +1,6 @@
-/* SPDX-License-Identifier: GPL-3.0-or-later */
+/* SPDX-License-Identifier: MPL-2.0 */
+/* Copyright (c) 2026 retromodding90 and the Open-rFactor contributors */
+/* The Replay Studio of the game (studio.h): the ReplayFridge's timeline and the clips of a replay on it. */
 #include "studio.h"
 
 #include "common.h"
@@ -10,11 +12,8 @@
 #include <string.h>
 #include <strings.h>
 
-/* Behaviour notes: docs/specs/spec_replay.md section 9 (landmarks of the exe: sub_5430D0 / sub_545490 the block,
-   sub_542510 / sub_544B70 a clip, sub_543150 / sub_5456A0 the undo images, sub_543810 the speeds, sub_545CF0 Split,
-   sub_545D50 Copy, sub_545DE0 Delete, sub_545EB0 / sub_545FE0 Move, sub_5459A0 / sub_545A60 next / previous clip,
-   sub_546110 to sub_5462E0 the bookmarks, sub_5429E0 the clip of a time, sub_542B70 / sub_542C00 the boundaries,
-   sub_543CB0 / sub_543D60 / sub_543E30 placing, inserting, removing). Code written from the notes. */
+/* Behaviour notes: docs/specs/spec_replay.md section 9 ; the game's routines it follows are listed in
+   docs/specs/exe_map.md. Code written from the notes. */
 
 typedef struct Bookmark {
     float t; /* from the clip's start */
@@ -76,7 +75,7 @@ static void clip_free(Clip *c) {
     memset(c, 0, sizeof(*c));
 }
 
-/* A new clip (sub_5445A0, sub_544840): the active camera, no camera state. */
+/* A new clip: the active camera, no camera state. */
 static void clip_init(Clip *c, const StudioCamera *cam) {
     memset(c, 0, sizeof(*c));
     if (cam) {
@@ -88,8 +87,8 @@ static void clip_init(Clip *c, const StudioCamera *cam) {
     c->dirty = 1;
 }
 
-/* A clip's copy (sub_5449F0): its times, camera group and target, effects, sub-clips and bookmarks; the camera's name is
-   the active camera's (the constructor's), not the clip's. */
+/* A clip's copy: its times, camera group and target, effects, sub-clips and bookmarks; the camera's name is the active
+   camera's (the constructor's), not the clip's. */
 static void clip_clone(Clip *d, const Clip *s, const StudioCamera *cam) {
     int i;
     clip_init(d, cam);
@@ -123,7 +122,7 @@ static void clip_clone(Clip *d, const Clip *s, const StudioCamera *cam) {
     }
 }
 
-/* The whole clip moved by d (sub_542260): its times and its sub-clips'. */
+/* The whole clip moved by d: its times and its sub-clips'. */
 static void clip_shift(Clip *c, float d) {
     int i;
     c->in += d;
@@ -139,8 +138,8 @@ static int bm_at(const Clip *c, float t) {
     return -1;
 }
 
-/* A bookmark at t (sub_543510): named "n" (n = the clip's count + 1) when no name is given; none when one at that time
-   has that name. */
+/* A bookmark at t: named "n" (n = the clip's count + 1) when no name is given; none when one at that time has that
+   name. */
 static void bm_add(Clip *c, float t, const char *name) {
     char def[16];
     int at;
@@ -180,7 +179,7 @@ static float tr_end(const Track *tr) {
     return tr && tr->n ? tr->clip[tr->n - 1].out : 0.0f;
 }
 
-/* The clip of t (sub_5429E0): in <= t < out; with last, at the track's very end, the clip that ends last. */
+/* The clip of t: in <= t < out; with last, at the track's very end, the clip that ends last. */
 static int clip_at(const Track *tr, float t, int last) {
     int i, best = -1;
     if (!tr) return -1;
@@ -196,7 +195,7 @@ static int clip_at(const Track *tr, float t, int last) {
     return -1;
 }
 
-/* The boundary after t (sub_542B70): the start of a clip after t, or the end of the clip of t; the track's end. */
+/* The boundary after t: the start of a clip after t, or the end of the clip of t; the track's end. */
 static float next_boundary(const Track *tr, float t) {
     int i;
     for (i = 0; tr && i < tr->n; i++) {
@@ -206,7 +205,7 @@ static float next_boundary(const Track *tr, float t) {
     return tr_end(tr);
 }
 
-/* The boundary before t (sub_542C00), from the last clip back. */
+/* The boundary before t, from the last clip back. */
 static float prev_boundary(const Track *tr, float t) {
     int i;
     for (i = tr ? tr->n - 1 : -1; i >= 0; i--) {
@@ -216,7 +215,7 @@ static float prev_boundary(const Track *tr, float t) {
     return tr_start(tr);
 }
 
-/* The clips that start at a or after move by d (sub_542DD0). */
+/* The clips that start at a or after move by d. */
 static void tr_shift(Track *tr, float a, float d) {
     int i;
     for (i = 0; i < tr->n; i++) {
@@ -224,7 +223,7 @@ static void tr_shift(Track *tr, float a, float d) {
     }
 }
 
-/* [a ; b[ against a clip (sub_541930). */
+/* [a ; b[ against a clip. */
 static int overlaps(const Clip *c, float a, float b) {
     if (a >= c->in && a < c->out) return 1;
     if (b > c->in && b <= c->out) return 1;
@@ -232,7 +231,7 @@ static int overlaps(const Clip *c, float a, float b) {
     return c->out > a && b >= c->out;
 }
 
-/* The clip placed at t (sub_543CB0): refused (and freed) when it would overlap another one. */
+/* The clip placed at t: refused (and freed) when it would overlap another one. */
 static int tr_place(Track *tr, float t, Clip *c) {
     float len = c->out - c->in;
     int i;
@@ -249,7 +248,7 @@ static int tr_place(Track *tr, float t, Clip *c) {
     return 1;
 }
 
-/* The clip of t taken out (sub_543E30); the clips after it move back by its length. */
+/* The clip of t taken out; the clips after it move back by its length. */
 static int tr_remove(Track *tr, float t, Clip *out) {
     int i = clip_at(tr, t, 0);
     float in, len;
@@ -264,7 +263,7 @@ static int tr_remove(Track *tr, float t, Clip *out) {
     return 1;
 }
 
-/* A clip put in at t (sub_543D60): only at a boundary or out of every clip; the clips from t on move by its length. */
+/* A clip put in at t: only at a boundary or out of every clip; the clips from t on move by its length. */
 static int tr_insert(Track *tr, float t, Clip *c) {
     int i = clip_at(tr, t, 0);
     if (i >= 0 && tr->clip[i].in != t) {
@@ -304,11 +303,7 @@ int studio_speed(void) {
     return S.speed;
 }
 
-float studio_fps(void) {
-    return S.fps;
-}
-
-/* sub_5455C0: paused, no track, time 0. */
+/* Paused, no track, time 0. */
 static void timeline_reset(void) {
     S.speed = STUDIO_PAUSE;
     tracks_free();
@@ -347,7 +342,7 @@ void studio_range(double *start, double *end) {
 
 static double map_clip(const Clip *c, double t) {
     int i;
-    /* The deepest sub-clip of t (sub_5422B0). */
+    /* The deepest sub-clip of t. */
     for (i = 0; i < c->sub_n; i++) {
         if (t >= c->sub[i].in && t <= c->sub[i].out) return map_clip(&c->sub[i], t);
     }
@@ -359,7 +354,7 @@ double studio_source(double t) {
     Track *tr = type1();
     int i;
     if (!tr || !tr->n) return t;
-    /* sub_5434A0: the clip of t, the first before the timeline, the last after it. */
+    /* The clip of t, the first before the timeline, the last after it. */
     i = clip_at(tr, (float)t, 1);
     if (i < 0) i = t < tr->clip[0].in ? 0 : tr->n - 1;
     return map_clip(&tr->clip[i], t);
@@ -488,7 +483,7 @@ static char *image_of(void) {
     return t.p;
 }
 
-/* sub_53FDB0: the index moves on, the images after it go, this one is added. */
+/* The index moves on, the images after it go, this one is added. */
 static void snapshot(void) {
     int i;
     S.undo_i++;
@@ -551,7 +546,7 @@ static void read_clip_text(Lines *l, Clip *c) {
                 char name[256];
                 if (strstr(line, "}")) break;
                 if (key_text(line, "FullName", name, sizeof(name))) {
-                    /* The effect made again by its name, with its default values (sub_53F280). */
+                    /* The effect made again by its name, with its default values. */
                     c->mod = xrealloc(c->mod, sizeof(Modifier) * (size_t)(c->mod_n + 1));
                     memset(&c->mod[c->mod_n], 0, sizeof(Modifier));
                     str_copy(c->mod[c->mod_n].name, sizeof(c->mod[c->mod_n].name), name);
@@ -591,7 +586,7 @@ static void read_clip_text(Lines *l, Clip *c) {
     }
 }
 
-/* sub_53F4C0 / sub_5456A0: the image read back; every track is made again as type 1, layer 0. */
+/* The image read back; every track is made again as type 1, layer 0. */
 static void restore(const char *img, const StudioCamera *cam) {
     Lines l = {img};
     char line[768];
@@ -741,7 +736,7 @@ int studio_read(StudioIO *io) {
             Clip c;
             clip_init(&c, 0);
             ok = read_clip_bin(io, &c, 0);
-            /* sub_545290: each clip placed at its start (refused when it overlaps). */
+            /* Each clip placed at its start (refused when it overlaps). */
             if (ok) {
                 tr_place(tr, c.in, &c);
                 tr = &S.track[S.ntrack - 1];
@@ -838,8 +833,8 @@ double studio_frame(double dt, double rec_start, double rec_end, const StudioCam
     Track *tr = type1();
     double a, b;
     if (!tr) {
-        /* sub_5455E0: a track of type 1 with one clip of the whole replay placed at 0, the active camera; at its start;
-           an undo image. */
+        /* A track of type 1 with one clip of the whole replay placed at 0, the active camera; at its start; an undo
+           image. */
         Clip c;
         timeline_reset();
         tr = track_add(1, 0);
@@ -1040,7 +1035,7 @@ void studio_bookmark_next(int forward) {
     if (forward) S.edited = 1;
     if (!tr || !tr->n) return;
     if (forward) {
-        /* sub_542E30: the first bookmark past t + 0.1 in the clip of t and the clips after it; else the end. */
+        /* The first bookmark past t + 0.1 in the clip of t and the clips after it; else the end. */
         i = clip_at(tr, t, 0);
         res = tr_end(tr);
         while (i >= 0) {
@@ -1056,7 +1051,7 @@ void studio_bookmark_next(int forward) {
             i = clip_at(tr, tr->clip[i].out, 0);
         }
     } else {
-        /* sub_542F10: the last bookmark before t - 0.1, from the clip of t (or the last) back; else the start. */
+        /* The last bookmark before t - 0.1, from the clip of t (or the last) back; else the start. */
         i = clip_at(tr, t, 0);
         if (i < 0) i = tr->n - 1;
         res = tr_start(tr);

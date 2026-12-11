@@ -1,4 +1,5 @@
-/* SPDX-License-Identifier: GPL-3.0-or-later */
+/* SPDX-License-Identifier: MPL-2.0 */
+/* Copyright (c) 2026 retromodding90 and the Open-rFactor contributors */
 /* The video player of a program that plays none (bink.h): cartool.exe, Car Tool, links this piece instead of bink.c, so
    that it carries no FFmpeg (cmake/sources.cmake, RFV_SOURCES_VIDEO_NONE; docs/RELEASING.md). Every video is refused,
    as a missing file is: movie.c then shows none, the way it does when a video is absent. rfpc.exe and the Vita link

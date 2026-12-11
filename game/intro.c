@@ -1,4 +1,7 @@
-/* SPDX-License-Identifier: GPL-3.0-or-later */
+/* SPDX-License-Identifier: MPL-2.0 */
+/* Copyright (c) 2026 retromodding90 and the Open-rFactor contributors */
+/* The game's pictures of the start and its gamma fades (intro.h; spec_pc_video 1.7, 4.7, 9.9). Written from the spec's
+   prose; the game's routines it follows: docs/specs/exe_map.md. */
 #include "intro.h"
 
 #include "common.h"
@@ -14,9 +17,6 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-
-/* The game's pictures of the start and its gamma fades (intro.h; spec_pc_video 1.7, 4.7, 9.9). Written from the spec's
-   prose: the sub_ numbers are landmarks only. */
 
 /* Test word "introshots" (autotest.txt, never on the console's own): the fades' frames measured (the screen's centre
    read back) and four of them written as TGA pictures into the port's folder (intro_fade_N.tga). */
@@ -86,15 +86,15 @@ void intro_fade(int from, int to, float seconds, void (*draw)(void *ctx), void *
     float a = table_level(from), b = table_level(to);
     uint64_t t0;
     int frames = 0;
-    /* A window: the game changes no ramp (sub_604420). */
+    /* A window: the game changes no ramp. */
     if (display_keys()->windowed) return;
     t0 = thread_now_us();
     g_test_sample = 0.0f;
     g_test_len = 0;
     if (seconds > 0.0f) {
         while (1) {
-            /* Each entry of the ramp at a + (b - a) x t / seconds (sub_604420), its last one the target; nothing is read
-               meanwhile (the game's loop only sets the ramp). */
+            /* Each entry of the ramp at a + (b - a) x t / seconds, its last one the target; nothing is read meanwhile
+               (the game's loop only sets the ramp). */
             float t = (float)(thread_now_us() - t0) * 1e-6f;
             if (t >= seconds) break;
             fade_frame(draw, ctx, a + (b - a) * (t / seconds));
@@ -111,10 +111,11 @@ void intro_fade(int from, int to, float seconds, void (*draw)(void *ctx), void *
 }
 
 void intro_picture(unsigned tex, int img_w, int img_h) {
-    /* sub_510830 (spec_affichage_restes 1.3): the picture's top left corner, 1024 pixels at most each way, copied into
-       the 1024 x 1024 texture SBUF, drawn over the zone (Xz, Yz, Wz, Hz) with the texture's coordinates 0 .. (w - 0.5) /
-       1024 and (h - 0.5) / 1024, white. Direct3D 9's corners at Xz - 0.5 are the pixels' edges: the port's edges are
-       at the integers. The port keeps the picture in its own texture: the same texels, the same coordinates. */
+    /* The game's picture draw (spec_affichage_restes 1.3): the picture's top left corner, 1024 pixels at most each way,
+       copied into the 1024 x 1024 texture SBUF, drawn over the zone (Xz, Yz, Wz, Hz) with the texture's coordinates 0
+       .. (w - 0.5) / 1024 and (h - 0.5) / 1024, white. Direct3D 9's corners at Xz - 0.5 are the pixels' edges: the
+       port's edges are at the integers. The port keeps the picture in its own texture: the same texels, the same
+       coordinates. */
     const UiZone *z = display_zone();
     float w = (float)(img_w < 1024 ? img_w : 1024), h = (float)(img_h < 1024 ? img_h : 1024);
     if (!tex || img_w <= 0 || img_h <= 0) return;
@@ -151,7 +152,7 @@ int intro_still(const char *root, const char *name, float seconds, int skippable
     uint64_t t0;
     int k, found = root && find_ci(root, name, path, sizeof(path));
     if (!found && root) {
-        /* The name as given (the game folder), then OptionsDir + the name (sub_510510 twice). */
+        /* The name as given (the game folder), then OptionsDir + the name (the game tries both). */
         char rel[128], dir[PATH_CAP];
         size_t n;
         rfm_config_value(root, "OptionsDir", "UIData\\", rel, sizeof(rel));
@@ -207,9 +208,9 @@ void intro_start(const char *root, void (*log)(const char *line)) {
         legal = intro_still(root, "LegalNotice.jpg", 0.1f, 1);
         read_once = 1;
     }
-    /* The game's title at each reading of the menus (sub_510C10, spec_affichage_restes 2): 0 s when the publisher's check
-       of the installation, made once a run, says it is checked, 4.5 s otherwise. The port has no such check and runs on
-       the player's own installation: the checked case, 0 s. None is installed. */
+    /* The game's title at each reading of the menus (spec_affichage_restes 2): 0 s when the publisher's check of the
+       installation, made once a run, says it is checked, 4.5 s otherwise. The port has no such check and runs on the
+       player's own installation: the checked case, 0 s. None is installed. */
     title = intro_still(root, "Gametitle.jpg", INTRO_TITLE_SECONDS_CHECKED, 0);
     if (log) {
         snprintf(line, sizeof(line), "intro: LegalNotice.jpg %s, Gametitle.jpg %s, %.2f s (fades %s)",

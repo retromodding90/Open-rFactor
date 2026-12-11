@@ -1,4 +1,5 @@
-/* SPDX-License-Identifier: GPL-3.0-or-later */
+/* SPDX-License-Identifier: MPL-2.0 */
+/* Copyright (c) 2026 retromodding90 and the Open-rFactor contributors */
 /* The weather's mode 4 on a weather file, with the port's own weather.c (port tool, not shipped; PORTING "Small
    systems of the game", tools). It replaces the local m4test of the weather work: the session's block read from the
    file (its steps), the start, then ten minutes of 1/60 s frames with the session clock at 0.

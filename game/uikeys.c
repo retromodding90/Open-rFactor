@@ -1,4 +1,6 @@
-/* SPDX-License-Identifier: GPL-3.0-or-later */
+/* SPDX-License-Identifier: MPL-2.0 */
+/* Copyright (c) 2026 retromodding90 and the Open-rFactor contributors */
+/* The game's keyboard queue of the interface (uikeys.h): the keys' states and the typed characters of each frame. */
 #include "uikeys.h"
 
 #include "lang.h"
@@ -43,10 +45,10 @@ static int letter(int dik) {
     return (dik >= 0x10 && dik <= 0x19) || (dik >= 0x1E && dik <= 0x26) || (dik >= 0x2C && dik <= 0x32);
 }
 
-/* The queue's repeat (sub_4A5920 reads it; sub_4EEFD0 sets it from the player file's Key Repeat Rate at each frame of
-   the menus without a text box holding the keyboard, sub_4EF050): the delay before the first repeat and the time
-   between repeats, s. 1 (the default): 0.3 and 0.04; 2: 0.2 and 0.02; 3: 0.1 and 0 (every frame); any other: 0.4 and
-   0.07 (the queue's own 0.5 and 0.1 only before the menus' first frame). */
+/* The queue's repeat (the game sets it from the player file's Key Repeat Rate at each frame of the menus without a text
+   box holding the keyboard): the delay before the first repeat and the time between repeats, s. 1 (the default): 0.3
+   and 0.04; 2: 0.2 and 0.02; 3: 0.1 and 0 (every frame); any other: 0.4 and 0.07 (the queue's own 0.5 and 0.1 only
+   before the menus' first frame). */
 static void repeat_times(float *delay, float *rate) {
     switch ((int)settings_value("Key Repeat Rate", 1.0f)) {
     case 1: *delay = 0.3f; *rate = 0.04f; break;
@@ -147,8 +149,8 @@ int uikeys_char(unsigned code) {
     if (lang == 0) return 0;
     if (lang != 1) {
         if (!game_table(lang)) lang = 1033;
-        /* The game's tables are in the code page 850 of its fonts (sub_4AE090: the Italian "£" 0x9C, "ì" 0x8D;
-           spec_langue 3.2); the standard layout's character (page 1252) is given in that page. */
+        /* The game's tables are in the code page 850 of its fonts (the Italian "£" 0x9C, "ì" 0x8D; spec_langue 3.2);
+           the standard layout's character (page 1252) is given in that page. */
         if (table_key(dik, lang)) c = cp850_from_cp1252((unsigned char)plat_key_char(code, lang));
     }
     /* Language 1, or a key the table leaves out: the system's conversion, with the keyboard as it is. */

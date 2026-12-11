@@ -1,9 +1,5 @@
-/* SPDX-License-Identifier: GPL-3.0-or-later */
-#pragma once
-
-#include <stddef.h>
-#include <stdint.h>
-
+/* SPDX-License-Identifier: MPL-2.0 */
+/* Copyright (c) 2026 retromodding90 and the Open-rFactor contributors */
 /* Occlusion (port, not in the game; "Occlusion culling" in PORTING.md). The game sends every mesh that passes its
    LOD and the planes of the view (spec_perf 3.2); the console's GPU pays for every triangle sent, seen or not. The
    port leaves out what cannot give a pixel, by object and by piece of 128 triangles, never a triangle alone, and only
@@ -11,6 +7,10 @@
    and, for the emulator only, a reference picture drawn by the processor that says what really was hidden. What is
    built are the three tests below, which need nothing in front: what hides (the track, the other cars, the cockpit)
    is measured by the reference picture but not used (PORTING.md says why). */
+#pragma once
+
+#include <stddef.h>
+#include <stdint.h>
 
 /* A piece: this many indices of a mesh, in its own order (track.c's PIECE_IDX). */
 #define OCCL_PIECE_IDX 384

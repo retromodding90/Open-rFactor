@@ -1,11 +1,5 @@
-/* SPDX-License-Identifier: GPL-3.0-or-later */
-#pragma once
-
-#include "physics.h"
-
-#include <stddef.h>
-#include <stdint.h>
-
+/* SPDX-License-Identifier: MPL-2.0 */
+/* Copyright (c) 2026 retromodding90 and the Open-rFactor contributors */
 /* The effects' rules (spec_effets 3, 4, 6, 7, 8, 9, 10): what each car produces and when, in standard C (particles.c
    keeps the reserves and draws them). Cars are numbered as the recorder numbers them: 0 the player, 1 + i the AI car
    i.
@@ -13,6 +7,12 @@
    Cadence (spec_effets 1): the intensities and the emission run at each car's 40 Hz pass (the step after its collision
    pass), covering the 25 ms elapsed in 4 sub-steps of 6.25 ms; the skid marks at every frame; the backfire is an event
    (the physics' trigger), its picture follows the clock. */
+#pragma once
+
+#include "physics.h"
+
+#include <stddef.h>
+#include <stdint.h>
 
 #define VFX_CARS 128
 

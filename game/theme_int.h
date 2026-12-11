@@ -1,4 +1,5 @@
-/* SPDX-License-Identifier: GPL-3.0-or-later */
+/* SPDX-License-Identifier: MPL-2.0 */
+/* Copyright (c) 2026 retromodding90 and the Open-rFactor contributors */
 #pragma once
 
 /* What theme.c and theme_api.c share (not for other files): the running theme, its Lua state and the host. */

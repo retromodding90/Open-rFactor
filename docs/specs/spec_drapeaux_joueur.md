@@ -347,8 +347,8 @@ When the pits are closed, the entry into the lane gives "**Warning: Entered Clos
 4. Under yellow (state ≥ 2 and ≠ 6), car racing: it joins the **end of the queue**. Its counter is **−1 only if it was at status 10**, the safety car is active and it comes out more than 200 m ahead of it (0 m if the indicator "stop made" is set [M]). Otherwise it is 0. This clarifies `spec_safetycar.md` §3.5.1, which did not set the condition of status 10.
 
 **Current port (16 November 2026)**:
-- `race.c:3960–3963` (`pit_exit_open`) and `race.c:5404–5409` (`push_signals`): red = (no green yet and `Flag Rules` > 0) or (outside a race, after the chequered flag). Differences: the light depends on `Flag Rules`; in a race it opens at the green, instead of 2.5 + 0.4·N s later with a car beyond the first sector (or all the cars in the lane); no reconnaissance phase; test day conforming.
-- `race.c:2585–2587` (`pit_lane_out`): the sanction looks at "no green", not at the state of the light; texts "Disqualified: pit exit closed" and "Pit exit closed: fine 100 credits" instead of "Disqualified: Exiting Pits Under Red (-N credits)" and of the message "Fined …"; no sanction after the chequered flag outside a race, where the game has the red light.
+- `race_session.c:3960–3963` (`pit_exit_open`) and `race_draw.c:5404–5409` (`push_signals`): red = (no green yet and `Flag Rules` > 0) or (outside a race, after the chequered flag). Differences: the light depends on `Flag Rules`; in a race it opens at the green, instead of 2.5 + 0.4·N s later with a car beyond the first sector (or all the cars in the lane); no reconnaissance phase; test day conforming.
+- `race_pits.c:2585–2587` (`pit_lane_out`): the sanction looks at "no green", not at the state of the light; texts "Disqualified: pit exit closed" and "Pit exit closed: fine 100 credits" instead of "Disqualified: Exiting Pits Under Red (-N credits)" and of the message "Fined …"; no sanction after the chequered flag outside a race, where the game has the red light.
 - `ai.c:7854` (exit from the garage) and `ai.c:7879` (end of a stop): the AI waits for the open light; the game does not hold it. The port never disqualifies an AI that leaves on red (the game: status 3 in a race).
 - Entry light: absent from the port, conforming (never red in single player).
 - Drawing (`track.c:491–515`): 2 red, 0 off, conforming; the value 1 serves only on the network.
@@ -416,14 +416,14 @@ When the pits are closed, the entry into the lane gives "**Warning: Entered Clos
 | Driving Too Slow Under Yellow, then back to the end | §3.3 | absent | **Missing** |
 | Driving Too Slow: warning (+ "(-x.x Laps)"), back to the end, stop-and-go 10 s in a rolling formation | §3.4 | absent; `ai_yellow_to_tail` (ai.c:5729) serves only the closed pits | **Missing** |
 | Warning: You Are Ahead Of The Car You Should Be Following | §3.5 | absent | **Missing** |
-| Illegally Passed Before Green / Finish / Pit Entrance | §3.5: judgement at the rolling green, at the restart, at the chequered flag, at the pit entry | absent: `go_green` (race.c:1871), chequered flag (race.c:4145-4148), `pit_lane_in` (race.c:2552) judge nothing | **Missing** |
-| Lapped Field Under Yellow with laps removed | §3.3, §3.5 | absent; `give_penalty` (race.c:1776) cannot remove laps | **Missing** |
+| Illegally Passed Before Green / Finish / Pit Entrance | §3.5: judgement at the rolling green, at the restart, at the chequered flag, at the pit entry | absent: `go_green` (race.c:1871), chequered flag (race_pits.c:4145-4148), `pit_lane_in` (race_results.c:2552) judge nothing | **Missing** |
+| Lapped Field Under Yellow with laps removed | §3.3, §3.5 | absent; `give_penalty` (race_results.c:1776) cannot remove laps | **Missing** |
 | Lapped Field Multiple Times (disqualification) | §3.7 | absent | **Missing** |
 | Pass before the line | §3.6: F only, road window and ±30 m, exemption at 0.75, stop-and-go 10 s "Illegally Passed Before Start/Finish", 100 s rule, `t_pass` on an allowed pass | `line_passes` (race.c:2391-2397); detection ai.c:5521, 5627-5639 and 7669-7677: **any** car ahead of the player at the green, without window nor exemption, **drive-through** "Passing before the start/finish line" | **Different** (target, sanction, text, tolerances). The rule bits are conforming |
-| Files at the restart | Kept until the next state 1; the 40 Hz watch goes on in state 6 with G | `yel_change` empties the files in state 6 (ai.c:5535-5536) | **Different**: prevents the rules of §3.6 under yellow |
-| `followable` (player out of place excluded from the chain) | §3.8 | `form_follow` (ai.c:4763-4802) knows only `ent_ok` and "has passed" | **Missing** |
+| Files at the restart | Kept until the next state 1; the 40 Hz watch goes on in state 6 with G | `yel_change` empties the files in state 6 (ai_formation.c:5535-5536) | **Different**: prevents the rules of §3.6 under yellow |
+| `followable` (player out of place excluded from the chain) | §3.8 | `form_follow` (ai_laps.c:4763-4802) knows only `ent_ok` and "has passed" | **Missing** |
 | Stay Behind | §3.9: "Formation Lap:" / "Caution Lap:", "Stay Behind <name>" / "Stay Behind The Safety Car", suffix if the queue +4 is not empty, reminders of 15 s, level 2, conditions of remaining laps and of phase 8, head of the formation not announced | `follow_message` (race.c:2365-2387): prefix only before the green, "Stay behind" / "the safety car", suffix before the green or in double file, at the change only, level 3 | **Different** |
-| Text of the penalties | "Stop/Go Penalty: <reason>", "Drive-Thru Penalty: <reason>"; nothing if the finish status is not 0 | race.c:1782 "<why>: Stop/Go 10s / Drive-through" | **Different** |
+| Text of the penalties | "Stop/Go Penalty: <reason>", "Drive-Thru Penalty: <reason>"; nothing if the finish status is not 0 | race_start.c:1782 "<why>: Stop/Go 10s / Drive-through" | **Different** |
 | Text of the disqualifications | "Disqualified: <reason> (-N credits)", car removed from the queue | `take_flag` (race.c:1806-1818) without credits | **Different** (amount not identified) |
 | Messages of the yellow | §3.11 | race.c:2053 "Full course caution[ - pits closed]" from state 1; 2191 and 2200 "Pits open[ to lead lap cars]"; 2214 "[Double-file restart: ]Green flag next lap", without the end-of-race condition; 2222 "Green flag!" | **Different** (texts; state 1 and state 2 distinct in the game; condition of state 5) |
 | Pits closed | "Warning: Entered Closed Pitlane (Cannot Make Pitstop)" | race.c:2562, without "Warning:" | Small difference of text |
@@ -445,7 +445,7 @@ When the pits are closed, the entry into the lane gives "**Warning: Entered Clos
    - the weighted mean of the speeds of the others.
 
    These computations are made in O(1), except the mean (O(N), only when J is ahead of F with G).
-2. **Fields of the player's record** in race.c: `t_head`, `t_slow`, `gap_ref`, `gap_prev`, `t_reminder`, `followed`, `t_followed`, `announced`, `t_pass`, `already_judged`, `followable`. Reset them as in §1.2, at the start of the session and at the entry into the queue (`yel_join` of the player with status 10, ai.c:5276).
+2. **Fields of the player's record** in race_start.c: `t_head`, `t_slow`, `gap_ref`, `gap_prev`, `t_reminder`, `followed`, `t_followed`, `announced`, `t_pass`, `already_judged`, `followable`. Reset them as in §1.2, at the start of the session and at the entry into the queue (`yel_join` of the player with status 10, ai.c:5276).
 3. **40 Hz watch**: an accumulator of 0.025 s, like `dark_check` (race.c:2356-2362), with the conditions of §2.1 and the sequence of §3 in order. Warnings through `hud_message` of level 3, removed at each step (`hud_message_remove`, and `_containing` for "Warning: Driving Too Slow").
 4. **Judgements m = 1, 2, 3**:
    - at the rolling green, when the AI releases the formation (ai.c:7660-7680), before the port empties the files;
@@ -459,7 +459,7 @@ When the pits are closed, the entry into the lane gives "**Warning: Entered Clos
 9. **`followable`**: pass it to `form_follow` (ai.c:4763); a player at 0 is no longer a candidate car to follow.
 10. **Stay Behind**: redo `follow_message` according to §3.9. Announcement at the change by the upkeep of every second, reminders of 15 s by the watch, prefixes, suffix according to the queue +4, level 2, conditions of remaining laps and of phase 8.
 11. **Messages of the yellow**: align `caution_start` and `caution_cycle` on §3.11 (text of state 1 then of state 2, condition of state 5).
-12. **Frozen order and Adjust Frozen Order**: last. Build the list in state 1 if `FreezeOrder`, empty it at the opening of the pits, rebuild the queue and correct the counters at the insertion. Add the adjustment in `incidents()` (race.c:2058), which already computes the contribution of each car (`g_sev`). Read the PLR option "Adjust Frozen Order" (1.0; 0 to 2).
+12. **Frozen order and Adjust Frozen Order**: last. Build the list in state 1 if `FreezeOrder`, empty it at the opening of the pits, rebuild the queue and correct the counters at the insertion. Add the adjustment in `incidents()` (race_start.c:2058), which already computes the contribution of each car (`g_sev`). Read the PLR option "Adjust Frozen Order" (1.0; 0 to 2).
 13. **Red flag**: nothing.
 14. **Pit lights**: to hand over to the pits spec (opening rule of the exit, disqualification of the AI, texts).
 
@@ -493,4 +493,4 @@ Advised order: 1 to 4 and 6 first (the penalties at the restart are the most vis
 
 ## 9. Ported (16 November 2026, branch worktree-agent-a5727481f9fc052b1 of rfvita)
 
-Points 1 to 12 of §7 are ported (`race.c` `queue_judge`, `queue_watch`, `stay_behind`; `ai.c` `ai_queue_view`, `ai_player_followable`, frozen order `frz_*` and `ai_frozen_adjust`; pit lights `pit_exit_open`). Structural choice: the port empties its files at the restart; the car to follow is kept from the judgement of the green as long as it has not passed the line. List ends of Adjust Frozen Order read again in `sub_48A870`: car at the head (index 0) and B whose frozen place goes below its own: B goes to the end of the list, the car stays at the head; last car (B = the head): the car goes just behind the head; otherwise swap [H].
+Points 1 to 12 of §7 are ported (`race_stewards.c` `queue_judge`, `queue_watch`, `stay_behind`; `ai_yellow.c` `ai_queue_view`, `ai_player_followable`, frozen order `frz_*` and `ai_frozen_adjust`; pit lights `pit_exit_open`). Structural choice: the port empties its files at the restart; the car to follow is kept from the judgement of the green as long as it has not passed the line. List ends of Adjust Frozen Order read again in `sub_48A870`: car at the head (index 0) and B whose frozen place goes below its own: B goes to the end of the list, the car stays at the head; last car (B = the head): the car goes just behind the head; otherwise swap [H].

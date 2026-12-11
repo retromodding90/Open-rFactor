@@ -1,4 +1,5 @@
-/* SPDX-License-Identifier: GPL-3.0-or-later */
+/* SPDX-License-Identifier: MPL-2.0 */
+/* Copyright (c) 2026 retromodding90 and the Open-rFactor contributors */
 /* Written by tools/stocklist.py from a clean rFactor 1.255 installation: the names of its folders and files
    under rFm, GameData\Vehicles, GameData\Locations and GameData\Talent (290 folders, 2063 files). Names only,
    never a byte of a game file (game/stocklist.h; AGENTS.md, "Clean room"). Do not edit: write it again with the tool. */

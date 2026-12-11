@@ -1,10 +1,10 @@
-/* SPDX-License-Identifier: GPL-3.0-or-later */
+/* SPDX-License-Identifier: MPL-2.0 */
+/* Copyright (c) 2026 retromodding90 and the Open-rFactor contributors */
+/* The downloads' own flow (netflow.h). */
 #include "netflow.h"
 
 #include <stdlib.h>
 #include <string.h>
-
-/* The downloads' own flow (netflow.h). */
 
 #define RING NET_FLOW_RING
 #define TARGET_FREE 0.060f  /* s of added delay: the download box, the menus */

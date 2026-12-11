@@ -1,4 +1,5 @@
-/* SPDX-License-Identifier: GPL-3.0-or-later */
+/* SPDX-License-Identifier: MPL-2.0 */
+/* Copyright (c) 2026 retromodding90 and the Open-rFactor contributors */
 /* The drops on the camera's lens (~Rain Lens Drops) and on the rear view's mirror (~Rain Mirror Drops): the port's own,
    after a clean-room behaviour spec of a known rain effect (docs/PORTING.md "Rain on the cars (the port's own, after a
    clean-room spec)"). Not the game's: rFactor 1.255 puts no water on a camera nor on a mirror. Drawing only: they read
@@ -11,10 +12,12 @@
 #include "glview.h"
 #include "port.h"
 #include "prof.h"
+#include "scalar.h"
 #include "shaders.h"
 #include "sky.h"
 #include "splash.h"
 #include "track.h"
+#include "vec3.h"
 #include "water.h"
 
 #include <math.h>
@@ -52,20 +55,12 @@ static struct {
     unsigned frames, born, drawn;
 } L = {.rng = 0x51ED2701u};
 
-static float sat(float x) {
-    return x < 0.0f ? 0.0f : x > 1.0f ? 1.0f : x;
-}
-
 /* The lens's own sequence (xorshift32), never the game's. */
 static float lens_rnd(void) {
     L.rng ^= L.rng << 13;
     L.rng ^= L.rng >> 17;
     L.rng ^= L.rng << 5;
     return (float)(L.rng >> 8) * (1.0f / 16777216.0f);
-}
-
-static float dot3(const float *a, const float *b) {
-    return a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
 }
 
 /* A new drop at the screen's point (sx, sy: -1..1 across the view). */
@@ -139,23 +134,23 @@ static void lens_step(const RainLensIn *in) {
     air[2] = wind[1] - L.vel[2];
     for (k = 0; k < 3; k++) vr[k] = air[k];
     vr[1] -= w->fall;
-    spd = sqrtf(dot3(vr, vr));
+    spd = sqrtf(v3_dot(vr, vr));
     for (k = 0; k < 3; k++) A[k] = spd > 1e-4f ? vr[k] / spd : (k == 1 ? -1.0f : 0.0f);
     /* the flux of impacts (the spec's 11.1): (I / fall) sqrt(v^2 + fall^2), v the camera's speed */
-    fl = w->fall > 0.0f ? w->I / w->fall * sqrtf(dot3(L.vel, L.vel) + w->fall * w->fall) : 0.0f;
-    cth = dot3(in->fwd, A);
-    slip = dot3(L.vel, in->right);
+    fl = w->fall > 0.0f ? w->I / w->fall * sqrtf(v3_dot(L.vel, L.vel) + w->fall * w->fall) : 0.0f;
+    cth = v3_dot(in->fwd, A);
+    slip = v3_dot(L.vel, in->right);
     /* the slide (the spec's 11.1): gravity x 0.05 + the air x 0.04 - 2 x the camera's acceleration (in g), in the
        camera's axes; the head wind pushes the drops away from the centre and up (0.04 of it, half each: the port's
        share of the spec's two words) */
     g_r = -9.81f * in->right[1];
     g_u = -9.81f * in->up[1];
-    air_r = dot3(air, in->right);
-    air_u = dot3(air, in->up);
-    head = -dot3(air, in->fwd);
+    air_r = v3_dot(air, in->right);
+    air_u = v3_dot(air, in->up);
+    head = -v3_dot(air, in->fwd);
     if (head < 0.0f) head = 0.0f;
-    acc_r = dot3(L.acc, in->right) / 9.81f;
-    acc_u = dot3(L.acc, in->up) / 9.81f;
+    acc_r = v3_dot(L.acc, in->right) / 9.81f;
+    acc_u = v3_dot(L.acc, in->up) / 9.81f;
     for (i = 0; i < L.n; i++) {
         LensDrop *q = &L.d[i];
         float vx = 0.05f * g_r + 0.04f * air_r - 2.0f * acc_r, vy = 0.05f * g_u + 0.04f * air_u - 2.0f * acc_u, r, m;
@@ -195,7 +190,7 @@ static void lens_step(const RainLensIn *in) {
         n++;
         if (fl <= 0.0f) continue;
         for (k = 0; k < 3; k++) d[k] = in->fwd[k] + sx * th * in->right[k] + sy * tv * in->up[k];
-        len = sqrtf(dot3(d, d));
+        len = sqrtf(v3_dot(d, d));
         for (k = 0; k < 3; k++) p[k] = in->eye[k] + d[k] / len;
         /* the exposure: 4 samples of the shelter's map, the point and 0.5, 1.5 and 3 m back along the rain's way */
         if (port_on(PORT_RAIN_SHELTER)) {
@@ -207,7 +202,7 @@ static void lens_step(const RainLensIn *in) {
         }
         if (in->outside && lens_under_car(in, p)) e = 0.0f;
         x = sx + 0.1f * slip;
-        c = e * sat(0.2f - 2.0f * cth) * fl * (0.1f + 0.9f * x * x) * (0.33f + 0.67f * sx * sx);
+        c = e * clamp01(0.2f - 2.0f * cth) * fl * (0.1f + 0.9f * x * x) * (0.33f + 0.67f * sx * sx);
         while (c >= 1.0f) {
             lens_born(in, sx + 0.02f * (lens_rnd() - 0.5f), sy + 0.02f * (lens_rnd() - 0.5f));
             c -= 1.0f;
@@ -215,7 +210,7 @@ static void lens_step(const RainLensIn *in) {
         if (lens_rnd() < c) lens_born(in, sx, sy);
     }
     /* the spray (~Spray Drops' parcels) coming at the lens: always taken (the spec's 12.4), each parcel within 1.5 m
-       ahead its amount x sat(its closing speed / 10) drops a step, about its place on the screen (the port's reading
+       ahead its amount x clamp01(its closing speed / 10) drops a step, about its place on the screen (the port's reading
        of the spec's camera of the splashes) */
     if (n > 0) {
         float rot[9], lo[3] = {-1.5f, -0.5f, 0.0f}, hi[3] = {1.5f, 0.5f, 1.5f};
@@ -230,7 +225,7 @@ static void lens_step(const RainLensIn *in) {
             const float *s = L.spray + j * 8;
             float cx = s[0], cz = s[1], cy = s[2], r = s[3], close = -s[6], c;
             if (cz < 0.05f || fabsf(cy) > 1.0f || close <= 0.0f) continue;
-            c = s[7] * sat(close / 10.0f) * (float)n;
+            c = s[7] * clamp01(close / 10.0f) * (float)n;
             while (c > 0.0f && L.n < LENS_CAP) {
                 if (c < 1.0f && lens_rnd() >= c) break;
                 {
@@ -426,8 +421,8 @@ void rainfx_mirror_draw(const RainMirrorIn *in) {
     vr[0] = wind[0] - M.vel[0];
     vr[1] = -w->fall - M.vel[1];
     vr[2] = wind[1] - M.vel[2];
-    dx = dot3(vr, in->right) * (in->flip ? -1.0f : 1.0f);
-    dy = dot3(vr, in->up);
+    dx = v3_dot(vr, in->right) * (in->flip ? -1.0f : 1.0f);
+    dy = v3_dot(vr, in->up);
     len = sqrtf(dx * dx + dy * dy);
     if (len > 1e-3f) {
         dx /= len;
@@ -505,13 +500,13 @@ void rainfx_lens_prof_line(char *out, size_t cap) {
     L.frames = L.drawn = L.born = M.frames = 0;
 }
 
-/* The program's text of the sky's kind 9 (sky.c sky_program_text), CG syntax: a drop's quad (vE: its corner -1..1;
-   vK: its centre on the view in heights, its radius, its water's height), the scene's copy on T0, the rows 0 and 1 of
-   rainfx_lens_draw. Near (the spec's 11.1): the water's height h = p (1 - r^2)^2 (p its height, 0.8 while it lives:
-   the spec's lens map, written every frame while a drop lives, stands at its cap of 0.8), the copy read moved by
+/* The program's text of the sky's kind 9 (sky_program.c sky_program_text), CG syntax: a drop's quad (vE: its corner
+   -1..1; vK: its centre on the view in heights, its radius, its water's height), the scene's copy on T0, the rows 0 and
+   1 of rainfx_lens_draw. Near (the spec's 11.1): the water's height h = p (1 - r^2)^2 (p its height, 0.8 while it
+   lives: the spec's lens map, written every frame while a drop lives, stands at its cap of 0.8), the copy read moved by
    -3 h x the slope x 3.5 (the slope the height's change over a texel of the spec's quarter-resolution map, the move in
    those texels: the port's reading of the spec's units), blurred as the copy's level 6 h would be (16 samples over a
-   disc of 2^(6 h) pixels, turned at each pixel), its alpha sat(6 h). Far (12.4): the copy read turned over about the
+   disc of 2^(6 h) pixels, turned at each pixel), its alpha clamp01(6 h). Far (12.4): the copy read turned over about the
    drop's centre, blurred as the spec's tenth-resolution scene (5 pixels), its edge soft. */
 static const char k_lens[] =
     " float4 kV = SKY_ROW(0);\n"

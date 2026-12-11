@@ -1,4 +1,6 @@
-/* SPDX-License-Identifier: GPL-3.0-or-later */
+/* SPDX-License-Identifier: MPL-2.0 */
+/* Copyright (c) 2026 retromodding90 and the Open-rFactor contributors */
+/* The game's tree text files (osc.c): an OSC file as nodes of keys, values and children, and their readers. */
 #pragma once
 
 #include "common.h"

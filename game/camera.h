@@ -1,13 +1,13 @@
-/* SPDX-License-Identifier: GPL-3.0-or-later */
+/* SPDX-License-Identifier: MPL-2.0 */
+/* Copyright (c) 2026 retromodding90 and the Open-rFactor contributors */
+/* Cameras: the game's automatic director (spec_cameras 1.10). race.c keeps the cameras themselves and applies what the
+   director picks. */
 #pragma once
 
 #include <stddef.h>
 
-/* Cameras: the game's automatic director (spec_cameras 1.10; sub_43C210, sub_435FA0 as landmarks). race.c keeps the
-   cameras themselves and applies what the director picks. */
-
-/* The camera manager's modes the director compares (sub_435F10): 11 nosecam, 12 cockpit, 13 TV cockpit, 14 swingman
-   (and the vehicle set's other cameras), 15 onboard, the trackside group's 1, 2, 4, 8 or 9 (CYCLE). */
+/* The camera manager's modes the director compares: 11 nosecam, 12 cockpit, 13 TV cockpit, 14 swingman (and the vehicle
+   set's other cameras), 15 onboard, the trackside group's 1, 2, 4, 8 or 9 (CYCLE). */
 enum { CAMMODE_TRACKSIDE = 10, CAMMODE_DRIVING = 11, CAMMODE_COCKPIT = 12, CAMMODE_TV = 13, CAMMODE_SWINGMAN = 14,
        CAMMODE_ONBOARD = 15 };
 

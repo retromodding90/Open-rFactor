@@ -1,4 +1,5 @@
-/* SPDX-License-Identifier: GPL-3.0-or-later */
+/* SPDX-License-Identifier: MPL-2.0 */
+/* Copyright (c) 2026 retromodding90 and the Open-rFactor contributors */
 #pragma once
 
 /* The steering wheel's calibration (Open-rFactor.exe, card "Force feedback": docs/PORTING_PC.md, "The wheel's
@@ -59,10 +60,10 @@ typedef struct OrfWheel {
        below (a firmware that gives less near its maximum); its force's rate limit, slew (a share of the peak a second,
        0 none: a firmware that ramps every change of its force) */
     float sat, sat_slope, slew;
-    /* the game's gain as its firmware takes it (30 November 2026, the PXN tester's slider "the wrong way round"): fw_gain
-       the gain it is given (DirectInput's device gain, or each effect's when its driver refuses the device's; 0 taken
-       as 1), fw_gain_at where it acts: ORF_FW_GAIN_LEVEL on the level before the drive (the PID's rule: its dead zone
-       and its curve then see the level times the gain), ORF_FW_GAIN_FORCE on the force after the drive's curve, or
+    /* the game's gain as its firmware takes it (the PXN tester's slider "the wrong way round"): fw_gain the gain it is
+       given (DirectInput's device gain, or each effect's when its driver refuses the device's; 0 taken as 1),
+       fw_gain_at where it acts: ORF_FW_GAIN_LEVEL on the level before the drive (the PID's rule: its dead zone and its
+       curve then see the level times the gain), ORF_FW_GAIN_FORCE on the force after the drive's curve, or
        ORF_FW_GAIN_NONE not at all (a driver that takes it and a firmware that does nothing with it) */
     float fw_gain;
     int fw_gain_at;
@@ -96,8 +97,8 @@ enum {
     ORF_WHEEL_PXN_DD,       /* an entry direct drive: a slow driver, a coarse noisy encoder, the rim's resonance */
     ORF_WHEEL_DD15_BARE,    /* the user's: a 15 N m direct drive without its rim, its software's power at 50 %, a strong
                                simulated inertia, a little damping and friction of its own, its motor's cogging */
-    ORF_WHEEL_PXN_TESTER,   /* the PXN tester's direct drive (30 November 2026): a light quick rim, its force about 20 ms
-                               late through its firmware, less force than the line at small levels, a dry friction, cogging */
+    ORF_WHEEL_PXN_TESTER,   /* the PXN tester's direct drive: a light quick rim, its force about 20 ms late through its
+                               firmware, less force than the line at small levels, a dry friction, cogging */
     ORF_WHEEL_PROFILES
 };
 enum { ORF_FW_GAIN_LEVEL, ORF_FW_GAIN_FORCE, ORF_FW_GAIN_NONE };
@@ -114,9 +115,9 @@ void orf_wheel_truth(const OrfWheel *w, double *accel_u, double *friction, doubl
 
 /* ---- the rotation: a half turn by the player ---- */
 #define ORF_ROT_HIST 128
-/* The automatic reading (when no button is pressed): the wheel held within ORF_ROT_BAND_DEG degrees of the turn
-   (the readings' span, peak to peak) for ORF_ROT_HOLD_S seconds (30 November 2026, evening: a hand's grip changed on the way, the
-   PXN tester's 0.8 s at 153 degrees, is not a hold; a hand's tremor of a degree is) */
+/* The automatic reading (when no button is pressed): the wheel held within ORF_ROT_BAND_DEG degrees of the turn (the
+   readings' span, peak to peak) for ORF_ROT_HOLD_S seconds (a hand's grip changed on the way, the PXN tester's 0.8 s at
+   153 degrees, is not a hold; a hand's tremor of a degree is) */
 #define ORF_ROT_BAND_DEG 4.0
 #define ORF_ROT_HOLD_S 1.5
 typedef struct OrfRot {
@@ -288,9 +289,9 @@ void orf_cal_start(OrfCal *c, double t, double half_deg, double fric_coef);
 /* One sample (about every millisecond): the time (s), the axis read (-1..1), whether it was read (0: the device
    lost); returns the level to send now (-1..1), 0 once it ended; c->fx_friction the friction effect to play now. */
 double orf_cal_step(OrfCal *c, double t, double u, int read_ok);
-/* The passes (30 November 2026, the user's: "several passes, a result refined once there is data"): a pass planned from
-   the previous one's reading (its acceleration and delay make the steps' levels, the brake, the sweep's probes and the
-   travel's servo; no probe step, no travel: orf_cal_merge_travel). The caller runs passes until two in a row agree
+/* The passes (the user's: "several passes, a result refined once there is data"): a pass planned from the previous
+   one's reading (its acceleration and delay make the steps' levels, the brake, the sweep's probes and the travel's
+   servo; no probe step, no travel: orf_cal_merge_travel). The caller runs passes until two in a row agree
    (orf_cal_converged) or ORF_CAL_PASSES and keeps the last when they agree on a rigid wheel's reading, else the best
    (orf_cal_better). */
 #define ORF_CAL_PASSES 3

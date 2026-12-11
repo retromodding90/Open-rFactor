@@ -1,7 +1,11 @@
-/* SPDX-License-Identifier: GPL-3.0-or-later */
+/* SPDX-License-Identifier: MPL-2.0 */
+/* Copyright (c) 2026 retromodding90 and the Open-rFactor contributors */
+/* Occlusion (occl.h; port, not in the game): the meshes hidden behind the track and the cars left out of the drawing,
+   and its reference measured by the test words. */
 #include "occl.h"
 
 #include "common.h"
+#include "mat4.h"
 #include "plat.h"
 
 #include <math.h>
@@ -72,12 +76,6 @@ float occl_q_margin(float q, float near_plane) {
     /* 1/w steps of a 24-bit depth buffer are 1 / (near 2^24) wide at best; four times that and a part in 20 000. */
     float n = near_plane > 1e-3f ? near_plane : 1e-3f;
     return 4.0f / (n * 16777216.0f) + q * 5e-5f;
-}
-
-static void mat_mul(const float *a, const float *b, float *m) {
-    int r, c;
-    for (c = 0; c < 4; c++)
-        for (r = 0; r < 4; r++) m[c * 4 + r] = a[r] * b[c * 4] + a[4 + r] * b[c * 4 + 1] + a[8 + r] * b[c * 4 + 2] + a[12 + r] * b[c * 4 + 3];
 }
 
 /* ---- the tests of a view ---- */
@@ -153,7 +151,7 @@ int occl_view_on(void) {
 
 void occl_xf(OcclXf *x, const float mv[16]) {
     int k;
-    mat_mul(V.proj, mv, x->m);
+    m4_mul(x->m, V.proj, mv);
     /* The eye in the model's space: -R^T t of a rigid model-view. */
     for (k = 0; k < 3; k++) x->eye[k] = -(mv[k * 4] * mv[12] + mv[k * 4 + 1] * mv[13] + mv[k * 4 + 2] * mv[14]);
 }
@@ -448,7 +446,7 @@ void occl_ref_draw(const OcclDraw *d) {
     rd->mode = (uint8_t)d->mode;
     rd->cull = (uint8_t)d->cull;
     rd->piece0 = R.npiece;
-    mat_mul(R.proj, d->mv, rd->mvp);
+    m4_mul(rd->mvp, R.proj, d->mv);
     {
         /* The eye in the mesh's space: -R^T t of a rigid model-view. */
         const float *m = d->mv;
@@ -878,23 +876,10 @@ static int box_seen(const RefPiece *pc, int rnd) {
     return 0;
 }
 
-void occl_ref_end(const char *what, void (*log)(const char *line)) {
-    static const char *const k_kind[OCCL_KINDS] = {"track", "own", "cars"};
-    /* By kind, triangles: sent; in pieces with nothing in the view; all backs; hidden by the watched car alone; by the
-       track alone; by the other cars alone; by several together; seen; their triangles with a pixel; left out by the
-       port; of those, with a visible pixel (must be 0); by reason. */
-    unsigned long sent[OCCL_KINDS] = {0}, out[OCCL_KINDS] = {0}, back[OCCL_KINDS] = {0}, hown[OCCL_KINDS] = {0};
-    unsigned long htrk[OCCL_KINDS] = {0}, hcar[OCCL_KINDS] = {0}, hmix[OCCL_KINDS] = {0}, seen[OCCL_KINDS] = {0};
-    unsigned long tvis[OCCL_KINDS] = {0}, drop[OCCL_KINDS] = {0}, bad[OCCL_KINDS] = {0}, bad_px[OCCL_KINDS] = {0};
-    unsigned long by[OCCL_KINDS][6], geo_back_tris[OCCL_KINDS] = {0}, cone_can[OCCL_KINDS] = {0}, nopix[OCCL_KINDS] = {0};
-    /* Not exclusive, among the pieces with a pixel when nothing hides: hidden by each kind of surface alone and by all;
-       and what a box test could tell: no pixel centre in the rectangle, the rectangle behind each kind, behind all. */
-    unsigned long each[OCCL_KINDS][4], box[OCCL_KINDS][7];
-    int rnd, i, p, k;
-    char line[900];
-    if (!R.on || !R.depth) return;
-    memset(by, 0, sizeof(by));
-    g_big_tris[0] = g_big_tris[1] = 0;
+/* The rounds: the depth drawn again with every surface, the watched car's alone, the track's alone, the other cars'
+   alone, none, the track's big triangles alone; each piece tested against each round (its pixels, its rectangle). */
+static void ref_rounds(const char *what) {
+    int rnd, i, p;
     for (rnd = 0; rnd < RND_COUNT; rnd++) {
         int npx = R.w * R.h;
         for (i = 0; i < npx; i++) R.depth[i] = 0.0f;
@@ -930,6 +915,26 @@ void occl_ref_end(const char *what, void (*log)(const char *line)) {
             }
         }
     }
+}
+
+void occl_ref_end(const char *what, void (*log)(const char *line)) {
+    static const char *const k_kind[OCCL_KINDS] = {"track", "own", "cars"};
+    /* By kind, triangles: sent; in pieces with nothing in the view; all backs; hidden by the watched car alone; by the
+       track alone; by the other cars alone; by several together; seen; their triangles with a pixel; left out by the
+       port; of those, with a visible pixel (must be 0); by reason. */
+    unsigned long sent[OCCL_KINDS] = {0}, out[OCCL_KINDS] = {0}, back[OCCL_KINDS] = {0}, hown[OCCL_KINDS] = {0};
+    unsigned long htrk[OCCL_KINDS] = {0}, hcar[OCCL_KINDS] = {0}, hmix[OCCL_KINDS] = {0}, seen[OCCL_KINDS] = {0};
+    unsigned long tvis[OCCL_KINDS] = {0}, drop[OCCL_KINDS] = {0}, bad[OCCL_KINDS] = {0}, bad_px[OCCL_KINDS] = {0};
+    unsigned long by[OCCL_KINDS][6], geo_back_tris[OCCL_KINDS] = {0}, cone_can[OCCL_KINDS] = {0}, nopix[OCCL_KINDS] = {0};
+    /* Not exclusive, among the pieces with a pixel when nothing hides: hidden by each kind of surface alone and by all;
+       and what a box test could tell: no pixel centre in the rectangle, the rectangle behind each kind, behind all. */
+    unsigned long each[OCCL_KINDS][4], box[OCCL_KINDS][7];
+    int i, p, k;
+    char line[900];
+    if (!R.on || !R.depth) return;
+    memset(by, 0, sizeof(by));
+    g_big_tris[0] = g_big_tris[1] = 0;
+    ref_rounds(what);
     memset(each, 0, sizeof(each));
     memset(box, 0, sizeof(box));
     for (i = 0; i < R.ndraw; i++) {

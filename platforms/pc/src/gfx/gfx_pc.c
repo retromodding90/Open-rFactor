@@ -1,4 +1,5 @@
-/* SPDX-License-Identifier: GPL-3.0-or-later */
+/* SPDX-License-Identifier: MPL-2.0 */
+/* Copyright (c) 2026 retromodding90 and the Open-rFactor contributors */
 /*
  * The rendering interface (game/gfx.h) on the PC: the backend chosen at gfx_init (Vulkan, or null with Headless=1)
  * and what both answer alike. docs/PORTING_PC.md, "Rendering (step C)".
@@ -11,9 +12,11 @@
  */
 #include "gfx_pc.h"
 
+#include "byteorder.h"
 #include "display.h"
 #include "glview.h"
 #include "image.h"
+#include "mat4.h"
 #include "plat.h"
 #include "port.h"
 
@@ -72,7 +75,14 @@ int gfx_init(void) {
     display_keys_over();
     G = pc_setting_int("Headless", 0) ? &gfx_null_backend : &gfx_vk_backend;
     if (!G->init()) {
-        if (G != &gfx_null_backend) pc_fatal("Open-rFactor", "Vulkan could not be initialised (see run/log.txt).");
+        /* the backend's reason in one sentence (pc_gfx_refusal), what to do, where the details are */
+        if (G != &gfx_null_backend) {
+            char text[512];
+            const char *why = pc_gfx_refusal_text();
+            snprintf(text, sizeof(text), "%s\n\nUpdate the graphics driver, then start again. run/log.txt says more.",
+                     why[0] ? why : "Vulkan could not be started on this computer.");
+            pc_fatal("Open-rFactor", text);
+        }
         return 0;
     }
     return 1;
@@ -111,6 +121,7 @@ void gfx_depth_func(int func) { G->depth_func(func); }
 void gfx_cull(int on) { G->cull(on); }
 void gfx_front_flip(int on) { G->front_flip(on); }
 void gfx_depth_bias(int bias) { G->depth_bias(bias); }
+void gfx_depth_far(int on) { G->depth_far(on); }
 GlTex gfx_tex_rgba(const uint8_t *rgba, int w, int h, int repeat) {
     /* Wrapping textures belong to 3D scenes and get their mips; 2D art is drawn 1:1 and keeps a single level. */
     return G->tex_rgba_mips(rgba, w, h, repeat, repeat);
@@ -187,14 +198,24 @@ int gfx_rain_glass_escaped(float *out, int cap) { return G->rain_glass_escaped(o
 unsigned gfx_target_copy(void) { return G->target_copy(); }
 unsigned gfx_screen_copy(void) { return G->screen_copy(); }
 unsigned gfx_screen_depth_copy(void) { return G->screen_depth_copy(); }
+int gfx_screen_samples(void) { return G->screen_samples(); }
 unsigned gfx_target_depth_copy(void) { return G->target_depth_copy(); }
 void gfx_world(int on, int x, int y, int w, int h) { G->world(on, x, y, w, h); }
 void gfx_post(const GfxPost *p) { G->post(p); }
+void gfx_post_prepare(const GfxPost *p) { G->post_prepare(p); }
 void gfx_prog_modelview(GfxProg *p, const float mv[16]) { G->prog_modelview(p, mv); }
 void gfx_prog_reg(GfxProg *p, int pixel, int reg, const float *v, int regs) { G->prog_reg(p, pixel, reg, v, regs); }
 void gfx_prog_maps(const int *unit, const unsigned *tex, const float *bias, const uint8_t *addr, int n) { G->prog_maps(unit, tex, bias, addr, n); }
 unsigned gfx_prog_default_map(int which) { return G->prog_default_map(which); }
 void gfx_prog_arrays(GfxProg *p, const GfxLayout *l) { G->prog_arrays(p, l); }
+int gfx_prog_prepare(GfxProg *p, const GfxLayout *l, int blend, int src, int dst) {
+    return G->prog_prepare(p, l, blend, src, dst);
+}
+int gfx_prog_prepare_target(GfxProg *p, const GfxLayout *l, int blend, int src, int dst, int target_flags) {
+    return G->prog_prepare_target(p, l, blend, src, dst, target_flags);
+}
+void gfx_prog_prepared_wait(void) { G->prog_prepared_wait(); }
+void gfx_warm_up(void) { G->warm_up(); }
 void gfx_prog_bones(GfxProg *p, const float *rows, int n) { G->prog_bones(p, rows, n); }
 void gfx_prog_unbind(int was_used) { G->prog_unbind(was_used); }
 void gfx_prog_status(char *out, size_t cap) { G->prog_status(out, cap); }
@@ -261,14 +282,7 @@ void gfx_mat_identity(float m[16]) {
 }
 
 void gfx_mat_mul(float out[16], const float a[16], const float b[16]) {
-    float r[16];
-    int c, k;
-    for (c = 0; c < 4; c++) {
-        for (k = 0; k < 4; k++) {
-            r[c * 4 + k] = a[0 * 4 + k] * b[c * 4 + 0] + a[1 * 4 + k] * b[c * 4 + 1] + a[2 * 4 + k] * b[c * 4 + 2] + a[3 * 4 + k] * b[c * 4 + 3];
-        }
-    }
-    memcpy(out, r, sizeof(r));
+    m4_mul(out, a, b);
 }
 
 void gfx_mat_translate(float m[16], float x, float y, float z) {
@@ -316,10 +330,6 @@ void gfx_mat_rotate(float m[16], float degrees, float x, float y, float z) {
 
 /* ---- textures: what both backends read from the files alike ---- */
 
-static uint32_t le32(const uint8_t *p) {
-    return (uint32_t)p[0] | ((uint32_t)p[1] << 8) | ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24);
-}
-
 size_t gfx_pc_level_bytes(int w, int h, int block, int bits) {
     if (block) {
         size_t bw = (size_t)((w + 3) / 4), bh = (size_t)((h + 3) / 4);
@@ -333,11 +343,11 @@ int gfx_pc_dds(const uint8_t *data, size_t size, GfxDds *out) {
     if (size < 128 || memcmp(data, "DDS ", 4) != 0) return 0;
     out->fourcc = image_dds_format(data, size);
     if (out->fourcc == DDS_NONE) return 0;
-    out->h = (int)le32(data + 12);
-    out->w = (int)le32(data + 16);
-    out->levels = (le32(data + 8) & 0x20000u) ? (int)le32(data + 28) : 1;
+    out->h = (int)read_le32(data + 12);
+    out->w = (int)read_le32(data + 16);
+    out->levels = (read_le32(data + 8) & 0x20000u) ? (int)read_le32(data + 28) : 1;
     if (out->levels < 1) out->levels = 1;
-    out->cube = (le32(data + 112) & 0x200u) != 0;
+    out->cube = (read_le32(data + 112) & 0x200u) != 0;
     out->data = data + 128;
     out->size = size - 128;
     return out->w > 0 && out->h > 0 && out->w <= 16384 && out->h <= 16384;
@@ -356,9 +366,9 @@ unsigned gfx_tex_estimate(const char *name, const uint8_t *head, size_t head_siz
     (void)stage;
     if (head_size >= 128 && memcmp(head, "DDS ", 4) == 0) {
         int fmt = image_dds_format(head, head_size);
-        h = (int)le32(head + 12);
-        w = (int)le32(head + 16);
-        if (le32(head + 8) & 0x20000u) levels = (int)le32(head + 28);
+        h = (int)read_le32(head + 12);
+        w = (int)read_le32(head + 16);
+        if (read_le32(head + 8) & 0x20000u) levels = (int)read_le32(head + 28);
         if (levels < 1) levels = 1;
         block = fmt == DDS_DXT1 ? 8 : (fmt >= DDS_DXT2 && fmt <= DDS_DXT5) ? 16 : 0;
         for (; cap > 0 && (w > cap || h > cap) && levels > 1; levels--) {
@@ -369,7 +379,7 @@ unsigned gfx_tex_estimate(const char *name, const uint8_t *head, size_t head_siz
             w /= 2;
             h /= 2;
         }
-        if (le32(head + 112) & 0x200u) {
+        if (read_le32(head + 112) & 0x200u) {
             for (k = 0; k < levels; k++) sum += 6u * gfx_pc_level_bytes(w >> k ? w >> k : 1, h >> k ? h >> k : 1, block ? block : 0, 32);
             return (unsigned)sum;
         }
@@ -381,8 +391,8 @@ unsigned gfx_tex_estimate(const char *name, const uint8_t *head, size_t head_siz
         w = head[12] | (head[13] << 8);
         h = head[14] | (head[15] << 8);
     } else if (dot && strcasecmp(dot, ".bmp") == 0 && head_size >= 26 && head[0] == 'B' && head[1] == 'M') {
-        int32_t bh = (int32_t)le32(head + 22);
-        w = (int)le32(head + 18);
+        int32_t bh = (int32_t)read_le32(head + 22);
+        w = (int)read_le32(head + 18);
         h = bh < 0 ? -bh : bh;
     }
     for (; cap > 0 && (w > cap || h > cap) && w > 16 && h > 16;) {
@@ -496,21 +506,14 @@ int gfx_mem_index_line(char *out, size_t cap) {
 
 /* ---- captures ---- */
 
-static void be32(uint8_t *p, uint32_t v) {
-    p[0] = (uint8_t)(v >> 24);
-    p[1] = (uint8_t)(v >> 16);
-    p[2] = (uint8_t)(v >> 8);
-    p[3] = (uint8_t)v;
-}
-
 static int png_chunk(FILE *f, const char *type, const uint8_t *data, uint32_t n) {
     uint8_t head[8], tail[4];
     uLong crc = crc32(0L, Z_NULL, 0);
-    be32(head, n);
+    write_be32(head, n);
     memcpy(head + 4, type, 4);
     crc = crc32(crc, head + 4, 4);
     if (n) crc = crc32(crc, data, n);
-    be32(tail, (uint32_t)crc);
+    write_be32(tail, (uint32_t)crc);
     return fwrite(head, 1, 8, f) == 8 && (!n || fwrite(data, 1, n, f) == n) && fwrite(tail, 1, 4, f) == 4;
 }
 
@@ -531,8 +534,8 @@ int gfx_pc_write_png(const char *path, const uint8_t *rgba, int w, int h) {
         memcpy(raw + (size_t)y * row + 1, rgba + (size_t)y * (size_t)w * 4, (size_t)w * 4);
     }
     if (compress2(packed, &packed_n, raw, (uLong)raw_n, 6) == Z_OK && (f = fopen(path, "wb")) != 0) {
-        be32(ihdr, (uint32_t)w);
-        be32(ihdr + 4, (uint32_t)h);
+        write_be32(ihdr, (uint32_t)w);
+        write_be32(ihdr + 4, (uint32_t)h);
         ihdr[8] = 8;  /* bits */
         ihdr[9] = 6;  /* RGBA */
         ihdr[10] = 0;

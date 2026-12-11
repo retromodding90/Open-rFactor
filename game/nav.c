@@ -1,4 +1,7 @@
-/* SPDX-License-Identifier: GPL-3.0-or-later */
+/* SPDX-License-Identifier: MPL-2.0 */
+/* Copyright (c) 2026 retromodding90 and the Open-rFactor contributors */
+/* Navigation core of the menus (nav.h): the game mode, the current page and layer, the pages' history and the network
+   gizmos hidden. */
 #include "nav.h"
 
 #include "apps.h"
@@ -6,8 +9,6 @@
 #include "lang.h"
 
 #include <strings.h>
-
-#define NAV_HISTORY 32
 
 typedef struct PageRef {
     int layer, page;
@@ -36,7 +37,7 @@ void nav_set_log(void (*log)(const char *line)) {
 /* ---- network gizmos ----
    The port hides the classes of the lobby chat (IRC) and of the video export (spec_menus_seance_options 2.2, 2.3, 5.4,
    7.1), the buttons that open a network page, and the other tabs of their tab group. A network page is one holding a
-   class of the lobby chat. The quick chat's page (MULTIPLAYER_QUICKCHAT, its six messages of the player file) is not one:
+   class of the lobby chat. The quick chat's page (MULTIPLAYER_QUICKCHAT, its messages of the player file) is not one:
    the game opens it without a network from CONTROLS_MAPPING (spec_pages_osc 5 T9). The session's chat box is shown, as
    the game shows it outside a network (spec_petits_systemes 2.1): its lines (APP_SELBOX_MULTIPLAYERCHAT), its auto-scroll
    toggle and its input box, and its tab (CHAT, a tab of its own page, next to the hidden LOBBY CHAT). */
@@ -96,14 +97,14 @@ static void mark_network(Gizmo *items, int count, const char *page) {
     int i, j;
     for (i = 0; i < count; i++) {
         items[i].port_hidden = network_class(items[i].kind) || opens_network_page(&items[i]);
-        /* The game's rule (sub_4C32E0, spec_langue 1.7): hidden and disabled unless the dictionary's locale is
-           "American"; no installed dictionary names one, no installed OSC has the button. */
+        /* The game's rule (spec_langue 1.7): hidden and disabled unless the dictionary's locale is "American"; no
+           installed dictionary names one, no installed OSC has the button. */
         if (strcasecmp(items[i].kind, "APP_Button_SeasonPreview") == 0 && !lang_locale_american()) items[i].port_hidden = 1;
     }
     /* A button alone on its row (no tab of a group) that opens a network page is a page's own button, not a lobby
        chat's tab: it opens the page without the chat. JOIN FAILURE PAGE's Back (Do_Page MPLOBBY_MINI_CHAT, the list
-       with the IRC lobby's small chat) opens the list, MPLOBBY: until 2 December 2026 it was hidden, and the page could
-       not be closed (the user's trial; it has no EnterTarget nor EscTarget). */
+       with the IRC lobby's small chat) opens the list, MPLOBBY; hidden, the page could not be closed (the user's trial;
+       it has no EnterTarget nor EscTarget). */
     for (i = 0; i < count; i++) {
         int a, alone = 1, moved = 0;
         if (!items[i].port_hidden || network_class(items[i].kind) || !prefix(items[i].kind, "GENERIC_BUTTON")) continue;
@@ -159,14 +160,6 @@ Menu *nav_menu(void) {
     return g_menu;
 }
 
-int nav_layer_index(void) {
-    return g_cur.layer;
-}
-
-int nav_page_index(void) {
-    return g_cur.page;
-}
-
 Layer *nav_layer(void) {
     return g_menu ? &g_menu->layers[g_cur.layer] : 0;
 }
@@ -219,6 +212,30 @@ void nav_root(void) {
 
 int nav_depth(void) {
     return g_hist_n;
+}
+
+void nav_path_save(NavPath *path) {
+    int i;
+    path->count = 0;
+    for (i = 0; g_menu && i <= g_hist_n; i++) {
+        const PageRef *ref = i < g_hist_n ? &g_hist[i] : &g_cur;
+        const Layer *layer = &g_menu->layers[ref->layer];
+        if (ref->page < layer->page_count) str_copy(path->names[path->count++], MENU_NAME, layer->pages[ref->page].name);
+    }
+}
+
+void nav_path_restore(const NavPath *path) {
+    int i, l, p;
+    for (i = 0; g_menu && i < path->count; i++) {
+        if (!menu_find_page(g_menu, path->names[i], &l, &p)) continue;
+        if (i == 0) {
+            /* the old root: the root again, in place of the start page */
+            g_cur.layer = l;
+            g_cur.page = p;
+        } else {
+            nav_open(path->names[i]);
+        }
+    }
 }
 
 int nav_is(const char *name) {

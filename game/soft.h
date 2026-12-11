@@ -1,4 +1,5 @@
-/* SPDX-License-Identifier: GPL-3.0-or-later */
+/* SPDX-License-Identifier: MPL-2.0 */
+/* Copyright (c) 2026 retromodding90 and the Open-rFactor contributors */
 #pragma once
 
 /* The port's soft pieces (port tool, not in the game; port.h ~Soft Pieces; PORTING "Pieces half torn off and soft
@@ -7,19 +8,20 @@
    its size and its shape: it only turns and moves as a whole; two panels only pivot about the side they share (folds,
    twists, flutter, never a stretch). Each hinge has a bending stiffness and a plastic set (a fold past its yield stays);
    a hinge breaks past a fold (where both panels stay held) or when the simulation tears the panels apart (a piece's half
-   torn off by the air, physics.c). The panels are rigid bodies stepped by extended position based dynamics (positional
-   and angular constraints with a compliance, solved once per short sub-step: Mueller, Macklin et al., "Detailed Rigid
-   Body Simulation with Extended Position Based Dynamics", 2020): the hinges are two points held together, the mounts
-   three points held to the frame, the bending an angle held to its set. Ideas of node-and-beam bodies and of panels on
-   breaking mounts: Rigs of Rods and SLRR REV's notes (ideas only: no line of their code is taken). Drawing only:
-   nothing of the simulation reads it. */
+   torn off by the air, physics_damage.c). The panels are rigid bodies stepped by extended position based dynamics
+   (positional and angular constraints with a compliance, solved once per short sub-step: Mueller, Macklin et al.,
+   "Detailed Rigid Body Simulation with Extended Position Based Dynamics", 2020): the hinges are two points held
+   together, the mounts three points held to the frame, the bending an angle held to its set. Ideas of node-and-beam
+   bodies and of panels on breaking mounts: Rigs of Rods and SLRR REV's notes (ideas only: no line of their code is
+   taken). Drawing only: nothing of the simulation reads it. */
 
 #define SOFT_COLS 4
 #define SOFT_ROWS 2
 #define SOFT_PANELS (SOFT_COLS * SOFT_ROWS)
 #define SOFT_HINGES ((SOFT_COLS - 1) * SOFT_ROWS + SOFT_COLS * (SOFT_ROWS - 1))
-/* The bodies a piece's state holds: its panels, then the groups of a panel's triangles that came off it alone (spin.c
-   soft_settle: a group of triangles that nothing joins any more to what holds the piece falls as a body of its own). */
+/* The bodies a piece's state holds: its panels, then the groups of a panel's triangles that came off it alone
+   (spin_soft.c soft_settle: a group of triangles that nothing joins any more to what holds the piece falls as a body of
+   its own). */
 #define SOFT_BODIES 16
 
 /* The port's values (port.h): a panel's swing about its hinge as a frequency (Hz) and its damping ratio, the fold past
@@ -32,11 +34,11 @@ typedef struct SoftRule {
    columns run (the simulation's halves: x when the box is at least as long in x as in z, else z), its plate's normal
    c (the axis the faces of its meshes look along most, a excepted) and b the other one; nu columns, nv rows (2 when the
    plate is at least three times wider in b than thick in c, else 1). Panel p = column + nu row. Its hinges' axes run
-   along their sides at hc[h] along c: the plate's middle, or the middle of the material that crosses the side (spin.c
-   soft_group_geometry: a wing of two elements folds about one of them, not about the air between them); a hinge no
-   material crosses is apart (its panels are not joined: what they hold rests on other hinges or on nothing), a panel
-   whose cell holds no triangle is empty (never drawn, never stepped); blo, bhi: each panel's triangles' box at rest
-   (its cell's, the plate's whole thickness, until the meshes are read), where its corners meet the ground. PORTING
+   along their sides at hc[h] along c: the plate's middle, or the middle of the material that crosses the side
+   (spin_soft.c soft_group_geometry: a wing of two elements folds about one of them, not about the air between them); a
+   hinge no material crosses is apart (its panels are not joined: what they hold rests on other hinges or on nothing), a
+   panel whose cell holds no triangle is empty (never drawn, never stepped); blo, bhi: each panel's triangles' box at
+   rest (its cell's, the plate's whole thickness, until the meshes are read), where its corners meet the ground. PORTING
    "Nothing hangs on nothing: pieces and panels without a support (port choice)". */
 typedef struct SoftLayout {
     int a, b, c;
@@ -80,9 +82,10 @@ typedef struct SoftBody {
        piece knocked off): no mount holds them, and their pose (x, q, v, w) is the world's, not the frame's (spin.c).
        PORTING "Nothing hangs on nothing: pieces and panels without a support (port choice)". */
     unsigned loose;
-    /* The panels that rest on what holds the piece now (spin.c soft_geo_anchors: on its car, those its mounts hold whose
-       triangles touch the body or a piece still on it, in its mode); 0: the panels its mounts hold. A hinge breaks only
-       where every panel stays joined to one of them; what is joined to none comes off (spin.c soft_settle). */
+    /* The panels that rest on what holds the piece now (spin_soft.c soft_geo_anchors: on its car, those its mounts hold
+       whose triangles touch the body or a piece still on it, in its mode); 0: the panels its mounts hold. A hinge
+       breaks only where every panel stays joined to one of them; what is joined to none comes off (spin_soft.c
+       soft_settle). */
     unsigned anchor;
     float damage;                      /* 0..0.9: the stiffness lost to the dents */
     int quiet;                         /* steps in a row without motion */
@@ -130,5 +133,3 @@ unsigned soft_needed(const SoftBody *s);
 void soft_refold(SoftBody *s);
 /* Port tool (the log's report): the widest gap between the two sides of a hinge that holds (m). */
 float soft_hinge_gap(const SoftBody *s);
-/* Whether any panel is away from its rest by more than 0.1 mm or 0.1 mrad. */
-int soft_moved(const SoftBody *s);

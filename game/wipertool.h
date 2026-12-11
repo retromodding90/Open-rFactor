@@ -1,8 +1,5 @@
-/* SPDX-License-Identifier: GPL-3.0-or-later */
-#pragma once
-
-#include "cartool.h"
-
+/* SPDX-License-Identifier: MPL-2.0 */
+/* Copyright (c) 2026 retromodding90 and the Open-rFactor contributors */
 /* Car Tool's wipers (port tool; PORTING "The wiper tool (the port's own)", docs/MODDING_WIPERS.md), its first module
    (cartool.h): rfpc +cartool, a car, Wipers; or rfpc +wipertool "<rFm>" "<VEH>" ["<track>"], from the launcher's Tools
    page as before. An editor: the player's car alone in Car Tool's studio, with a toolbar (the tools, the views), the
@@ -14,4 +11,8 @@
    archive, the mod's files changed by it beside the file, which the launcher puts in its own archive of the Mods folder
    (Export). "Try in a race" drives the session of the words with the file being set, the editor again once it is
    left. */
+#pragma once
+
+#include "cartool.h"
+
 extern const CarToolModule g_wiper_module;

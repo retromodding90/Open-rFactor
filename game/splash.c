@@ -1,26 +1,5 @@
-/* SPDX-License-Identifier: GPL-3.0-or-later */
-#include "splash.h"
-
-#include "common.h"
-#include "gfx.h"
-#include "glview.h"
-#include "jobs.h"
-#include "lights.h"
-#include "plat.h"
-#include "port.h"
-#include "prof.h"
-#include "shaders.h"
-#include "sky.h"
-#include "track.h"
-#include "water.h"
-#include "weather.h"
-
-#include <math.h>
-#include <stdint.h>
-#include <stdio.h>
-#include <stdlib.h>
-#include <string.h>
-
+/* SPDX-License-Identifier: MPL-2.0 */
+/* Copyright (c) 2026 retromodding90 and the Open-rFactor contributors */
 /* The rain's splashes and the cars' spray (splash.h; PORTING "Puddles, reflections, lamps in the rain and splashes (the
    port's own)"). Nothing here is the game's: its rain is a wetness and the drops of a TDF (spec_meteo 4). The laws are
    the published ones, named where they are used:
@@ -52,6 +31,29 @@
      veil over the wet ground (the layer of the splashes seen through, thicker at grazing angles) and to glints (its
      impacts as single flashes about a pixel wide), so that the field neither ends nor repeats (Garg and Nayar 2007:
      the drops a camera cannot resolve add up to a steady brightness). */
+#include "splash.h"
+
+#include "common.h"
+#include "gfx.h"
+#include "glview.h"
+#include "hash.h"
+#include "jobs.h"
+#include "lights.h"
+#include "plat.h"
+#include "port.h"
+#include "prof.h"
+#include "scalar.h"
+#include "shaders.h"
+#include "sky.h"
+#include "track.h"
+#include "water.h"
+#include "weather.h"
+
+#include <math.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
 
 #define RHO_W 998.0f    /* water (kg/m3) */
 #define SIGMA_W 0.0728f /* its surface tension (N/m) */
@@ -115,31 +117,17 @@ typedef struct SplashRng {
     uint32_t s;
 } SplashRng;
 
-static uint32_t sp_mix(uint32_t h) {
-    h ^= h >> 16;
-    h *= 0x7FEB352Du;
-    h ^= h >> 15;
-    h *= 0x846CA68Bu;
-    h ^= h >> 16;
-    return h;
-}
-
 static void splash_rng_seed(SplashRng *r, uint32_t a, uint32_t b, uint32_t c, uint32_t d) {
-    r->s = sp_mix(a * 0x9E3779B1u ^ sp_mix(b * 0x85EBCA77u ^ sp_mix(c * 0xC2B2AE3Du ^ sp_mix(d ^ 0x27D4EB2Fu))));
+    r->s = hash32_mix(a * 0x9E3779B1u ^
+                      hash32_mix(b * 0x85EBCA77u ^ hash32_mix(c * 0xC2B2AE3Du ^ hash32_mix(d ^ 0x27D4EB2Fu))));
 }
 
 static float splash_rng(SplashRng *r) {
     r->s += 0x9E3779B9u;
-    return (float)(sp_mix(r->s) >> 8) * (1.0f / 16777216.0f);
+    return (float)(hash32_mix(r->s) >> 8) * (1.0f / 16777216.0f);
 }
 
 /* ---- the physics ---- */
-
-static float smoothf(float a, float b, float x) {
-    float t = (x - a) / (b - a);
-    t = t < 0.0f ? 0.0f : t > 1.0f ? 1.0f : t;
-    return t * t * (3.0f - 2.0f * t);
-}
 
 /* Gunn and Kinzer's terminal velocity (Atlas et al.'s fit), m/s, D in mm. */
 static float sp_vt(float dmm) {
@@ -202,20 +190,16 @@ static int sp_fingers(float dmm, float u) {
 
 /* ---- the state ---- */
 
-/* A lane of the splashes' work (splash_field: the caller and the pool's workers, each a fixed share of the bands'
-   rows): its quads, its counters, and the caches' cells it found missing or old (it reads the track and the water's
-   map itself then, and the caller fills the caches after: the lanes only read them). */
-#define SP_LANES 9
+/* A lane of the splashes' work (splash_field: the caller and the pool's workers, each taking the field's units as it
+   comes): its quads, its counters, and the caches' cells it found missing or old (it reads the track and the water's
+   map itself then, and the caller fills the caches after: the lanes only read them). SP_LANES: the threads at most;
+   SP_LANES_AUTO: the workers of ~Rain Splash Workers -1 at most (the machine's cores but one). A unit of the field's
+   work: one band of diameters, one of SP_SLICES slices of its rows (field_unit). */
+#define SP_LANES 13
+#define SP_LANES_AUTO 12
+#define SP_SLICES 4
+#define SP_UNITS (SP_BANDS * SP_SLICES)
 #define SP_MISS 1024
-typedef struct SpLane {
-    float *v;
-    int n;
-    unsigned cand, queries;
-    int32_t miss_tc[SP_MISS][2], miss_pc[SP_MISS][2];
-    float miss_hint[SP_MISS];
-    int nmiss_tc, nmiss_pc;
-} SpLane;
-
 typedef struct PCell {
     int32_t ix, iz;
     float depth;  /* mm */
@@ -228,6 +212,30 @@ typedef struct TCell {
     uint8_t state;   /* 0 unknown, 1 ground, 2 none */
     uint8_t kind;    /* TK_* */
 } TCell;
+
+/* A pond's cell a lane found missing or old, with the depth it read there. */
+typedef struct PMiss {
+    int32_t ix, iz;
+    float depth;
+} PMiss;
+
+/* A lane's quads, and the caches' cells the unit it builds found missing, with what it read of them (the unit's own
+   notes, SP_MISS of each at most: the caller keeps them as they are, splash_field) */
+typedef struct SpLane {
+    float *v;
+    int n;
+    unsigned cand, queries;
+    TCell *miss_tc;
+    PMiss *miss_pc;
+    int nmiss_tc, nmiss_pc;
+} SpLane;
+
+/* A unit of the field as splash_field took it: the lane that built it, its quads there, its notes' counts. */
+typedef struct SpUnit {
+    int lane;
+    int at, n;
+    int tc_n, pc_n;
+} SpUnit;
 
 static struct {
     int tried, ok, veil_tried, veil_ok;
@@ -266,6 +274,12 @@ static struct {
     SpLane *lane; /* allocated with the splashes (none on a machine without them) */
     int lanes;
     Jobs *jobs;
+    /* the field's units in the drawing's order (unit_of), what each gave and its notes (SP_MISS of each a unit:
+       splash_field) */
+    int16_t unit_of[SP_UNITS];
+    SpUnit unit[SP_UNITS];
+    TCell *notes_tc;
+    PMiss *notes_pc;
 } g_sp;
 
 /* What the frame knows (splash_draw). */
@@ -309,7 +323,7 @@ static float dmin_at(const SpFrame *f, float r) {
 
 /* The fade of the splashes drawn one by one over the last quarter of their reach. */
 static float reach_fade(float r) {
-    return 1.0f - smoothf(0.75f * SP_RMAX, SP_RMAX, r);
+    return 1.0f - smoothstep(0.75f * SP_RMAX, SP_RMAX, r);
 }
 
 /* The tables that depend on the diameter only, and the bands' grids (once). A mean road splash: launch 0.13 of the
@@ -370,20 +384,16 @@ static void tc_read(TCell *c, int32_t ix, int32_t iz, float y_hint) {
     }
 }
 
-/* The ground's cell about (x, z): the cache's (read only by the lanes), else read now into tmp and noted for the
-   caller to keep. */
+/* The ground's cell about (x, z): the cache's (read only by the lanes), else read now into tmp and noted, as read, for
+   the caller to keep. */
 static const TCell *tc_get(SpLane *ln, float x, float z, float y_hint, TCell *tmp) {
     int32_t ix = (int32_t)floorf(x / TC_CELL), iz = (int32_t)floorf(z / TC_CELL);
     const TCell *c = &g_sp.tc[(size_t)(iz & (TC_SIDE - 1)) * TC_SIDE + (size_t)(ix & (TC_SIDE - 1))];
     if (c->state && c->ix == ix && c->iz == iz) return c;
     ln->queries++;
     tc_read(tmp, ix, iz, y_hint);
-    if (ln->nmiss_tc < SP_MISS && (!ln->nmiss_tc || ln->miss_tc[ln->nmiss_tc - 1][0] != ix || ln->miss_tc[ln->nmiss_tc - 1][1] != iz)) {
-        ln->miss_tc[ln->nmiss_tc][0] = ix;
-        ln->miss_tc[ln->nmiss_tc][1] = iz;
-        ln->miss_hint[ln->nmiss_tc] = y_hint;
-        ln->nmiss_tc++;
-    }
+    if (ln->nmiss_tc < SP_MISS && (!ln->nmiss_tc || ln->miss_tc[ln->nmiss_tc - 1].ix != ix || ln->miss_tc[ln->nmiss_tc - 1].iz != iz))
+        ln->miss_tc[ln->nmiss_tc++] = *tmp;
     return tmp;
 }
 
@@ -404,36 +414,66 @@ static float pond_read(int32_t ix, int32_t iz) {
 static float pond_near(SpLane *ln, float x, float z) {
     int32_t ix = (int32_t)floorf(x / PC_CELL), iz = (int32_t)floorf(z / PC_CELL);
     const PCell *c = &g_sp.pc[(size_t)(iz & (PC_SIDE - 1)) * PC_SIDE + (size_t)(ix & (PC_SIDE - 1))];
+    float depth;
     if (c->ix == ix && c->iz == iz && c->at >= 0.0 && g_sp.clock - c->at <= 1.0 && g_sp.clock >= c->at) return c->depth;
-    if (ln->nmiss_pc < SP_MISS && (!ln->nmiss_pc || ln->miss_pc[ln->nmiss_pc - 1][0] != ix || ln->miss_pc[ln->nmiss_pc - 1][1] != iz)) {
-        ln->miss_pc[ln->nmiss_pc][0] = ix;
-        ln->miss_pc[ln->nmiss_pc][1] = iz;
-        ln->nmiss_pc++;
+    depth = pond_read(ix, iz);
+    if (ln->nmiss_pc < SP_MISS && (!ln->nmiss_pc || ln->miss_pc[ln->nmiss_pc - 1].ix != ix || ln->miss_pc[ln->nmiss_pc - 1].iz != iz)) {
+        PMiss *m = &ln->miss_pc[ln->nmiss_pc++];
+        m->ix = ix;
+        m->iz = iz;
+        m->depth = depth;
     }
-    return pond_read(ix, iz);
+    return depth;
 }
 
-/* After the lanes: the caches' cells they found missing or old, kept. */
-static void caches_fill(int lanes) {
-    int l, i;
-    for (l = 0; l < lanes; l++) {
-        SpLane *ln = &g_sp.lane[l];
-        for (i = 0; i < ln->nmiss_tc; i++) {
-            int32_t ix = ln->miss_tc[i][0], iz = ln->miss_tc[i][1];
-            TCell *c = &g_sp.tc[(size_t)(iz & (TC_SIDE - 1)) * TC_SIDE + (size_t)(ix & (TC_SIDE - 1))];
-            if (c->state && c->ix == ix && c->iz == iz) continue;
-            tc_read(c, ix, iz, ln->miss_hint[i]);
+/* A ground cell a lane read, kept unless its slot already holds it. */
+static void tc_keep(const TCell *m) {
+    TCell *c = &g_sp.tc[(size_t)(m->iz & (TC_SIDE - 1)) * TC_SIDE + (size_t)(m->ix & (TC_SIDE - 1))];
+    if (c->state && c->ix == m->ix && c->iz == m->iz) return;
+    *c = *m;
+}
+
+/* A pond's cell a lane read, kept unless its slot holds it from the last second. */
+static void pc_keep(const PMiss *m) {
+    PCell *c = &g_sp.pc[(size_t)(m->iz & (PC_SIDE - 1)) * PC_SIDE + (size_t)(m->ix & (PC_SIDE - 1))];
+    if (c->ix == m->ix && c->iz == m->iz && c->at >= 0.0 && g_sp.clock - c->at <= 1.0 && g_sp.clock >= c->at) return;
+    c->ix = m->ix;
+    c->iz = m->iz;
+    c->depth = m->depth;
+    c->at = g_sp.clock;
+}
+
+/* After the lanes: the caches' cells they found missing or old, kept as the lanes read them (the same frame: the same
+   track and the same water), in the drawing's order of the units, as when each lane had its fixed share of them: each
+   share's first SP_MISS notes, one cell noted once in a row (a share starts where unit_of goes back). (A frame whose
+   splashes reach the budget may note other cells past it: the quads drawn are the same.) */
+static void caches_fill(void) {
+    const TCell *last_tc = 0;
+    const PMiss *last_pc = 0;
+    int ntc = 0, npc = 0, i, k;
+    for (i = 0; i < SP_UNITS; i++) {
+        const SpUnit *u = &g_sp.unit[i];
+        const TCell *tcs = g_sp.notes_tc + (size_t)i * SP_MISS;
+        const PMiss *pcs = g_sp.notes_pc + (size_t)i * SP_MISS;
+        if (i > 0 && g_sp.unit_of[i] < g_sp.unit_of[i - 1]) {
+            last_tc = 0;
+            last_pc = 0;
+            ntc = npc = 0;
         }
-        for (i = 0; i < ln->nmiss_pc; i++) {
-            int32_t ix = ln->miss_pc[i][0], iz = ln->miss_pc[i][1];
-            PCell *c = &g_sp.pc[(size_t)(iz & (PC_SIDE - 1)) * PC_SIDE + (size_t)(ix & (PC_SIDE - 1))];
-            if (c->ix == ix && c->iz == iz && c->at >= 0.0 && g_sp.clock - c->at <= 1.0 && g_sp.clock >= c->at) continue;
-            c->ix = ix;
-            c->iz = iz;
-            c->depth = pond_read(ix, iz);
-            c->at = g_sp.clock;
+        for (k = 0; k < u->tc_n && ntc < SP_MISS; k++) {
+            const TCell *m = &tcs[k];
+            if (last_tc && last_tc->ix == m->ix && last_tc->iz == m->iz) continue;
+            tc_keep(m);
+            last_tc = m;
+            ntc++;
         }
-        ln->nmiss_tc = ln->nmiss_pc = 0;
+        for (k = 0; k < u->pc_n && npc < SP_MISS; k++) {
+            const PMiss *m = &pcs[k];
+            if (last_pc && last_pc->ix == m->ix && last_pc->iz == m->iz) continue;
+            pc_keep(m);
+            last_pc = m;
+            npc++;
+        }
     }
 }
 
@@ -570,7 +610,7 @@ static void splash_light(const SpFrame *f, const float p[3], float r, float out[
     int k, j;
     for (k = 0; k < 3; k++) v[k] = (p[k] - in->eye[k]) / fmaxf(r, 1e-3f);
     /* the sun behind the splash, toward the eye: its droplets' forward scattering */
-    sun_back = smoothf(0.6f, 1.0f, v[0] * in->sun_dir[0] + v[1] * in->sun_dir[1] + v[2] * in->sun_dir[2]);
+    sun_back = smoothstep(0.6f, 1.0f, v[0] * in->sun_dir[0] + v[1] * in->sun_dir[1] + v[2] * in->sun_dir[2]);
     float lx[3] = {0, 0, 0};
     for (k = 0; k < 3; k++) out[k] = f->base[k] + in->sun[k] * 0.5f * sun_back;
     for (j = 0; j < 2 * f->nl; j++) {
@@ -590,10 +630,11 @@ static void splash_light(const SpFrame *f, const float p[3], float r, float out[
         dl = sqrtf(dv[0] * dv[0] + dv[1] * dv[1] + dv[2] * dv[2]);
         if (dl < 0.05f) dl = 0.05f;
         cs = (dv[0] * l->dir[0] + dv[1] * l->dir[1] + dv[2] * l->dir[2]) / dl;
-        cone = f->reach[j >> 1] > 0.0f ? smoothf(l->cosine - 0.03f, l->cosine + 0.1f, cs) : smoothf(-0.1f, 0.6f, cs);
+        cone = f->reach[j >> 1] > 0.0f ? smoothstep(l->cosine - 0.03f, l->cosine + 0.1f, cs)
+            : smoothstep(-0.1f, 0.6f, cs);
         att = cone / (1.0f + dl * dl / (rg * rg * 0.06f));
         /* the lamp behind the splash: brighter (Tatarchuk's backlit splashes) */
-        fw = 1.0f + 2.0f * smoothf(0.5f, 1.0f, -(dv[0] * v[0] + dv[1] * v[1] + dv[2] * v[2]) / dl);
+        fw = 1.0f + 2.0f * smoothstep(0.5f, 1.0f, -(dv[0] * v[0] + dv[1] * v[1] + dv[2] * v[2]) / dl);
         if (f->reach[j >> 1] > 0.0f) {
             /* a head lamp: its car's colour (lights.h LightsLamp.colour, ~Beam Colour From The Mod) */
             for (k = 0; k < 3; k++) out[k] += 6.0f * l->colour[k] * att * fw;
@@ -790,7 +831,8 @@ static void splash_impact(SpLane *ln, const SpFrame *f, SplashRng *r, float x, f
     }
     /* its light; its opacity faded in at the least diameter drawn there (no splash pops in) and out at the end of a
        splash's longest life */
-    fade = smoothf(dmin_at(f, rh), dmin_at(f, rh) * 1.12f + 0.05f, dmm) * (1.0f - smoothf(0.8f * SP_LIFE, SP_LIFE, age));
+    fade = smoothstep(dmin_at(f, rh), dmin_at(f, rh) * 1.12f + 0.05f, dmm) *
+        (1.0f - smoothstep(0.8f * SP_LIFE, SP_LIFE, age));
     if (fade <= 0.004f) return;
     splash_light(f, c, dist, light);
     nrm[0] = age;
@@ -835,7 +877,6 @@ static float life_bound(SpLane *ln, const SpFrame *f, float dmm, float r, float 
    a Poisson count of its flux (by inversion: the same splashes while the rain stays), each impact its own numbers; a
    cell looks back over as many slots as its splashes may live. A unit of work: one band, one of SP_SLICES slices of its
    rows. */
-#define SP_SLICES 4
 static void field_unit(SpLane *ln, const SpFrame *f, double clock, int unit) {
     const float *eye = f->in->eye;
     int b = unit / SP_SLICES, slice = unit % SP_SLICES, cells = 0;
@@ -933,7 +974,7 @@ static void field_unit(SpLane *ln, const SpFrame *f, double clock, int unit) {
                     SplashRng r;
                     double t_i;
                     float age, x, z, rh, dmm, dm, u_d;
-                    r.s = sp_mix(cr.s ^ ((uint32_t)j * 0x9E3779B1u + 0x632BE5ABu));
+                    r.s = hash32_mix(cr.s ^ ((uint32_t)j * 0x9E3779B1u + 0x632BE5ABu));
                     t_i = ((double)slot + (double)splash_rng(&r)) * (double)SP_TICK;
                     age = (float)(clock - t_i);
                     ln->cand++;
@@ -961,37 +1002,50 @@ static void field_unit(SpLane *ln, const SpFrame *f, double clock, int unit) {
 typedef struct FieldJob {
     const SpFrame *f;
     double clock;
-    int lanes;
 } FieldJob;
 
-/* A lane's share: the units k, k + lanes, k + 2 lanes ... (the same partition at every frame, whatever the threads). */
-static void field_lane(void *arg, int item) {
+/* The unit at place i of the drawing's order, built on the thread `lane` after its other quads. The units are handed
+   out in that order (jobs_run_lanes): when a lane's quads reach the budget, the ones it misses all come after the
+   budget in the drawing's order too, as they did when each lane had a fixed share. */
+static void field_take(void *arg, int i, int lane) {
     const FieldJob *fj = (const FieldJob *)arg;
-    SpLane *ln = &g_sp.lane[item];
-    int u;
-    ln->n = 0;
-    for (u = item; u < SP_BANDS * SP_SLICES; u += fj->lanes) field_unit(ln, fj->f, fj->clock, u);
+    SpLane *ln = &g_sp.lane[lane];
+    SpUnit *u = &g_sp.unit[i];
+    u->lane = lane;
+    u->at = ln->n;
+    ln->miss_tc = g_sp.notes_tc + (size_t)i * SP_MISS;
+    ln->miss_pc = g_sp.notes_pc + (size_t)i * SP_MISS;
+    ln->nmiss_tc = ln->nmiss_pc = 0;
+    field_unit(ln, fj->f, fj->clock, g_sp.unit_of[i]);
+    u->n = ln->n - u->at;
+    u->tc_n = ln->nmiss_tc;
+    u->pc_n = ln->nmiss_pc;
 }
 
-/* The splashes of the frame into g_sp.v: the lanes' quads in the lanes' order; the caches kept after. */
+/* The splashes of the frame into g_sp.v: the units' quads in the drawing's order, up to the budget; the caches kept
+   after. */
 static int splash_field(SpFrame *f, double clock) {
     FieldJob fj;
-    int l, n = 0;
+    int i, l, n = 0;
     fj.f = f;
     fj.clock = clock;
-    fj.lanes = g_sp.lanes;
-    if (g_sp.jobs) jobs_run(g_sp.jobs, field_lane, &fj, g_sp.lanes);
-    else field_lane(&fj, 0);
+    for (l = 0; l < g_sp.lanes; l++) g_sp.lane[l].n = 0;
+    if (g_sp.jobs) jobs_run_lanes(g_sp.jobs, field_take, &fj, SP_UNITS);
+    else
+        for (i = 0; i < SP_UNITS; i++) field_take(&fj, i, 0);
+    for (i = 0; i < SP_UNITS && n < g_sp.cap; i++) {
+        const SpUnit *u = &g_sp.unit[i];
+        int k = u->n < g_sp.cap - n ? u->n : g_sp.cap - n;
+        if (k > 0) memcpy(g_sp.v + (size_t)n * 60, g_sp.lane[u->lane].v + (size_t)u->at * 60, (size_t)k * 60 * sizeof(float));
+        n += k;
+    }
     for (l = 0; l < g_sp.lanes; l++) {
         SpLane *ln = &g_sp.lane[l];
-        int k = ln->n < g_sp.cap - n ? ln->n : g_sp.cap - n;
-        if (k > 0) memcpy(g_sp.v + (size_t)n * 60, ln->v, (size_t)k * 60 * sizeof(float));
-        n += k;
         g_sp.cand += ln->cand;
         g_sp.queries += ln->queries;
         ln->cand = ln->queries = 0;
     }
-    caches_fill(g_sp.lanes);
+    caches_fill();
     return n;
 }
 
@@ -1003,13 +1057,13 @@ static int splash_field(SpFrame *f, double clock) {
    grass's; 26, 27 the splashes alive not drawn one by one (per square metre) at the same distances; 28 the glints'
    radius (m), life (s), the puddles' factor, the grass's share of glints; 29 the fog (start, end, density, mode); 30 its
    colour; 32 to 39 a pair's second lamp (place from the eye, w 1; lights.h LightsLamp). */
-static void veil_draw(const SpFrame *f) {
+static void veil_draw(const SpFrame *f, int half) {
     const SplashIn *in = f->in;
     GfxSkyParams sp;
     float P[16];
     const float *V = in->view;
     unsigned depth;
-    int k;
+    int k, zone;
     uint64_t t0 = prof_now();
     if (!g_sp.veil_tried) {
         g_sp.veil_tried = 1;
@@ -1018,8 +1072,12 @@ static void veil_draw(const SpFrame *f) {
     }
     if (!g_sp.veil_ok) return;
     gfx_mark("splashes' veil", -1);
-    depth = gfx_screen_depth_copy();
-    if (!depth) return;
+    zone = gfx_gpu_zone(GFX_ZONE_V_VEIL);
+    depth = half ? splash_half_depth() : gfx_screen_depth_copy();
+    if (!depth) {
+        gfx_gpu_zone(zone);
+        return;
+    }
     memset(&sp, 0, sizeof(sp));
     for (k = 0; k < 3; k++) sp.v[0][k] = f->base[k];
     sp.v[0][3] = (float)f->nl;
@@ -1069,13 +1127,15 @@ static void veil_draw(const SpFrame *f) {
     sp.v[28][3] = 0.35f;
     for (k = 0; k < 4; k++) sp.v[29][k] = in->fog[k];
     for (k = 0; k < 3; k++) sp.v[30][k] = in->fog_color[k];
+    if (half) splash_half_rows(&sp);
     gfx_depth_test(0);
     gfx_depth_write(0);
     gfx_cull(0);
     gfx_blend(1);
-    gfx_blend_func(GFX_SRC_ALPHA, GFX_INV_SRC_ALPHA);
-    if (shader_sky_kind_bind(7, &sp, depth)) sky_screen_quad();
+    gfx_blend_func(half ? GFX_ONE : GFX_SRC_ALPHA, GFX_INV_SRC_ALPHA);
+    if (shader_sky_kind_bind(half ? 13 : 7, &sp, depth)) sky_screen_quad();
     shader_unbind();
+    gfx_gpu_zone(zone);
     g_sp.veil_frames++;
     g_sp.veil_us += prof_now() - t0;
 }
@@ -1162,10 +1222,12 @@ static int spray_field(int n, const SpFrame *f, const float right[3], const floa
     if (no > SPRAY_CARS) no = SPRAY_CARS;
     for (i = 0; i < no; i++) {
         const float *p = g_sp.car[order[i]].pos, *v = g_sp.car[order[i]].vel;
-        float spd = sqrtf(v[0] * v[0] + v[1] * v[1] + v[2] * v[2]), dens = smoothf(8.0f, 45.0f, spd) * smoothf(0.05f, 0.6f, wet), pud, grow;
+        float spd = sqrtf(v[0] * v[0] + v[1] * v[1] + v[2] * v[2]),
+            dens = smoothstep(8.0f, 45.0f, spd) * smoothstep(0.05f, 0.6f, wet), pud, grow;
         float wxz[4][2], wd[4];
         int nw = water_car_wheels(g_sp.car[order[i]].id, wxz, wd);
-        pud = smoothf(0.0f, 3.0f, water_car_depth(g_sp.car[order[i]].id) - WATER_MTD_MM) * smoothf(3.0f, 20.0f, spd);
+        pud = smoothstep(0.0f, 3.0f, water_car_depth(g_sp.car[order[i]].id) - WATER_MTD_MM) *
+            smoothstep(3.0f, 20.0f, spd);
         dens += (1.0f - dens) * pud;
         /* ~Rain Shelter: a car under a roof runs on a dry road */
         if (f->shelter) dens *= water_open(p[0], p[1], p[2]);
@@ -1180,7 +1242,7 @@ static int spray_field(int n, const SpFrame *f, const float right[3], const floa
                           light, 1.0f);
         }
         for (j = 0; j < nw && pud > 0.0f; j++) {
-            float wf = smoothf(0.0f, 3.0f, wd[j] - WATER_MTD_MM), c[3], y, nr[3];
+            float wf = smoothstep(0.0f, 3.0f, wd[j] - WATER_MTD_MM), c[3], y, nr[3];
             int bb;
             if (!(wf > 0.0f)) continue;
             c[0] = wxz[j][0];
@@ -1241,6 +1303,7 @@ static int spray_field(int n, const SpFrame *f, const float right[3], const floa
 #define RHO_A 1.204f         /* air at 20 deg C (kg/m3) */
 #define MU_A 1.81e-5f        /* its viscosity (Pa s) */
 #define SPR_CAP_MAX 16000    /* the most parcels (their quads in one draw of 16-bit indices) */
+#define SPR_SHARES 64        /* the most shares of the parcels a frame (spray_drops: four a thread) */
 #define SPR_TEX_SHARE 0.25f /* the share of the texture's water a tyre throws (above) */
 #define SPR_D0 0.8e-3f       /* Radovich and Browand: the mean diameter (m) at We 2,700 ... */
 #define SPR_V0 6.276f        /* ... the speed of We 2,700 over a groove's half width of 5 mm: (2700 sigma / (rho 0.005))^1/2 */
@@ -1281,7 +1344,7 @@ static struct {
     int have_clock;
     uint32_t frame;
     float life;       /* the parcels' mean life (s), as they end: the throw's rate keeps the pool so full */
-    SprLane lane[SP_LANES];
+    SprLane lane[SPR_SHARES];
     /* the prof line's counters */
     uint64_t us;
     unsigned frames, quads, quads_drops, thrown, ended;
@@ -1332,7 +1395,7 @@ static int spr_fly(SprDrop *q, float h, const float wind[2], uint32_t frame) {
     for (j = 0; j < sub; j++) {
         float um[3], sig, tl, ua[3], sl[3], slip, tau, e, el, ws, ne, shr;
         /* the wake at the step's middle (its deficit falls fastest in the first tenths of a second: read at the step's
-           start, a long step carried the drops on with the car; until 27 November 2026, so, steps of up to 0.05 s) */
+           start, a long step carried the drops on with the car) */
         spr_wake(q, q->age + 0.5f * h, um, &sig, &tl, &shr);
         um[0] += wind[0];
         um[2] += wind[1];
@@ -1385,9 +1448,7 @@ static int spr_fly(SprDrop *q, float h, const float wind[2], uint32_t frame) {
    function toward the eye (forward scattering: backlit, it glows), in the fog of its distance. The phase's angle is the
    scattering's, between the light's way (from the sun, from the lamp) and the way to the eye: its cosine the eye's
    ray's against the way toward the sun (the sun behind the cloud glows through it), against the lamp's light (a tail
-   lamp's red glows about it seen from behind). Until 27 November 2026 its sign was the other: the glow about the point
-   opposite the sun (a low sun's orange on the clouds seen with the sun behind the eye) and a tail lamp's on the clouds
-   seen from ahead of the car. A lamp's reach is as it was (the user's choice, 27 November 2026: its red is right where
+   lamp's red glows about it seen from behind). A lamp's reach is as it was (the user's choice: its red is right where
    it reaches). */
 static void spr_mist_light(const SpFrame *f, const float p[3], float r, float out[3]) {
     const SplashIn *in = f->in;
@@ -1422,7 +1483,8 @@ static void spr_mist_light(const SpFrame *f, const float p[3], float r, float ou
         dl = sqrtf(dv[0] * dv[0] + dv[1] * dv[1] + dv[2] * dv[2]);
         if (dl < 0.05f) dl = 0.05f;
         cs = (dv[0] * l->dir[0] + dv[1] * l->dir[1] + dv[2] * l->dir[2]) / dl;
-        cone = f->reach[j >> 1] > 0.0f ? smoothf(l->cosine - 0.03f, l->cosine + 0.1f, cs) : smoothf(-0.1f, 0.6f, cs);
+        cone = f->reach[j >> 1] > 0.0f ? smoothstep(l->cosine - 0.03f, l->cosine + 0.1f, cs)
+            : smoothstep(-0.1f, 0.6f, cs);
         if (!(cone > 0.0f)) continue;
         att = lamp * cone / (1.0f + dl * dl / (rg * rg * 0.06f));
         /* the scattering's angle: the light goes on along dv, the eye looks along v (toward the eye: -v) */
@@ -1475,6 +1537,71 @@ static void spr_seen(const SprJob *j, const SprDrop *q, const float dv[3], float
     sv[0] = (q->v[0] - j->cam_v[0] - (w[1] * dv[2] - w[2] * dv[1])) * SP_TEXP;
     sv[1] = (q->v[1] - j->cam_v[1] - (w[2] * dv[0] - w[0] * dv[2])) * SP_TEXP;
     sv[2] = (q->v[2] - j->cam_v[2] - (w[0] * dv[1] - w[1] * dv[0])) * SP_TEXP;
+}
+
+/* A mist's even cloud, its picture: the cloud stretched along the car's path by the wake's shear (s2x, its heading
+   on the screen hs) and spread along its way on the screen over the eye's exposure (a uniform motion's
+   variance, the way's square over 12: a cloud passing a still camera blurred as its drops are
+   streaked, sharp to a camera panning after it); the quad along the two axes of that covariance, its
+   optical depth through the middle the drops' over the area it now covers */
+static int spr_cloud_quad(const SprJob *j, const SprDrop *q, const float dv[3], float r, float *out, int n, int cap) {
+    const SpFrame *f = j->f;
+    uint32_t s8 = q->seed >> 8;
+    float tau, fade, light[3], nrm[3], uv1[2], uv2[2], uv3[2] = {0, 0};
+    float sv[3], sx, sy, hs[2], ca, cb, cc, m, dd, l1, l2, th, c1, s1, rt2[3], up2[3], h1, h2, sd3;
+    int k;
+    spr_seen(j, q, dv, sv);
+    sx = sv[0] * j->rt[0] + sv[1] * j->rt[1] + sv[2] * j->rt[2];
+    sy = sv[0] * j->up[0] + sv[1] * j->up[1] + sv[2] * j->up[2];
+    hs[0] = q->dx * j->rt[0] + q->dz * j->rt[2];
+    hs[1] = q->dx * j->up[0] + q->dz * j->up[2];
+    ca = q->s2 + q->s2x * hs[0] * hs[0] + sx * sx * (1.0f / 12.0f);
+    cb = q->s2x * hs[0] * hs[1] + sx * sy * (1.0f / 12.0f);
+    cc = q->s2 + q->s2x * hs[1] * hs[1] + sy * sy * (1.0f / 12.0f);
+    m = 0.5f * (ca + cc);
+    dd = sqrtf(0.25f * (ca - cc) * (ca - cc) + cb * cb);
+    l1 = m + dd;
+    l2 = fmaxf(m - dd, 1e-8f);
+    th = 0.5f * atan2f(2.0f * cb, ca - cc);
+    c1 = cosf(th);
+    s1 = sinf(th);
+    for (k = 0; k < 3; k++) {
+        rt2[k] = c1 * j->rt[k] + s1 * j->up[k];
+        up2[k] = c1 * j->up[k] - s1 * j->rt[k];
+    }
+    h1 = 2.5f * sqrtf(l1);
+    h2 = 2.5f * sqrtf(l2);
+    tau = q->area / (3.14159265f * sqrtf(l1 * l2));
+    /* the eye within it, by its longest axis */
+    sd3 = sqrtf(q->s2 + q->s2x);
+    fade = smoothstep(1.0f * sd3, 2.5f * sd3, r);
+    if (!(fade > 0.0f) || !sphere_seen(f, q->p, h1)) return n;
+    /* a cloud wider on the screen than SPR_MIST_SH of its height: drawn by one parcel in k of them (k its
+       area over that one's; which ones by their seeds, the same from frame to frame), its optical depth k
+       times: the near clouds overlap by the hundred, their mean kept for a k-th of the pixels' work (a
+       share of the screen, whatever its pixels: a fixed 80 pixels would thin a larger screen more). A
+       parcel whose draw x lies near the share kept fades in and out over a quarter of it (its weight (keep
+       - x) / (keep / 4) + 1/2 between 0 and 1, whose mean over x is still the share): otherwise a cloud
+       would come and go at once as its size crossed its draw, the near mist flickering by whole clouds. */
+    {
+        float rp = sqrtf(h1 * h2) * f->fpx / r, keep = j->mist_px / fmaxf(rp, 1.0f);
+        keep *= keep;
+        if (keep < 1.0f) {
+            float x = (float)(hash32_mix(q->seed ^ 0x6B3Fu) >> 8) * (1.0f / 16777216.0f),
+                wk = (keep - x) / (0.25f * keep) + 0.5f;
+            if (!(wk > 0.0f)) return n;
+            tau *= (wk < 1.0f ? wk : 1.0f) / keep;
+        }
+    }
+    spr_mist_light(f, q->p, r, light);
+    nrm[0] = q->age;
+    nrm[1] = (float)(9 * 64) + (float)(s8 & 1023u) * (1.0f / 1024.0f) * 0.999f;
+    nrm[2] = tau;
+    uv1[0] = 2.5f;
+    uv1[1] = q->age;
+    uv2[0] = h1;
+    uv2[1] = h2;
+    return spr_quad(out, n, cap, q->p, rt2, up2, h1, h2, nrm, uv1, uv2, uv3, light, fade);
 }
 
 /* A lane's parcels: their flight over the frame, then each one's quad (written in the lane's own range of g_spr.v). */
@@ -1543,11 +1670,10 @@ static void spr_lane(void *arg, int item) {
             float tau = q->area / (3.14159265f * q->s2), hx = 2.5f * sd, fade, dp = q->d * f->fpx / fmaxf(r, 0.1f);
             if (tau < 2.0e-4f) continue;
             /* the eye within it: its quad would fill the view (faded as the eye comes in) */
-            fade = smoothf(1.0f * sd, 2.5f * sd, r);
+            fade = smoothstep(1.0f * sd, 2.5f * sd, r);
             if (!(fade > 0.0f)) continue;
-            /* the drops a pixel holds about the cloud's middle: told apart where they are few (a twentieth or less),
-               on a cloud drawn by every parcel (below); all three by the sizes on the screen (until 27 November 2026
-               also within 40 m of the eye: a zoomed camera saw as a mist the drops the driver saw) */
+            /* the drops a pixel holds about the cloud's middle: told apart where they are few (a twentieth or less), on
+               a cloud drawn by every parcel (below); all three by the sizes on the screen */
             if (dp >= 0.2f && hx * f->fpx / r <= j->mist_px && nd / (6.2831853f * q->s2) * (r / f->fpx) * (r / f->fpx) <= 0.05f) {
                 float sv[3], sx, sy;
                 spr_seen(j, q, dv, sv);
@@ -1568,66 +1694,7 @@ static void spr_lane(void *arg, int item) {
                 ln->drops++;
                 continue;
             }
-            {
-                /* its picture: the cloud stretched along the car's path by the wake's shear (s2x, its heading on the
-                   screen hs) and spread along its way on the screen over the eye's exposure (a uniform motion's
-                   variance, the way's square over 12: a cloud passing a still camera blurred as its drops are
-                   streaked, sharp to a camera panning after it); the quad along the two axes of that covariance, its
-                   optical depth through the middle the drops' over the area it now covers */
-                float sv[3], sx, sy, hs[2], ca, cb, cc, m, dd, l1, l2, th, c1, s1, rt2[3], up2[3], h1, h2, sd3;
-                spr_seen(j, q, dv, sv);
-                sx = sv[0] * j->rt[0] + sv[1] * j->rt[1] + sv[2] * j->rt[2];
-                sy = sv[0] * j->up[0] + sv[1] * j->up[1] + sv[2] * j->up[2];
-                hs[0] = q->dx * j->rt[0] + q->dz * j->rt[2];
-                hs[1] = q->dx * j->up[0] + q->dz * j->up[2];
-                ca = q->s2 + q->s2x * hs[0] * hs[0] + sx * sx * (1.0f / 12.0f);
-                cb = q->s2x * hs[0] * hs[1] + sx * sy * (1.0f / 12.0f);
-                cc = q->s2 + q->s2x * hs[1] * hs[1] + sy * sy * (1.0f / 12.0f);
-                m = 0.5f * (ca + cc);
-                dd = sqrtf(0.25f * (ca - cc) * (ca - cc) + cb * cb);
-                l1 = m + dd;
-                l2 = fmaxf(m - dd, 1e-8f);
-                th = 0.5f * atan2f(2.0f * cb, ca - cc);
-                c1 = cosf(th);
-                s1 = sinf(th);
-                for (k = 0; k < 3; k++) {
-                    rt2[k] = c1 * j->rt[k] + s1 * j->up[k];
-                    up2[k] = c1 * j->up[k] - s1 * j->rt[k];
-                }
-                h1 = 2.5f * sqrtf(l1);
-                h2 = 2.5f * sqrtf(l2);
-                tau = q->area / (3.14159265f * sqrtf(l1 * l2));
-                /* the eye within it, by its longest axis */
-                sd3 = sqrtf(q->s2 + q->s2x);
-                fade = smoothf(1.0f * sd3, 2.5f * sd3, r);
-                if (!(fade > 0.0f) || !sphere_seen(f, q->p, h1)) continue;
-                /* a cloud wider on the screen than SPR_MIST_SH of its height: drawn by one parcel in k of them (k its
-                   area over that one's; which ones by their seeds, the same from frame to frame), its optical depth k
-                   times: the near clouds overlap by the hundred, their mean kept for a k-th of the pixels' work (a
-                   share of the screen, whatever its pixels: until 27 November 2026, 80 pixels, so that a larger screen
-                   thinned more). A parcel whose draw x lies near the share kept fades in and out over a quarter of it
-                   (its weight (keep - x) / (keep / 4) + 1/2 between 0 and 1, whose mean over x is still the share):
-                   until 27 November 2026 a cloud came and went at once as its size crossed its draw, the near mist
-                   flickering by whole clouds. */
-                {
-                    float rp = sqrtf(h1 * h2) * f->fpx / r, keep = j->mist_px / fmaxf(rp, 1.0f);
-                    keep *= keep;
-                    if (keep < 1.0f) {
-                        float x = (float)(sp_mix(q->seed ^ 0x6B3Fu) >> 8) * (1.0f / 16777216.0f), wk = (keep - x) / (0.25f * keep) + 0.5f;
-                        if (!(wk > 0.0f)) continue;
-                        tau *= (wk < 1.0f ? wk : 1.0f) / keep;
-                    }
-                }
-                spr_mist_light(f, q->p, r, light);
-                nrm[0] = q->age;
-                nrm[1] = (float)(9 * 64) + (float)(s8 & 1023u) * (1.0f / 1024.0f) * 0.999f;
-                nrm[2] = tau;
-                uv1[0] = 2.5f;
-                uv1[1] = q->age;
-                uv2[0] = h1;
-                uv2[1] = h2;
-                n = spr_quad(out, n, cap, q->p, rt2, up2, h1, h2, nrm, uv1, uv2, uv3, light, fade);
-            }
+            n = spr_cloud_quad(j, q, dv, r, out, n, cap);
         }
     }
     ln->n = n;
@@ -1671,21 +1738,12 @@ static float spr_game_wet(int ci, float x, float z) {
     return weather_wet_at((x - (p.x - p.px * p.dry)) * p.px + (z - (p.z - p.pz * p.dry)) * p.pz - p.wet);
 }
 
-/* The parcels each wheel of each car throws this frame (the drawing thread). The throw's rate keeps the pool about
-   four fifths full (its parcels' mean life); a wheel takes its share of it by the light its drops give (their
-   cross-sections a second) and by its car's size on the screen (its nearness to the eye as the reference lens shows it:
-   a zoomed camera's far car is near) and its spray's place in the view (a fifth outside it: its drops ready when the
-   view turns to it), each parcel carrying its share of that light. Until 27 November 2026 the nearness was the
-   distance's alone: a camera far from the field, zoomed or not, shared the pool evenly among its cars, each one's
-   spray drawn by fewer, heavier parcels, paler and coarser than the driver saw it. A parcel is thrown at a moment of
-   the frame, at the wheel's place then (its contact between its last frame's and this one's), and flies the part of
-   the frame since. */
-static void spr_throw(const SpFrame *f, float dt) {
+/* Each wheel's water a second (the tread's, the standing water's), its drops' light a second and its share of the
+   frame's parcels by the eye's distance and view; each car's drop sizes. The sum of the shares. */
+static float spr_water_rates(const SpFrame *f, float rate[][4], float share[][4], float water[][4][2], float dsz[][2]) {
     const float *eye = f->in->eye;
-    float rate[GAME_SLOTS + 2][4], wsum = 0.0f, share[GAME_SLOTS + 2][4], water[GAME_SLOTS + 2][4][2], dsz[GAME_SLOTS + 2][2];
-    float budget, zr = SPR_ZOOM_REF / f->zoom;
+    float wsum = 0.0f, zr = SPR_ZOOM_REF / f->zoom;
     int ci, w;
-    memset(rate, 0, sizeof(rate));
     for (ci = 0; ci < g_sp.ncar; ci++) {
         float *cv = g_sp.car[ci].vel, spd = sqrtf(cv[0] * cv[0] + cv[1] * cv[1] + cv[2] * cv[2]), fw[3], vr, dist, near, d32, da;
         const float *R = g_sp.car[ci].rot;
@@ -1735,6 +1793,21 @@ static void spr_throw(const SpFrame *f, float dt) {
             wsum += share[ci][w];
         }
     }
+    return wsum;
+}
+
+/* The parcels each wheel of each car throws this frame (the drawing thread). The throw's rate keeps the pool about four
+   fifths full (its parcels' mean life); a wheel takes its share of it by the light its drops give (their cross-sections
+   a second) and by its car's size on the screen (its nearness to the eye as the reference lens shows it: a zoomed
+   camera's far car is near) and its spray's place in the view (a fifth outside it: its drops ready when the view turns
+   to it), each parcel carrying its share of that light. A parcel is thrown at a moment of the frame, at the wheel's
+   place then (its contact between its last frame's and this one's), and flies the part of the frame since. */
+static void spr_throw(const SpFrame *f, float dt) {
+    float rate[GAME_SLOTS + 2][4], wsum, share[GAME_SLOTS + 2][4], water[GAME_SLOTS + 2][4][2], dsz[GAME_SLOTS + 2][2];
+    float budget;
+    int ci, w;
+    memset(rate, 0, sizeof(rate));
+    wsum = spr_water_rates(f, rate, share, water, dsz);
     if (g_spr.life < 0.2f) g_spr.life = 0.2f;
     budget = 0.8f * (float)g_spr.cap / g_spr.life * dt;
     for (ci = 0; ci < g_sp.ncar; ci++) {
@@ -1784,9 +1857,7 @@ static void spr_throw(const SpFrame *f, float dt) {
             if (cnt > 400.0f) cnt = 400.0f;
             g_sp.car[ci].owe[w] += cnt;
             /* the frame's water goes with the next parcels thrown: a wheel's share of less than a parcel a frame (a far
-               car, a high frame rate, a replay in slow motion) throws its water in fewer, heavier parcels. Until 27
-               November 2026 a frame without a parcel lost its water: the spray thinned as the frames came faster (a
-               replay at x1/8 drew less than half of it, a far car's less than its share) */
+               car, a high frame rate, a replay in slow motion) throws its water in fewer, heavier parcels. */
             g_sp.car[ci].owe_area[w] += rate[ci][w] * dt;
             nthrow = (int)g_sp.car[ci].owe[w];
             g_sp.car[ci].owe[w] -= (float)nthrow;
@@ -1799,7 +1870,8 @@ static void spr_throw(const SpFrame *f, float dt) {
                 int kind;
                 splash_rng_seed(&r, (uint32_t)(g_sp.car[ci].id + 7), (uint32_t)w, g_spr.frame, (uint32_t)m);
                 memset(q, 0, sizeof(*q));
-                q->seed = sp_mix((uint32_t)(g_sp.car[ci].id * 4 + w) * 0x9E3779B1u ^ g_spr.frame * 0x85EBCA77u ^ (uint32_t)m);
+                q->seed = hash32_mix((uint32_t)(g_sp.car[ci].id * 4 + w) * 0x9E3779B1u ^ g_spr.frame * 0x85EBCA77u ^
+                                     (uint32_t)m);
                 s = ((float)m + splash_rng(&r)) / (float)nthrow; /* how long ago in the frame it was thrown (share) */
                 for (k = 0; k < 3; k++) p0[k] = c[k] + (c0[k] - c[k]) * s;
                 kind = splash_rng(&r) < pw ? (splash_rng(&r) < 0.8f ? 1 : 2) : 0;
@@ -1856,9 +1928,8 @@ static void spr_throw(const SpFrame *f, float dt) {
                 area_one = g_sp.car[ci].owe_area[w] / (float)nthrow;
                 q->area = area_one;
                 q->age = 0.0f;
-                /* it flies the part of the frame since its throw (until 27 November 2026 the rest of the frame: a parcel
-                   thrown at the frame's start stood where it was thrown, one thrown at its end flew a whole frame ahead
-                   of the wheel; at 60 frames a second a few decimetres, a replay in fast motion metres) */
+                /* it flies the part of the frame since its throw (at 60 frames a second a few decimetres, a replay in
+                   fast motion metres) */
                 q->fresh = s * dt;
                 g_spr.n++;
                 g_spr.thrown++;
@@ -1919,7 +1990,8 @@ static void spray_drops(const SpFrame *f) {
         g_spr.frame++;
         spr_throw(f, (float)dtd);
     }
-    /* the lanes: each a fixed share of the pool (the same parcels whatever the threads) */
+    /* the shares of the pool, four a thread, taken as the threads come: each share's quads at its parcels' place (the
+       same quads in the same order whatever the threads) */
     memset(&job, 0, sizeof(job));
     job.f = f;
     job.dt = (float)dtd;
@@ -1931,8 +2003,8 @@ static void spray_drops(const SpFrame *f) {
     sky_camera_turn(job.cam_w);
     job.zr = SPR_ZOOM_REF / f->zoom;
     job.mist_px = SPR_MIST_SH * f->sh;
-    lanes = g_sp.lanes > 0 ? g_sp.lanes : 1;
-    if (lanes > SP_LANES) lanes = SP_LANES;
+    lanes = g_sp.lanes > 0 ? 4 * g_sp.lanes : 1;
+    if (lanes > SPR_SHARES) lanes = SPR_SHARES;
     job.lanes = lanes;
     for (i = 0; i < lanes; i++) {
         g_spr.lane[i].lo = (int)((long long)g_spr.n * i / lanes);
@@ -1962,6 +2034,7 @@ static void spray_drops(const SpFrame *f) {
     g_spr.frames++;
     g_spr.quads += (unsigned)n;
     if (n > 0 && gfx_buf_data(g_spr.buf, GFX_VERTICES, (size_t)n * 4 * 60, g_spr.v, 1, "spray drops")) {
+        int zone = gfx_gpu_zone(GFX_ZONE_V_SPRAY), half;
         memset(&sp, 0, sizeof(sp));
         sp.v[1][3] = (float)fmod(in->clock, 600.0);
         memset(&l, 0, sizeof(l));
@@ -1973,13 +2046,18 @@ static void spray_drops(const SpFrame *f) {
         l.off[5] = 44;
         l.off[6] = 52;
         l.present = 0x7Fu;
-        gfx_depth_test(1);
+        /* in the splashes' half picture (~Rain Splash Definition 2) as the splashes: tested against the screen's depth
+           by the program, their light premultiplied */
+        half = splash_half_depth() != 0;
+        if (half) splash_half_rows(&sp);
+        gfx_depth_test(!half);
         gfx_depth_write(0);
         gfx_depth_func(GFX_LEQUAL);
         gfx_cull(0);
         gfx_blend(1);
-        gfx_blend_func(GFX_SRC_ALPHA, GFX_INV_SRC_ALPHA);
-        if (shader_sky_kind_bind(5, &sp, sky_noise_tex())) {
+        gfx_blend_func(half ? GFX_ONE : GFX_SRC_ALPHA, GFX_INV_SRC_ALPHA);
+        if (shader_sky_kind_bind(half ? 12 : 5, &sp, sky_noise_tex())) {
+            if (half) shader_sky_map1(splash_half_depth());
             shader_modelview(in->view);
             gfx_bind_vertices(g_spr.buf);
             shader_sky_arrays(&l);
@@ -1987,11 +2065,74 @@ static void spray_drops(const SpFrame *f) {
             gfx_bind_vertices(0);
         }
         shader_unbind();
+        gfx_gpu_zone(zone);
     }
     g_spr.us += prof_now() - t0;
 }
 
 /* ---- the draw ---- */
+
+/* The splashes' first frame: their buffers, the pool the impacts are drawn on, the quads' indices, the tables. */
+static void splash_start(void) {
+    int i;
+    g_sp.tried = 1;
+    g_sp.cap = (int)port_value(PORT_RAIN_SPLASH_BUDGET) + SPRAY_CARS * (SPRAY_PUFFS + 8) + 64;
+    if (g_sp.cap * 4 > 65535) g_sp.cap = 65535 / 4;
+    g_sp.v = calloc((size_t)g_sp.cap * 60, sizeof(float));
+    g_sp.idx = calloc((size_t)g_sp.cap * 6, sizeof(uint16_t));
+    g_sp.tc = calloc((size_t)TC_SIDE * TC_SIDE, sizeof(TCell));
+    g_sp.pc = calloc((size_t)PC_SIDE * PC_SIDE, sizeof(PCell));
+    g_sp.buf = gfx_buf_new();
+    g_sp.ok = g_sp.v && g_sp.idx && g_sp.tc && g_sp.pc && g_sp.buf && shader_sky_kind_ready(5) && sky_noise_tex() ? 1 : -1;
+    /* ~Rain Splash Workers: the pool the impacts are drawn on (-1: the machine's cores but one, SP_LANES_AUTO at most);
+       the drawing's order of the field's units: lane by lane as they were when each lane had a fixed share, the units
+       k, k + lanes, k + 2 lanes ... (-1: 4 workers at most then), the same splashes in the same order */
+    if (g_sp.ok > 0) {
+        int w = (int)port_value(PORT_RAIN_SPLASH_WORKERS), order, l, u;
+        if (w < 0) {
+            w = thread_core_count() - 1;
+            order = 1 + (w > 4 ? 4 : w < 0 ? 0 : w);
+            if (w > SP_LANES_AUTO) w = SP_LANES_AUTO;
+        } else {
+            order = 1 + (w > 8 ? 8 : w);
+        }
+        if (w > SP_LANES - 1) w = SP_LANES - 1;
+        if (w > 0) {
+            g_sp.jobs = jobs_create("rfv_splash", w, THREAD_CORE_ANY, 256 * 1024);
+            if (g_sp.jobs && jobs_workers(g_sp.jobs) == 0) {
+                jobs_free(g_sp.jobs);
+                g_sp.jobs = 0;
+            }
+        }
+        g_sp.lanes = 1 + (g_sp.jobs ? jobs_workers(g_sp.jobs) : 0);
+        if (order > g_sp.lanes) order = g_sp.lanes;
+        for (i = l = 0; l < order; l++)
+            for (u = l; u < SP_UNITS; u += order) g_sp.unit_of[i++] = (int16_t)u;
+        g_sp.notes_tc = calloc((size_t)SP_UNITS * SP_MISS, sizeof(TCell));
+        g_sp.notes_pc = calloc((size_t)SP_UNITS * SP_MISS, sizeof(PMiss));
+        g_sp.lane = calloc((size_t)g_sp.lanes, sizeof(SpLane));
+        if (!g_sp.lane || !g_sp.notes_tc || !g_sp.notes_pc) g_sp.ok = -1;
+        for (l = 0; l < g_sp.lanes && g_sp.ok > 0; l++) {
+            g_sp.lane[l].v = calloc((size_t)g_sp.cap * 60, sizeof(float));
+            if (!g_sp.lane[l].v) g_sp.ok = -1;
+        }
+    }
+    if (g_sp.ok > 0) {
+        for (i = 0; i < g_sp.cap; i++) {
+            uint16_t b = (uint16_t)(i * 4), *t = g_sp.idx + i * 6;
+            t[0] = b, t[1] = (uint16_t)(b + 1), t[2] = (uint16_t)(b + 2), t[3] = b, t[4] = (uint16_t)(b + 2), t[5] = (uint16_t)(b + 3);
+        }
+        tables_init();
+        for (i = 0; i < PC_SIDE * PC_SIDE; i++) g_sp.pc[i].at = -1.0;
+    }
+    {
+        char line[160];
+        snprintf(line, sizeof(line), g_sp.ok > 0 ? "sky: the splashes and the spray ready (~Rain Splashes; %d lane(s), ~Rain Splash Workers %d)"
+                                                 : "sky: no splashes on this machine (%d, %d)",
+                 g_sp.lanes, (int)port_value(PORT_RAIN_SPLASH_WORKERS));
+        glview_log(line);
+    }
+}
 
 void splash_draw(const SplashIn *in) {
     float rain = weather_rain(), wet = weather_wet_on();
@@ -2000,7 +2141,7 @@ void splash_draw(const SplashIn *in) {
     GfxLayout l;
     gfx_mark("rain splashes", -1);
     uint64_t t0;
-    int n = 0, i, k;
+    int n = 0, i, k, zone, half;
     if (!port_on(PORT_RAIN_SPLASHES) || !in->main_view || g_sp.ok < 0) return;
     g_sp.clock = in->clock;
     for (i = 0; i < g_sp.ncar; i++) {
@@ -2014,55 +2155,7 @@ void splash_draw(const SplashIn *in) {
     if (rain < 0.02f && wet < 0.05f &&
         !(port_value(PORT_SPRAY_DROPS) > 0.0f && (g_spr.n > 0 || water_surface_any() || weather_wet_off() >= 0.05f || water_any())))
         return;
-    if (!g_sp.tried) {
-        g_sp.tried = 1;
-        g_sp.cap = (int)port_value(PORT_RAIN_SPLASH_BUDGET) + SPRAY_CARS * (SPRAY_PUFFS + 8) + 64;
-        if (g_sp.cap * 4 > 65535) g_sp.cap = 65535 / 4;
-        g_sp.v = calloc((size_t)g_sp.cap * 60, sizeof(float));
-        g_sp.idx = calloc((size_t)g_sp.cap * 6, sizeof(uint16_t));
-        g_sp.tc = calloc((size_t)TC_SIDE * TC_SIDE, sizeof(TCell));
-        g_sp.pc = calloc((size_t)PC_SIDE * PC_SIDE, sizeof(PCell));
-        g_sp.buf = gfx_buf_new();
-        g_sp.ok = g_sp.v && g_sp.idx && g_sp.tc && g_sp.pc && g_sp.buf && shader_sky_kind_ready(5) && sky_noise_tex() ? 1 : -1;
-        /* ~Rain Splash Workers: the pool the impacts are drawn on (-1: the machine's cores but one, 4 at most) */
-        if (g_sp.ok > 0) {
-            int w = (int)port_value(PORT_RAIN_SPLASH_WORKERS), l;
-            if (w < 0) {
-                w = thread_core_count() - 1;
-                if (w > 4) w = 4;
-            }
-            if (w > SP_LANES - 1) w = SP_LANES - 1;
-            if (w > 0) {
-                g_sp.jobs = jobs_create("rfv_splash", w, THREAD_CORE_ANY, 256 * 1024);
-                if (g_sp.jobs && jobs_workers(g_sp.jobs) == 0) {
-                    jobs_free(g_sp.jobs);
-                    g_sp.jobs = 0;
-                }
-            }
-            g_sp.lanes = 1 + (g_sp.jobs ? jobs_workers(g_sp.jobs) : 0);
-            g_sp.lane = calloc((size_t)g_sp.lanes, sizeof(SpLane));
-            if (!g_sp.lane) g_sp.ok = -1;
-            for (l = 0; l < g_sp.lanes && g_sp.ok > 0; l++) {
-                g_sp.lane[l].v = calloc((size_t)g_sp.cap * 60, sizeof(float));
-                if (!g_sp.lane[l].v) g_sp.ok = -1;
-            }
-        }
-        if (g_sp.ok > 0) {
-            for (i = 0; i < g_sp.cap; i++) {
-                uint16_t b = (uint16_t)(i * 4), *t = g_sp.idx + i * 6;
-                t[0] = b, t[1] = (uint16_t)(b + 1), t[2] = (uint16_t)(b + 2), t[3] = b, t[4] = (uint16_t)(b + 2), t[5] = (uint16_t)(b + 3);
-            }
-            tables_init();
-            for (i = 0; i < PC_SIDE * PC_SIDE; i++) g_sp.pc[i].at = -1.0;
-        }
-        {
-            char line[160];
-            snprintf(line, sizeof(line), g_sp.ok > 0 ? "sky: the splashes and the spray ready (~Rain Splashes; %d lane(s), ~Rain Splash Workers %d)"
-                                                     : "sky: no splashes on this machine (%d, %d)",
-                     g_sp.lanes, (int)port_value(PORT_RAIN_SPLASH_WORKERS));
-            glview_log(line);
-        }
-    }
+    if (!g_sp.tried) splash_start();
     if (g_sp.ok <= 0) return;
     t0 = prof_now();
     memset(&f, 0, sizeof(f));
@@ -2081,10 +2174,12 @@ void splash_draw(const SplashIn *in) {
     for (k = 0; k < f.nl; k++)
         f.reach[k] = (f.lamps[k].head ? 55.0f : lights_beam_light() ? -2.1f : -14.0f) * (f.lamps[k].pair ? sqrtf(f.lamps[k].share) : 1.0f);
     frame_view(&f);
+    /* ~Rain Splash Definition 2: all of them drawn into a half picture (splash_half.c) */
+    half = splash_half_begin();
     if (rain >= 0.02f) {
         frame_rain(&f);
         /* the veil first: it lies on the ground, under the splashes */
-        if (port_on(PORT_RAIN_SPLASH_VEIL)) veil_draw(&f);
+        if (port_on(PORT_RAIN_SPLASH_VEIL)) veil_draw(&f, half);
         tc_check();
         n = splash_field(&f, in->clock);
         g_sp.s_bud_sum += f.s_bud;
@@ -2112,11 +2207,12 @@ void splash_draw(const SplashIn *in) {
         if (port_value(PORT_SPRAY_DROPS) > 0.0f) spray_drops(&f);
         else n = spray_field(n, &f, right, light);
     }
-    if (n <= 0) {
+    if (n <= 0 || !gfx_buf_data(g_sp.buf, GFX_VERTICES, (size_t)n * 4 * 60, g_sp.v, 1, "splashes")) {
+        splash_half_end();
         g_sp.us += prof_now() - t0;
         return;
     }
-    if (!gfx_buf_data(g_sp.buf, GFX_VERTICES, (size_t)n * 4 * 60, g_sp.v, 1, "splashes")) return;
+    zone = gfx_gpu_zone(GFX_ZONE_V_SPLASH);
     memset(&sp, 0, sizeof(sp));
     sp.v[1][3] = (float)fmod(in->clock, 600.0);
     memset(&l, 0, sizeof(l));
@@ -2128,13 +2224,16 @@ void splash_draw(const SplashIn *in) {
     l.off[5] = 44;
     l.off[6] = 52;
     l.present = 0x7Fu;
-    gfx_depth_test(1);
+    /* at half definition no depth of its own: the program tests the screen's (row 31, T1) */
+    if (half) splash_half_rows(&sp);
+    gfx_depth_test(!half);
     gfx_depth_write(0);
     gfx_depth_func(GFX_LEQUAL);
     gfx_cull(0);
     gfx_blend(1);
-    gfx_blend_func(GFX_SRC_ALPHA, GFX_INV_SRC_ALPHA);
-    if (shader_sky_kind_bind(5, &sp, sky_noise_tex())) {
+    gfx_blend_func(half ? GFX_ONE : GFX_SRC_ALPHA, GFX_INV_SRC_ALPHA);
+    if (shader_sky_kind_bind(half ? 12 : 5, &sp, sky_noise_tex())) {
+        if (half) shader_sky_map1(splash_half_depth());
         shader_modelview(in->view);
         gfx_bind_vertices(g_sp.buf);
         shader_sky_arrays(&l);
@@ -2142,6 +2241,8 @@ void splash_draw(const SplashIn *in) {
         gfx_bind_vertices(0);
     }
     shader_unbind();
+    gfx_gpu_zone(zone);
+    splash_half_end();
     g_sp.us += prof_now() - t0;
     g_sp.frames++;
     g_sp.quads += (unsigned)n;
@@ -2169,7 +2270,7 @@ void splash_prof_part(char *out, size_t cap) {
     g_spr.alive = 0.0;
 }
 
-/* ---- the programs' text (CG syntax, written once; the backends wrap it: sky.c sky_program_text) ---- */
+/* ---- the programs' text (CG syntax, written once; the backends wrap it: sky_program.c sky_program_text) ---- */
 
 /* Part 0's addition (functions, before every sky program's body): a droplet's streak's coverage of the pixel P, drawn
    at least half a pixel wide, its light kept (the droplet's own area over the area drawn: a streak in the exposure
@@ -2427,12 +2528,11 @@ static const char k_splash[] =
     " } else {\n"
     /* ~Spray Drops: a parcel of mist, a Gaussian cloud of its drops (vK.z its quad's half side in standard deviations
        along each of the quad's axes, spr_lane's: the wake's stretch and the exposure's): its optical depth vK.y through
-       its middle, torn by the wake's eddies as the volume's noise gives them (its seed; its age vK.w, the eddies turning
-       over in about half a second): its edge moved in and out by billows of its own size (the noise's G, Worley cells
-       two to four across the cloud) and their wisps (B, cells half as large), its density shaded by the wisps; the
-       radius's scale s with the density times s^2, so that each line out of the middle keeps its drops (the mean kept;
-       G and B average 0.478, sky.c's atlas); to nothing at the quad's edge. Until 27 November 2026 the noise was read
-       over a few of its texels across the quad: an even Gaussian blob. */
+       its middle, torn by the wake's eddies as the volume's noise gives them (its seed; its age vK.w, the eddies
+       turning over in about half a second): its edge moved in and out by billows of its own size (the noise's G, Worley
+       cells two to four across the cloud) and their wisps (B, cells half as large), its density shaded by the wisps;
+       the radius's scale s with the density times s^2, so that each line out of the middle keeps its drops (the mean
+       kept; G and B average 0.478, sky.c's atlas); to nothing at the quad's edge. */
     "  float2 u = vE.xy * 2.0 - 1.0;\n"
     "  float2 q = u * vK.z;\n"
     "  float3 so = float3(seed * 37.0, seed * 53.0, seed * 11.0 + vK.w * 2.0);\n"
@@ -2560,6 +2660,7 @@ size_t splash_program_text(int kind, char *out, size_t cap) {
     int n;
     if (!out || !cap) return 0;
     if (kind == 0) n = snprintf(out, cap, "#define SP_TEXP %.6f\n%s", (double)SP_TEXP, k_funcs);
+    else if (kind == 12 || kind == 13) return splash_half_program_text(kind, kind == 12 ? k_splash : k_veil, out, cap);
     else n = snprintf(out, cap, "%s", kind == 5 ? k_splash : kind == 7 ? k_veil : "");
     return n < 0 ? 0 : (size_t)n < cap ? (size_t)n : cap - 1;
 }

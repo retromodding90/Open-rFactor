@@ -1,24 +1,25 @@
-/* SPDX-License-Identifier: GPL-3.0-or-later */
+/* SPDX-License-Identifier: MPL-2.0 */
+/* Copyright (c) 2026 retromodding90 and the Open-rFactor contributors */
 /*
  * The sky's effects over the world's picture (the PC's ~Sky Haze, ~Sun Shafts, ~Lens Flare, ~Auto Exposure, ~Sky
- * Grading; game/gfx.h GfxPost, given by game/sky.c sky_post_frame; docs/PORTING.md "The sky's effects (port
+ * Grading; game/gfx.h GfxPost, given by game/sky_post.c sky_post_frame; docs/PORTING.md "The sky's effects (port
  * choices)", docs/PORTING_PC.md "The sky's effects: costs"). Written from the articles the manual cites; no code of
  * another project.
  *
- * At the world's pass of a frame (vk_frame.c world_pass, with ~Tone Mapping), before the tone curve:
+ * At the world's pass of a frame (vk_frame_targets.c world_pass, with ~Tone Mapping), before the tone curve:
  *   - the air (~Sky Haze, ~Sun Shafts): a picture of half the screen's size (RGBA16F), each texel marching the ray of
  *     its pixel (the depth's copy gives its length; a sky pixel's ends at the clouds' base, at most the clouds' reach)
  *     in a step each 80 m (3 to 12), offset by a 2 x 2 ordered pattern: Rayleigh's and Mie's scattering and extinction
- *     of sky.c's air at the step's height (Hillaire, "A Scalable and Production Ready Sky and Atmosphere Rendering
- *     Technique", EGSR 2020: the single scattering of the sun plus the sky's light taken as isotropic), integrated
- *     exactly over each step's constant medium (Hillaire, "Physically Based Sky, Atmosphere and Cloud Rendering in
- *     Frostbite", SIGGRAPH 2016); with ~Sun Shafts the sun at each step seen through the sun's cascades (one
- *     comparison, the sun's block of the centre picture) and the clouds' map: the light shafts as the shadows in the
- *     air (Mitchell, "Volumetric Light Scattering as a Post-Process", GPU Gems 3, 2007, for what they are; marched as
- *     Wronski, "Volumetric Fog", SIGGRAPH 2014, reads the shadows along the view). The texel holds the light the air
- *     adds and the share of the surface's light it lets through; a sky pixel, whose air the sky's program already
- *     holds lit, is darkened by the shadows' share of the sun's light in that air times the air's share of the pixel
- *     as the dome draws it (1 - exp(-D / its clouds' aerial distance)): a share, never a light taken off.
+ *     of sky_atmosphere.c's air at the step's height (Hillaire, "A Scalable and Production Ready Sky and Atmosphere
+ *     Rendering Technique", EGSR 2020: the single scattering of the sun plus the sky's light taken as isotropic),
+ *     integrated exactly over each step's constant medium (Hillaire, "Physically Based Sky, Atmosphere and Cloud
+ *     Rendering in Frostbite", SIGGRAPH 2016); with ~Sun Shafts the sun at each step seen through the sun's cascades
+ *     (one comparison, the sun's block of the centre picture) and the clouds' map: the light shafts as the shadows in
+ *     the air (Mitchell, "Volumetric Light Scattering as a Post-Process", GPU Gems 3, 2007, for what they are; marched
+ *     as Wronski, "Volumetric Fog", SIGGRAPH 2014, reads the shadows along the view). The texel holds the light the air
+ *     adds and the share of the surface's light it lets through; a sky pixel, whose air the sky's program already holds
+ *     lit, is darkened by the shadows' share of the sun's light in that air times the air's share of the pixel as the
+ *     dome draws it (1 - exp(-D / its clouds' aerial distance)): a share, never a light taken off.
  *   - the measure (~Auto Exposure, ~Lens Flare): the picture's luminances on 64 x 32 cells (16 bilinear readings each:
  *     the mean of the log2 of those on the scenery, the cell's weight of a centre-weighted meter), their histogram (64
  *     bins of a quarter EV about the scene's grey, made in two passes: the rows, then their sum), and the eye's
@@ -88,14 +89,6 @@ enum {
     R_ROWS
 };
 
-typedef struct PostImg {
-    VkImage image;
-    VkImageView view;
-    VkAlloc mem;
-    unsigned tex;
-    int w, h;
-} PostImg;
-
 static struct {
     int have;          /* a block given for frame `frame` */
     unsigned frame;
@@ -105,10 +98,10 @@ static struct {
     VkDeviceAddress sun;    /* the frame's, taken with the block */
     unsigned first_done;    /* the frame whose first world pass took the air and the lens */
     /* the pictures */
-    PostImg air, lum, hist, sum, adapt[2];
-    PostImg bd[BLOOM_MAX], bu[BLOOM_MAX]; /* ~Bloom: the pyramid's levels down, and summed up */
+    VkColorImage air, lum, hist, sum, adapt[2];
+    VkColorImage bd[BLOOM_MAX], bu[BLOOM_MAX]; /* ~Bloom: the pyramid's levels down, and summed up */
     int nb;
-    PostImg gl[4];  /* ~Glare: the streaks (two images of 4 and 3 lines, each passed twice in turn) */
+    VkColorImage gl[4];  /* ~Glare: the streaks (two images of 4 and 3 lines, each passed twice in turn) */
     int glare_on;   /* this pass's */
     float glare_len[2];
     int cur;      /* the adaptation written last */
@@ -590,6 +583,11 @@ const char *vk_post_tone_text(void) {
     return text;
 }
 
+/* A pipeline of one triangle over the target (one sample, no depth, no blending) into `format`. */
+static VkPipeline tri_pipeline(VkShaderModule fs, VkFormat format) {
+    return vk_triangle_pipeline(P.vs, fs, format, 1);
+}
+
 static VkShaderModule module_of(const char *body, int stage, const char *what) {
     char err[1024], *text;
     size_t words = 0, cap = strlen(head()) + strlen(body) + 16;
@@ -608,80 +606,6 @@ static VkShaderModule module_of(const char *body, int stage, const char *what) {
     m = vk_shader_module(code, words);
     free(code);
     return m;
-}
-
-/* A pipeline of one triangle over the target (one sample, no depth, no blending) into `format`. */
-static VkPipeline tri_pipeline(VkShaderModule fs, VkFormat format) {
-    VkPipelineShaderStageCreateInfo st[2];
-    VkPipelineVertexInputStateCreateInfo vi;
-    VkPipelineInputAssemblyStateCreateInfo ia;
-    VkPipelineViewportStateCreateInfo vp;
-    VkPipelineRasterizationStateCreateInfo rs;
-    VkPipelineMultisampleStateCreateInfo ms;
-    VkPipelineDepthStencilStateCreateInfo ds;
-    VkPipelineColorBlendAttachmentState cba;
-    VkPipelineColorBlendStateCreateInfo cb;
-    VkDynamicState dyn[2] = {VK_DYNAMIC_STATE_VIEWPORT, VK_DYNAMIC_STATE_SCISSOR};
-    VkPipelineDynamicStateCreateInfo dy;
-    VkPipelineRenderingCreateInfo ri;
-    VkGraphicsPipelineCreateInfo ci;
-    VkPipeline pipe = 0;
-    memset(st, 0, sizeof(st));
-    st[0].sType = st[1].sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
-    st[0].stage = VK_SHADER_STAGE_VERTEX_BIT;
-    st[0].module = P.vs;
-    st[0].pName = "main";
-    st[1].stage = VK_SHADER_STAGE_FRAGMENT_BIT;
-    st[1].module = fs;
-    st[1].pName = "main";
-    memset(&vi, 0, sizeof(vi));
-    vi.sType = VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO;
-    memset(&ia, 0, sizeof(ia));
-    ia.sType = VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO;
-    ia.topology = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST;
-    memset(&vp, 0, sizeof(vp));
-    vp.sType = VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO;
-    vp.viewportCount = vp.scissorCount = 1;
-    memset(&rs, 0, sizeof(rs));
-    rs.sType = VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO;
-    rs.polygonMode = VK_POLYGON_MODE_FILL;
-    rs.cullMode = VK_CULL_MODE_NONE;
-    rs.lineWidth = 1.0f;
-    memset(&ms, 0, sizeof(ms));
-    ms.sType = VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO;
-    ms.rasterizationSamples = VK_SAMPLE_COUNT_1_BIT;
-    memset(&ds, 0, sizeof(ds));
-    ds.sType = VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO;
-    memset(&cba, 0, sizeof(cba));
-    cba.colorWriteMask = VK_COLOR_COMPONENT_R_BIT | VK_COLOR_COMPONENT_G_BIT | VK_COLOR_COMPONENT_B_BIT | VK_COLOR_COMPONENT_A_BIT;
-    memset(&cb, 0, sizeof(cb));
-    cb.sType = VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO;
-    cb.attachmentCount = 1;
-    cb.pAttachments = &cba;
-    memset(&dy, 0, sizeof(dy));
-    dy.sType = VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO;
-    dy.dynamicStateCount = 2;
-    dy.pDynamicStates = dyn;
-    memset(&ri, 0, sizeof(ri));
-    ri.sType = VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO;
-    ri.colorAttachmentCount = 1;
-    ri.pColorAttachmentFormats = &format;
-    memset(&ci, 0, sizeof(ci));
-    ci.sType = VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO;
-    ci.pNext = &ri;
-    ci.stageCount = 2;
-    ci.pStages = st;
-    ci.pVertexInputState = &vi;
-    ci.pInputAssemblyState = &ia;
-    ci.pViewportState = &vp;
-    ci.pRasterizationState = &rs;
-    ci.pMultisampleState = &ms;
-    ci.pDepthStencilState = &ds;
-    ci.pColorBlendState = &cb;
-    ci.pDynamicState = &dy;
-    ci.layout = vk_prog_layout();
-    if (vkCreateGraphicsPipelines(VC.device, 0, 1, &ci, 0, &pipe) != VK_SUCCESS) pipe = 0;
-    return pipe;
 }
 
 static int programs_make(void) {
@@ -708,72 +632,21 @@ static int programs_make(void) {
 
 /* ---- the pictures ---- */
 
-static void img_free(PostImg *m, int now) {
-    if (m->tex) vk_tex_unregister(m->tex);
+static void img_free(VkColorImage *m, int now) {
     if (now) {
-        if (VC.device) {
-            if (m->view) vkDestroyImageView(VC.device, m->view, 0);
-            if (m->image) vkDestroyImage(VC.device, m->image, 0);
-        }
-        vk_mem_free_now(&m->mem);
-    } else {
-        if (m->image) vk_later_image(m->image, m->view);
-        if (m->mem.page) vk_mem_free_later(&m->mem);
+        vk_color_image_free(m);
+        return;
     }
+    if (m->tex) vk_tex_unregister(m->tex);
+    if (m->image) vk_later_image(m->image, m->view);
+    if (m->mem.page) vk_mem_free_later(&m->mem);
     memset(m, 0, sizeof(*m));
 }
 
-static int img_make(PostImg *m, int w, int h, VkFormat format, const char *name) {
-    VkImageCreateInfo ci;
-    VkImageViewCreateInfo vi;
-    VkMemoryRequirements req;
+static int img_make(VkColorImage *m, int w, int h, VkFormat format, const char *name) {
     if (m->image && m->w == w && m->h == h) return 1;
     img_free(m, 0);
-    memset(&ci, 0, sizeof(ci));
-    ci.sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO;
-    ci.imageType = VK_IMAGE_TYPE_2D;
-    ci.format = format;
-    ci.extent.width = (uint32_t)w;
-    ci.extent.height = (uint32_t)h;
-    ci.extent.depth = 1;
-    ci.mipLevels = 1;
-    ci.arrayLayers = 1;
-    ci.samples = VK_SAMPLE_COUNT_1_BIT;
-    ci.tiling = VK_IMAGE_TILING_OPTIMAL;
-    ci.usage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT;
-    if (vkCreateImage(VC.device, &ci, 0, &m->image) != VK_SUCCESS) {
-        m->image = 0;
-        return 0;
-    }
-    vk_core_name(VK_OBJECT_TYPE_IMAGE, (uint64_t)(uintptr_t)m->image, "sky effects: %s %dx%d", name, w, h);
-    vkGetImageMemoryRequirements(VC.device, m->image, &req);
-    if (!vk_mem_image(&req, &m->mem)) {
-        img_free(m, 1);
-        return 0;
-    }
-    vkBindImageMemory(VC.device, m->image, m->mem.memory, m->mem.offset);
-    memset(&vi, 0, sizeof(vi));
-    vi.sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO;
-    vi.image = m->image;
-    vi.viewType = VK_IMAGE_VIEW_TYPE_2D;
-    vi.format = format;
-    vi.subresourceRange.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
-    vi.subresourceRange.levelCount = 1;
-    vi.subresourceRange.layerCount = 1;
-    if (vkCreateImageView(VC.device, &vi, 0, &m->view) != VK_SUCCESS) {
-        m->view = 0;
-        img_free(m, 1);
-        return 0;
-    }
-    m->tex = vk_tex_register(m->image, m->view, w, h, 0, 1);
-    if (!m->tex) {
-        img_free(m, 1);
-        return 0;
-    }
-    vk_tex_note(m->tex, "(the sky's effects)");
-    m->w = w;
-    m->h = h;
-    return 1;
+    return vk_color_image_make(m, w, h, 1, VK_COLOR_IMAGE_DRAWN, format, "sky effects", name, "(the sky's effects)");
 }
 
 static uint32_t word_of(unsigned tex) {
@@ -783,7 +656,7 @@ static uint32_t word_of(unsigned tex) {
 
 /* One triangle over all of m (what it held is not kept), then m read by the pixel programs; mv (4 floats) and tex (2
    words) the push block's own when given. */
-static void pass_with(VkCommandBuffer cb, PostImg *m, VkPipeline pipe, VkDeviceAddress sun, const float *mv, const uint32_t *tex) {
+static void pass_with(VkCommandBuffer cb, VkColorImage *m, VkPipeline pipe, VkDeviceAddress sun, const float *mv, const uint32_t *tex) {
     /* (mv: 16 floats) */
     VkRenderingInfo ri;
     VkRenderingAttachmentInfo ca;
@@ -831,7 +704,7 @@ static void pass_with(VkCommandBuffer cb, PostImg *m, VkPipeline pipe, VkDeviceA
                VK_ACCESS_2_SHADER_SAMPLED_READ_BIT);
 }
 
-static void pass_into(VkCommandBuffer cb, PostImg *m, VkPipeline pipe, VkDeviceAddress sun) {
+static void pass_into(VkCommandBuffer cb, VkColorImage *m, VkPipeline pipe, VkDeviceAddress sun) {
     pass_with(cb, m, pipe, sun, 0, 0);
 }
 
@@ -876,6 +749,12 @@ static int bloom_make(int w, int h) {
 }
 
 /* ---- the frame ---- */
+
+void vk_post_prepare(const GfxPost *p) {
+    if (!p || P.failed || !vk_live() || !programs_make()) return;
+    if (p->gr.bloom || p->gr.glare) bloom_programs();
+    vk_tone_post_prepare(VC.samples);
+}
 
 void vk_post_set(const GfxPost *p, unsigned frame) {
     if (!p || p->views < 1 || p->views > GFX_POST_VIEWS) return;
@@ -999,7 +878,7 @@ VkDeviceAddress vk_post_begin(int wants, int w, int h, const VkRect2D *r, unsign
     f[R_EX2 * 4 + 2] = p->dt <= 0.0f || !P.measured ? 1.0f : 0.0f;
     f[R_EX2 * 4 + 3] = (float)p->views;
     if ((wants & VK_POST_GRADE) && p->grade) {
-        /* Rec. 709 to CAT02's cones (sky.c's), the gains, back: the matrix's columns */
+        /* Rec. 709 to CAT02's cones (sky_post.c's), the gains, back: the matrix's columns */
         static const float m[3][3] = {{0.3904725f, 0.5499044f, 0.0089016f}, {0.0709259f, 0.9631074f, 0.0013581f}, {0.0231427f, 0.1280122f, 0.9360519f}};
         static const float mi[3][3] = {{2.8583111f, -1.6287080f, -0.0248187f}, {-0.2104348f, 1.1584149f, 0.0003205f}, {-0.0418895f, -0.1181543f, 1.0688866f}};
         int i, j, c;
@@ -1094,7 +973,7 @@ void vk_post_bloom(VkCommandBuffer cb) {
         pass_with(cb, &P.bd[k], P.down_p, 0, mv, tex);
     }
     for (k = P.nb - 2; k >= 0; k--) {
-        const PostImg *c = k == P.nb - 2 ? &P.bd[P.nb - 1] : &P.bu[k + 1];
+        const VkColorImage *c = k == P.nb - 2 ? &P.bd[P.nb - 1] : &P.bu[k + 1];
         mv[0] = 1.0f / (float)c->w;
         mv[1] = 1.0f / (float)c->h;
         mv[2] = 1.0f / (float)P.bd[k].w;
@@ -1118,8 +997,8 @@ void vk_post_bloom(VkCommandBuffer cb) {
                 mv[9 + 2 * k] = line < 7 ? sinf(ang) : 0.0f;
             }
             for (n = 0; n < 4; n++) {
-                const PostImg *src = n == 0 ? &P.bd[1] : &P.gl[g * 2 + ((n - 1) & 1)];
-                PostImg *dst = &P.gl[g * 2 + (n & 1)];
+                const VkColorImage *src = n == 0 ? &P.bd[1] : &P.gl[g * 2 + ((n - 1) & 1)];
+                VkColorImage *dst = &P.gl[g * 2 + (n & 1)];
                 float len = (n < 3 ? P.glare_len[0] : P.glare_len[1]) * (float)P.bd[1].w;
                 mv[0] = 1.0f / (float)src->w;
                 mv[1] = 1.0f / (float)src->h;
@@ -1135,10 +1014,6 @@ void vk_post_bloom(VkCommandBuffer cb) {
         }
         P.passes += 8;
     }
-}
-
-unsigned vk_post_passes(void) {
-    return P.passes;
 }
 
 /* ---- the device lost, the end ---- */

@@ -1,5 +1,8 @@
-/* SPDX-License-Identifier: GPL-3.0-or-later */
+/* SPDX-License-Identifier: MPL-2.0 */
+/* Copyright (c) 2026 retromodding90 and the Open-rFactor contributors */
+/* The standing water of a track (water.h; PORTING "Standing water, puddles and aquaplaning (port choices)"). */
 #include "water.h"
+#include "hash.h"
 
 #include <math.h>
 #include <stdio.h>
@@ -7,8 +10,6 @@
 #include <string.h>
 
 #include "simmath.h" /* last: the C library's transcendental functions are poisoned after it */
-
-/* The standing water of a track (water.h; PORTING "Standing water, puddles and aquaplaning (port choices)"). */
 
 #define T WATER_TILE
 #define TC WATER_TILE_CELLS
@@ -275,13 +276,6 @@ static int cmp_pond_rank(const void *a, const void *b) {
     return g_sort_rank[y] - g_sort_rank[x];
 }
 
-static uint32_t fnv(uint32_t h, const void *p, size_t n) {
-    const uint8_t *b = p;
-    size_t i;
-    for (i = 0; i < n; i++) h = (h ^ b[i]) * 16777619u;
-    return h;
-}
-
 void water_free(void) {
     free(g_w.tile);
     free(g_w.tpos);
@@ -350,24 +344,29 @@ static int session_alloc(void) {
     g_w.nwet = 0;
     for (t = 0; t < g_w.nt; t++) g_w.tdirty[t] = 1;
     g_w.inv = 1.0f / g_w.cell;
-    g_w.hash = fnv(2166136261u, &g_w.np, sizeof(g_w.np));
-    g_w.hash = fnv(g_w.hash, &g_w.nt, sizeof(g_w.nt));
-    if (g_w.np > 0) g_w.hash = fnv(g_w.hash, g_w.pcap, sizeof(float) * (size_t)(g_w.pond[g_w.np - 1].first + g_w.pond[g_w.np - 1].n));
+    g_w.hash = fnv1a32(FNV1A32_START, &g_w.np, sizeof(g_w.np));
+    g_w.hash = fnv1a32(g_w.hash, &g_w.nt, sizeof(g_w.nt));
+    if (g_w.np > 0) g_w.hash = fnv1a32(g_w.hash, g_w.pcap, sizeof(float) * (size_t)(g_w.pond[g_w.np - 1].first + g_w.pond[g_w.np - 1].n));
     return 1;
 }
 
-int water_build(const WaterBuildIn *in, WaterStats *st) {
-    int n, c, k, i, hn = 0, ranks = 0, np = 0, ncap = 0, ntile = 0;
-    uint32_t seq = 0;
-    float *filled = 0, *acc = 0, *g = 0, *slope = 0, gmax = 0;
-    int32_t *recv = 0, *order = 0, *rank = 0, *stack = 0;
-    uint8_t *seen = 0;
-    HeapItem *heap = 0;
-    static const int k_dx[8] = {1, -1, 0, 0, 1, 1, -1, -1}, k_dz[8] = {0, 0, 1, -1, 1, -1, 1, -1};
-    water_free();
-    memset(st, 0, sizeof(*st));
-    if (!in || in->ntiles <= 0 || !(in->cell > 0)) return 0;
-    n = in->ntiles * TC;
+/* The build's scratch: the filled surface, the accumulation, the flood's drainage tree and order, the slopes, the
+   walks' marks and stack, the heap of the flood, and the cells of the ponds kept. */
+typedef struct WaterScratch {
+    int n, ranks, pond_cells;
+    float *filled, *acc, *slope;
+    int32_t *recv, *order, *rank, *stack;
+    uint8_t *seen;
+    HeapItem *heap;
+} WaterScratch;
+
+/* The eight neighbours of a cell: the four sides, then the four corners. */
+static const int k_dx[8] = {1, -1, 0, 0, 1, 1, -1, -1}, k_dz[8] = {0, 0, 1, -1, 1, -1, 1, -1};
+
+/* The grid's maps taken from the input (its tiles and their places, the cells' flags, ~Dry Line's and ~Sun Drying's
+   maps, ~Rain Shelter's roofs) and the build's scratch allocated. 0 when out of memory. */
+static int water_grid_take(const WaterBuildIn *in, WaterStats *st, WaterScratch *w) {
+    int n = w->n, c, i;
     g_w.x0 = in->x0;
     g_w.z0 = in->z0;
     g_w.cell = in->cell;
@@ -382,16 +381,16 @@ int water_build(const WaterBuildIn *in, WaterStats *st) {
     g_w.flag = malloc((size_t)n);
     g_w.roof = calloc((size_t)n, sizeof(uint16_t));
     g_w.tfilm = calloc((size_t)in->ntiles, 1);
-    filled = malloc(sizeof(float) * (size_t)n);
-    acc = calloc((size_t)n, sizeof(float));
-    recv = malloc(sizeof(int32_t) * (size_t)n);
-    order = malloc(sizeof(int32_t) * (size_t)n);
-    rank = malloc(sizeof(int32_t) * (size_t)n);
-    seen = calloc((size_t)n, 1);
-    heap = malloc(sizeof(HeapItem) * (size_t)n);
-    if (!g_w.tile || !g_w.tpos || !g_w.cap || !g_w.pid || !g_w.film || !g_w.flag || !g_w.roof || !g_w.tfilm || !filled || !acc || !recv ||
-        !order || !rank || !seen || !heap)
-        goto fail;
+    w->filled = malloc(sizeof(float) * (size_t)n);
+    w->acc = calloc((size_t)n, sizeof(float));
+    w->recv = malloc(sizeof(int32_t) * (size_t)n);
+    w->order = malloc(sizeof(int32_t) * (size_t)n);
+    w->rank = malloc(sizeof(int32_t) * (size_t)n);
+    w->seen = calloc((size_t)n, 1);
+    w->heap = malloc(sizeof(HeapItem) * (size_t)n);
+    if (!g_w.tile || !g_w.tpos || !g_w.cap || !g_w.pid || !g_w.film || !g_w.flag || !g_w.roof || !g_w.tfilm ||
+        !w->filled || !w->acc || !w->recv || !w->order || !w->rank || !w->seen || !w->heap)
+        return 0;
     memcpy(g_w.tile, in->tile_of, sizeof(int32_t) * (size_t)in->tw * (size_t)in->th);
     for (i = 0; i < in->tw * in->th; i++) {
         int t = in->tile_of[i];
@@ -404,11 +403,11 @@ int water_build(const WaterBuildIn *in, WaterStats *st) {
     /* ~Dry Line, ~Sun Drying: the cells' distances to the wet line and the blocks' horizons, kept as given */
     if (in->lat) {
         g_w.lat = malloc((size_t)n);
-        if (!g_w.lat) goto fail;
+        if (!g_w.lat) return 0;
         memcpy(g_w.lat, in->lat, (size_t)n);
         if (in->horizon) {
             g_w.hz = malloc((size_t)in->ntiles * WATER_BLOCKS * WATER_SUN_DIRS);
-            if (!g_w.hz) goto fail;
+            if (!g_w.hz) return 0;
             memcpy(g_w.hz, in->horizon, (size_t)in->ntiles * WATER_BLOCKS * WATER_SUN_DIRS);
         }
     }
@@ -428,11 +427,21 @@ int water_build(const WaterBuildIn *in, WaterStats *st) {
             st->roofed++;
         }
     }
-    /* The flood (Barnes et al. 2014, "Priority-Flood"): the outlets first, at their own heights (the cells that are not
-       paved take the water in; a paved cell beside the corridor's edge lets it out of the map), then from the lowest
-       cell reached each neighbour not yet reached, raised to it if lower: the filled surface, and the drainage tree (a
-       cell drains into the one it was reached from; on a filled flat, toward its outlet). Ties go in the order reached:
-       the same answer on every machine. */
+    return 1;
+}
+
+/* The flood (Barnes et al. 2014, "Priority-Flood"): the outlets first, at their own heights (the cells that are not
+   paved take the water in; a paved cell beside the corridor's edge lets it out of the map), then from the lowest
+   cell reached each neighbour not yet reached, raised to it if lower: the filled surface, and the drainage tree (a
+   cell drains into the one it was reached from; on a filled flat, toward its outlet). Ties go in the order reached:
+   the same answer on every machine. */
+static void water_flood(const WaterBuildIn *in, WaterStats *st, WaterScratch *w) {
+    int n = w->n, c, k, hn = 0, ranks = 0;
+    uint32_t seq = 0;
+    float *filled = w->filled;
+    int32_t *recv = w->recv, *order = w->order, *rank = w->rank;
+    uint8_t *seen = w->seen;
+    HeapItem *heap = w->heap;
     for (c = 0; c < n; c++) {
         recv[c] = -1;
         filled[c] = in->y[c];
@@ -480,11 +489,18 @@ int water_build(const WaterBuildIn *in, WaterStats *st) {
         }
     }
     free(heap);
-    heap = 0;
-    /* The slope of each paved cell (the surface's own, by its neighbours; the film's S), and the accumulation: each
-       paved cell's own area, passed down the tree to its receiver while that is paved (from the highest ranks down). */
-    slope = malloc(sizeof(float) * (size_t)n);
-    if (!slope) goto fail;
+    w->heap = 0;
+    w->ranks = ranks;
+}
+
+/* The slope of each paved cell (the surface's own, by its neighbours; the film's S), and the accumulation: each
+   paved cell's own area, passed down the tree to its receiver while that is paved (from the highest ranks down). */
+static int water_flow(const WaterBuildIn *in, WaterScratch *w) {
+    int n = w->n, c, k, i, ranks = w->ranks;
+    float *filled = w->filled, *acc = w->acc, *slope;
+    int32_t *recv = w->recv, *order = w->order, *rank = w->rank;
+    slope = w->slope = malloc(sizeof(float) * (size_t)n);
+    if (!slope) return 0;
     for (c = 0; c < n; c++) {
         int gx, gz, l, r, u, d;
         float sx = 0, sz = 0, s;
@@ -539,9 +555,17 @@ int water_build(const WaterBuildIn *in, WaterStats *st) {
             if (r >= 0 && (in->flag[r] & WATER_PAVED)) acc[r] += acc[c];
         }
     }
-    /* The runoff's g = a^0.4956 S^-0.3 of each paved cell, its median over them, and the excess kept. */
+    return 1;
+}
+
+/* The runoff's g = a^0.4956 S^-0.3 of each paved cell, its median over them, and the excess kept; then the
+   accumulation counted again for the ponds' catchments. 0 when out of memory. */
+static int water_film(const WaterBuildIn *in, WaterStats *st, WaterScratch *w) {
+    int n = w->n, c, i, ranks = w->ranks;
+    float *g, *acc = w->acc, *slope = w->slope, gmax = 0;
+    int32_t *recv = w->recv, *order = w->order;
     g = malloc(sizeof(float) * (size_t)(st->paved > 0 ? st->paved : 1));
-    if (!g) goto fail;
+    if (!g) return 0;
     if (getenv_water_stats()) {
         /* port tool: the slopes' and the areas' quantiles of the paved cells (the log) */
         int np2 = 0, flat = 0;
@@ -596,9 +620,8 @@ int water_build(const WaterBuildIn *in, WaterStats *st) {
         }
     }
     free(g);
-    g = 0;
     free(slope);
-    slope = 0;
+    w->slope = 0;
     /* acc is g now; the accumulation is needed again for the ponds' catchments: recount it. */
     for (c = 0; c < n; c++) acc[c] = (in->flag[c] & (WATER_IN | WATER_PAVED)) == (WATER_IN | WATER_PAVED) && !g_w.roof[c] ? in->cell * in->cell : 0.0f;
     for (i = ranks - 1; i >= 0; i--) {
@@ -608,10 +631,19 @@ int water_build(const WaterBuildIn *in, WaterStats *st) {
         if (!(in->flag[c] & WATER_PAVED) || r < 0 || !(in->flag[r] & WATER_PAVED)) continue;
         acc[r] += acc[c];
     }
-    /* The ponds: the paved cells raised by the flood, joined with their neighbours at the same filled height; kept when
-       the deepest is deeper than the texture (shallower, its water lies in the texture: no standing water). */
-    stack = malloc(sizeof(int32_t) * (size_t)n);
-    if (!stack) goto fail;
+    return 1;
+}
+
+/* The ponds: the paved cells raised by the flood, joined with their neighbours at the same filled height; kept when
+   the deepest is deeper than the texture (shallower, its water lies in the texture: no standing water). 0 when out
+   of memory. */
+static int water_ponds_find(const WaterBuildIn *in, WaterStats *st, WaterScratch *w) {
+    int n = w->n, c, k, i, ranks = w->ranks, np = 0, ncap = 0;
+    float *filled = w->filled;
+    int32_t *order = w->order, *rank = w->rank, *stack;
+    uint8_t *seen = w->seen;
+    stack = w->stack = malloc(sizeof(int32_t) * (size_t)n);
+    if (!stack) return 0;
     memset(seen, 0, (size_t)n);
     for (i = 0; i < ranks; i++) {
         int top = 0, cnt = 0, first_rank = 0x7FFFFFFF, spill = -1;
@@ -662,7 +694,7 @@ int water_build(const WaterBuildIn *in, WaterStats *st) {
         }
         {
             Pond *grown = realloc(g_w.pond, sizeof(Pond) * (size_t)(np + 1));
-            if (!grown) goto fail;
+            if (!grown) return 0;
             g_w.pond = grown;
         }
         memset(&g_w.pond[np], 0, sizeof(Pond));
@@ -675,12 +707,21 @@ int water_build(const WaterBuildIn *in, WaterStats *st) {
         if (deepest > st->deepest) st->deepest = deepest;
         np++;
     }
-    /* the marks become the ponds' numbers; each pond's cells' depths, deepest first, with their sums */
     g_w.np = np;
+    w->pond_cells = ncap;
+    return 1;
+}
+
+/* The marks become the ponds' numbers; each pond's cells' depths, deepest first, with their sums; the pond below
+   each, its own catchment and the ponds' order. 0 when out of memory. */
+static int water_ponds_fill(const WaterBuildIn *in, WaterStats *st, WaterScratch *w) {
+    int n = w->n, c, i, np = g_w.np, ncap = w->pond_cells;
+    float *filled = w->filled, *acc = w->acc;
+    int32_t *recv = w->recv;
     g_w.pcap = malloc(sizeof(float) * (size_t)(ncap > 0 ? ncap : 1));
     g_w.pcum = malloc(sizeof(double) * (size_t)(ncap + np + 1));
     g_w.porder = malloc(sizeof(int) * (size_t)(np > 0 ? np : 1));
-    if (!g_w.pcap || !g_w.pcum || !g_w.porder) goto fail;
+    if (!g_w.pcap || !g_w.pcum || !g_w.porder) return 0;
     {
         int at = 0, cat = 0;
         for (i = 0; i < np; i++) {
@@ -741,70 +782,102 @@ int water_build(const WaterBuildIn *in, WaterStats *st) {
     {
         /* the ponds ordered by their spills' ranks, the larger first (the spill of a pond's cell is its own rank's) */
         int *rk = malloc(sizeof(int) * (size_t)(np > 0 ? np : 1));
-        if (!rk) goto fail;
+        if (!rk) return 0;
         for (i = 0; i < np; i++) rk[i] = g_w.pond[i].rank;
         g_sort_rank = rk;
         qsort(g_w.porder, (size_t)np, sizeof(int), cmp_pond_rank);
         free(rk);
         g_sort_rank = 0;
     }
-    /* each pond's tiles */
+    return 1;
+}
+
+/* Each pond's tiles. 0 when out of memory. */
+static int water_ponds_tiles(const WaterBuildIn *in, const WaterScratch *w) {
+    int n = w->n, c, i, np = g_w.np, ntile = 0;
+    int32_t *last = malloc(sizeof(int32_t) * (size_t)in->ntiles);
+    if (!last) return 0;
+    for (i = 0; i < in->ntiles; i++) last[i] = -1;
+    g_w.ptile = 0;
+    /* a first pass counts, a second fills */
     {
-        int32_t *last = malloc(sizeof(int32_t) * (size_t)in->ntiles);
-        if (!last) goto fail;
-        for (i = 0; i < in->ntiles; i++) last[i] = -1;
-        g_w.ptile = 0;
-        /* a first pass counts, a second fills */
-        {
-            int *cnt = calloc((size_t)(np > 0 ? np : 1), sizeof(int));
-            int at = 0;
-            if (!cnt) {
-                free(last);
-                goto fail;
-            }
-            for (c = 0; c < n; c++) {
-                int p = g_w.pid[c] - 1, t = c / TC;
-                if (p < 0 || last[t] == p) continue;
-                last[t] = p;
-                cnt[p]++;
-            }
-            for (i = 0; i < np; i++) {
-                g_w.pond[i].tile_first = at;
-                at += cnt[i];
-                g_w.pond[i].tile_n = 0;
-            }
-            ntile = at;
-            g_w.ptile = malloc(sizeof(int32_t) * (size_t)(ntile > 0 ? ntile : 1));
-            if (!g_w.ptile) {
-                free(cnt);
-                free(last);
-                goto fail;
-            }
-            for (i = 0; i < in->ntiles; i++) last[i] = -1;
-            for (c = 0; c < n; c++) {
-                int p = g_w.pid[c] - 1, t = c / TC, j, dup = 0;
-                if (p < 0 || last[t] == p) continue;
-                last[t] = p;
-                /* a pond's cells may come back to a tile after another pond's: no tile twice */
-                for (j = 0; j < g_w.pond[p].tile_n; j++) {
-                    if (g_w.ptile[g_w.pond[p].tile_first + j] == t) dup = 1;
-                }
-                if (dup) continue;
-                if (g_w.pond[p].tile_n < cnt[p]) g_w.ptile[g_w.pond[p].tile_first + g_w.pond[p].tile_n++] = t;
-            }
-            free(cnt);
+        int *cnt = calloc((size_t)(np > 0 ? np : 1), sizeof(int));
+        int at = 0;
+        if (!cnt) {
+            free(last);
+            return 0;
         }
-        free(last);
+        for (c = 0; c < n; c++) {
+            int p = g_w.pid[c] - 1, t = c / TC;
+            if (p < 0 || last[t] == p) continue;
+            last[t] = p;
+            cnt[p]++;
+        }
+        for (i = 0; i < np; i++) {
+            g_w.pond[i].tile_first = at;
+            at += cnt[i];
+            g_w.pond[i].tile_n = 0;
+        }
+        ntile = at;
+        /* zeroed: a tile a pond comes back to is counted twice but kept once, and the cache writes the whole list */
+        g_w.ptile = calloc((size_t)(ntile > 0 ? ntile : 1), sizeof(int32_t));
+        if (!g_w.ptile) {
+            free(cnt);
+            free(last);
+            return 0;
+        }
+        for (i = 0; i < in->ntiles; i++) last[i] = -1;
+        for (c = 0; c < n; c++) {
+            int p = g_w.pid[c] - 1, t = c / TC, j, dup = 0;
+            if (p < 0 || last[t] == p) continue;
+            last[t] = p;
+            /* a pond's cells may come back to a tile after another pond's: no tile twice */
+            for (j = 0; j < g_w.pond[p].tile_n; j++) {
+                if (g_w.ptile[g_w.pond[p].tile_first + j] == t) dup = 1;
+            }
+            if (dup) continue;
+            if (g_w.pond[p].tile_n < cnt[p]) g_w.ptile[g_w.pond[p].tile_first + g_w.pond[p].tile_n++] = t;
+        }
+        free(cnt);
     }
-    st->ponds = np;
+    free(last);
+    return 1;
+}
+
+/* The steps of water_build, in order. 0 when out of memory. */
+static int water_build_steps(const WaterBuildIn *in, WaterStats *st, WaterScratch *w) {
+    if (!water_grid_take(in, st, w)) return 0;
+    water_flood(in, st, w);
+    if (!water_flow(in, w) || !water_film(in, st, w)) return 0;
+    if (!water_ponds_find(in, st, w) || !water_ponds_fill(in, st, w) || !water_ponds_tiles(in, w)) return 0;
+    st->ponds = g_w.np;
     st->g_med = g_w.g_med;
-    free(filled);
-    free(acc);
-    free(recv);
-    free(order);
-    free(rank);
-    free(seen);
-    free(stack);
+    return 1;
+}
+
+int water_build(const WaterBuildIn *in, WaterStats *st) {
+    WaterScratch w;
+    int ok;
+    water_free();
+    memset(st, 0, sizeof(*st));
+    if (!in || in->ntiles <= 0 || !(in->cell > 0)) return 0;
+    memset(&w, 0, sizeof(w));
+    w.n = in->ntiles * TC;
+    ok = water_build_steps(in, st, &w);
+    free(w.filled);
+    free(w.acc);
+    free(w.recv);
+    free(w.order);
+    free(w.rank);
+    free(w.seen);
+    free(w.heap);
+    free(w.slope);
+    free(w.stack);
+    if (!ok) {
+        water_free();
+        memset(st, 0, sizeof(*st));
+        return 0;
+    }
     if (!session_alloc()) {
         water_free();
         return 0;
@@ -812,20 +885,6 @@ int water_build(const WaterBuildIn *in, WaterStats *st) {
     g_w.st = *st;
     g_w.on = 1;
     return 1;
-fail:
-    free(filled);
-    free(acc);
-    free(recv);
-    free(order);
-    free(rank);
-    free(seen);
-    free(heap);
-    free(g);
-    free(slope);
-    free(stack);
-    water_free();
-    memset(st, 0, sizeof(*st));
-    return 0;
 }
 
 size_t water_bytes(void) {
@@ -858,7 +917,7 @@ typedef struct IoSum {
 static void io_put(IoSum *s, const void *p, size_t n) {
     if (!s->ok || !n) return;
     if (!s->fn(s->ctx, (void *)p, n)) s->ok = 0;
-    s->sum = fnv(s->sum, p, n);
+    s->sum = fnv1a32(s->sum, p, n);
 }
 
 static void io_get(IoSum *s, void *p, size_t n) {
@@ -867,7 +926,7 @@ static void io_get(IoSum *s, void *p, size_t n) {
         s->ok = 0;
         return;
     }
-    s->sum = fnv(s->sum, p, n);
+    s->sum = fnv1a32(s->sum, p, n);
 }
 
 static size_t pond_cells(void) {
@@ -879,7 +938,7 @@ static size_t pond_tiles(void) {
 }
 
 int water_write(WaterIo out, void *ctx) {
-    IoSum s = {out, ctx, 2166136261u, 1};
+    IoSum s = {out, ctx, FNV1A32_START, 1};
     uint32_t head[8];
     size_t n = (size_t)g_w.nt * TC, pc = pond_cells(), pt = pond_tiles();
     uint32_t sum;
@@ -926,7 +985,7 @@ int water_write(WaterIo out, void *ctx) {
 }
 
 int water_read(WaterIo in, void *ctx, WaterStats *st) {
-    IoSum s = {in, ctx, 2166136261u, 1};
+    IoSum s = {in, ctx, FNV1A32_START, 1};
     uint32_t head[8], sum = 0;
     size_t n, pc, pt;
     water_free();
@@ -1851,19 +1910,6 @@ float water_surface_temp(float x, float z) {
     return cells_read(g_w.stemp, x, z, g_w.s_track);
 }
 
-float water_surface_sunlit(float x, float z) {
-    int c[4], k;
-    float wt[4], s = 0.0f, ws = 0.0f;
-    if (!water_surface_present() || !g_w.surf_sun) return 1.0f;
-    cells4(x, z, c, wt);
-    for (k = 0; k < 4; k++) {
-        if (c[k] < 0) continue;
-        s += wt[k] * (float)g_w.ssun[block_of(c[k])] * (1.0f / 255.0f);
-        ws += wt[k];
-    }
-    return ws > 1e-6f ? s / ws : 1.0f;
-}
-
 /* The heat a wheel gave the water in its step (J): its sliding's share (the friction's heat parted by the effusivities)
    and its warm tread's conduction over its footprint's time (its length the load over the pressure and the width: a
    footprint at the tyre's pressure), over the area it rolled; tc the water's temperature. */
@@ -1937,11 +1983,7 @@ int water_surface_texels(int t, uint8_t *rgba, int force) {
                 continue;
             }
             /* R the wetness weighted by A, as the drawing reads it (wt_surf: R / A, bilinear): a cell of no ground (the
-               corridor's edge, a cell left out under two levels) weighs nothing. Until 2 December 2026 R kept such a
-               cell's own wetness while A was 0: R / A rose past 1 within a cell of them (up to 20 where the ground's
-               share fell to 0.02), the wet look's darkening and mirror multiplied by it: white or black lines at the
-               corridor's edges, where the runoff gathers, and blocks at the cells' grid on a map of the ground
-               (MetropolitanExpress: its cells under two levels left out all over its decks). */
+               corridor's edge, a cell left out under two levels) weighs nothing. */
             o[0] = (g_w.flag[c] & WATER_IN) ? (uint8_t)q255(g_w.sw[c]) : 0;
             o[1] = g_w.surf_sun ? g_w.ssun[block_of(c)] : 255;
             tc = g_w.surf_sun ? g_w.stemp[c] : g_w.s_track;

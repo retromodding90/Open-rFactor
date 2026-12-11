@@ -1,4 +1,7 @@
-/* SPDX-License-Identifier: GPL-3.0-or-later */
+/* SPDX-License-Identifier: MPL-2.0 */
+/* Copyright (c) 2026 retromodding90 and the Open-rFactor contributors */
+/* Test words of the game's inputs and force feedback (inputtest.h; spec_pc_entrees 7.6). Port tool: nothing here runs
+   without autotest.txt. */
 #include "inputtest.h"
 
 #include "ai.h"
@@ -19,9 +22,6 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-
-/* Test words of the game's inputs and force feedback (inputtest.h; spec_pc_entrees 7.6). Port tool: nothing here runs
-   without autotest.txt. */
 
 static void (*g_log)(const char *line);
 static int g_padcodes, g_capturetest, g_ffblog, g_ffbslider, g_done, g_padwatch;
@@ -99,12 +99,10 @@ void inputtest_words(const char *text, void (*log)(const char *line)) {
 
 static void say(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
 static void say(const char *fmt, ...) {
-    char line[400];
     va_list ap;
     va_start(ap, fmt);
-    vsnprintf(line, sizeof(line), fmt, ap);
+    log_vline(g_log, 400, fmt, ap);
     va_end(ap);
-    if (g_log) g_log(line);
 }
 
 /* ---- given devices ---- */

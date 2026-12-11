@@ -1,22 +1,13 @@
-/* SPDX-License-Identifier: GPL-3.0-or-later */
+/* SPDX-License-Identifier: MPL-2.0 */
+/* Copyright (c) 2026 retromodding90 and the Open-rFactor contributors */
+/* A mod archive's layout read and checked (netzip.h). */
 #include "netzip.h"
+#include "byteorder.h"
 
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <strings.h>
-
-/* A mod archive's layout read and checked (netzip.h). */
-
-static uint32_t r16(const uint8_t *p) {
-    return (uint32_t)p[0] | (uint32_t)p[1] << 8;
-}
-static uint32_t r32(const uint8_t *p) {
-    return (uint32_t)p[0] | (uint32_t)p[1] << 8 | (uint32_t)p[2] << 16 | (uint32_t)p[3] << 24;
-}
-static uint64_t r64(const uint8_t *p) {
-    return (uint64_t)r32(p) | (uint64_t)r32(p + 4) << 32;
-}
 
 static int no(char *why, size_t cap, const char *fmt, const char *arg) {
     if (why && cap) snprintf(why, cap, fmt, arg ? arg : "");
@@ -84,6 +75,21 @@ void netzip_free(NetZip *z) {
     memset(z, 0, sizeof(*z));
 }
 
+/* A member's place in the file from its local header (limit: the next member's local header, or the directory): its
+   data's first byte and its end, its descriptor included. 0 when sound; else what is wrong with it. */
+static const char *member_place(const NetZipIo *io, NetZipMember *m, uint64_t limit) {
+    uint8_t lh[30];
+    uint64_t end;
+    if (!io->pread(io->ctx, lh, 30, m->lh) || read_le32(lh) != 0x04034b50u) return "a member's local header is missing";
+    m->data = m->lh + 30 + read_le16(lh + 26) + read_le16(lh + 28);
+    end = m->data + m->csize;
+    if (end > limit) return "a member's data runs over the next one";
+    /* a data descriptor after it (bit 3): 12 to 24 bytes, its signature or not; nothing else */
+    if (limit > end && (!(m->flags & 8) || limit - end > 24 || limit - end < 12)) return "bytes hidden after a member's data";
+    m->end = limit;
+    return 0;
+}
+
 static int zip_read(const NetZipIo *io, int local_headers, int strict, int names, NetZip *z, char *why, size_t cap);
 
 int netzip_read(const NetZipIo *io, int local_headers, int strict, NetZip *z, char *why, size_t cap) {
@@ -139,203 +145,213 @@ int netzip_dir(const uint8_t *blob, size_t len, uint64_t size, NetZip *z, char *
     return r;
 }
 
-static int zip_read(const NetZipIo *io, int local_headers, int strict, int names, NetZip *z, char *why, size_t cap) {
-    uint8_t tail[65557], *cd = 0;
+/* A zip's directory being read: the archive's reader, the rules asked (strict: the members' rules, names: their names
+   kept), the directory's place, size and members (from its end), its bytes and the next entry's place in them, the zip
+   read, the names' pool size, where to say what is wrong. */
+typedef struct ZipRead {
+    const NetZipIo *io;
+    int strict, names;
+    uint64_t n, cd_size, cd_off, at;
+    uint8_t *cd;
+    NetZip *z;
+    size_t cap_names;
+    char *why;
+    size_t cap;
+} ZipRead;
+
+/* The zip refused once its directory is read: its bytes and the zip freed, what is wrong said (fmt and its one
+   argument). */
+static int zip_refuse(ZipRead *r, const char *fmt, const char *arg) {
+    free(r->cd);
+    netzip_free(r->z);
+    return no(r->why, r->cap, fmt, arg);
+}
+
+/* The archive's end: its end record, whose comment ends the file exactly, on one disk; zip64's records for a large one
+   (the zip64 record, then its locator, then the end record: nothing between them); its central directory just before
+   them. NETZIP_OK with its place, size and members, else the refusal. */
+static int zip_end_records(ZipRead *r) {
+    const NetZipIo *io = r->io;
+    uint8_t tail[65557];
     size_t tn;
     long k;
-    uint64_t eocd, n, cd_size, cd_off, at, tail_from;
-    size_t cap_names = 0;
-    int i, found = 0;
-    memset(z, 0, sizeof(*z));
-    if (why && cap) why[0] = 0;
-    if (!io || io->size < 22) return no(why, cap, "not a zip (too short)%s", 0);
+    uint64_t eocd, tail_from;
+    int found = 0;
     tn = io->size < sizeof(tail) ? (size_t)io->size : sizeof(tail);
-    if (!io->pread(io->ctx, tail, tn, io->size - tn)) return no(why, cap, "its end could not be read%s", 0);
+    if (!io->pread(io->ctx, tail, tn, io->size - tn)) return no(r->why, r->cap, "its end could not be read%s", 0);
     for (k = (long)tn - 22; k >= 0; k--) {
         /* the end record whose comment ends the file exactly (a byte after it would be hidden) */
-        if (r32(tail + k) == 0x06054b50u && (size_t)k + 22 + r16(tail + k + 20) == tn) {
+        if (read_le32(tail + k) == 0x06054b50u && (size_t)k + 22 + read_le16(tail + k + 20) == tn) {
             found = 1;
             break;
         }
     }
-    if (!found) return no(why, cap, "no end of central directory that ends the file%s", 0);
+    if (!found) return no(r->why, r->cap, "no end of central directory that ends the file%s", 0);
     eocd = io->size - tn + (uint64_t)k;
-    if (r16(tail + k + 4) != 0 || r16(tail + k + 6) != 0) return no(why, cap, "a zip on several disks%s", 0);
-    n = r16(tail + k + 10);
-    cd_size = r32(tail + k + 12);
-    cd_off = r32(tail + k + 16);
+    if (read_le16(tail + k + 4) != 0 ||
+        read_le16(tail + k + 6) != 0) return no(r->why, r->cap, "a zip on several disks%s", 0);
+    r->n = read_le16(tail + k + 10);
+    r->cd_size = read_le32(tail + k + 12);
+    r->cd_off = read_le32(tail + k + 16);
     tail_from = eocd;
-    if (n == 0xFFFF || cd_size == 0xFFFFFFFFu || cd_off == 0xFFFFFFFFu) {
+    if (r->n == 0xFFFF || r->cd_size == 0xFFFFFFFFu || r->cd_off == 0xFFFFFFFFu) {
         uint8_t loc[20], z64[56];
-        if (eocd < 76 || !io->pread(io->ctx, loc, 20, eocd - 20) || r32(loc) != 0x07064b50u || r64(loc + 8) > eocd - 76 ||
-            !io->pread(io->ctx, z64, 56, r64(loc + 8)) || r32(z64) != 0x06064b50u)
-            return no(why, cap, "a zip64 record is missing%s", 0);
-        n = r64(z64 + 32);
-        cd_size = r64(z64 + 40);
-        cd_off = r64(z64 + 48);
-        tail_from = r64(loc + 8);
+        if (eocd < 76 || !io->pread(io->ctx, loc, 20, eocd - 20) || read_le32(loc) != 0x07064b50u ||
+            read_le64(loc + 8) > eocd - 76 || !io->pread(io->ctx, z64, 56, read_le64(loc + 8)) ||
+            read_le32(z64) != 0x06064b50u)
+            return no(r->why, r->cap, "a zip64 record is missing%s", 0);
+        r->n = read_le64(z64 + 32);
+        r->cd_size = read_le64(z64 + 40);
+        r->cd_off = read_le64(z64 + 48);
+        tail_from = read_le64(loc + 8);
         /* (the zip64 record, then its locator, then the end record: nothing between them) */
-        if (r64(z64 + 4) > eocd || tail_from + 12 + r64(z64 + 4) + 20 != eocd) return no(why, cap, "bytes between the zip64 records%s", 0);
+        if (read_le64(z64 + 4) > eocd || tail_from + 12 + read_le64(z64 + 4) + 20 != eocd)
+            return no(r->why, r->cap, "bytes between the zip64 records%s", 0);
     }
-    if (n > NET_ZIP_MEMBERS || cd_size > (512u << 20) || cd_off > tail_from || cd_size != tail_from - cd_off)
-        return no(why, cap, "its central directory is out of its place%s", 0);
-    cd = malloc(cd_size ? (size_t)cd_size : 1);
-    z->m = calloc(n ? (size_t)n : 1, sizeof(NetZipMember));
-    if (!cd || !z->m) {
-        free(cd);
-        netzip_free(z);
-        return no(why, cap, "no memory for its directory%s", 0);
+    if (r->n > NET_ZIP_MEMBERS || r->cd_size > (512u << 20) || r->cd_off > tail_from || r->cd_size != tail_from - r->cd_off)
+        return no(r->why, r->cap, "its central directory is out of its place%s", 0);
+    return NETZIP_OK;
+}
+
+/* A directory entry h's sizes and local header's place (its name nlen bytes, its extra field xlen): the entry's own,
+   or zip64's extra field's for those it marks. 0 when the extra field is damaged. */
+static int zip_entry_sizes(const uint8_t *h, uint32_t nlen, uint32_t xlen, uint64_t *usize, uint64_t *csize, uint64_t *lho) {
+    const uint8_t *x = h + 46 + nlen, *xe = x + xlen;
+    *csize = read_le32(h + 20);
+    *usize = read_le32(h + 24);
+    *lho = read_le32(h + 42);
+    while (x + 4 <= xe) {
+        uint32_t tag = read_le16(x), len = read_le16(x + 2);
+        const uint8_t *v = x + 4, *q = v, *qe = v + len;
+        if (v + len > xe) return 0;
+        if (tag == 0x0001) {
+            if (*usize == 0xFFFFFFFFu) {
+                if (q + 8 > qe) return 0;
+                *usize = read_le64(q), q += 8;
+            }
+            if (*csize == 0xFFFFFFFFu) {
+                if (q + 8 > qe) return 0;
+                *csize = read_le64(q), q += 8;
+            }
+            if (*lho == 0xFFFFFFFFu) {
+                if (q + 8 > qe) return 0;
+                *lho = read_le64(q);
+            }
+        }
+        x = v + len;
     }
-    if (cd_size && !io->pread(io->ctx, cd, (size_t)cd_size, cd_off)) {
-        free(cd);
-        netzip_free(z);
-        return no(why, cap, "its central directory could not be read%s", 0);
+    return 1;
+}
+
+/* Member m's name (nlen bytes) kept in the zip's pool, which grows by doubling (the directory's own bytes bound it).
+   0 without memory. */
+static int zip_name_keep(ZipRead *r, NetZipMember *m, const char *name, uint32_t nlen) {
+    NetZip *z = r->z;
+    if (z->names_n + nlen + 1 > r->cap_names) {
+        size_t nc = r->cap_names ? r->cap_names * 2 : 65536;
+        char *nn;
+        while (nc < z->names_n + nlen + 1) nc *= 2;
+        nn = realloc(z->names, nc);
+        if (!nn) return 0;
+        z->names = nn;
+        r->cap_names = nc;
     }
-    z->cd_off = cd_off;
-    for (at = 0, i = 0; (uint64_t)i < n; i++) {
-        const uint8_t *h = cd + at, *x, *xe;
-        uint32_t nlen, xlen, clen;
-        uint64_t usize, csize, lho;
+    m->name = (uint32_t)z->names_n;
+    memcpy(z->names + z->names_n, name, (size_t)nlen + 1);
+    z->names_n += (size_t)nlen + 1;
+    return 1;
+}
+
+/* Member i from its directory entry (the next one): its record, its sizes and place, the strict rules (a safe relative
+   name, no encryption, a stored or a deflated file's sizes, the unpacked total, a program noted), its name kept.
+   NETZIP_OK, else the refusal. */
+static int zip_directory_entry(ZipRead *r, int i) {
+    const uint8_t *h = r->cd + r->at;
+    uint32_t nlen, xlen, clen;
+    uint64_t usize, csize, lho;
+    NetZip *z = r->z;
+    NetZipMember *m = &z->m[i];
+    char name[NET_ZIP_NAME + 1];
+    if (r->at + 46 > r->cd_size || read_le32(h) != 0x02014b50u) return zip_refuse(r, "its central directory is damaged%s", 0);
+    nlen = read_le16(h + 28);
+    xlen = read_le16(h + 30);
+    clen = read_le16(h + 32);
+    if (r->at + 46 + nlen + xlen + clen > r->cd_size || nlen > NET_ZIP_NAME) return zip_refuse(r, "its central directory is damaged%s", 0);
+    if (read_le16(h + 34) != 0) return zip_refuse(r, "its central directory is damaged%s", 0);
+    m->flags = (uint16_t)read_le16(h + 8);
+    m->method = (uint16_t)read_le16(h + 10);
+    m->crc = read_le32(h + 16);
+    if (!zip_entry_sizes(h, nlen, xlen, &usize, &csize, &lho)) return zip_refuse(r, "its central directory is damaged%s", 0);
+    memcpy(name, h + 46, nlen);
+    name[nlen] = 0;
+    if (r->strict && (!name_ok(h + 46, nlen) || memchr(h + 46, 0, nlen))) return zip_refuse(r, "a member's name is not a safe relative path: %s", name);
+    if (r->strict && (m->flags & 1)) return zip_refuse(r, "an encrypted member: %s", name);
+    if (r->strict && (m->method == 0 ? csize != usize : m->method == 8 ? usize / NET_ZIP_RATIO > csize : 1))
+        return zip_refuse(r, "a member's sizes are not a stored or a deflated file's (a trapped archive): %s", name);
+    if (lho + 30 > r->cd_off || csize > r->cd_off) return zip_refuse(r, "a member out of the file: %s", name);
+    m->lh = lho;
+    m->csize = csize;
+    m->usize = usize;
+    z->unpacked += usize;
+    if (r->strict && z->unpacked > NET_ZIP_UNPACKED) return zip_refuse(r, "more than 256 GiB unpacked (a trapped archive)%s", 0);
+    if (r->strict && !z->program[0] && netzip_program(name)) snprintf(z->program, sizeof(z->program), "%s", name);
+    m->index = (uint32_t)i;
+    if (r->names && !zip_name_keep(r, m, name, nlen)) return zip_refuse(r, "no memory for its names%s", 0);
+    z->n = i + 1;
+    r->at += 46 + nlen + xlen + clen;
+    return NETZIP_OK;
+}
+
+/* The members in the file's order (their local headers'), each where the one before ends (its local header, its data,
+   its descriptor), the directory where the last ends: no byte hidden between them. NETZIP_OK, else the refusal. */
+static int zip_local_headers(ZipRead *r) {
+    NetZip *z = r->z;
+    uint64_t next = 0;
+    int i;
+    for (i = 0; i < z->n; i++) {
         NetZipMember *m = &z->m[i];
-        char name[NET_ZIP_NAME + 1];
-        if (at + 46 > cd_size || r32(h) != 0x02014b50u) goto bad_cd;
-        nlen = r16(h + 28);
-        xlen = r16(h + 30);
-        clen = r16(h + 32);
-        if (at + 46 + nlen + xlen + clen > cd_size || nlen > NET_ZIP_NAME) goto bad_cd;
-        if (r16(h + 34) != 0) goto bad_cd;
-        m->flags = (uint16_t)r16(h + 8);
-        m->method = (uint16_t)r16(h + 10);
-        m->crc = r32(h + 16);
-        csize = r32(h + 20);
-        usize = r32(h + 24);
-        lho = r32(h + 42);
-        x = h + 46 + nlen;
-        xe = x + xlen;
-        while (x + 4 <= xe) {
-            uint32_t tag = r16(x), len = r16(x + 2);
-            const uint8_t *v = x + 4, *q = v, *qe = v + len;
-            if (v + len > xe) goto bad_cd;
-            if (tag == 0x0001) {
-                if (usize == 0xFFFFFFFFu) {
-                    if (q + 8 > qe) goto bad_cd;
-                    usize = r64(q), q += 8;
-                }
-                if (csize == 0xFFFFFFFFu) {
-                    if (q + 8 > qe) goto bad_cd;
-                    csize = r64(q), q += 8;
-                }
-                if (lho == 0xFFFFFFFFu) {
-                    if (q + 8 > qe) goto bad_cd;
-                    lho = r64(q);
-                }
-            }
-            x = v + len;
-        }
-        memcpy(name, h + 46, nlen);
-        name[nlen] = 0;
-        if (strict && (!name_ok(h + 46, nlen) || memchr(h + 46, 0, nlen))) {
-            free(cd);
-            netzip_free(z);
-            return no(why, cap, "a member's name is not a safe relative path: %s", name);
-        }
-        if (strict && (m->flags & 1)) {
-            free(cd);
-            netzip_free(z);
-            return no(why, cap, "an encrypted member: %s", name);
-        }
-        if (strict && (m->method == 0 ? csize != usize : m->method == 8 ? usize / NET_ZIP_RATIO > csize : 1)) {
-            free(cd);
-            netzip_free(z);
-            return no(why, cap, "a member's sizes are not a stored or a deflated file's (a trapped archive): %s", name);
-        }
-        if (lho + 30 > cd_off || csize > cd_off) {
-            free(cd);
-            netzip_free(z);
-            return no(why, cap, "a member out of the file: %s", name);
-        }
-        m->lh = lho;
-        m->csize = csize;
-        m->usize = usize;
-        z->unpacked += usize;
-        if (strict && z->unpacked > NET_ZIP_UNPACKED) {
-            free(cd);
-            netzip_free(z);
-            return no(why, cap, "more than 256 GiB unpacked (a trapped archive)%s", 0);
-        }
-        if (strict && !z->program[0] && netzip_program(name)) snprintf(z->program, sizeof(z->program), "%s", name);
-        m->index = (uint32_t)i;
-        if (names) {
-            /* (the pool grows by doubling: the directory's own bytes bound it) */
-            if (z->names_n + nlen + 1 > cap_names) {
-                size_t nc = cap_names ? cap_names * 2 : 65536;
-                char *nn;
-                while (nc < z->names_n + nlen + 1) nc *= 2;
-                nn = realloc(z->names, nc);
-                if (!nn) {
-                    free(cd);
-                    netzip_free(z);
-                    return no(why, cap, "no memory for its names%s", 0);
-                }
-                z->names = nn;
-                cap_names = nc;
-            }
-            m->name = (uint32_t)z->names_n;
-            memcpy(z->names + z->names_n, name, (size_t)nlen + 1);
-            z->names_n += (size_t)nlen + 1;
-        }
-        z->n = i + 1;
-        at += 46 + nlen + xlen + clen;
+        uint64_t limit = i + 1 < z->n ? z->m[i + 1].lh : r->cd_off;
+        const char *bad;
+        if (m->lh != next) return zip_refuse(r, "bytes before a member's local header (hidden, or members over each other)%s", 0);
+        if ((bad = member_place(r->io, m, limit)) != 0) return zip_refuse(r, "%s", bad);
+        next = limit;
     }
-    free(cd);
-    cd = 0;
-    if (at != cd_size) {
-        netzip_free(z);
-        return no(why, cap, "bytes in its central directory past its members%s", 0);
+    if (next != r->cd_off) return zip_refuse(r, "bytes hidden before the central directory%s", 0);
+    return NETZIP_OK;
+}
+
+static int zip_read(const NetZipIo *io, int local_headers, int strict, int names, NetZip *z, char *why, size_t cap) {
+    ZipRead r;
+    int i;
+    memset(z, 0, sizeof(*z));
+    if (why && cap) why[0] = 0;
+    if (!io || io->size < 22) return no(why, cap, "not a zip (too short)%s", 0);
+    memset(&r, 0, sizeof(r));
+    r.io = io;
+    r.strict = strict;
+    r.names = names;
+    r.z = z;
+    r.why = why;
+    r.cap = cap;
+    if (zip_end_records(&r) == NETZIP_REFUSED) return NETZIP_REFUSED;
+    r.cd = malloc(r.cd_size ? (size_t)r.cd_size : 1);
+    z->m = calloc(r.n ? (size_t)r.n : 1, sizeof(NetZipMember));
+    if (!r.cd || !z->m) return zip_refuse(&r, "no memory for its directory%s", 0);
+    if (r.cd_size && !io->pread(io->ctx, r.cd, (size_t)r.cd_size, r.cd_off)) return zip_refuse(&r, "its central directory could not be read%s", 0);
+    z->cd_off = r.cd_off;
+    for (i = 0; (uint64_t)i < r.n; i++) {
+        if (zip_directory_entry(&r, i) == NETZIP_REFUSED) return NETZIP_REFUSED;
     }
+    free(r.cd);
+    r.cd = 0;
+    if (r.at != r.cd_size) return zip_refuse(&r, "bytes in its central directory past its members%s", 0);
     qsort(z->m, (size_t)z->n, sizeof(NetZipMember), by_lh);
-    if (local_headers) {
-        uint64_t next = 0;
-        for (i = 0; i < z->n; i++) {
-            NetZipMember *m = &z->m[i];
-            uint8_t lh[30];
-            uint64_t limit = i + 1 < z->n ? z->m[i + 1].lh : cd_off, end;
-            if (m->lh != next) {
-                netzip_free(z);
-                return no(why, cap, "bytes before a member's local header (hidden, or members over each other)%s", 0);
-            }
-            if (!io->pread(io->ctx, lh, 30, m->lh) || r32(lh) != 0x04034b50u) {
-                netzip_free(z);
-                return no(why, cap, "a member's local header is missing%s", 0);
-            }
-            m->data = m->lh + 30 + r16(lh + 26) + r16(lh + 28);
-            end = m->data + m->csize;
-            if (end > limit) {
-                netzip_free(z);
-                return no(why, cap, "a member's data runs over the next one%s", 0);
-            }
-            /* a data descriptor after it (bit 3): 12 to 24 bytes, its signature or not; nothing else */
-            if (limit > end && (!(m->flags & 8) || limit - end > 24 || limit - end < 12)) {
-                netzip_free(z);
-                return no(why, cap, "bytes hidden after a member's data%s", 0);
-            }
-            m->end = limit;
-            next = limit;
-        }
-        if (next != cd_off) {
-            netzip_free(z);
-            return no(why, cap, "bytes hidden before the central directory%s", 0);
-        }
-    }
+    if (local_headers && zip_local_headers(&r) == NETZIP_REFUSED) return NETZIP_REFUSED;
     if (z->program[0]) {
         if (why && cap) snprintf(why, cap, "%s", z->program);
         return NETZIP_PROGRAM;
     }
     return NETZIP_OK;
-bad_cd:
-    free(cd);
-    netzip_free(z);
-    return no(why, cap, "its central directory is damaged%s", 0);
 }
 
 static int piece_add(NetZipPiece *out, int cap, int n, uint64_t off, uint64_t len, int kind) {
@@ -353,14 +369,22 @@ static int piece_add(NetZipPiece *out, int cap, int n, uint64_t off, uint64_t le
     return n;
 }
 
+/* A placed member's pieces after the n first ones: its local header, its data, its descriptor. */
+static int member_pieces(const NetZipMember *m, NetZipPiece *out, int cap, int n) {
+    n = piece_add(out, cap, n, m->lh, m->data - m->lh, NETZIP_HEAD);
+    n = piece_add(out, cap, n, m->data, m->csize, NETZIP_DATA);
+    return piece_add(out, cap, n, m->data + m->csize, m->end - (m->data + m->csize), NETZIP_TAIL);
+}
+
 int netzip_pieces(const NetZip *z, uint64_t size, NetZipPiece *out, int cap) {
     int i, n = 0;
-    for (i = 0; i < z->n; i++) {
-        const NetZipMember *m = &z->m[i];
-        n = piece_add(out, cap, n, m->lh, m->data - m->lh, NETZIP_HEAD);
-        n = piece_add(out, cap, n, m->data, m->csize, NETZIP_DATA);
-        n = piece_add(out, cap, n, m->data + m->csize, m->end - (m->data + m->csize), NETZIP_TAIL);
-    }
+    for (i = 0; i < z->n; i++) n = member_pieces(&z->m[i], out, cap, n);
     n = piece_add(out, cap, n, z->cd_off, size - z->cd_off, NETZIP_TAIL);
     return n;
+}
+
+int netzip_member_pieces(const NetZipIo *io, NetZip *z, int i, NetZipPiece *out, int cap) {
+    NetZipMember *m = &z->m[i];
+    if (!m->end && member_place(io, m, i + 1 < z->n ? z->m[i + 1].lh : z->cd_off)) return 0;
+    return member_pieces(m, out, cap, 0);
 }

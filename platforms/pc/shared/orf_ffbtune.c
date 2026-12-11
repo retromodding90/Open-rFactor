@@ -1,17 +1,15 @@
-/* SPDX-License-Identifier: GPL-3.0-or-later */
+/* SPDX-License-Identifier: MPL-2.0 */
+/* Copyright (c) 2026 retromodding90 and the Open-rFactor contributors */
 /* The calibration's scenarios: the port's player (game/ffbmodel.c) on the wheel's model (orf_ffbtune.h). */
 #include "orf_ffbtune.h"
 #include "ffbmodel.h"
+#include "scalar.h"
 
 #include <math.h>
 #include <stdlib.h>
 #include <string.h>
 
 #define PI 3.14159265358979323846
-
-static double clampd(double v, double lo, double hi) {
-    return v < lo ? lo : v > hi ? hi : v;
-}
 
 void orf_tune_model(const OrfCalResult *r, double rotation, OrfWheel *w) {
     double half = 0.5 * rotation * PI / 180.0, A = r->accel > 0 ? r->accel : 40.0, J;
@@ -87,6 +85,84 @@ static void car_at(int sc, double t, double R, Car *c) {
     }
 }
 
+/* The hand on the wheel at t: the rest's turn to 30 degrees over a second, held, back; the slow scenario's sine;
+   the let go's hold until t_rel; else a relaxed hand where it was a quarter second in (*hold_at). */
+static double hand_of(int sc, double t, const OrfWheel *w, double t_rel, double *hold_at) {
+    double hand = 0, th = w->angle;
+    switch (sc) {
+    case ORF_SC_REST: {
+        /* turned to 30 degrees over a second, held, back */
+        double a = 30.0 * PI / 180.0, s1 = clampd((t - 0.5) / 1.0, 0, 1), s2 = clampd((t - 2.0) / 0.8, 0, 1), aim = a * (s1 - s2);
+        hand = 60.0 * w->peak * (aim - th) - 1.5 * w->peak * w->rate;
+        break;
+    }
+    case ORF_SC_SLOW: {
+        double aim = 20.0 * PI / 180.0 * sin(2.0 * PI * 0.5 * t);
+        hand = 60.0 * w->peak * (aim - th) - 1.5 * w->peak * w->rate;
+        break;
+    }
+    case ORF_SC_LETGO:
+        if (t < t_rel) hand = 60.0 * w->peak * (10.0 * PI / 180.0 - th) - 1.5 * w->peak * w->rate;
+        break;
+    default:
+        /* a relaxed hand where it was a quarter second in */
+        if (t < 0.25) *hold_at = th;
+        hand = -2.5 * w->peak * (th - *hold_at) - 0.05 * w->peak * w->rate;
+        break;
+    }
+    return hand;
+}
+
+/* The frames: the last frame's steps reach the player, then the steps up to t (360 a second) from scenario sc and the
+   input thread's reading in_u; pend and *npend the steps on their way, *t_sim the last one's time. */
+static void frame_steps(FfbPlayer *p, int sc, double t, double R, double in_u, FfbTorque *pend, double *pend_t, int *npend,
+                        double *t_sim) {
+    int i;
+    for (i = 0; i < *npend; i++) ffbp_push(p, &pend[i], pend_t[i]);
+    if (*npend) ffbp_ingested(p, (float)(1.0 / 160.0));
+    *npend = 0;
+    while (*t_sim + 1.0 / 360.0 <= t + 1e-9 && *npend < 64) {
+        FfbTorque *q = &pend[*npend];
+        double ts = *t_sim + 1.0 / 360.0;
+        Car car;
+        car_at(sc, ts, R, &car);
+        memset(q, 0, sizeof(*q));
+        q->base = (float)(car.T0 + car.k * (in_u - car.u0));
+        q->felt = q->base;
+        q->u_f = (float)in_u;
+        q->stiff_u = (float)car.k;
+        q->stiff_rate = (float)(0.01 * car.k);
+        q->speed = (float)car.v;
+        if (car.twist) {
+            /* the two patches at rest: 25 references per unit of the command each, sliding at 10 */
+            int k;
+            for (k = 0; k < 2; k++) {
+                q->tw[k].k = (float)(25.0 * R), q->tw[k].cap = 0.4f, q->tw[k].damp = 0.002f;
+                q->tw[k].n_axis = 1.0f, q->tw[k].du = 1.0f, q->tw[k].r = 1.0f;
+            }
+        }
+        pend_t[(*npend)++] = ts;
+        *t_sim = ts;
+    }
+}
+
+/* The drift's lag: the motor's force 63 % of its way from its mean before (0.9 to 1 s) to after (1.6 to 1.8 s), against
+   the car's own torque there (1 + 0.63 x 0.25 s); rec its force every millisecond from 0.9 s. */
+static double drift_lag(const double *rec) {
+    double f_start = 0, f_end = 0, lag = 0;
+    int k;
+    for (k = 0; k < 100; k++) f_start += rec[k] / 100.0;
+    for (k = 700; k < 900; k++) f_end += rec[k] / 200.0;
+    for (k = 100; k < 700; k++) {
+        if (fabs(f_end - f_start) > 1e-6 && (rec[k] - f_start) / (f_end - f_start) >= 0.63) {
+            lag = 0.9 + 0.001 * k - (1.0 + 0.63 * 0.25);
+            break;
+        }
+    }
+    if (k >= 700) lag = 0.5;
+    return lag;
+}
+
 void orf_tune_run(const OrfWheel *w0, const OrfCalSettings *s, const OrfTuneIn *in, int sc, const OrfTuneOut *set, OrfTuneScore *out) {
     OrfWheel *w = malloc(sizeof(OrfWheel));
     FfbPlayer *p = calloc(1, sizeof(FfbPlayer));
@@ -95,7 +171,7 @@ void orf_tune_run(const OrfWheel *w0, const OrfCalSettings *s, const OrfTuneIn *
     const double R = in->car_share > 0 ? in->car_share : 0.6;
     double t = 0, next_tick = 0, next_frame = 0, next_in = 0, t_sim = 0, level = 0, u_read = 0, gain = in->gain > 0 ? in->gain : 1.0;
     double t_send = -1, amax = -1e9, amin = 1e9, arest = 10.0, in_u = 0, hold_at = 0, t_rel = sc == ORF_SC_LETGO ? 1.0 : -1, swing = 0, lp10 = 0, buzz_q = 0, buzz_n = 0;
-    double ask_peak = 0, clip_n = 0, tick_n = 0, still = 0, lag = 0, f_start = 0, f_end = 0, kc = 0, ks = 0, kt = 0;
+    double ask_peak = 0, clip_n = 0, tick_n = 0, still = 0, lag = 0, kc = 0, ks = 0, kt = 0;
     double rec[900];
     int crosses = 0, side = 0, npend = 0, i, have_lp = 0;
     FfbTorque pend[64];
@@ -137,30 +213,7 @@ void orf_tune_run(const OrfWheel *w0, const OrfCalSettings *s, const OrfTuneIn *
     }
     p->target = 1, p->gain = 1;
     while (t < T_END) {
-        double hand = 0, th = w->angle;
-        Car car;
-        /* the hand */
-        switch (sc) {
-        case ORF_SC_REST: {
-            /* turned to 30 degrees over a second, held, back */
-            double a = 30.0 * PI / 180.0, s1 = clampd((t - 0.5) / 1.0, 0, 1), s2 = clampd((t - 2.0) / 0.8, 0, 1), aim = a * (s1 - s2);
-            hand = 60.0 * w->peak * (aim - th) - 1.5 * w->peak * w->rate;
-            break;
-        }
-        case ORF_SC_SLOW: {
-            double aim = 20.0 * PI / 180.0 * sin(2.0 * PI * 0.5 * t);
-            hand = 60.0 * w->peak * (aim - th) - 1.5 * w->peak * w->rate;
-            break;
-        }
-        case ORF_SC_LETGO:
-            if (t < t_rel) hand = 60.0 * w->peak * (10.0 * PI / 180.0 - th) - 1.5 * w->peak * w->rate;
-            break;
-        default:
-            /* a relaxed hand where it was a quarter second in */
-            if (t < 0.25) hold_at = th;
-            hand = -2.5 * w->peak * (th - hold_at) - 0.05 * w->peak * w->rate;
-            break;
-        }
+        double hand = hand_of(sc, t, w, t_rel, &hold_at); /* the hand */
         u_read = orf_wheel_step(w, level, hand);
         /* the input thread */
         if (t >= next_in) {
@@ -169,31 +222,7 @@ void orf_tune_run(const OrfWheel *w0, const OrfCalSettings *s, const OrfTuneIn *
         }
         /* the frames: the last frame's steps reach the player, then the steps up to now */
         if (t >= next_frame) {
-            for (i = 0; i < npend; i++) ffbp_push(p, &pend[i], pend_t[i]);
-            if (npend) ffbp_ingested(p, (float)(1.0 / 160.0));
-            npend = 0;
-            while (t_sim + 1.0 / 360.0 <= t + 1e-9 && npend < 64) {
-                FfbTorque *q = &pend[npend];
-                double ts = t_sim + 1.0 / 360.0;
-                car_at(sc, ts, R, &car);
-                memset(q, 0, sizeof(*q));
-                q->base = (float)(car.T0 + car.k * (in_u - car.u0));
-                q->felt = q->base;
-                q->u_f = (float)in_u;
-                q->stiff_u = (float)car.k;
-                q->stiff_rate = (float)(0.01 * car.k);
-                q->speed = (float)car.v;
-                if (car.twist) {
-                    /* the two patches at rest: 25 references per unit of the command each, sliding at 10 */
-                    int k;
-                    for (k = 0; k < 2; k++) {
-                        q->tw[k].k = (float)(25.0 * R), q->tw[k].cap = 0.4f, q->tw[k].damp = 0.002f;
-                        q->tw[k].n_axis = 1.0f, q->tw[k].du = 1.0f, q->tw[k].r = 1.0f;
-                    }
-                }
-                pend_t[npend++] = ts;
-                t_sim = ts;
-            }
+            frame_steps(p, sc, t, R, in_u, pend, pend_t, &npend, &t_sim);
             next_frame += 1.0 / 160.0;
         }
         /* the player's thread */
@@ -251,20 +280,7 @@ void orf_tune_run(const OrfWheel *w0, const OrfCalSettings *s, const OrfTuneIn *
         }
         t += dt;
     }
-    if (sc == ORF_SC_DRIFT) {
-        /* the lag: the motor's force 63 % of its way from its mean before (0.9 to 1 s) to after (1.6 to 1.8 s), against
-           the car's own torque there (1 + 0.63 x 0.25 s) */
-        int k;
-        for (k = 0; k < 100; k++) f_start += rec[k] / 100.0;
-        for (k = 700; k < 900; k++) f_end += rec[k] / 200.0;
-        for (k = 100; k < 700; k++) {
-            if (fabs(f_end - f_start) > 1e-6 && (rec[k] - f_start) / (f_end - f_start) >= 0.63) {
-                lag = 0.9 + 0.001 * k - (1.0 + 0.63 * 0.25);
-                break;
-            }
-        }
-        if (k >= 700) lag = 0.5;
-    }
+    if (sc == ORF_SC_DRIFT) lag = drift_lag(rec);
     if (sc == ORF_SC_KERB && kt > 0) {
         /* what reaches the motor of the kerb's 15 Hz over what the car asks (its 0.25 references at the wheel's level) */
         double amp = 2.0 * sqrt(kc * kc + ks * ks) / kt, ask = 0.25 * R * margin * (in->strength > 0 ? in->strength : 1.0) * gain * w->peak;

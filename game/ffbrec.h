@@ -1,11 +1,5 @@
-/* SPDX-License-Identifier: GPL-3.0-or-later */
-#pragma once
-
-#include "ffbmodel.h"
-
-#include <stddef.h>
-#include <stdint.h>
-
+/* SPDX-License-Identifier: MPL-2.0 */
+/* Copyright (c) 2026 retromodding90 and the Open-rFactor contributors */
 /* The force feedback's recorder (PC manual, "The force feedback's recorder"; rfpc.ini's FFBRecord, off by default: the
    launcher's card "Force feedback", "Record the force feedback (for a report)"). A file a session in the port's folder,
    <port>/ffbrec/ffb_<date>_<time>.ffbrec, for a player or a tester to send what happened in his wheel: numbers only
@@ -33,6 +27,12 @@
      value over the field's scale rounded to an int32 (NaN: -2^31), the first as it is and each next as its difference
      from the one before (mod 2^32); events: lines of text "t=<s> <kind> key=value ...". Times: seconds since the
      recording's start (the ticks, the frames, the events), the steps' own clock (the steps). */
+#pragma once
+
+#include "ffbmodel.h"
+
+#include <stddef.h>
+#include <stdint.h>
 
 #define FFBREC_HEADER_BYTES 65536
 #define FFBREC_SLOT_BYTES 65536

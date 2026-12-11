@@ -1,12 +1,7 @@
-/* SPDX-License-Identifier: GPL-3.0-or-later */
-#pragma once
-
-#include "netproto.h"
-
-#include <stdint.h>
-
-/* The downloads' own flow (port choice; docs/MULTIPLAYER.md, "The downloads' speed"; the author's trial of 2 December
-   2026: inside the budget the game gives a client, 64 kbit/s without Upstream Rated KBPS, a mod of 689 MiB would have
+/* SPDX-License-Identifier: MPL-2.0 */
+/* Copyright (c) 2026 retromodding90 and the Open-rFactor contributors */
+/* The downloads' own flow (port choice; docs/MULTIPLAYER.md, "The downloads' speed"; the author's trial:
+   inside the budget the game gives a client, 64 kbit/s without Upstream Rated KBPS, a mod of 689 MiB would have
    taken 35 hours). The game sends a file within the server's budget for the client (spec_multijoueur 10.3, 14), one file
    at a time; the port keeps that budget for the session's own messages (the cars, the race) and sends the files' bytes
    outside it and outside the session's reliable layer, as numbered segments of a stream (FDATA) that the receiver
@@ -27,6 +22,11 @@
      choice ~Download Rate Limit, 0 none) bound it; a quiet stream (a race running on either machine) has a target of
      15 ms of added delay, a free one (the download box, the menus) 60 ms.
    Each side's ring is allocated once per stream, nothing per segment. Main thread only. */
+#pragma once
+
+#include "netproto.h"
+
+#include <stdint.h>
 
 #define NET_FLOW_HIST 12 /* the base delay's minima, one per 10 s (two minutes) */
 #define NET_FLOW_CUR 8   /* the current delay: the least of the last round trips measured (a frame's wait filtered) */
@@ -151,21 +151,20 @@ int netflow_rx_take(NetFlowRx *r, NetFlowSlot *out, const uint8_t **data);
 /* The acknowledgement to send now (racing: NET_FACK_RACING), its stream left to the caller. */
 void netflow_rx_ack(NetFlowRx *r, NetFack *out, double now, int racing);
 
-/* The session's own rate (port choice ~MP Net Rate; docs/MULTIPLAYER.md, "The modern network"; the author's choice of
-   4 December 2026: one modern network, no declared connection): the bytes a second one stream of the session may send
-   (the server's relay to one client, a client's own car to its server), found on the line itself rather than taken
-   from the player's word (spec_multijoueur 10.1). It starts at what the stream needs at its full rate (top). Its queue is
-   the least round trip of the last 1.5 to 2 s over the least of two minutes (the downloads' base): a session's round
-   trips carry the line's jitter and the frames' waits (and the reliable layer's, the other end's wait before its next
-   datagram, which its acknowledgement rides), which the least of a few seconds leaves out, so that only a queue that
-   holds is seen. Once per round trip at
-   most: losses with a queue past the target (a full queue's drops) take off a quarter, more than a tenth lost (a
-   line that drops without queuing) halves it; a queue past twice the target takes off 15 %; else it moves by the room
-   left below the target (LEDBAT's proportion), 10 % of top a second at most, up while the queue stays under the target
-   (slowly: a line that freed itself), down above it. A line's random losses without a queue (a few in a hundred, Wi-Fi)
-   are counted, not followed. It never goes under floor (the stream's lowest rate: the game's lowest) nor above top. The
-   measures are the connection's (netrel.h: its datagrams' acknowledgements, their round trips). Main thread only,
-   nothing allocated. */
+/* The session's own rate (port choice ~MP Net Rate; docs/MULTIPLAYER.md, "The modern network"; the author's choice: one
+   modern network, no declared connection): the bytes a second one stream of the session may send (the server's relay to
+   one client, a client's own car to its server), found on the line itself rather than taken from the player's word
+   (spec_multijoueur 10.1). It starts at what the stream needs at its full rate (top). Its queue is the least round trip
+   of the last 1.5 to 2 s over the least of two minutes (the downloads' base): a session's round trips carry the line's
+   jitter and the frames' waits (and the reliable layer's, the other end's wait before its next datagram, which its
+   acknowledgement rides), which the least of a few seconds leaves out, so that only a queue that holds is seen. Once
+   per round trip at most: losses with a queue past the target (a full queue's drops) take off a quarter, more than a
+   tenth lost (a line that drops without queuing) halves it; a queue past twice the target takes off 15 %; else it moves
+   by the room left below the target (LEDBAT's proportion), 10 % of top a second at most, up while the queue stays under
+   the target (slowly: a line that freed itself), down above it. A line's random losses without a queue (a few in a
+   hundred, Wi-Fi) are counted, not followed. It never goes under floor (the stream's lowest rate: the game's lowest)
+   nor above top. The measures are the connection's (netrel.h: its datagrams' acknowledgements, their round trips). Main
+   thread only, nothing allocated. */
 #define NET_FLOW_RATE_TARGET 0.02f /* s of queue: a race runs over it */
 #define NET_FLOW_RATE_WIN 4        /* half seconds of round trips whose least is the current one */
 

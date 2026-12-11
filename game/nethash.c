@@ -1,9 +1,10 @@
-/* SPDX-License-Identifier: GPL-3.0-or-later */
+/* SPDX-License-Identifier: MPL-2.0 */
+/* Copyright (c) 2026 retromodding90 and the Open-rFactor contributors */
+/* SHA-256 as FIPS 180-4 describes it (sections 4.1.2, 4.2.2, 5.3.3, 6.2), and SipHash-2-4 as its paper does. */
 #include "nethash.h"
+#include "byteorder.h"
 
 #include <string.h>
-
-/* SHA-256 as FIPS 180-4 describes it (sections 4.1.2, 4.2.2, 5.3.3, 6.2), and SipHash-2-4 as its paper does. */
 
 static const uint32_t k_sha[64] = {
     0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5, 0xd807aa98, 0x12835b01,
@@ -130,13 +131,6 @@ static uint64_t rol64(uint64_t x, int n) {
     return (x << n) | (x >> (64 - n));
 }
 
-static uint64_t le64(const uint8_t *p) {
-    uint64_t v = 0;
-    int i;
-    for (i = 7; i >= 0; i--) v = v << 8 | p[i];
-    return v;
-}
-
 #define SIP_ROUND(v0, v1, v2, v3) \
     do { \
         v0 += v1; v1 = rol64(v1, 13); v1 ^= v0; v0 = rol64(v0, 32); \
@@ -147,20 +141,20 @@ static uint64_t le64(const uint8_t *p) {
 
 uint64_t net_siphash(const uint8_t key[16], const void *data, size_t n) {
     const uint8_t *p = data;
-    uint64_t k0 = le64(key), k1 = le64(key + 8), m, b = (uint64_t)n << 56;
+    uint64_t k0 = read_le64(key), k1 = read_le64(key + 8), m, b = (uint64_t)n << 56;
     uint64_t v0 = k0 ^ 0x736f6d6570736575ull, v1 = k1 ^ 0x646f72616e646f6dull, v2 = k0 ^ 0x6c7967656e657261ull,
              v3 = k1 ^ 0x7465646279746573ull;
     size_t i, full = n & ~(size_t)7;
     uint8_t tail[8] = {0};
     for (i = 0; i < full; i += 8) {
-        m = le64(p + i);
+        m = read_le64(p + i);
         v3 ^= m;
         SIP_ROUND(v0, v1, v2, v3);
         SIP_ROUND(v0, v1, v2, v3);
         v0 ^= m;
     }
     if (n > full) memcpy(tail, p + full, n - full);
-    b |= le64(tail);
+    b |= read_le64(tail);
     v3 ^= b;
     SIP_ROUND(v0, v1, v2, v3);
     SIP_ROUND(v0, v1, v2, v3);

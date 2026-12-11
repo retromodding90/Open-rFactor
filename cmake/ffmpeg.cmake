@@ -1,4 +1,5 @@
-# SPDX-License-Identifier: GPL-3.0-or-later
+# SPDX-License-Identifier: MPL-2.0
+# Copyright (c) 2026 retromodding90 and the Open-rFactor contributors
 # FFmpeg, only what reads the game's Bink videos: the bink demuxer and the bink, binkaudio_rdft and binkaudio_dct
 # decoders, in libavformat, libavcodec and libavutil (docs/PORTING.md, "Bink videos"). Shared by the Vita's build
 # (platforms/vita/CMakeLists.txt) and the PC's (platforms/pc/CMakeLists.txt): one version, one archive, one list of
@@ -8,14 +9,17 @@
 # zlib): nothing of FFmpeg is kept in the repositories. It is configured by its own configure (a POSIX shell: Git's
 # on Windows) for the machine's compiler, then built here: the machines that build the port have no GNU make, so
 # ffmpeg_objs.py reads FFmpeg's Makefiles for the objects make would build, and CMake compiles them with FFmpeg's own
-# flags into three static libraries. LGPL 2.1 or later (never --enable-gpl nor --enable-nonfree): see the manuals for
-# what that asks (notice, source, relinking).
+# flags into three libraries: static on the Vita, shared on the PC (DLLs beside rfpc.exe, so that a program of the
+# engine may hold a file under other terms: docs/THIRD_PARTY_CONTENT.md). LGPL 2.1 or later (never --enable-gpl nor
+# --enable-nonfree): see the manuals for what that asks (notice, source, the DLLs replaced or the program linked again).
 #
-#   rfv_ffmpeg(PATH <dir>... CONFIGURE <option>...)
+#   rfv_ffmpeg([SHARED <folder>] PATH <dir>... CONFIGURE <option>...)
 # configures for the machine (CONFIGURE: its target and compiler; PATH: folders configure must find them in) and makes
 # the targets rfv_avformat, rfv_avcodec, rfv_avutil and rfv_ffmpeg (an interface target: the three in link order and
-# the include folders of FFmpeg's public headers); RFV_FFMPEG_NOTICE and RFV_FFMPEG_LICENSE name the two files to ship
-# beside the program (the notice, FFmpeg's COPYING.LGPLv2.1).
+# the include folders of FFmpeg's public headers): static libraries, or with SHARED the DLLs FFmpeg's own shared build
+# makes, named as it names them (avformat-61.dll, avcodec-61.dll, avutil-59.dll), written into <folder>, the program's;
+# RFV_FFMPEG_NOTICE and RFV_FFMPEG_LICENSE name the two files to ship beside the program (the notice, FFmpeg's
+# COPYING.LGPLv2.1), RFV_FFMPEG_DLLS the DLLs' names (SHARED).
 
 if(CMAKE_VERSION VERSION_LESS 3.18)
   message(FATAL_ERROR "FFmpeg's build needs CMake 3.18 or later")
@@ -36,11 +40,15 @@ set(RFV_FFMPEG_OPTIONS
   --disable-programs --disable-doc --disable-network
   --disable-avdevice --disable-avfilter --disable-swscale --disable-swresample --disable-postproc
   --disable-pthreads --disable-w32threads --disable-os2threads
-  --enable-static --disable-shared
   --enable-demuxer=bink --enable-decoder=bink,binkaudio_rdft,binkaudio_dct)
 
 function(rfv_ffmpeg)
-  cmake_parse_arguments(F "" "" "PATH;CONFIGURE" ${ARGN})
+  cmake_parse_arguments(F "" "SHARED" "PATH;CONFIGURE" ${ARGN})
+  if(F_SHARED)
+    set(_options ${RFV_FFMPEG_OPTIONS} --disable-static --enable-shared)
+  else()
+    set(_options ${RFV_FFMPEG_OPTIONS} --enable-static --disable-shared)
+  endif()
   set(_extract)
   if(NOT CMAKE_VERSION VERSION_LESS 3.24)
     set(_extract DOWNLOAD_EXTRACT_TIMESTAMP TRUE)
@@ -58,7 +66,7 @@ function(rfv_ffmpeg)
   endif()
 
   # configure, once for a given version and option list (configure.stamp keeps their hash).
-  string(SHA256 _key "${RFV_FFMPEG_VERSION};${F_CONFIGURE};${RFV_FFMPEG_OPTIONS}")
+  string(SHA256 _key "${RFV_FFMPEG_VERSION};${F_CONFIGURE};${_options}")
   set(_stamp "${bld}/configure.stamp")
   set(_old "")
   if(EXISTS "${_stamp}")
@@ -99,7 +107,7 @@ function(rfv_ffmpeg)
     set(ENV{PATH} "${_path}$ENV{PATH}")
     set(ENV{TMPDIR} "${bld}/tmp")
     execute_process(
-      COMMAND "${RFV_SH}" "${src}/configure" ${F_CONFIGURE} ${RFV_FFMPEG_OPTIONS}
+      COMMAND "${RFV_SH}" "${src}/configure" ${F_CONFIGURE} ${_options}
       WORKING_DIRECTORY "${bld}"
       RESULT_VARIABLE _r
       OUTPUT_FILE "${bld}/configure.log"
@@ -180,6 +188,7 @@ function(rfv_ffmpeg)
     endif()
   endforeach()
 
+  set(RFV_FFMPEG_DLLS)
   foreach(lib avutil avcodec avformat)
     set(_srcs)
     separate_arguments(_items UNIX_COMMAND "${_v_${lib}}")
@@ -193,7 +202,37 @@ function(rfv_ffmpeg)
     if(NOT _srcs)
       message(FATAL_ERROR "ffmpeg_objs.py gave no source for lib${lib}")
     endif()
-    add_library(rfv_${lib} STATIC ${_srcs})
+    if(F_SHARED)
+      # FFmpeg's own name for the DLL: the library and its major version (lib<library>/version_major.h or
+      # version.h), as an official shared build of the same version names it.
+      string(TOUPPER "${lib}" _up)
+      file(STRINGS "${src}/lib${lib}/version.h" _major REGEX "^#define LIB${_up}_VERSION_MAJOR +[0-9]+")
+      if(NOT _major AND EXISTS "${src}/lib${lib}/version_major.h")
+        file(STRINGS "${src}/lib${lib}/version_major.h" _major REGEX "^#define LIB${_up}_VERSION_MAJOR +[0-9]+")
+      endif()
+      if(NOT _major MATCHES "([0-9]+)$")
+        message(FATAL_ERROR "FFmpeg: no LIB${_up}_VERSION_MAJOR in lib${lib}/version.h nor version_major.h")
+      endif()
+      set(_dll "${lib}-${CMAKE_MATCH_1}")
+      add_library(rfv_${lib} SHARED ${_srcs})
+      set_target_properties(rfv_${lib} PROPERTIES PREFIX "" OUTPUT_NAME "${_dll}"
+        RUNTIME_OUTPUT_DIRECTORY "${F_SHARED}")
+      foreach(cfg Debug Release RelWithDebInfo MinSizeRel)
+        string(TOUPPER ${cfg} CFG)
+        set_target_properties(rfv_${lib} PROPERTIES RUNTIME_OUTPUT_DIRECTORY_${CFG} "${F_SHARED}")
+      endforeach()
+      list(APPEND RFV_FFMPEG_DLLS "${_dll}.dll")
+      # FFmpeg's libraries it links (configure's <library>_FFLIBS: libavutil for libavcodec, both for libavformat),
+      # made before it.
+      separate_arguments(_deps UNIX_COMMAND "${_v_DEPS${lib}}")
+      foreach(d ${_deps})
+        target_link_libraries(rfv_${lib} PRIVATE rfv_${d})
+      endforeach()
+      set(_scope PRIVATE)
+    else()
+      add_library(rfv_${lib} STATIC ${_srcs})
+      set(_scope INTERFACE)
+    endif()
     target_include_directories(rfv_${lib} PRIVATE ${_incs})
     target_compile_definitions(rfv_${lib} PRIVATE HAVE_AV_CONFIG_H BUILDING_${lib} ${_defs})
     target_compile_options(rfv_${lib} PRIVATE "$<$<COMPILE_LANGUAGE:C>:${_copts}>" "$<$<COMPILE_LANGUAGE:ASM>:${_asflags}>")
@@ -201,7 +240,7 @@ function(rfv_ffmpeg)
     separate_arguments(_libs UNIX_COMMAND "${_v_LIBS${lib}}")
     foreach(l ${_libs})
       if(l MATCHES "^-l(.+)$")
-        target_link_libraries(rfv_${lib} INTERFACE "${CMAKE_MATCH_1}")
+        target_link_libraries(rfv_${lib} ${_scope} "${CMAKE_MATCH_1}")
       endif()
     endforeach()
   endforeach()
@@ -209,29 +248,53 @@ function(rfv_ffmpeg)
   target_include_directories(rfv_ffmpeg INTERFACE "${src}" "${bld}/include")
   target_link_libraries(rfv_ffmpeg INTERFACE rfv_avformat rfv_avcodec rfv_avutil)
 
-  # The LGPL's asks for a program that links FFmpeg statically, shipped beside the program (the PC's folder, the VPK):
-  # the notice that FFmpeg is in it, under which licence, built how, where its source is, and how to link the program
-  # again with another FFmpeg; and the licence's text, FFmpeg's own COPYING.LGPLv2.1.
-  string(REPLACE ";" " " _opts "${RFV_FFMPEG_OPTIONS}")
-  file(WRITE "${bld}/FFmpeg-NOTICE.txt"
-    "This program uses FFmpeg (https://ffmpeg.org) ${RFV_FFMPEG_VERSION} to read the game's Bink videos:\n"
-    "libavformat (the bink demuxer), libavcodec (the bink, binkaudio_rdft and binkaudio_dct decoders) and libavutil,\n"
-    "linked statically. FFmpeg is free software under the GNU Lesser General Public License, version 2.1 or later\n"
-    "(the licence's text: COPYING.LGPLv2.1 beside this file). FFmpeg's source was not modified; two of libavutil's\n"
-    "lists of transforms (those of doubles and of 32-bit integers, which Bink does not use) are replaced at the link by\n"
-    "empty ones (game/bink.c), so that their files are not linked.\n"
-    "\n"
-    "FFmpeg's source: ${RFV_FFMPEG_URL}\n"
-    "(SHA-256 ${RFV_FFMPEG_SHA256}), configured with:\n"
-    "  ${_opts}\n"
-    "and the machine's own options (cmake/ffmpeg.cmake and the CMakeLists.txt that call it).\n"
-    "\n"
-    "Linking again with another FFmpeg: the program's whole source is public (https://github.com/retromodding90/Open-rFactor,\n"
-    "the Vita and the PC versions). Change RFV_FFMPEG_URL and RFV_FFMPEG_SHA256 in\n"
-    "cmake/ffmpeg.cmake (or the FFmpeg tree it extracts in the build folder, _deps/rfv_ffmpeg-src) and build again\n"
-    "(platforms/vita/build_vpk.ps1, or platforms/pc/build_pc.ps1): the program is linked with the FFmpeg so built.\n"
-    "\n"
-    "FFmpeg is a trademark of Fabrice Bellard, originator of the FFmpeg project.\n")
+  # The LGPL's asks, shipped beside the program (the PC's folder, the VPK): the notice that the program uses FFmpeg,
+  # under which licence, built how, where its source is, and how to use the program with another FFmpeg (the DLLs
+  # replaced; linked statically, the program linked again); and the licence's text, FFmpeg's own COPYING.LGPLv2.1.
+  string(REPLACE ";" " " _opts "${_options}")
+  if(F_SHARED)
+    string(REPLACE ";" ", " _dlls "${RFV_FFMPEG_DLLS}")
+    file(WRITE "${bld}/FFmpeg-NOTICE.txt"
+      "This program uses FFmpeg (https://ffmpeg.org) ${RFV_FFMPEG_VERSION} to read the game's Bink videos:\n"
+      "libavformat (the bink demuxer), libavcodec (the bink, binkaudio_rdft and binkaudio_dct decoders) and libavutil,\n"
+      "as the shared libraries beside the program (${_dlls}), which it loads when it starts.\n"
+      "FFmpeg is free software under the GNU Lesser General Public License, version 2.1 or later (the licence's text:\n"
+      "COPYING.LGPLv2.1 beside this file). FFmpeg's source was not modified.\n"
+      "\n"
+      "FFmpeg's source: ${RFV_FFMPEG_URL}\n"
+      "(SHA-256 ${RFV_FFMPEG_SHA256}), configured with:\n"
+      "  ${_opts}\n"
+      "and the machine's own options (cmake/ffmpeg.cmake and the CMakeLists.txt that call it).\n"
+      "\n"
+      "Using another FFmpeg: replace the DLLs beside the program with those of another build of FFmpeg of the same major\n"
+      "versions (the numbers in their names) that has the bink demuxer and decoders. Or build them again from the\n"
+      "program's public source (https://github.com/retromodding90/Open-rFactor): change RFV_FFMPEG_URL and\n"
+      "RFV_FFMPEG_SHA256 in cmake/ffmpeg.cmake (or the FFmpeg tree it extracts in the build folder,\n"
+      "_deps/rfv_ffmpeg-src) and build again (platforms/pc/build_pc.ps1).\n"
+      "\n"
+      "FFmpeg is a trademark of Fabrice Bellard, originator of the FFmpeg project.\n")
+  else()
+    file(WRITE "${bld}/FFmpeg-NOTICE.txt"
+      "This program uses FFmpeg (https://ffmpeg.org) ${RFV_FFMPEG_VERSION} to read the game's Bink videos:\n"
+      "libavformat (the bink demuxer), libavcodec (the bink, binkaudio_rdft and binkaudio_dct decoders) and libavutil,\n"
+      "linked statically. FFmpeg is free software under the GNU Lesser General Public License, version 2.1 or later\n"
+      "(the licence's text: COPYING.LGPLv2.1 beside this file). FFmpeg's source was not modified; two of libavutil's\n"
+      "lists of transforms (those of doubles and of 32-bit integers, which Bink does not use) are replaced at the link by\n"
+      "empty ones (game/bink.c), so that their files are not linked.\n"
+      "\n"
+      "FFmpeg's source: ${RFV_FFMPEG_URL}\n"
+      "(SHA-256 ${RFV_FFMPEG_SHA256}), configured with:\n"
+      "  ${_opts}\n"
+      "and the machine's own options (cmake/ffmpeg.cmake and the CMakeLists.txt that call it).\n"
+      "\n"
+      "Linking again with another FFmpeg: the program's whole source is public (https://github.com/retromodding90/Open-rFactor,\n"
+      "the Vita and the PC versions). Change RFV_FFMPEG_URL and RFV_FFMPEG_SHA256 in\n"
+      "cmake/ffmpeg.cmake (or the FFmpeg tree it extracts in the build folder, _deps/rfv_ffmpeg-src) and build again\n"
+      "(platforms/vita/build_vpk.ps1): the program is linked with the FFmpeg so built.\n"
+      "\n"
+      "FFmpeg is a trademark of Fabrice Bellard, originator of the FFmpeg project.\n")
+  endif()
+  set(RFV_FFMPEG_DLLS ${RFV_FFMPEG_DLLS} PARENT_SCOPE)
   set(RFV_FFMPEG_NOTICE "${bld}/FFmpeg-NOTICE.txt" PARENT_SCOPE)
   set(RFV_FFMPEG_LICENSE "${src}/COPYING.LGPLv2.1" PARENT_SCOPE)
   set(RFV_FFMPEG_SOURCE_DIR "${src}" PARENT_SCOPE)

@@ -338,6 +338,50 @@ PAGE`, `AUTOJOIN FAILURE PAGE`); `Auto Exit` quits after leaving.
 MAP`, `MPCLIENTCHAT`, `HOST CIRCUIT SELECT TRACK INFO`, `HOST CIRCUIT SELECT WEATHER`, `MP_HOST`, `MPHOSTCHAT`
 (`spec_pages_osc` §4.2).
 
+### 3.9 The pages' gizmos one by one (H, read on 10 December 2026; the port's issue 5)
+
+- **The rules page's first three rows** (`MPRULESSETTINGS`): `APP_SpinBox_GameOpt_MP_RCRankType`, `_RCRankMin` and
+  `_RCRankMax` edit `Multiplayer.ini`'s `RC Rank Type` (0 to 3, wrapping: "None", "Overall", "Series", "Vehicle"),
+  `RC Rank Minimum` (0 to 0.99) and `RC Rank Maximum` (0.01 to 1), by 0.01 a press; a bound's text is "None" at its open
+  end (the minimum at 0, the maximum at 1), else "%.2f". The keys are registered with the file (`sub_447130`) and written
+  "%.5f" as its other decimals. The three values travel in the server information; a joining driver's RaceCast rank is
+  compared with them only through the RaceCast plugin, and without it the join is not refused (M).
+- **The monitor's Next Session, Boot and Add AI** (`MPHOSTGRID`, `MP HOST GRID MONITOR`; `sub_4D9110`): Next Session
+  is active in a race weekend or a championship (modes 3 and 4) and on the multiplayer's server, sessions 1 to 6 (not
+  after the race); Boot in mode 5 on the server once a row of the grid is chosen; Add AI in mode 5 when `sub_525DD0`
+  with 1 allows one: not in the race, a free AI slot among the 32 (72 to 103), the cars loaded plus one within the rFm's
+  `Max Opponents` plus one (20 by default), the server's AI plus one within `Maximum AI`. Its press adds an AI car on the
+  network ("Could not generate multiplayer AI opponent with filter "%s""; after an edited grid, "AI added after
+  qualifying positions were manually edited..."). Finish is hidden in multiplayer (modes 2 to 4 only).
+- **The list's texts of the server picked** (`APP_TextValues_MPInfo_*`, `sub_4C8AD0`): the session "Test Day",
+  "Practice" (the first), "Practice 2" to "Practice 4", "Qualifying", "Warmup", "Race"; the laps left "%d", or "N/A"
+  when the server's field says none; the time left "h:mm:ss", or "N/A"; the data rate "%d kbps" of the server's rate;
+  the flag rules by name ("None", "Black Only", "Full"); the damage "%u%%"; the upgrade credits as money; the series by
+  the installed rFm's own name for "<file>.rfm", else the file's base name. Each is set in English; the class marks its
+  text as the `APP_TextValue_*` classes' (its constructor `sub_4ED300` calls `sub_508B10` with 1), so the whole text is
+  looked up in the dictionary at each drawing ("Full" is "Pieno" in Italian, "Complet" in French).
+- **The list's check boxes** (`APP_CheckBox_DrivingAid_*`, eleven, and `APP_CheckBox_FreeDrivingViews`; `sub_4C4B60`):
+  read only, they show the server picked: an aid ticked when the server allows it at any level (its bit in the server
+  information's word of allowed aids, in the order of the server's levels: traction control, ABS, stability, shifting,
+  clutch, invulnerability, opposite lock, steering help, braking help, spin recovery, auto pit), the free driving views
+  ticked when no view is forced (the word's bits 13 and 14 at 0); no server picked, none ticked (the box's state,
+  `sub_501A30`).
+- **RACE SETTINGS** (`MP CLIENT SETTINGS VIEW`, `APP_TextValue_MPSetting_*`, `sub_4E0DB0`; the attribute "spinner blank
+  gizmo client MP": the value in Font1 from Offset_Pair 0, the caption in Font2 right against Offset_Pair 2 from
+  Offset_Pair 1): the eleven aids' allowed levels in the rules page's words (§3.4); the AI's strength and aggression
+  "---"; the damage "%d%%"; the flag rules "None", "Black Only", "Full" (bounded to 0..2); the fuel and the tyres "Off",
+  "Normal", then "X%d"; the mechanical failures "Off", "Normal", "Time Scaled", "Selected Season"; the data rate "%d
+  kbps" while connected; the weather "Sunny", "Overcast", "Raining", "Monsoon", "Changing weather", "Selected Season",
+  else "..."; the race's length "%d laps" without a time, the time "%d mins" under an hour, else "%.1f hours", "%d laps,
+  <time>" with both; the start: 3 takes the series' `FormationAndStart` (the track's GDB, then the rFm's), then
+  "Standing", "Formation/Standing", "Rolling", else "?"; the start time: -1 the series' `RaceStart` "h:mm" (none: "Track
+  Default"), -3 "Random", -2 "Random Daytime", else "h:mm" in 12 hours with "AM" or "PM"; the time scale -1 "Use Race
+  %", 0 "None", 1 "Normal", else "X%d". Each word goes through the dictionary, and the whole text again at its drawing.
+- **Spectate** (`MPSETTINGS`, `APP_SpinBox_MultiGameSpectate`): `Spectator Mode`, "Off" and "On", each arrow turning
+  it.
+- **Not commands of the game**: `/addai`, `/addai <N>`, `/nextsession`, `/boot` and `/bootai` (§4.3's list is whole,
+  read again on 10 December 2026); the dedicated program's votes have `addai`, `add5ai` and `nextsession` (§5.2.1).
+
 ---
 
 ## 4. Chat, Quick Chat and the slash commands

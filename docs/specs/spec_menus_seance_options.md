@@ -461,7 +461,7 @@ The player's PLR (`Basic Rules=2`) has exactly the Strict values (§10.4).
 | X4 | Circle = `MAIN MENU` + `race_unload` from any page; Start in the menu quits the application | `main.c` l. 1436–1438, 1516–1523 |
 | X5 | No results file | — |
 | X6 | Game modes numbered Practice 2, Grand Prix 3; the exe: Practice 1, Quick Race 2 | `main.c` l. 884 (belongs to the agent of the pre-track path; this document depends on it) |
-| X7 | Gizmos of the monitor shown with their OSC example text (weather) | `main.c` `draw_gizmo` → `wants_caption` |
+| X7 | Gizmos of the monitor shown with their OSC example text (weather) | `main_draw.c` `draw_gizmo` → `wants_caption` |
 | X8 | No text entry (`TEXTINPUT_*`) apart from the garage's numbered name | `apps.c` l. 2216, `garage.c` |
 
 ---

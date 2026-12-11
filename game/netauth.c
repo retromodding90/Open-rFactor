@@ -1,4 +1,6 @@
-/* SPDX-License-Identifier: GPL-3.0-or-later */
+/* SPDX-License-Identifier: MPL-2.0 */
+/* Copyright (c) 2026 retromodding90 and the Open-rFactor contributors */
+/* The password's channel (netauth.h): Monocypher's primitives put together, nothing computed here. */
 #include "netauth.h"
 
 #include "third_party/monocypher/monocypher-ed25519.h"
@@ -6,8 +8,6 @@
 
 #include <stdlib.h>
 #include <string.h>
-
-/* The password's channel (netauth.h): Monocypher's primitives put together, nothing computed here. */
 
 void netauth_keypair(const uint8_t secret[NETAUTH_KEY], uint8_t pub[NETAUTH_KEY]) {
     crypto_x25519_public_key(pub, secret);

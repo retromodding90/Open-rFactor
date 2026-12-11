@@ -636,7 +636,7 @@ no multiplayer.
 
 ### 8.5 In the port (18 November 2026)
 
-- `race.c` `cameras_frame` (at the start of `race_offscreen_prepare`, once per frame, before the mirror, the vibration of the
+- `race_cameras.c` `cameras_frame` (at the start of `race_draw.c` `race_offscreen_prepare`, once per frame, before the mirror, the vibration of the
   cockpit and the views): the followed car posed at the frame's clock (`follow_set`, the drawn pose), then the view
   moved by dt_s (the time of the steps since the previous tick plus the change of the advance of the drawn poses: the
   change of the drawn clock, 0.5 s at most) and by dt_r (the real time measured between two ticks; word `steps=N`:

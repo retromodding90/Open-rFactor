@@ -1,4 +1,5 @@
-/* SPDX-License-Identifier: GPL-3.0-or-later */
+/* SPDX-License-Identifier: MPL-2.0 */
+/* Copyright (c) 2026 retromodding90 and the Open-rFactor contributors */
 /* The fuzz target of a mod's HLSL shaders (hlsl_read: the conditionals of its defines, the globals, the registers, the
    inputs and outputs, the port's entries around the mod's), hlsl.c itself built into tools/filefuzz; its vertex and
    pixel shader texts are the input (filefuzz's shaders_read_file). */

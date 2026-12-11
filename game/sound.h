@@ -1,11 +1,11 @@
-/* SPDX-License-Identifier: GPL-3.0-or-later */
-#pragma once
-
-#include "menu.h"
-
+/* SPDX-License-Identifier: MPL-2.0 */
+/* Copyright (c) 2026 retromodding90 and the Open-rFactor contributors */
 /* Game sound on top of audio.c, driven by rFactor's own files: UI.OSC gizmo sounds (UIData\UISounds), the Music
    folder, the vehicle .sfx, GameData\Sounds\Ambient|Secondary|Default and the commentary/spotter script.
    Volumes follow the player file's [ Sound Options ] through settings_value(). */
+#pragma once
+
+#include "menu.h"
 
 enum { SOUND_UI_CLICK = GIZMO_SOUND_CLICK, SOUND_UI_FOCUS = GIZMO_SOUND_FOCUS, SOUND_UI_RELEASE = GIZMO_SOUND_RELEASE };
 enum { SOUND_SURF_DRY, SOUND_SURF_WET, SOUND_SURF_GRASS, SOUND_SURF_DIRT, SOUND_SURF_GRAVEL, SOUND_SURF_RUMBLE };
@@ -110,15 +110,16 @@ void sound_config_changed(void);
 /* The series' archive changed what some sound files are (modfs.h modfs_select; in the menus, no car loaded): the cars'
    banks and samples kept are dropped (read again at the next load) and the menus' sounds read again. */
 void sound_files_changed(void);
-/* Port choice ~Series Refresh (apps.c series_refresh): the menus' sounds read again from the new series' OptionsSounds
-   (its ConfigOverrides, else Config.ini), as a start on it reads them, the cars' sounds dropped (sound_files_changed);
-   out gets a line for the log. */
+/* Port choice ~Series Refresh (apps_widgets.c series_refresh): the menus' sounds read again from the new series'
+   OptionsSounds (its ConfigOverrides, else Config.ini), as a start on it reads them, the cars' sounds dropped
+   (sound_files_changed), and its music played at once (the track of the series left goes out over a second, one of
+   the new MusicDir's comes in); out gets a line for the log. */
 void sound_series_refresh(char *out, size_t cap);
-/* Port tools ("carsurvey", apps.c apps_car_survey; "soundsurvey", apps_sound_survey): a vehicle's bank as its load reads
-   it (bank_read: default.sfx, then the car's .sfx found from the VEH's folder and its upgrade levels' SFX= lines; ai:
-   an AI car's levels), told to fn item by item without loading a sample: kind SOUND_SURVEY_BANK the .sfx (where its
-   path, 0 not found; name the VEH's Sounds= value), SOUND_SURVEY_DEFAULTS the default.sfx read (where, 0 none),
-   SOUND_SURVEY_UPGRADES the SFX= lines of its upgrade levels (name their count, why their types and levels),
+/* Port tools ("carsurvey", apps_surveys.c apps_car_survey; "soundsurvey", apps_sound_survey): a vehicle's bank as its
+   load reads it (bank_read: default.sfx, then the car's .sfx found from the VEH's folder and its upgrade levels' SFX=
+   lines; ai: an AI car's levels), told to fn item by item without loading a sample: kind SOUND_SURVEY_BANK the .sfx
+   (where its path, 0 not found; name the VEH's Sounds= value), SOUND_SURVEY_DEFAULTS the default.sfx read (where, 0
+   none), SOUND_SURVEY_UPGRADES the SFX= lines of its upgrade levels (name their count, why their types and levels),
    SOUND_SURVEY_LONG a value of the car's .sfx longer than the port keeps (name the key, why the value), then each sound
    of each view that names a sample (slot "in engine power 1"...; name with ".wav" added as the game opens it; gain;
    origin the step of the reading that named it, "default.sfx", "sfx", "upgrade"): SOUND_SURVEY_GAME found the game's
@@ -162,15 +163,20 @@ void sound_car_unload(void);
 /* Another car's sounds (vehicle 1 + i): read once per .veh; sound_other_loaded tells whether car already has them. */
 int sound_other_load(int car, const char *veh_path);
 int sound_other_loaded(int car, const char *veh_path);
+/* ~Opponent Sounds At The Load (port.h): at the session's load, the files an AI car's bank will read gathered (its
+   upgrade levels set as for sound_other_load), then read together on the worker threads (sound_others_read); the bank
+   is still made when the car first sounds, from them. */
+void sound_other_prepare(const char *veh_path);
+void sound_others_read(void);
 void sound_other(int car, const SoundOther *o);
 /* Once per step of the field, after sound_car_update and every sound_other: the vehicles' sounds, the ambience and the
    voices (spec_son 2.2). */
 void sound_field_frame(float dt);
 /* The listener (spec_son 2.4), once per drawn frame: the camera's eye and what it looks at; inside: it rides in a car. */
 void sound_listener(const float eye[3], const float target[3], int inside);
-/* What the camera manager gives the listener after it (sub_43C7B0, spec_son 13.6), once per drawn frame: pos, the
-   trackside camera's ListenerPos (0: the eye); vel, the watched car's velocity for the cameras of the vehicle (0: the
-   camera's own moves); vol, the camera's ListenerVol (1 without), a factor of every voice's gain. */
+/* What the camera manager gives the listener after it (spec_son 13.6), once per drawn frame: pos, the trackside
+   camera's ListenerPos (0: the eye); vel, the watched car's velocity for the cameras of the vehicle (0: the camera's
+   own moves); vol, the camera's ListenerVol (1 without), a factor of every voice's gain. */
 void sound_listener_cam(const float pos[3], const float vel[3], float vol);
 /* The AI car watched on the monitor: its own sounds when its .sfx differs from the player's; 0 = the player's. */
 void sound_car_watch(const char *veh_path);
@@ -179,7 +185,7 @@ void sound_car_update(const SoundCarState *s, float dt);
 /* Once per drawn frame, with the camera and car poses of that frame: camera-to-car distance, m (0 or less when the
    camera rides in the car). The Doppler shift comes from these samples timed on the dt of sound_car_update. */
 void sound_car_camera(float distance);
-/* Back to the monitor (sub_54A620): every voice and stream stopped at once; what the vehicles still ask sounds again. */
+/* Back to the monitor: every voice and stream stopped at once; what the vehicles still ask sounds again. */
 void sound_stop_all(void);
 /* Freezes car and effect voices (pause menu) without losing their state. */
 void sound_pause_car(int paused);
@@ -192,7 +198,6 @@ void sound_tdf_road(const char *inside, const char *outside);
 /* Crowd loop and start/pit one-shots; distance is camera to the nearest grandstand, m. */
 void sound_track_load(const char *gdb_path);
 void sound_track_unload(void);
-void sound_crowd(float distance);
 void sound_event(int event);
 /* 1 when the event's sound is loaded (the screenshot's: with the session's sounds). */
 int sound_event_ready(int event);
@@ -225,11 +230,11 @@ int sound_thunder(int file, float volume);
 void sound_weather_session(int storms);
 int sound_weather_thunder(float distance, float intensity);
 void sound_weather_rain(float rain);
-/* The chat box's new line (options\chatMessageIn.wav of SoundDir, sub_54AA40(4)); 0 when the file is not installed (the
-   game's installation has none). */
+/* The chat box's new line (options\chatMessageIn.wav of SoundDir); 0 when the file is not installed (the game's
+   installation has none). */
 int sound_chat_in(float volume);
 /* A vehicle's sound by the game's number (0..60, the .sfx's), its priority (0..3), volume and pitch: the replay's class
-   2, sub-type 0 events (sub_5AFDA0 on the replayed car); car 0 the player's, 1 + i the AI car i. */
+   2, sub-type 0 events (on the replayed car); car 0 the player's, 1 + i the AI car i. */
 void sound_vehicle_ask(int car, int id, int prio, float vol, float pitch);
 /* The gear changes' and the hits' sounds asked (car, number, priority, volume and pitch before the driver's ratio): the
    replay's recorder writes them as the game's class 2, sub-type 0 events. */
@@ -240,5 +245,3 @@ void sound_test_log(int every);
 /* Port tool: the "prof engine:" line (the player's engine as the sound took it since the last line), reset. */
 void sound_prof_line(char *out, size_t cap);
 void sound_test_take(void (*emit)(const char *line));
-/* Maps a TDF "Sound=" name (dry, grass, gravel, rumble...) to SOUND_SURF_*. */
-int sound_surface(const char *tdf_sound, int wet);

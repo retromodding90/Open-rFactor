@@ -83,7 +83,7 @@ The value is fixed when the track is loaded.
 - For a candidate car B, the filters of §1.2 and §1.3 are then applied, then the fine test (§2 to
   §4). Corrected on 22 November 2026: this said "With at most 13 cars, a brute double loop is enough on the Vita"; the field goes up
   to 104 cars (`GAME_FIELD_MAX`; the Vita's limit is the port choice `~Max Opponents`), and the port walks the
-  session's search grid like the game (`physics.c` `coll_pass`, `spec_collisions_joueur.md` §25).
+  session's search grid like the game (`physics_collision.c` `coll_pass`, `spec_collisions_joueur.md` §25).
 
 ---
 
@@ -409,7 +409,7 @@ For each record of A, with δ possibly normalised:
 | Element | Where in the port |
 |---|---|
 | Hull `CollTarget=True` of the GEN as the target. The port takes the bounding box of the feelers of the current car (all the cars share the HDV). | `physics.c:1556-1568`, `1587-1679` |
-| Collision pass at 40 Hz, separate from the sub-steps, and AI-AI rate of the PLR. The port tests at each AI step and at each sub-step. | `ai.c:1833-1834` (`set_traffic` then `phys_step_ai`), `race.c:1279-1286` |
+| Collision pass at 40 Hz, separate from the sub-steps, and AI-AI rate of the PLR. The port tests at each AI step and at each sub-step. | `ai_traffic.c:1833-1834` (`set_traffic` then `phys_step_ai`), `race.c:1279-1286` |
 | Plastic impulse with effective mass, rotation (Δω), friction μ 0.25 / 0.35, applied **to both cars**. The port only cancels the closing speed of the current car, without rotation or friction, and the other does not react. | `physics.c:2434-2451`, `2485-2488` |
 | Position correction shared according to the masses. The port removed it on purpose, but with the depth of a whole box. On the PC it is the penetration of the feeler's end beyond the hull, small. | comment `physics.c:2395-2401` |
 | Max/sum normalisation of the multiple contacts (J and δ). | absent |

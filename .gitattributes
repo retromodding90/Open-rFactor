@@ -7,3 +7,5 @@
 *.jpg binary
 # Fonts: never a line-ending conversion.
 *.woff2 binary
+# The pit crew's sealed packs (game/crewpack.h): never a line-ending conversion.
+*.pak binary

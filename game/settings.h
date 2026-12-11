@@ -1,4 +1,7 @@
-/* SPDX-License-Identifier: GPL-3.0-or-later */
+/* SPDX-License-Identifier: MPL-2.0 */
+/* Copyright (c) 2026 retromodding90 and the Open-rFactor contributors */
+/* The menus' options (settings.c): one option widget a key of the player's files, loaded, stepped and saved, and its
+   value read by the game. */
 #pragma once
 
 #include <stddef.h>
@@ -36,9 +39,18 @@ typedef struct SettingDef {
    of a pixel rounded); SLIDER_KEEP its pixel kept when the page is shown again (the class's refresh does not set it
    back to 0); the text "%d%%" of the value x 100 cut towards zero (SLIDER_CUT), of the share of the range x 100 cut
    towards zero (SLIDER_SHARE), of 5 x the notch on 41 notches over the range, the value held on its notch
-   (SLIDER_NOTCH); otherwise "%d%%" of the value x 100 + 0.5 (an integer: of the value); SLIDER_NO_ARROWS: the class
-   has no arrow keys (the port's pad moves it by one pixel). */
-enum { SLIDER_INT = 1, SLIDER_KEEP = 2, SLIDER_CUT = 4, SLIDER_SHARE = 8, SLIDER_NOTCH = 16, SLIDER_NO_ARROWS = 32 };
+   (SLIDER_NOTCH), of the value over the range's width x 100 cut towards zero (SLIDER_WIDTH); otherwise "%d%%" of the
+   value x 100 + 0.5 (an integer: of the value); SLIDER_NO_ARROWS: the class has no arrow keys (the port's pad moves
+   it by one pixel). */
+enum {
+    SLIDER_INT = 1,
+    SLIDER_KEEP = 2,
+    SLIDER_CUT = 4,
+    SLIDER_SHARE = 8,
+    SLIDER_NOTCH = 16,
+    SLIDER_NO_ARROWS = 32,
+    SLIDER_WIDTH = 64
+};
 
 /* Loads UserData/<player>/<player>.plr, the controller file it names, then rfvita_options.ini (the port's own
    saves, which win). Keys written by older builds under port-only names are renamed to the game's keys. */
@@ -60,15 +72,14 @@ void settings_set(const SettingDef *def, float value);
    options (spec_menus_seance_options 6.1). */
 void settings_step(const SettingDef *def, int dir);
 /* The DISPLAY preset (Basic Display) written again with its kept value, as the game does at every frame its spinner is
-   drawn (sub_4DACA0 -> sub_458600, spec_affichage_restes 3): Basic .. Ultra their keys, Auto by its rule from
-   Config.ini's ObjDetail and TexDetail. Saved only when a key changed. */
+   drawn (spec_affichage_restes 3): Basic .. Ultra their keys, Auto by its rule from Config.ini's ObjDetail and
+   TexDetail. Saved only when a key changed. */
 void settings_display_preset_frame(int obj_detail, int tex_detail);
 /* Test word "presettest" (autotest.txt): the DISPLAY preset's keys for each level, Auto for several Config.ini pairs. */
 void settings_display_preset_test(void (*log)(const char *line));
-/* A profile just made (sub_4EB2B0 -> sub_459800): DISPLAY other than Custom becomes Ultra, then Difficulty, Basic
-   Rules, DISPLAY and Basic Audio are written again with their kept values. */
+/* A profile just made: DISPLAY other than Custom becomes Ultra, then Difficulty, Basic Rules, DISPLAY and Basic Audio
+   are written again with their kept values. */
 void settings_new_profile_presets(int obj_detail, int tex_detail);
-float settings_fraction(const SettingDef *def);
 void settings_set_fraction(const SettingDef *def, float t);
 void settings_text(const SettingDef *def, char *out, size_t cap);
 /* A slider's range: its class's (slider_min, slider_max) when given, else the key's. */
@@ -80,6 +91,10 @@ void settings_slider_snap(const SettingDef *def, float value);
    A gizmo name (APP_SLIDER_...) returns that widget's value in percent, for callers written before the widget
    had its real key. */
 float settings_value(const char *key, float fallback);
+/* A number that changes each time a value may have changed (settings_touch: every write of the table, a port
+   choice replaced for the run): what reads a value often keeps it until the number moves (port.c port_value). */
+unsigned settings_serial(void);
+void settings_touch(void);
 /* The PLR's Pitcrew Detail as the crews and the grid's hostesses read it: 2 with ~Pit Crew Full Detail (port.h), else
    the player's value (0..2). */
 int settings_pitcrew_detail(void);
@@ -104,7 +119,7 @@ void settings_put_port(const char *key, float value);
 /* The items of CONTROLS (Basic Controls), "Custom|Keyboard|<controller 1>|<controller 2>" on the game's path of
    controls.c; 0 the Vita's "Custom|PS Vita". */
 void settings_basic_labels(const char *labels);
-/* The drivers' spinners of the player's car (sub_4DBF60): its n drivers' names (4 at most). */
+/* The drivers' spinners of the player's car: its n drivers' names (4 at most). */
 void settings_driver_labels(const char (*names)[64], int n);
 /* Championship (spec_reglages E.3). The 26 per-mode options of the career file's season block (GAMEOPT_*, RACECOND_*,
    MECHFAIL_rate) are the championship's values: filled from the current season when the career is read (a key the

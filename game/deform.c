@@ -1,4 +1,7 @@
-/* SPDX-License-Identifier: GPL-3.0-or-later */
+/* SPDX-License-Identifier: MPL-2.0 */
+/* Copyright (c) 2026 retromodding90 and the Open-rFactor contributors */
+/* The deformation of the cars' bodies (deform.h): the damage file's settings, the dents planned and applied to the
+   vertices within the game's limits. */
 #include "deform.h"
 
 #include "simmath.h"
@@ -9,13 +12,13 @@
 #include <string.h>
 #include <strings.h>
 
-/* The game's constants of the operations (sub_58A830): a dent reaches |v| + 0.12 m from its point; the trim (type 1)
-   leaves every vertex within 7.5 cm of its rest place (0.005625 its square, as the game compares). */
+/* The game's constants of the operations: a dent reaches |v| + 0.12 m from its point; the trim (type 1) leaves every
+   vertex within 7.5 cm of its rest place (0.005625 its square, as the game compares). */
 #define DENT_REACH_ADD 0.12f
 #define TRIM_LEN 0.075f
 #define TRIM_LEN2 0.0056250002f
 
-/* ---- the settings (sub_58F0A0) ---- */
+/* ---- the settings ---- */
 
 static const char *skip_space(const char *p) {
     while (*p == ' ' || *p == '\t') p++;
@@ -65,8 +68,8 @@ void deform_settings_read(DeformSettings *s, const char *text) {
         }
         while (*text == '\n' || *text == '\r') text++;
         line[len] = 0;
-        /* The game reads these keys on any line of the file (sub_60B4C0 for each line, no section): DefaultLimit's last
-           value, each RestrictionLimit for the spheres after it, each sphere in its order. */
+        /* The game reads these keys on any line of the file (each line, no section): DefaultLimit's last value, each
+           RestrictionLimit for the spheres after it, each sphere in its order. */
         if (line_values(line, "DefaultLimit", v, 1) == 1) {
             def = v[0];
         } else if (line_values(line, "RestrictionLimit", v, 1) == 1) {
@@ -107,7 +110,7 @@ float deform_limit2(const DeformSettings *s, const float rest[3]) {
     return l;
 }
 
-/* ---- the list (sub_58CD40, sub_58A830) ---- */
+/* ---- the list ---- */
 
 static int op_same(const DeformOp *a, const DeformOp *b) {
     return a->type == b->type && a->time == b->time && a->p[0] == b->p[0] && a->p[1] == b->p[1] && a->p[2] == b->p[2] &&
@@ -149,7 +152,7 @@ void deform_list_to(DeformList *l, float t, int from_hint, DeformPlan *plan) {
 
 void deform_list_put(DeformList *l, const DeformOp *op, DeformPlan *plan) {
     int i, k;
-    /* A repair of either kind (sub_58CFC0, sub_58D010) is put only in a list that holds an operation. */
+    /* A repair of either kind is put only in a list that holds an operation. */
     if (op->type != DEFORM_DENT && l->n == 0) {
         plan->reset = 0;
         plan->from = 0;
@@ -198,7 +201,7 @@ int deform_plan_any(const DeformList *l, const DeformPlan *plan) {
     return 0;
 }
 
-/* ---- the vertices (sub_58A010, sub_58A830) ---- */
+/* ---- the vertices ---- */
 
 int deform_field_lists(const DeformSettings *s, const float *rest, int rest_stride, const float *lim2, int n, int **field_at, int **field_v) {
     int f, i, total = 0, *at, *list = 0;
@@ -283,7 +286,7 @@ static void field_push(const DeformSphere *sp, float *q, const float *r) {
 
 int deform_apply(const DeformSettings *s, const DeformRule *rule, DeformSet *set, const DeformOp *op) {
     int i, j, moved = 0;
-    /* Type 2: every vertex at its rest place; type 1: every vertex within 7.5 cm of it (sub_58A830). */
+    /* Type 2: every vertex at its rest place; type 1: every vertex within 7.5 cm of it. */
     if (op->type == DEFORM_REPAIR) {
         deform_reset(set);
         return set->n;

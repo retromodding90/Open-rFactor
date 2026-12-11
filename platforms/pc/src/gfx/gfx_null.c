@@ -1,4 +1,5 @@
-/* SPDX-License-Identifier: GPL-3.0-or-later */
+/* SPDX-License-Identifier: MPL-2.0 */
+/* Copyright (c) 2026 retromodding90 and the Open-rFactor contributors */
 /*
  * The null renderer (Headless=1; docs/PORTING_PC.md "Rendering (step C)"): all of gfx.h without drawing anything, so
  * that the game's logic runs as fast as the machine goes (tests without a window). It answers what the logic needs and
@@ -147,6 +148,10 @@ static void n_depth_func(int func) {
     (void)func;
 }
 
+static void n_depth_far(int on) {
+    (void)on;
+}
+
 static void n_cull(int on) {
     (void)on;
 }
@@ -259,8 +264,10 @@ static const void *n_buf_peek(int kind, unsigned buf) {
     return 0;
 }
 
+/* A buffer's storage in plain memory: plat_large_malloc, which on the PC (no large space) is malloc of at least one
+   byte, freed by free. */
 static void *n_block_new(size_t bytes) {
-    return malloc(bytes ? bytes : 1);
+    return plat_large_malloc(bytes);
 }
 
 static void n_block_free(void *block) {
@@ -483,6 +490,10 @@ static unsigned n_screen_depth_copy(void) {
     return 0;
 }
 
+static int n_screen_samples(void) {
+    return 1;
+}
+
 static unsigned n_target_depth_copy(void) {
     return 0;
 }
@@ -492,6 +503,10 @@ static void n_world(int on, int x, int y, int w, int h) {
 }
 
 static void n_post(const GfxPost *p) {
+    (void)p;
+}
+
+static void n_post_prepare(const GfxPost *p) {
     (void)p;
 }
 
@@ -516,6 +531,22 @@ static unsigned n_prog_default_map(int which) {
 
 static void n_prog_arrays(GfxProg *p, const GfxLayout *l) {
     (void)p, (void)l;
+}
+
+static int n_prog_prepare(GfxProg *p, const GfxLayout *l, int blend, int src, int dst) {
+    (void)p, (void)l, (void)blend, (void)src, (void)dst;
+    return 0;
+}
+
+static int n_prog_prepare_target(GfxProg *p, const GfxLayout *l, int blend, int src, int dst, int flags) {
+    (void)p, (void)l, (void)blend, (void)src, (void)dst, (void)flags;
+    return 0;
+}
+
+static void n_prog_prepared_wait(void) {
+}
+
+static void n_warm_up(void) {
 }
 
 static void n_prog_bones(GfxProg *p, const float *rows, int n) {

@@ -1,4 +1,6 @@
-/* SPDX-License-Identifier: GPL-3.0-or-later */
+/* SPDX-License-Identifier: MPL-2.0 */
+/* Copyright (c) 2026 retromodding90 and the Open-rFactor contributors */
+/* Frame cost accounting (prof.h): the clock, the parts' times summed, and the prof and perf lines of log.txt. */
 #include "prof.h"
 
 #include "lang.h"

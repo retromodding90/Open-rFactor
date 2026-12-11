@@ -1,9 +1,11 @@
-/* SPDX-License-Identifier: GPL-3.0-or-later */
+/* SPDX-License-Identifier: MPL-2.0 */
+/* Copyright (c) 2026 retromodding90 and the Open-rFactor contributors */
 /* The port's rain on the cars: the drops landing and the runs (rainfx.h rainfx_maps_frame; the maps themselves are the
    backend's, gfx.h gfx_rain_maps). Drawing only; the random draws are the port's own, never the game's. */
 #include "rainfx.h"
 
 #include "port.h"
+#include "scalar.h"
 
 #include <math.h>
 #include <stdlib.h>
@@ -38,18 +40,10 @@ static struct {
     int idle;  /* steps since the last landing or run */
 } M;
 
-static float sat(float x) {
-    return x < 0.0f ? 0.0f : x > 1.0f ? 1.0f : x;
-}
-
 /* xorshift32, seeded once with a constant: the same drops in every run of the same frames */
 static float rnd(void) {
-    uint32_t x = M.rng ? M.rng : 0x9E3779B9u;
-    x ^= x << 13;
-    x ^= x >> 17;
-    x ^= x << 5;
-    M.rng = x;
-    return (float)(x >> 8) * (1.0f / 16777216.0f);
+    if (!M.rng) M.rng = 0x9E3779B9u;
+    return xorshift_unit(&M.rng);
 }
 
 /* An object's own random number: the fraction of K times its seed (K 1357, 2577.229, 3357.6125). */
@@ -208,10 +202,10 @@ static void fixed_make(void) {
             float nx = h[(size_t)y * RM_FIXED + (size_t)((x - 1) & (RM_FIXED - 1))] - h[(size_t)y * RM_FIXED + (size_t)((x + 1) & (RM_FIXED - 1))];
             float ny = h[(size_t)((y - 1) & (RM_FIXED - 1)) * RM_FIXED + (size_t)x] - h[(size_t)((y + 1) & (RM_FIXED - 1)) * RM_FIXED + (size_t)x];
             uint8_t *o = &rgba[((size_t)y * RM_FIXED + (size_t)x) * 4];
-            o[0] = (uint8_t)(sat(0.5f + 2.0f * nx) * 255.0f + 0.5f);
-            o[1] = (uint8_t)(sat(0.5f + 2.0f * ny) * 255.0f + 0.5f);
+            o[0] = (uint8_t)(clamp01(0.5f + 2.0f * nx) * 255.0f + 0.5f);
+            o[1] = (uint8_t)(clamp01(0.5f + 2.0f * ny) * 255.0f + 0.5f);
             o[2] = c > 0.0f ? 255 : 0;
-            o[3] = (uint8_t)(sat(c) * 255.0f + 0.5f);
+            o[3] = (uint8_t)(clamp01(c) * 255.0f + 0.5f);
         }
     M.fixed = gfx_tex_rgba_mips(rgba, RM_FIXED, RM_FIXED, 1, 1).tex;
     free(h);
@@ -241,7 +235,7 @@ void rainfx_maps_frame(void) {
     M.sacc -= k * 0.02;
     /* the threshold of a run: lower at speed (full at 200 km/h) and in a heavy rain */
     v = rainfx_car_speed(0);
-    mm = sat(0.018f * fabsf(v));
+    mm = clamp01(0.018f * fabsf(v));
     mm = mm + (1.0f - mm) * 0.3f * now->W;
     thr = 0.99f + (0.93f - 0.99f) * mm;
     M.nd = M.nr = 0;

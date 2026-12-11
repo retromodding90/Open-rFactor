@@ -1,4 +1,5 @@
-/* SPDX-License-Identifier: GPL-3.0-or-later */
+/* SPDX-License-Identifier: MPL-2.0 */
+/* Copyright (c) 2026 retromodding90 and the Open-rFactor contributors */
 /* The kiosk of Config.ini's [AUTOLAUNCH] (kiosk.h; spec_petits_systemes 9). Own code after the behaviour read in the exe. */
 #include "kiosk.h"
 
@@ -19,7 +20,7 @@ static struct {
     int launched, seen;
 } g_k;
 
-/* The six names of Mode= (off_742E00): the first is no mode. */
+/* The six names of Mode=: the first is no mode. */
 static const char *const k_modes[6] = {"None", "QuickRace", "Replay", "MultiServer", "MultiClient", "Movie"};
 
 static void trim(char *s) {
@@ -54,7 +55,7 @@ void kiosk_read(const char *root) {
         if (c) *c = 0;
         trim(line);
         if (line[0] == '[') {
-            /* The section's lines run to the next section (sub_60AE60 returns 1 at a section). */
+            /* The section's lines run to the next section (the game's line reader stops at a section). */
             in = strstr(line, "[AUTOLAUNCH]") != 0;
             continue;
         }
@@ -86,16 +87,8 @@ int kiosk_mode(void) {
     return g_k.mode;
 }
 
-float kiosk_launch_time(void) {
-    return g_k.launch_time;
-}
-
 const char *kiosk_vcr_file(void) {
     return g_k.vcr_file;
-}
-
-int kiosk_vcr_cycle(void) {
-    return g_k.vcr_cycle;
 }
 
 int kiosk_idle(int at_main, int unchanged, float dt) {
@@ -116,10 +109,6 @@ int kiosk_idle(int at_main, int unchanged, float dt) {
 
 void kiosk_idle_reset(void) {
     g_k.idle = 0;
-}
-
-float kiosk_idle_time(void) {
-    return g_k.idle;
 }
 
 void kiosk_set_launched(int on) {

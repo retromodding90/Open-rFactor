@@ -1,4 +1,5 @@
-/* SPDX-License-Identifier: GPL-3.0-or-later */
+/* SPDX-License-Identifier: MPL-2.0 */
+/* Copyright (c) 2026 retromodding90 and the Open-rFactor contributors */
 /* The fuzz targets of the readers a downloaded file goes through (docs/MULTIPLAYER.md, step 3, "Security"): the port
    reads a downloaded mod only through the readers it reads an installed one with, so each of them gets the same
    treatment as the protocol's (tools/netfuzz): random and mutated inputs, each copied to the very end of a page whose next
@@ -291,6 +292,23 @@ static int one(int t, const uint8_t *p, size_t n) {
             }
         }
         netzip_free(&z);
+        /* a client's map of some members (netzip_member_pieces over a read without the local headers, netarc_map_some):
+           whatever comes, a member's pieces start with its local header and follow each other to the directory at most,
+           each of 1 to NET_ZIP_PIECE bytes */
+        if (netzip_read(&io, 0, 0, &z, why, sizeof(why)) != NETZIP_REFUSED) {
+            for (i = 0; i < z.n; i++) {
+                int k, c = netzip_member_pieces(&io, &z, i, 0, 0);
+                uint64_t at = z.m[i].lh;
+                if (c <= 0 || c > 4096) continue;
+                if (netzip_member_pieces(&io, &z, i, pc, c) != c || pc[0].kind != NETZIP_HEAD) abort();
+                for (k = 0; k < c; k++) {
+                    if (pc[k].off != at || pc[k].len == 0 || pc[k].len > NET_ZIP_PIECE) abort();
+                    at += pc[k].len;
+                }
+                if (at > z.cd_off) abort();
+            }
+        }
+        netzip_free(&z);
         break;
     }
     case F_NOTE: {
@@ -341,33 +359,10 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
 }
 #else
 
-static uint64_t g_rng;
-static uint32_t rnd(void) {
-    g_rng = g_rng * 6364136223846793005ull + 1442695040888963407ull;
-    return (uint32_t)(g_rng >> 33);
-}
+/* The random sequence and the guarded area (an input at the end of 4 MiB whose next page cannot be read: a read past it
+   stops the run). */
+#include "../fuzz_driver.h"
 
-/* The input at the end of a page whose next page cannot be read: a read past it stops the run. */
-static uint8_t *g_page;
-static size_t g_page_size;
-static void guard_init(void) {
-    g_page_size = 1u << 22;
-#ifdef _WIN32
-    g_page = VirtualAlloc(0, g_page_size + 4096, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);
-    {
-        DWORD old;
-        VirtualProtect(g_page + g_page_size, 4096, PAGE_NOACCESS, &old);
-    }
-#else
-    g_page = mmap(0, g_page_size + 4096, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
-    mprotect(g_page + g_page_size, 4096, PROT_NONE);
-#endif
-}
-static const uint8_t *guarded(const uint8_t *d, size_t n) {
-    uint8_t *p = g_page + g_page_size - n;
-    memcpy(p, d, n);
-    return p;
-}
 static char *text_in(const uint8_t *p, size_t n) {
     char *text;
     if (n + 1 > g_page_size) {
@@ -624,8 +619,8 @@ static void seeds(void) {
         seed(F_AIW, aiw, sizeof(aiw) - 1);
         seed(F_COCKPIT, ck, sizeof(ck) - 1);
         seed(F_HLSL, hl, sizeof(hl) - 1);
-        /* found by the CI's libFuzzer on 4 December 2026: an #if whose arithmetic overflows a long (game/hlsl.c pp_add), and
-           the smallest long divided by -1 */
+        /* found by the CI's libFuzzer: an #if whose arithmetic overflows a long (game/hlsl.c pp_add), and the smallest
+           long divided by -1 */
         {
             static const char ov[] = "#if - 9999999999999999998 - 9999999999999999\n#endif\n#if (0 - 9999999999999999999 - 1) / -1\n"
                                      "#endif\n#if (0 - 9999999999999999999 - 1) % -1\n#endif\nfloat4 main() : COLOR { return 0; }\n";
@@ -633,14 +628,14 @@ static void seeds(void) {
         }
         seed(F_SFX, sfx, sizeof(sfx) - 1);
         seed(F_SCRIPT, scr, sizeof(scr) - 1);
-        /* found by the CI's libFuzzer on 4 December 2026: a number too large for an int where the AIW reader takes one
-           (game/track.c parse_aiw, game/ai.c) */
+        /* found by the CI's libFuzzer: a number too large for an int where the AIW reader takes one (game/track_aiw.c
+           parse_aiw, game/ai.c) */
         {
             static const char big[] = "pitlanes=1e30\n[Waypoint]\nlat=(1e30, 0, 0)\n";
             seed(F_AIW, big, sizeof(big) - 1);
         }
-        /* found by the CI's libFuzzer on 4 December 2026: a block opened by a node without a name at the text's end, which
-           made the script's reader step past the zero (game/sndfmt.c parse_nodes) */
+        /* found by the CI's libFuzzer: a block opened by a node without a name at the text's end, which made the
+           script's reader step past the zero (game/sndfmt.c parse_nodes) */
         seed(F_SCRIPT, "{\n\n", 3);
         seed(F_ASM, sh, sizeof(sh) - 1);
         seed(F_PNG, png, sizeof(png));
@@ -745,7 +740,7 @@ int main(int argc, char **argv) {
 #ifdef _WIN32
     AddVectoredExceptionHandler(1, fault_said);
 #endif
-    guard_init();
+    guard_init(1u << 22);
     if (!getenv("FILEFUZZ_FILES_ONLY")) seeds();
     printf("filefuzz: seed %u, %.0f s\n", seedv, secs);
     /* Files given after the target (their own copies of a game's files, read here, never kept): each by its extension, a

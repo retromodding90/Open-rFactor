@@ -62,7 +62,7 @@ Corrected on 22 November 2026: points 1 to 3, §7 and the "Port" paragraphs (§2
    (`sub_58F0A0`, `sub_58B9E0`), animation `CATSTEER`, tyres `AUX…TIRE`, extent of the collision mesh.
 8. End: the reduction goes back to 3 − `Texture Detail`.
 
-### 2.2 The port (`load_vehicle`, `spin.c`)
+### 2.2 The port (`load_vehicle`, `spin_gen.c`)
 
 Reading of the VEH, of the upgrade file, rewriting of the GEN in memory (`parse_gen`), opening of the window,
 then for each mesh: `gmt_parse` → `adopt_mesh`. The livery is sent **during** the adoption of the mesh
@@ -109,7 +109,7 @@ result shown is the same as long as the showroom shows only one variant; **?** w
 game hides). Since 2 December 2026 the markers cut their line in a race model and a token defined twice takes both
 values (until then: nothing, and the first value); a car's GEN's closing lines are those of the game's copy
 (`spec_petits_systemes.md` §7.2). Since 30 November 2026 the player's race model and each opponent's model take that
-list (`phys_veh_levels`; `spin.c` `spin_race_model`, `load_body`); two opponents of one GEN share a model when their levels
+list (`phys_veh_levels`; `spin_load.c` `spin_race_model`, `load_body`); two opponents of one GEN share a model when their levels
 define the same tokens (`up_tokens_key`). Until then the opponents' models had every type at level 0.
 
 ### 3.2 Head lines of a scene file (`sub_5E0AF0`)
@@ -212,7 +212,7 @@ their wiper meshes have other names (`WIPERLF`, `FWPR`, `DEBRIS10`, …) and sta
 The search (`sub_5D3370`, read on 28 November 2026, copy `p2_sstrpink`): from the root, each child's children before the
 child itself, the name compared with `strcmp` (the names are in capitals): **the first instance of that exact name**,
 under the root. `LFTIRESPIN`, `LRSPINDLESPIN`, `LRTIRE_B` are no tyre and no spindle: they stay on the body. Port, since
-28 November 2026 (`spin.c` `game_corner`): the same in a race model (until then any name beginning with `LF`..`RR` and
+28 November 2026 (`spin_load.c` `game_corner`): the same in a race model (until then any name beginning with `LF`..`RR` and
 `TIRE` or `SPINDLE`, and any mesh whose `MeshFile` was a `<LFTIRE..>` token, turned with a wheel: SSTR's
 `Nissan_R34_FF4_upgrades*.gen`' `LFSPINDLESPIN`.., `mercedes89.gen`'s `LRTIRE_B` and `RRTIRE_B`).
 
@@ -499,7 +499,7 @@ NSC (`NationalStockCar\Season_2006`):
   left rear wheel) and the game draws it at the front right wheel, turning with it; nothing turns at the rear.
 - The instance's origin after that centring is the physics' wheel centre `W_i` (`spec_placement.md` §3.1).
 
-Port (28 November 2026, `spin.c` `gen_poses`, `lay_mv`, `gmt.c` `gmt_head_pose`, `gmt_layout`): `parse_gen` keeps each
+Port (28 November 2026, `spin_load.c` `gen_poses`, `spin_draw.c` `lay_mv`, `gmt.c` `gmt_head_pose`, `gmt_layout`): `parse_gen` keeps each
 instance block, its parent and what posed it last (its last `MeshFile`, or its `Pos=` / `Orient=`); once the window is
 open the pose of each block is read from its last GMT's first bytes (decrypted on a copy when the file is encrypted),
 and each part keeps the move from where its own matrix put it to where the game draws it, applied to its model-view
@@ -723,7 +723,7 @@ of rF3 and of Panoz noted here (64 failures out of 43,712 installed car GMT, all
   then its archives, the first found wins); only when that fails, `<name><ext>`. A `.DDS` anywhere in the window comes
   before a `<name><ext>` earlier in it. **H**
 
-Port: `spin.c` `texture_files` gives the game's two names in its order (the port's first versions read the name as
+Port: `spin_textures.c` `texture_files` gives the game's two names in its order (the port's first versions read the name as
 written first, then `.dds`, `.tga`, `.bmp`). A showroom pack's MAS of another folder (a port choice) come last for
 both names: `docs/PORTING.md`, "The showroom picked (port choice)".
 
@@ -1008,7 +1008,7 @@ Pit box:
 
 #### 6.4.6 Port: state and changes, file by file
 
-Already conforming: `track.c` `pit_object` (`PITBOXnn` = pit nn − 1, `PDOOR`/`PTENT` = pit nn) and
+Already conforming: `track_ground.c` `pit_object` (`PITBOXnn` = pit nn − 1, `PDOOR`/`PTENT` = pit nn) and
 `track_occupy_pits` (door, tent, box, collision), session mask of the VisGroups; `career.c` reads and writes
 `Skin=` between quotes; `spin.c` has the table of the 23 slots with `pitbox` outside the car and the chain of the
 candidates.
@@ -1079,7 +1079,7 @@ for the skin and the pit box: §6.4.6.)
   has no effect on the installation, but a mod that ships a crew with generic materials dresses it in the colours of the
   player's car.
 - Port (rfvita, branch `crewvis`): `track.c` marks the batches of a generic material of the crew and the lane worker
-  (`Batch.livery`); once the player's car is loaded, `race.c` `crew_liveries` gives them the car's map for that slot
+  (`Batch.livery`); once the player's car is loaded, `race_session.c` `crew_liveries` gives them the car's map for that slot
   (`spin.c` `spin_player_slot_tex`, the car's chain of candidates), kept with the pit boxes' maps until the next load.
   Before, these materials kept their own map. The port's animated crew (a port feature) receives the same maps for the
   materials the `Livery=` line of its `crew.ini` names. Checks: `docs/PORTING.md`, "The pit crew and the lane worker at

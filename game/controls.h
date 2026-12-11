@@ -1,14 +1,15 @@
-/* SPDX-License-Identifier: GPL-3.0-or-later */
+/* SPDX-License-Identifier: MPL-2.0 */
+/* Copyright (c) 2026 retromodding90 and the Open-rFactor contributors */
+/* The 133 commands of the game's controller file ("Control - <name>"), in the file's order (spec_commandes 2,
+   "Fich." column). Each has its number in the game's binding table ("Int.", controls_internal) and its read mode
+   (controls_mode). The port binds none of them by default but its own layout (defaults(), controls.c); every one can be
+   bound on the controls page and reads as in the game. */
 #pragma once
 
 #include "plat.h"
 
 #include <stddef.h>
 
-/* The 133 commands of the game's controller file ("Control - <name>"), in the file's order (spec_commandes 2,
-   "Fich." column). Each has its number in the game's binding table ("Int.", controls_internal) and its read mode
-   (controls_mode). The port binds none of them by default but its own layout (defaults(), controls.c); every one can be
-   bound on the controls page and reads as in the game. */
 enum {
     CTL_ACCELERATE,
     CTL_BRAKE,
@@ -148,7 +149,7 @@ enum {
     CTL_COUNT
 };
 
-/* The game's read modes (spec_commandes 1.3, sub_4AB1D0), by command:
+/* The game's read modes (spec_commandes 1.3), by command:
    - CTL_MODE_PRESS: one press, one action. A button reads "pressed" on the first frame it is down, then nothing until
      it is let go;
    - CTL_MODE_REPEAT: the same with the keyboard's repeat on the PC (Display Mode, Pit Menu); a pad button is a plain
@@ -181,7 +182,6 @@ const char *controls_file(void);
 /* The log (main.c's log_line): the capture of the controls page, the presets loaded and saved, what is done with a
    profile's controller file. */
 void controls_set_log(void (*fn)(const char *line));
-int controls_count(void);
 /* The command's key in the controller file ("Control - <name>"). */
 const char *controls_name(int cmd);
 /* The name the game's controls page shows (spec_commandes 1.1 and 18 point 4): "Throttle", "Clutch", "LCD Mode",
@@ -200,8 +200,8 @@ void controls_read(const PlatPad *pad, ControlState *out);
 int controls_is_axis(int cmd);
 /* 1 when the command has a pad binding (one the Vita can press). */
 int controls_bound(int cmd);
-/* The game's "assigned" test (sub_4A4C60): the binding is not the unbound pair (0, 89) (nor the port's old (0, 0)),
-   whatever its device; a PC key kept from a file counts. */
+/* The game's "assigned" test: the binding is not the unbound pair (0, 89) (nor the port's old (0, 0)), whatever its
+   device; a PC key kept from a file counts. */
 int controls_assigned(int cmd);
 /* One of Reverse Gear ... Seventh Gear is assigned (spec_commandes 4.3: the "direct gears bound" flag). */
 int controls_gears_assigned(void);
@@ -286,18 +286,18 @@ void controls_set_player(const char *root, const char *player);
    and 3 the first and second controllers (their own file in UserData/Controller when it exists, LogitechG27.ini for a
    G27, otherwise the game's preset). 0 (Custom) changes nothing. */
 void controls_basic(int value);
-/* A profile just created (apps.c, before it is loaded; sub_45C600, spec_pc_entrees 1.4 and 14): its controller file
-   written with Basic Controls 2 (a first controller), 3 (only a second one) or 1; with a Logitech G25 or G27 Racing
-   Wheel as the first controller, LogitechG25.ini or LogitechG27.ini instead. 1 when written (note: a line for the log).
-   Nothing on the Vita's path. */
+/* A profile just created (apps.c, before it is loaded; spec_pc_entrees 1.4 and 14): its controller file written with
+   Basic Controls 2 (a first controller), 3 (only a second one) or 1; with a Logitech G25 or G27 Racing Wheel as the
+   first controller, LogitechG25.ini or LogitechG27.ini instead. 1 when written (note: a line for the log). Nothing on
+   the Vita's path. */
 int controls_new_profile(const char *root, const char *player, char *note, size_t cap);
 /* 1 on the game's path. */
 int controls_game_pairs(void);
 /* The binding's pair as the file writes it. */
 void controls_pair(int cmd, int *type, int *code);
-/* Force feedback (ffb.c): the command bound to a half of a controller's axis, its slot, axis (PLAT_AXIS_*) and half
-   (0 +, 1 -); 0 otherwise (or on the Vita's path). The axis's position over its range at the last reading (0..1), and
-   the game's curve at a position (sub_4A61D0). */
+/* Force feedback (ffb.c): the command bound to a half of a controller's axis, its slot, axis (PLAT_AXIS_*) and half (0
+   +, 1 -); 0 otherwise (or on the Vita's path). The axis's position over its range at the last reading (0..1), and the
+   game's curve at a position. */
 int controls_axis_binding(int cmd, int *slot, int *axis, int *half);
 /* The steering is one stick's axis (padsteer.h): Steer Left and Steer Right the two halves of one axis (X..RZ, never a
    slider) of a controller there at the last reading. A wheel's steering is too: the caller tells them apart. */

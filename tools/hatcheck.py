@@ -1,4 +1,5 @@
-# SPDX-License-Identifier: GPL-3.0-or-later
+# SPDX-License-Identifier: MPL-2.0
+# Copyright (c) 2026 retromodding90 and the Open-rFactor contributors
 # Port tool: compares the ground the port builds for a track (hatdump.bin, written by a run with the test word
 # "hatdump" in autotest.txt) with the file the game itself wrote for the same track (UserData/LOG/HAT/<scene>.hat, read
 # only): triangles, heights of the corners and of the middles of the sides, flags, terrains.

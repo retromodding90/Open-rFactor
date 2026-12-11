@@ -1,4 +1,6 @@
-/* SPDX-License-Identifier: GPL-3.0-or-later */
+/* SPDX-License-Identifier: MPL-2.0 */
+/* Copyright (c) 2026 retromodding90 and the Open-rFactor contributors */
+/* Text boxes of the menus (textinput.h): the boxes' texts, typed with the keyboard or the Vita's dialog. */
 #include "textinput.h"
 
 #include "common.h"
@@ -45,11 +47,11 @@ void textinput_set(const char *kind, const char *text) {
 /* MODE_KEYS: the game's keyboard types into the box (the PC); MODE_IME: the system dialog; MODE_PORT: the port's. */
 enum { MODE_NONE, MODE_IME, MODE_PORT, MODE_KEYS };
 
-/* The game's settings of each box (sub_4C36B0, sub_4C36F0, sub_4C3660; spec_interface_restante 3.4): the filter's mode
-   (0 any code 32-252; 1 file names: no \ / : . and no space first; 2 digits, letters, '.' and ':'), the capacity in
-   bytes (capacity - 1 characters kept), the width reference (n times "W" in the box's font, 0 none). Another box:
-   mode 0, 256. The bytes are the game's code page 850 (its fonts and keyboard tables, spec_langue 3); a name typed
-   reaches the file systems as the game's ANSI bytes, converted at their boundary (path_to_system, common.h). */
+/* The game's settings of each box (spec_interface_restante 3.4): the filter's mode (0 any code 32-252; 1 file names: no
+   \ / : . and no space first; 2 digits, letters, '.' and ':'), the capacity in bytes (capacity - 1 characters kept),
+   the width reference (n times "W" in the box's font, 0 none). Another box: mode 0, 256. The bytes are the game's code
+   page 850 (its fonts and keyboard tables, spec_langue 3); a name typed reaches the file systems as the game's ANSI
+   bytes, converted at their boundary (path_to_system, common.h). */
 typedef struct BoxRule {
     const char *kind;
     int mode, cap, ws;
@@ -61,7 +63,7 @@ static const BoxRule k_rules[] = {
     {"TEXTINPUT_MULTI_LOBBYCHATINPUT", 0, 126, 0}, {"TEXTINPUT_MULTI_ADDFRIEND", 0, 24, 0}, {"TEXTINPUT_GARAGE_SAVEFILE", 1, 30, 19},
     {"TEXTINPUT_RENAMEREPLAY", 1, 32, 0},       {"TEXTINPUT_SERVERMOTD", 0, 96, 0},        {"TEXTINPUT_BIRTHDATE", 1, 256, 0},
     {"TEXTINPUT_LOCATION", 1, 256, 0},
-    /* The replay studio's Save As (sub_50CB10: 251 characters, 30 "W" wide; a box of the base class: any code). */
+    /* The replay studio's Save As (251 characters, 30 "W" wide; a box of the base class: any code). */
     {"APP_RF_SAVEAS_TEXT", 0, 252, 30},
 };
 static BoxRule g_rule = {"", 0, 256, 0};
@@ -82,7 +84,7 @@ void textinput_box_font(const char *font) {
     str_copy(g_font, sizeof(g_font), font ? font : "");
 }
 
-/* The width limit (sub_513470): the text measured in the box's font no wider than n "W". */
+/* The width limit: the text measured in the box's font no wider than n "W". */
 static int fits_width(const char *text) {
     char ref[64];
     int i;
@@ -107,8 +109,8 @@ static int keep_char(int c) {
     return 1;
 }
 
-/* A character typed (sub_4FEBF0): kept by the filter, a space not first in mode 1, while the text is shorter than
-   capacity - 1 and still fits the width. */
+/* A character typed: kept by the filter, a space not first in mode 1, while the text is shorter than capacity - 1 and
+   still fits the width. */
 static int type_char(char *edit, size_t cap, int c) {
     size_t n = strlen(edit);
     if (!keep_char(c) || (g_rule.mode == 1 && c == ' ' && n == 0)) return 0;
@@ -126,7 +128,7 @@ static void take_text(void) {
     char out[TEXTINPUT_LEN];
     size_t n = 0, i;
     /* A text from the system's keyboard: the box's filter and capacity (the text set is cut at the first refused
-       character, sub_4FED00; the port drops it and goes on). */
+       character; the port drops it and goes on). */
     for (i = 0; g_edit[i] && n + 1 < sizeof(out) && (int)n < g_rule.cap - 1; i++) {
         if (keep_char((unsigned char)g_edit[i]) && !(g_rule.mode == 1 && g_edit[i] == ' ' && n == 0)) out[n++] = g_edit[i];
     }
@@ -134,8 +136,8 @@ static void take_text(void) {
     textinput_set(g_kind, out);
 }
 
-/* A box's own action at Enter (the session's chat: its line sent, the box emptied; sub_4C3BB0): 1 when the box keeps
-   the keyboard (the game's chat boxes keep it, spec_interface_restante 3.4). */
+/* A box's own action at Enter (the session's chat: its line sent, the box emptied): 1 when the box keeps the keyboard
+   (the game's chat boxes keep it, spec_interface_restante 3.4). */
 static int (*g_enter_hook)(const char *kind, const char *text);
 
 void textinput_set_enter_hook(int (*hook)(const char *kind, const char *text)) {
@@ -209,8 +211,8 @@ void textinput_port_keyboard(int on) {
     g_port_only = on ? 1 : -1;
 }
 
-/* The box's text set back at the press (sub_4FEE60, spec_interface_restante 3.1, 3.4): to the initial copy the game keeps
-   only for a text set by sub_4FEDE0, which no box of the single player modes is (the multiplayer game's name is): the
+/* The box's text set back at the press (spec_interface_restante 3.1, 3.4): to the initial copy the game keeps only for
+   a text set by its initial-text call, which no box of the single player modes is (the multiplayer game's name is): the
    box is emptied; RC_EMAIL, RC_PASSWORD and RENAMEREPLAY keep their text (the cursor at its end). Only with the game's
    keyboard: with the system's or the port's (the Vita's finger) the reset would clear the text before the keyboard
    opens on it (spec 3.4, the port's choice, ~Touch Gestures). */
@@ -265,11 +267,11 @@ void textinput_cancel(void) {
     }
 }
 
-/* The game's text box and its keys (sub_502C10 as a landmark, spec_pc_video 9.8.8), each code as queued, modifiers
-   included (Shift+Tab is no Tab): Escape (1) empties the text then ends as Enter; Backspace (14) deletes the last
-   character; Tab (15) asks for the page's next box, the rest of the frame's keys still typing into this one; Enter (28)
-   ends the typing; the keypad's *, - and + (55, 74, 78) type nothing; any other key types its character while the box
-   has room and the game's filter takes it (uikeys_char, keep_char). */
+/* The game's text box and its keys (spec_pc_video 9.8.8), each code as queued, modifiers included (Shift+Tab is no
+   Tab): Escape (1) empties the text then ends as Enter; Backspace (14) deletes the last character; Tab (15) asks for
+   the page's next box, the rest of the frame's keys still typing into this one; Enter (28) ends the typing; the
+   keypad's *, - and + (55, 74, 78) type nothing; any other key types its character while the box has room and the
+   game's filter takes it (uikeys_char, keep_char). */
 int textinput_keys(const UiKeys *keys) {
     int i, tab = 0;
     if (g_mode != MODE_KEYS) return 0;

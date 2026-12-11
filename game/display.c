@@ -1,4 +1,7 @@
-/* SPDX-License-Identifier: GPL-3.0-or-later */
+/* SPDX-License-Identifier: MPL-2.0 */
+/* Copyright (c) 2026 retromodding90 and the Open-rFactor contributors */
+/* The display and the 2D interface as the game lays them out (display.h; spec_pc_video §1 to §4, §6, §9). Written from
+   the spec's prose, nothing of the exe copied; the game's routines it follows: docs/specs/exe_map.md. */
 #include "display.h"
 
 #include "common.h"
@@ -15,9 +18,6 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-
-/* The display and the 2D interface as the game lays them out (display.h; spec_pc_video §1 to §4, §6, §9). Written from
-   the spec's prose, nothing of the exe copied: the sub_ numbers below are landmarks only. */
 
 static void (*g_log)(const char *line);
 static DisplayKeys g_keys = {0, 1, 0, 0, 0, 0, 0, 0, 0, "", {800, 600}, {8000, 6000}, 0, 0, -1, 25, 150, 8, 34.0f, 0};
@@ -43,7 +43,7 @@ static unsigned g_screens, g_screens_held;
 static uint64_t g_screens_held_us;
 static int g_in_screen;
 
-/* ---- the zone (§4.1, sub_48DFA0 as a landmark) ---- */
+/* ---- the zone (§4.1) ---- */
 
 void display_zone_for(int w, int h, int widescreen_ui, UiZone *z) {
     float r = h > 0 ? (float)w / (float)h : 1.0f;
@@ -99,7 +99,7 @@ float display_screen_h(void) {
 
 static int config_int(const char *root, const char *key, int def, int *found) {
     char v[32];
-    /* No rFm is current yet: Config.ini alone, as the game reads it when it opens the video (sub_495250). */
+    /* No rFm is current yet: Config.ini alone, as the game reads it when it opens the video. */
     if (root && rfm_config_value(root, key, 0, v, sizeof(v)) && v[0]) {
         *found = 1;
         return atoi(v);
@@ -210,7 +210,7 @@ int display_mouse_to_menu(int px, int py, int *x, int *y) {
     MenuMap m;
     float xn, yn, f, fx, fy;
     display_menu_map(&m);
-    /* Borne to the surface (sub_4A7AE0 as a landmark). */
+    /* Borne to the surface. */
     if (px < 0) px = 0;
     if (py < 0) py = 0;
     if (px > W - 1) px = W - 1;
@@ -219,7 +219,7 @@ int display_mouse_to_menu(int px, int py, int *x, int *y) {
         display_menu_from_screen(&m, (float)px, (float)py, x, y);
         return *x >= 0 && *x <= 800;
     }
-    /* Made 0..2 across and down, then into the zone's 800 x 600 (sub_511250). */
+    /* Made 0..2 across and down, then into the zone's 800 x 600. */
     xn = W > 1 ? 2.0f * (float)px / (float)(W - 1) : 0.0f;
     yn = H > 1 ? 2.0f * (float)py / (float)(H - 1) : 0.0f;
     f = (float)z->w / (float)W;
@@ -230,7 +230,7 @@ int display_mouse_to_menu(int px, int py, int *x, int *y) {
     return fx >= 0.0f && fx <= 800.0f;
 }
 
-/* ---- the cursor (§4.6, §9.2, §9.3; sub_4A7A40, sub_4A5C70, sub_4A5CB0 / sub_4A5CD0 as landmarks) ---- */
+/* ---- the cursor (§4.6, §9.2, §9.3) ---- */
 
 static int g_cur_visible = -1, g_cur_shape;
 /* The port's pad in the menus (a PC's gamepad standing for the Vita's pad): while it points, the system's pointer is
@@ -254,7 +254,7 @@ void display_cursor_files(const char *ui_dir) {
             plat_cursor_load(k, path);
             from = name;
         } else if (have_exe && plat_cursor_load_exe(k, exe, 105 + k)) {
-            /* The game's own: its exe's resources 105 to 108 (sub_4A7A40). */
+            /* The game's own: its exe's resources 105 to 108. */
             from = "rFactor.exe resource";
             res = 105 + k;
         } else if (kept && kept[0] && (snprintf(name, sizeof(name), "cursor%d.cur", 105 + k), find_ci(kept, name, path, sizeof(path)))) {
@@ -406,8 +406,8 @@ int display_swap_may_drop(void) {
 static void limit_frame(void);
 
 void display_limit(void) {
-    /* The end of the main loop's frame passes Delay Video Swap to the presentation (sub_48F620 -> sub_48F070), the
-       player file's value at that frame (only a PC's renderer reads it: nothing on the Vita). */
+    /* The end of the main loop's frame passes Delay Video Swap to the presentation, the player file's value at that
+       frame (only a PC's renderer reads it: nothing on the Vita). */
     if (g_no_limiter) {
         g_swap_drop = 0;
         return;
@@ -457,7 +457,7 @@ static void limit_frame(void) {
             }
         }
     }
-    /* The limiter's own clock: its exit, just before the frame is presented (sub_48F070, §9.7). */
+    /* The limiter's own clock: its exit, just before the frame is presented (§9.7). */
     last = thread_now_us();
 }
 
@@ -469,16 +469,16 @@ int display_low_detail_ui(void) {
 }
 
 int display_ui_image(uint8_t *rgba, int w, int h) {
-    /* The menus' images (sub_516600): DXT5 for an image with alpha (the game: a source of format A8R8G8B8), DXT1
-       otherwise, converted without dithering (D3DXLoadSurfaceFromSurface, D3DX_FILTER_NONE). */
+    /* The menus' images: DXT5 for an image with alpha (the game: a source of format A8R8G8B8), DXT1 otherwise,
+       converted without dithering (D3DXLoadSurfaceFromSurface, D3DX_FILTER_NONE). */
     if (!rgba || w <= 0 || h <= 0 || !display_low_detail_ui()) return 0;
     image_dxt_roundtrip(rgba, w, h);
     return 1;
 }
 
 int display_ui_font(uint8_t *rgba, int w, int h) {
-    /* A bitmap font (sub_5E39C0): A4R4G4B4 when the card's 16-bit format with alpha is that one, which the port's
-       renderers always have. */
+    /* A bitmap font: A4R4G4B4 when the card's 16-bit format with alpha is that one, which the port's renderers always
+       have. */
     if (!rgba || w <= 0 || h <= 0 || !display_low_detail_ui()) return 0;
     image_rgba4444(rgba, w, h);
     return 1;
@@ -585,7 +585,9 @@ static int near_f(float a, float b, float tol) {
     return fabsf(a - b) <= tol;
 }
 
-void display_test(void (*log)(const char *line)) {
+/* The menus' zone and the mouse through it on the spec's screens (its table, §4.1), with WidescreenUI 1 and 0: the
+   mismatches. */
+static int display_test_zones(void (*log)(const char *line)) {
     /* The spec's table (§4.1): the screen, the zone with WidescreenUI 0 (Wz, Xz), the menus' scales with 1 and 0. */
     static const struct {
         int w, h, wz0, xz0;
@@ -598,19 +600,8 @@ void display_test(void (*log)(const char *line)) {
         {3440, 1440, 1919, 760, 4.3f, 2.4f, 2.399f},    {3840, 1080, 1439, 1200, 4.8f, 1.8f, 1.799f},
         {5760, 1080, 1920, 1920, 2.4f, 1.8f, 2.4f},     {960, 544, 725, 117, 1.2f, 0.907f, 0.906f},
     };
-    static const struct {
-        int w, h;
-        float hfov;
-    } angles[] = {{1024, 768, 44.4f}, {1920, 1080, 57.1f}, {2560, 1080, 71.9f}, {3840, 1080, 94.8f}, {5760, 1080, 117.0f}};
-    static const struct {
-        int f;
-        double e;
-        int ms;
-    } limits[] = {{0, 0.0, -1},   {60, 0.010, 6},  {60, 0.0165, 0},  {60, 0.020, -1},
-                  {1, 0.0, 1000}, {-144, 0.002, 4}, {-144, 0.010, -1}, {-1, 0.5, 500}};
     char line[400];
     int fails = 0, i, ws;
-    if (!log) return;
     /* The menus as the game lays them out (the zone), whatever this machine's choice: worked out here from the zone. */
     for (i = 0; i < (int)(sizeof(rows) / sizeof(rows[0])); i++) {
         for (ws = 0; ws <= 1; ws++) {
@@ -669,6 +660,24 @@ void display_test(void (*log)(const char *line)) {
             log(line);
         }
     }
+    return fails;
+}
+
+void display_test(void (*log)(const char *line)) {
+    static const struct {
+        int w, h;
+        float hfov;
+    } angles[] = {{1024, 768, 44.4f}, {1920, 1080, 57.1f}, {2560, 1080, 71.9f}, {3840, 1080, 94.8f}, {5760, 1080, 117.0f}};
+    static const struct {
+        int f;
+        double e;
+        int ms;
+    } limits[] = {{0, 0.0, -1},   {60, 0.010, 6},  {60, 0.0165, 0},  {60, 0.020, -1},
+                  {1, 0.0, 1000}, {-144, 0.002, 4}, {-144, 0.010, -1}, {-1, 0.5, 500}};
+    char line[400];
+    int fails = 0, i;
+    if (!log) return;
+    fails += display_test_zones(log);
     {
         /* The same mapping through display_mouse_to_menu on this machine's screen. */
         int mx, my, in = display_mouse_to_menu(display_zone()->screen_w / 2, display_zone()->screen_h / 2, &mx, &my);

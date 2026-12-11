@@ -1,8 +1,9 @@
-# SPDX-License-Identifier: GPL-3.0-or-later
+# SPDX-License-Identifier: MPL-2.0
+# Copyright (c) 2026 retromodding90 and the Open-rFactor contributors
 """Checks the constants of simreal.h's type: every PR(x), PR_F32(x) and AI_D(x) of the simulation's files gives in float
 the value of x with an f.
 
-    python -I tools/simreal_check.py [files...]      (default: game/physics.c game/objects.c)
+    python -I tools/simreal_check.py [files...]      (default: game/physics*.c game/physics_internal.h game/objects.c)
 
 PR(x), PR_F32(x) and AI_D(x) are ((float)(x)) in the Vita's build (PR_F32 in the PC's too: the game's float constants):
 the double nearest to x, then the float nearest to that double. A literal written with an f is the float nearest to x
@@ -10,6 +11,7 @@ itself. The two differ only when the double lands on a midpoint between two floa
 (fractions) and prints every constant where they differ (none must). It also counts the constants. Exit 1 on a
 difference.
 """
+import glob
 import os
 import re
 import struct
@@ -48,7 +50,8 @@ def as_float(x):
 
 
 def main(argv):
-    files = argv[1:] or [os.path.join(HERE, 'game', n) for n in ('physics.c', 'objects.c')]
+    files = argv[1:] or (sorted(glob.glob(os.path.join(HERE, 'game', 'physics*.c')))
+                         + [os.path.join(HERE, 'game', n) for n in ('physics_internal.h', 'objects.c')])
     bad = 0
     count = 0
     for path in files:

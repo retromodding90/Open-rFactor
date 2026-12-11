@@ -1,4 +1,5 @@
-/* SPDX-License-Identifier: GPL-3.0-or-later */
+/* SPDX-License-Identifier: MPL-2.0 */
+/* Copyright (c) 2026 retromodding90 and the Open-rFactor contributors */
 #pragma once
 
 /* The real type of what the game keeps in double outside the multibody (spec_multicorps 20): the player's car (its
@@ -7,7 +8,8 @@
    double, as the game (the PC's build: cmake/sources.cmake, RFV_DEFINITIONS_PC); without it, float, the Vita's (the
    lighter: a difference of rounding only). What the game keeps in float (the AI's object and controller, the objects'
    definitions, the track's triangles, the collision object of every vehicle, the commands) stays float on both
-   machines; a value of the files the game reads in double is read again in double for the player (physics.c kv_pr).
+   machines; a value of the files the game reads in double is read again in double for the player (physics_files.c
+   kv_pr).
 
    preal is that type; PR(x) a constant of it, written as a double literal (PR(0.45)): in float the same value as the
    literal with an f (checked for every constant: tools/simreal_check.py), in double the game's constant. PR_SQRT...
@@ -94,8 +96,9 @@ typedef float preal;
 #define PR_PL_N(p, v, n) do { int pr_j_; for (pr_j_ = 0; pr_j_ < (n); pr_j_++) (p)[pr_j_] = (v)[pr_j_]; } while (0)
 #endif
 
-/* The AI's files' evaluation (PORT_AI_FLOAT_EVAL, port.h): AI_EVAL_DOUBLE has physics.c and ai.c evaluate their float
-   expressions in double (clang's eval_method(double)), as the game's x87 at 53 bits; 1 here when they are in float. */
+/* The AI's files' evaluation (PORT_AI_FLOAT_EVAL, port.h): AI_EVAL_DOUBLE has the physics' and the AI's files evaluate
+   their float expressions in double (clang's eval_method(double)), as the game's x87 at 53 bits; 1 here when they are
+   in float. */
 #ifdef AI_EVAL_DOUBLE
 #define AI_FLOAT_EVAL 0
 #else

@@ -1,16 +1,16 @@
-/* SPDX-License-Identifier: GPL-3.0-or-later */
+/* SPDX-License-Identifier: MPL-2.0 */
+/* Copyright (c) 2026 retromodding90 and the Open-rFactor contributors */
+/* The port's reliable layer over UDP (port choice, docs/MULTIPLAYER.md "Libraries considered": the author's choice, in
+   place of ENet): one connection's numbering of its datagrams and of its reliable messages. Every datagram carries its
+   number and the acknowledgement of the other side's (the newest number and a mask of the 32 before); a reliable
+   message is sent again, in a new datagram, until a datagram that carried it is acknowledged, and is given to the
+   session in its order, once (a later one waits in a window of NET_REL_WINDOW). The unreliable messages (the car
+   states, the clock) are given at once, the duplicates dropped. No allocation: a connection is one block. */
 #pragma once
 
 #include "netproto.h"
 
 #include <stdint.h>
-
-/* The port's reliable layer over UDP (port choice, docs/MULTIPLAYER.md "Libraries considered": the author's choice of
-   1 December 2026, in place of ENet): one connection's numbering of its datagrams and of its reliable messages. Every
-   datagram carries its number and the acknowledgement of the other side's (the newest number and a mask of the 32
-   before); a reliable message is sent again, in a new datagram, until a datagram that carried it is acknowledged, and is
-   given to the session in its order, once (a later one waits in a window of NET_REL_WINDOW). The unreliable messages
-   (the car states, the clock) are given at once, the duplicates dropped. No allocation: a connection is one block. */
 
 #define NET_REL_WINDOW 32 /* reliable messages in flight or waiting for their turn, per connection (the quota) */
 #define NET_REL_HISTORY 64

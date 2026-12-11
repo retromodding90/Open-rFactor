@@ -1,9 +1,5 @@
-/* SPDX-License-Identifier: GPL-3.0-or-later */
-#pragma once
-
-#include <stddef.h>
-#include <stdint.h>
-
+/* SPDX-License-Identifier: MPL-2.0 */
+/* Copyright (c) 2026 retromodding90 and the Open-rFactor contributors */
 /* The formats of the mod archives (a port feature, not the game's: PORTING "Mod archives (port choice)"): the .zip and
    .7z files of the game's Mods folder, read where they are, never unpacked into the game's folders. Shared by the
    program (modfs.c mounts them under the game's folder) and the PC's launcher (its Mods page, its packer's check), so
@@ -14,6 +10,10 @@
    field (0x7075) says so, else in the zip's own code page 437; a 7z's from UTF-16. A segment that is empty or ".", a
    drive ("C:") and a leading slash are dropped; an entry with a ".." segment is set aside (it would name a file outside
    the archive's root), as is the "__MACOSX" folder of the Mac's zips. */
+#pragma once
+
+#include <stddef.h>
+#include <stdint.h>
 
 enum { ARC_NONE = 0, ARC_ZIP = 1, ARC_7Z = 2, ARC_RAR = 3, ARC_DIR = 4 };
 
@@ -143,6 +143,3 @@ int arc_unpack_zip(const ArcList *l, const ArcIo *io, int entry, const ArcSink *
    whole in memory when it is at most mem_cap bytes, else refused. *mem: the most bytes the decoding held. */
 int arc_unpack_7z(const ArcList *l, const ArcIo *io, uint32_t folder, const ArcSink *s, uint64_t mem_cap, uint64_t *mem,
                   char *err, size_t cap);
-/* The memory the decoding of a 7z block needs (its dictionary, or its whole size when it is not a stream), 0 when the
-   block is not known. */
-uint64_t arc_7z_block_memory(const ArcList *l, uint32_t folder, int *streamed);

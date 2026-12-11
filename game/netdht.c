@@ -1,4 +1,13 @@
-/* SPDX-License-Identifier: GPL-3.0-or-later */
+/* SPDX-License-Identifier: MPL-2.0 */
+/* Copyright (c) 2026 retromodding90 and the Open-rFactor contributors */
+/* BitTorrent's mainline DHT (netdht.h; BEP 5, and BEP 32 for IPv6). The rules a node follows, from BEP 5 and the practice of its common
+   implementations: a node is good once it answered one of our queries within the last 15 minutes, questionable after,
+   bad after its queries go unanswered three times; a bucket keeps 8 nodes, a full one replaces a bad node, else pings
+   its oldest questionable one and drops the newcomer; a token proves an address for an announce, made from a secret
+   changed every 5 minutes and taken for 10; an announced address is kept 30 minutes; a lookup asks the closest nodes
+   it knows, at most 4 at a time, each query given up after 2 s, until the 8 closest have answered. The port adds the
+   bounds of its protocol (docs/MULTIPLAYER.md, "The protocol's shape"): every message read into a fixed table, every
+   field checked, the answers a node gives rate-limited per address and in all. */
 #include "netdht.h"
 
 #include "netaddr.h"
@@ -9,15 +18,6 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-
-/* BitTorrent's mainline DHT (netdht.h; BEP 5, and BEP 32 for IPv6). The rules a node follows, from BEP 5 and the practice of its common
-   implementations: a node is good once it answered one of our queries within the last 15 minutes, questionable after,
-   bad after its queries go unanswered three times; a bucket keeps 8 nodes, a full one replaces a bad node, else pings
-   its oldest questionable one and drops the newcomer; a token proves an address for an announce, made from a secret
-   changed every 5 minutes and taken for 10; an announced address is kept 30 minutes; a lookup asks the closest nodes
-   it knows, at most 4 at a time, each query given up after 2 s, until the 8 closest have answered. The port adds the
-   bounds of its protocol (docs/MULTIPLAYER.md, "The protocol's shape"): every message read into a fixed table, every
-   field checked, the answers a node gives rate-limited per address and in all. */
 
 #define BUCKETS 160
 #define PENDING 256
@@ -172,10 +172,6 @@ static uint32_t rnd32(Dht *d) {
     d->rnd ^= d->rnd << 25;
     d->rnd ^= d->rnd >> 27;
     return (uint32_t)((d->rnd * 2685821657736338717ull) >> 32);
-}
-
-static int addr_eq(const PlatAddr *a, const PlatAddr *b) {
-    return na_eq(a, b);
 }
 
 /* An address this node sends to and keeps: its own family's only (BEP 32: one table per family); on the loopback alone
@@ -463,7 +459,7 @@ static void node_seen(Dht *d, const uint8_t *id, const PlatAddr *a, int replied,
     if (b >= BUCKETS || !addr_ok(d, a)) return;
     n = node_find(d, id);
     if (n) {
-        if (!addr_eq(&n->addr, a)) {
+        if (!na_eq(&n->addr, a)) {
             /* Another address for a known identifier: kept only once the known one went bad (no takeover of a node
                that still answers). */
             if (!node_bad(n, now)) return;
@@ -478,7 +474,7 @@ static void node_seen(Dht *d, const uint8_t *id, const PlatAddr *a, int replied,
         Node *m = &d->table[b][k];
         if (!m->used) {
             if (free_k < 0) free_k = k;
-        } else if (addr_eq(&m->addr, a)) {
+        } else if (na_eq(&m->addr, a)) {
             /* The same address under another identifier: the newer replaces it only when it answered. */
             if (!replied) return;
             free_k = k;
@@ -519,7 +515,7 @@ static void node_failed(Dht *d, const PlatAddr *a) {
     for (b = 0; b < BUCKETS; b++) {
         for (k = 0; k < DHT_K; k++) {
             Node *n = &d->table[b][k];
-            if (n->used && addr_eq(&n->addr, a) && n->fails < 255) n->fails++;
+            if (n->used && na_eq(&n->addr, a) && n->fails < 255) n->fails++;
         }
     }
 }
@@ -527,7 +523,7 @@ static void node_failed(Dht *d, const PlatAddr *a) {
 /* The table's nodes closest to a key, at most max, nearest first (the good and the questionable ones): only nodes that
    answered one of this node's queries at least once, and not twice unanswered since. A node that only queried this one
    (pinged at once, not answered yet) is no lookup's start nor any answer's node: many such nodes sit behind a router
-   that lets nobody in, and a lookup that starts from them loses its time (2 December 2026's trial). */
+   that lets nobody in, and a lookup that starts from them loses its time (a trial on the real DHT). */
 static int closest(const Dht *d, const uint8_t *key, Node *out, int max, double now) {
     int b, k, n = 0, i;
     (void)now;
@@ -591,7 +587,7 @@ static void store_add(Dht *d, const uint8_t *key, const PlatAddr *a, double now)
     int i, oldest = 0;
     s->t = now;
     for (i = 0; i < s->n; i++) {
-        if (addr_eq(&s->a[i], a)) {
+        if (na_eq(&s->a[i], a)) {
             s->at[i] = now;
             return;
         }
@@ -799,11 +795,11 @@ static int query(Dht *d, const PlatAddr *to, int kind, int search, const uint8_t
 /* A node met by a lookup, in its place by distance. The list full (DHT_SEARCH_NODES), a node that failed makes room
    first, else the farthest one not asked yet, never one that answered (its token is the announce's): a key's
    neighbourhood on the real DHT is full of nodes that do not answer (behind routers, gone), and with a short list they
-   pushed out the nodes that had answered, so that an announce reached one node or none (2 December 2026's trial). */
+   pushed out the nodes that had answered, so that an announce reached one node or none (a trial on the real DHT). */
 static void search_add(Search *s, const uint8_t *id, const PlatAddr *a) {
     int i, k;
     for (i = 0; i < s->count; i++) {
-        if (memcmp(s->n[i].id, id, DHT_ID) == 0 || addr_eq(&s->n[i].addr, a)) return;
+        if (memcmp(s->n[i].id, id, DHT_ID) == 0 || na_eq(&s->n[i].addr, a)) return;
     }
     for (i = 0; i < s->count && dist_cmp(s->key, s->n[i].id, id) < 0; i++) {
     }
@@ -950,7 +946,7 @@ static void search_end(Dht *d, int si) {
 static int is_self(const Dht *d, const Search *s, const PlatAddr *a) {
     int i;
     for (i = 0; i < d->vote_n; i++) {
-        if (s->implied ? addr_eq(&d->votes[i], a) : na_host_eq(&d->votes[i], a) && a->port == s->port) return 1;
+        if (s->implied ? na_eq(&d->votes[i], a) : na_host_eq(&d->votes[i], a) && a->port == s->port) return 1;
     }
     return 0;
 }
@@ -1004,16 +1000,16 @@ static int announce_more(Dht *d, int si, int n, double now) {
 static const PlatAddr *seen_by(const Dht *d, const PlatAddr *node) {
     int i;
     for (i = 0; i < d->vote_n; i++) {
-        if (addr_eq(&d->voter[i], node)) return &d->votes[i];
+        if (na_eq(&d->voter[i], node)) return &d->votes[i];
     }
     return 0;
 }
 
-/* A line of two public addresses (the friend's of 2 December 2026: its router chooses one by the destination): the
-   announces of the DHT_K closest may all go out through one of them, and a server that reads the key learns only that
-   one, maybe not the one this machine's router uses towards it. So every node among the 16 closest that answered with a
-   token and sees this machine under another address than most nodes do takes the announce too: each address of this
-   machine lies under the key, where the server's watch (its 16 closest) reads it. */
+/* A line of two public addresses (the friend's: its router chooses one by the destination): the announces of the DHT_K
+   closest may all go out through one of them, and a server that reads the key learns only that one, maybe not the one
+   this machine's router uses towards it. So every node among the 16 closest that answered with a token and sees this
+   machine under another address than most nodes do takes the announce too: each address of this machine lies under the
+   key, where the server's watch (its 16 closest) reads it. */
 static void announce_minority(Dht *d, int si, double now) {
     Search *s = &d->s[si];
     PlatAddr most;
@@ -1022,7 +1018,7 @@ static void announce_minority(Dht *d, int si, double now) {
     memset(&most, 0, sizeof(most));
     for (i = 0; i < d->vote_n; i++) {
         int same = 0;
-        for (j = 0; j < d->vote_n; j++) same += addr_eq(&d->votes[i], &d->votes[j]);
+        for (j = 0; j < d->vote_n; j++) same += na_eq(&d->votes[i], &d->votes[j]);
         if (same > best) best = same, most = d->votes[i];
     }
     if (!best) return;
@@ -1031,7 +1027,7 @@ static void announce_minority(Dht *d, int si, double now) {
         const PlatAddr *seen;
         if (x->state != SN_ANSWERED) continue;
         considered++;
-        if (!x->token_len || x->ann != AN_NONE || !(seen = seen_by(d, &x->addr)) || addr_eq(seen, &most)) continue;
+        if (!x->token_len || x->ann != AN_NONE || !(seen = seen_by(d, &x->addr)) || na_eq(seen, &most)) continue;
         if (query(d, &x->addr, Q_ANNOUNCE, si, s->key, x, now)) x->ann = AN_SENT;
     }
 }
@@ -1236,199 +1232,233 @@ static void send_error(Dht *d, const PlatAddr *to, const uint8_t *tid, int tlen,
     send_dg(d, to, &w);
 }
 
+/* A query being answered (on_query): this node, the message and its arguments' dictionary (a), who asked, its
+   transaction id, the clock, the reply being written. */
+typedef struct DhtQuery {
+    Dht *d;
+    const BDoc *b;
+    int a;
+    const PlatAddr *from;
+    const uint8_t *tid;
+    int tlen;
+    double now;
+    BW w;
+} DhtQuery;
+
+/* A query refused: counted, and BEP 5's error 203 sent with text. Returns 0 (no reply to finish). */
+static int query_refuse(DhtQuery *q, const char *text) {
+    q->d->st.refused++;
+    send_error(q->d, q->from, q->tid, q->tlen, 203, text);
+    return 0;
+}
+
+/* The reply's start: its dictionary, then this node's id. */
+static void query_reply_id(DhtQuery *q) {
+    reply_start(&q->w, q->from);
+    bw_key(&q->w, "id");
+    bw_str(&q->w, q->d->id, DHT_ID);
+}
+
+/* find_node: the nodes nearest the target. 1 replied (the reply to finish), 0 refused. */
+static int query_find_node(DhtQuery *q) {
+    const uint8_t *target = bstr_n(q->b, bget(q->b, q->a, "target"), DHT_ID);
+    if (!target) return query_refuse(q, "Protocol Error");
+    query_reply_id(q);
+    put_nodes_want(q->d, &q->w, q->b, q->a, target, q->now);
+    return 1;
+}
+
+/* get_peers: the nodes nearest the key, a token, and the peers this node keeps for it (from a random one on, 20 at
+   most over IPv6). 1 replied, 0 refused. */
+static int query_get_peers(DhtQuery *q) {
+    Dht *d = q->d;
+    const uint8_t *key = bstr_n(q->b, bget(q->b, q->a, "info_hash"), DHT_ID);
+    uint8_t tok[TOKEN_LEN];
+    Stored *s;
+    if (!key) return query_refuse(q, "Protocol Error");
+    s = store_find(d, key, 0, q->now);
+    token_of(d, 0, q->from, tok);
+    query_reply_id(q);
+    put_nodes_want(d, &q->w, q->b, q->a, key, q->now);
+    bw_key(&q->w, "token");
+    bw_str(&q->w, tok, TOKEN_LEN);
+    if (s && s->n) {
+        int i, k = 0, first = (int)(rnd32(d) % (unsigned)s->n);
+        bw_key(&q->w, "values");
+        bw_c(&q->w, "l");
+        for (i = 0; i < s->n && k < (d->io.v6 ? 20 : VALUES_MAX); i++, k++) {
+            uint8_t c[18];
+            compact_put(c, &s->a[(first + i) % s->n]);
+            bw_str(&q->w, c, ca_len(d));
+        }
+        bw_c(&q->w, "e");
+    }
+    return 1;
+}
+
+/* announce_peer: the asker kept as a peer of the key (its port, or the one it sends from: implied_port), its token
+   checked. 1 replied, 0 refused. */
+static int query_announce_peer(DhtQuery *q) {
+    const BDoc *b = q->b;
+    const uint8_t *key = bstr_n(b, bget(b, q->a, "info_hash"), DHT_ID), *tok;
+    int pt = bget(b, q->a, "port"), ip = bget(b, q->a, "implied_port"), tl;
+    PlatAddr peer = *q->from;
+    if (!key || !bstr(b, bget(b, q->a, "token"), &tok, &tl) || (pt < 0 && ip < 0)) return query_refuse(q, "Protocol Error");
+    if (!token_ok(q->d, q->from, tok, tl)) return query_refuse(q, "Bad token");
+    if (!(ip >= 0 && b->t[ip].type == B_INT && b->t[ip].v == 1)) {
+        if (pt < 0 || b->t[pt].type != B_INT || b->t[pt].v < 1 || b->t[pt].v > 65535) return query_refuse(q, "Protocol Error");
+        peer.port = (unsigned short)b->t[pt].v;
+    }
+    if (addr_ok(q->d, &peer)) store_add(q->d, key, &peer, q->now);
+    query_reply_id(q);
+    return 1;
+}
+
+/* BEP 44's get: the nodes near the target and a token, the item when this node keeps it (newer than the asker's seq
+   when it gives one); the keys in bencoding's order (id, k, nodes, nodes6, seq, sig, token, v). 1 replied, 0
+   refused. */
+static int query_get(DhtQuery *q) {
+    const BDoc *b = q->b;
+    const uint8_t *target = bstr_n(b, bget(b, q->a, "target"), DHT_ID);
+    int sq = bget(b, q->a, "seq");
+    uint8_t tok[TOKEN_LEN];
+    Item *it;
+    if (!target) return query_refuse(q, "Protocol Error");
+    it = item_find(q->d, target);
+    if (it && sq >= 0 && b->t[sq].type == B_INT && it->seq <= b->t[sq].v) it = 0;
+    token_of(q->d, 0, q->from, tok);
+    query_reply_id(q);
+    if (it) {
+        bw_key(&q->w, "k");
+        bw_str(&q->w, it->k, 32);
+    }
+    put_nodes_want(q->d, &q->w, b, q->a, target, q->now);
+    if (it) {
+        bw_key(&q->w, "seq");
+        bw_int(&q->w, it->seq);
+        bw_key(&q->w, "sig");
+        bw_str(&q->w, it->sig, 64);
+    }
+    bw_key(&q->w, "token");
+    bw_str(&q->w, tok, TOKEN_LEN);
+    if (it) {
+        bw_key(&q->w, "v");
+        bw_raw(&q->w, it->v, it->v_len);
+    }
+    return 1;
+}
+
+/* A mutable item kept (BEP 44's put): in its slot, else a free one, else in place of the oldest. */
+static void item_keep(Dht *d, Item *it, const uint8_t target[DHT_ID], const uint8_t *k, const uint8_t *sig, const uint8_t *salt, int sl,
+                      long long seq, const uint8_t *v, int v_len, double now) {
+    if (!it) {
+        int i, oldest = 0;
+        for (i = 0; i < ITEMS && d->items[i].used; i++) {
+            if (d->items[i].t < d->items[oldest].t) oldest = i;
+        }
+        it = &d->items[i < ITEMS ? i : oldest];
+        memset(it, 0, sizeof(*it));
+        it->used = 1;
+        memcpy(it->target, target, DHT_ID);
+        memcpy(it->k, k, 32);
+    }
+    it->seq = seq;
+    memcpy(it->sig, sig, 64);
+    it->salt_len = sl;
+    if (sl) memcpy(it->salt, salt, (size_t)sl);
+    it->v_len = v_len;
+    memcpy(it->v, v, (size_t)it->v_len);
+    it->t = now;
+}
+
+/* BEP 44's put of a mutable item: the token, the sizes, the signature, the sequence (and its cas) checked, in that
+   order, each refusal with BEP 44's code. 1 replied, 0 refused. */
+static int query_put(DhtQuery *q) {
+    const BDoc *b = q->b;
+    Dht *d = q->d;
+    const uint8_t *k = bstr_n(b, bget(b, q->a, "k"), 32), *sig = bstr_n(b, bget(b, q->a, "sig"), 64), *tok, *salt = 0;
+    int tl, sl = 0, sq = bget(b, q->a, "seq"), vi = bget(b, q->a, "v"), cas = bget(b, q->a, "cas"), si = bget(b, q->a, "salt");
+    uint8_t target[DHT_ID];
+    Item *it;
+    if (!bstr(b, bget(b, q->a, "token"), &tok, &tl) || vi < 0) return query_refuse(q, "Protocol Error");
+    if (!token_ok(d, q->from, tok, tl)) return query_refuse(q, "Bad token");
+    /* (an immutable item, or a mutable one without its key, signature or sequence: not kept here) */
+    if (!k || !sig || sq < 0 || b->t[sq].type != B_INT || b->t[sq].v < 0) return query_refuse(q, "Protocol Error");
+    if (b->t[vi].to - b->t[vi].from > ITEM_V) {
+        send_error(d, q->from, q->tid, q->tlen, 205, "Message (v field) too big.");
+        return 0;
+    }
+    if (si >= 0 && (!bstr(b, si, &salt, &sl) || sl > ITEM_SALT)) {
+        send_error(d, q->from, q->tid, q->tlen, 207, "salt (salt field) too big.");
+        return 0;
+    }
+    if (!item_sig_ok(k, sig, salt, sl, b->t[sq].v, b->p + b->t[vi].from, b->t[vi].to - b->t[vi].from)) {
+        d->st.refused++;
+        send_error(d, q->from, q->tid, q->tlen, 206, "Invalid signature");
+        return 0;
+    }
+    item_target(k, salt, sl, target);
+    it = item_find(d, target);
+    if (it && cas >= 0 && (b->t[cas].type != B_INT || b->t[cas].v != it->seq)) {
+        send_error(d, q->from, q->tid, q->tlen, 301, "CAS mismatch.");
+        return 0;
+    }
+    if (it && b->t[sq].v < it->seq) {
+        send_error(d, q->from, q->tid, q->tlen, 302, "Sequence number less than current.");
+        return 0;
+    }
+    item_keep(d, it, target, k, sig, salt, sl, b->t[sq].v, b->p + b->t[vi].from, b->t[vi].to - b->t[vi].from, q->now);
+    query_reply_id(q);
+    return 1;
+}
+
 static void on_query(Dht *d, const BDoc *b, const PlatAddr *from, const uint8_t *tid, int tlen, double now) {
-    int a = bget(b, 0, "a"), ro = bget(b, 0, "ro"), ml;
-    const uint8_t *id = bstr_n(b, bget(b, a, "id"), DHT_ID), *m;
     uint8_t buf[DHT_DATAGRAM];
-    BW w = {buf, 0, (int)sizeof(buf), 0};
+    DhtQuery q;
+    int ro = bget(b, 0, "ro"), ml, ok;
+    const uint8_t *id, *m;
+    q.d = d;
+    q.b = b;
+    q.a = bget(b, 0, "a");
+    q.from = from;
+    q.tid = tid;
+    q.tlen = tlen;
+    q.now = now;
+    q.w.p = buf;
+    q.w.n = 0;
+    q.w.cap = (int)sizeof(buf);
+    q.w.bad = 0;
+    id = bstr_n(b, bget(b, q.a, "id"), DHT_ID);
     if (!rate_ok(d, from, now)) return;
     if (!bstr(b, bget(b, 0, "q"), &m, &ml) || !id) {
-        d->st.refused++;
-        send_error(d, from, tid, tlen, 203, "Protocol Error");
+        query_refuse(&q, "Protocol Error");
         return;
     }
     if (memcmp(id, d->id, DHT_ID) == 0) return;
     /* BEP 43: a read-only node is not put in the table */
     if (!(ro >= 0 && b->t[ro].type == B_INT && b->t[ro].v == 1)) node_seen(d, id, from, 0, now);
     if (ml == 4 && memcmp(m, "ping", 4) == 0) {
-        reply_start(&w, from);
-        bw_key(&w, "id");
-        bw_str(&w, d->id, DHT_ID);
+        query_reply_id(&q);
+        ok = 1;
     } else if (ml == 9 && memcmp(m, "find_node", 9) == 0) {
-        const uint8_t *target = bstr_n(b, bget(b, a, "target"), DHT_ID);
-        if (!target) {
-            d->st.refused++;
-            send_error(d, from, tid, tlen, 203, "Protocol Error");
-            return;
-        }
-        reply_start(&w, from);
-        bw_key(&w, "id");
-        bw_str(&w, d->id, DHT_ID);
-        put_nodes_want(d, &w, b, a, target, now);
+        ok = query_find_node(&q);
     } else if (ml == 9 && memcmp(m, "get_peers", 9) == 0) {
-        const uint8_t *key = bstr_n(b, bget(b, a, "info_hash"), DHT_ID);
-        uint8_t tok[TOKEN_LEN];
-        Stored *s;
-        if (!key) {
-            d->st.refused++;
-            send_error(d, from, tid, tlen, 203, "Protocol Error");
-            return;
-        }
-        s = store_find(d, key, 0, now);
-        token_of(d, 0, from, tok);
-        reply_start(&w, from);
-        bw_key(&w, "id");
-        bw_str(&w, d->id, DHT_ID);
-        put_nodes_want(d, &w, b, a, key, now);
-        bw_key(&w, "token");
-        bw_str(&w, tok, TOKEN_LEN);
-        if (s && s->n) {
-            int i, k = 0, first = (int)(rnd32(d) % (unsigned)s->n);
-            bw_key(&w, "values");
-            bw_c(&w, "l");
-            for (i = 0; i < s->n && k < (d->io.v6 ? 20 : VALUES_MAX); i++, k++) {
-                uint8_t c[18];
-                compact_put(c, &s->a[(first + i) % s->n]);
-                bw_str(&w, c, ca_len(d));
-            }
-            bw_c(&w, "e");
-        }
+        ok = query_get_peers(&q);
     } else if (ml == 13 && memcmp(m, "announce_peer", 13) == 0) {
-        const uint8_t *key = bstr_n(b, bget(b, a, "info_hash"), DHT_ID), *tok;
-        int pt = bget(b, a, "port"), ip = bget(b, a, "implied_port"), tl;
-        PlatAddr peer = *from;
-        if (!key || !bstr(b, bget(b, a, "token"), &tok, &tl) || (pt < 0 && ip < 0)) {
-            d->st.refused++;
-            send_error(d, from, tid, tlen, 203, "Protocol Error");
-            return;
-        }
-        if (!token_ok(d, from, tok, tl)) {
-            d->st.refused++;
-            send_error(d, from, tid, tlen, 203, "Bad token");
-            return;
-        }
-        if (!(ip >= 0 && b->t[ip].type == B_INT && b->t[ip].v == 1)) {
-            if (pt < 0 || b->t[pt].type != B_INT || b->t[pt].v < 1 || b->t[pt].v > 65535) {
-                d->st.refused++;
-                send_error(d, from, tid, tlen, 203, "Protocol Error");
-                return;
-            }
-            peer.port = (unsigned short)b->t[pt].v;
-        }
-        if (addr_ok(d, &peer)) store_add(d, key, &peer, now);
-        reply_start(&w, from);
-        bw_key(&w, "id");
-        bw_str(&w, d->id, DHT_ID);
+        ok = query_announce_peer(&q);
     } else if (ml == 3 && memcmp(m, "get", 3) == 0) {
-        /* BEP 44's get: the nodes near the target and a token, the item when this node keeps it (newer than the asker's
-           seq when it gives one); the keys in bencoding's order (id, k, nodes, nodes6, seq, sig, token, v) */
-        const uint8_t *target = bstr_n(b, bget(b, a, "target"), DHT_ID);
-        int sq = bget(b, a, "seq");
-        uint8_t tok[TOKEN_LEN];
-        Item *it;
-        if (!target) {
-            d->st.refused++;
-            send_error(d, from, tid, tlen, 203, "Protocol Error");
-            return;
-        }
-        it = item_find(d, target);
-        if (it && sq >= 0 && b->t[sq].type == B_INT && it->seq <= b->t[sq].v) it = 0;
-        token_of(d, 0, from, tok);
-        reply_start(&w, from);
-        bw_key(&w, "id");
-        bw_str(&w, d->id, DHT_ID);
-        if (it) {
-            bw_key(&w, "k");
-            bw_str(&w, it->k, 32);
-        }
-        put_nodes_want(d, &w, b, a, target, now);
-        if (it) {
-            bw_key(&w, "seq");
-            bw_int(&w, it->seq);
-            bw_key(&w, "sig");
-            bw_str(&w, it->sig, 64);
-        }
-        bw_key(&w, "token");
-        bw_str(&w, tok, TOKEN_LEN);
-        if (it) {
-            bw_key(&w, "v");
-            bw_raw(&w, it->v, it->v_len);
-        }
+        ok = query_get(&q);
     } else if (ml == 3 && memcmp(m, "put", 3) == 0) {
-        /* BEP 44's put of a mutable item: the token, the sizes, the signature, the sequence (and its cas) checked, in
-           that order, each refusal with BEP 44's code */
-        const uint8_t *k = bstr_n(b, bget(b, a, "k"), 32), *sig = bstr_n(b, bget(b, a, "sig"), 64), *tok, *salt = 0;
-        int tl, sl = 0, sq = bget(b, a, "seq"), vi = bget(b, a, "v"), cas = bget(b, a, "cas"), si = bget(b, a, "salt");
-        uint8_t target[DHT_ID];
-        Item *it;
-        if (!bstr(b, bget(b, a, "token"), &tok, &tl) || vi < 0) {
-            d->st.refused++;
-            send_error(d, from, tid, tlen, 203, "Protocol Error");
-            return;
-        }
-        if (!token_ok(d, from, tok, tl)) {
-            d->st.refused++;
-            send_error(d, from, tid, tlen, 203, "Bad token");
-            return;
-        }
-        if (!k || !sig || sq < 0 || b->t[sq].type != B_INT || b->t[sq].v < 0) {
-            /* (an immutable item, or a mutable one without its key, signature or sequence: not kept here) */
-            d->st.refused++;
-            send_error(d, from, tid, tlen, 203, "Protocol Error");
-            return;
-        }
-        if (b->t[vi].to - b->t[vi].from > ITEM_V) {
-            send_error(d, from, tid, tlen, 205, "Message (v field) too big.");
-            return;
-        }
-        if (si >= 0 && (!bstr(b, si, &salt, &sl) || sl > ITEM_SALT)) {
-            send_error(d, from, tid, tlen, 207, "salt (salt field) too big.");
-            return;
-        }
-        if (!item_sig_ok(k, sig, salt, sl, b->t[sq].v, b->p + b->t[vi].from, b->t[vi].to - b->t[vi].from)) {
-            d->st.refused++;
-            send_error(d, from, tid, tlen, 206, "Invalid signature");
-            return;
-        }
-        item_target(k, salt, sl, target);
-        it = item_find(d, target);
-        if (it && cas >= 0 && (b->t[cas].type != B_INT || b->t[cas].v != it->seq)) {
-            send_error(d, from, tid, tlen, 301, "CAS mismatch.");
-            return;
-        }
-        if (it && b->t[sq].v < it->seq) {
-            send_error(d, from, tid, tlen, 302, "Sequence number less than current.");
-            return;
-        }
-        if (!it) {
-            int i, oldest = 0;
-            for (i = 0; i < ITEMS && d->items[i].used; i++) {
-                if (d->items[i].t < d->items[oldest].t) oldest = i;
-            }
-            it = &d->items[i < ITEMS ? i : oldest];
-            memset(it, 0, sizeof(*it));
-            it->used = 1;
-            memcpy(it->target, target, DHT_ID);
-            memcpy(it->k, k, 32);
-        }
-        it->seq = b->t[sq].v;
-        memcpy(it->sig, sig, 64);
-        it->salt_len = sl;
-        if (sl) memcpy(it->salt, salt, (size_t)sl);
-        it->v_len = b->t[vi].to - b->t[vi].from;
-        memcpy(it->v, b->p + b->t[vi].from, (size_t)it->v_len);
-        it->t = now;
-        reply_start(&w, from);
-        bw_key(&w, "id");
-        bw_str(&w, d->id, DHT_ID);
+        ok = query_put(&q);
     } else {
         send_error(d, from, tid, tlen, 204, "Method Unknown");
         return;
     }
-    bw_c(&w, "e");
-    bw_tail(&w, tid, tlen, 'r');
+    if (!ok) return;
+    bw_c(&q.w, "e");
+    bw_tail(&q.w, tid, tlen, 'r');
     d->st.answered++;
-    send_dg(d, from, &w);
+    send_dg(d, from, &q.w);
 }
 
 /* ---- BEP 42: a node identifier tied to its public address ---- */
@@ -1493,14 +1523,6 @@ int dht_bep42_ok(const uint8_t id[DHT_ID], const uint8_t ip[4]) {
     return bep42_ok_addr(id, &a);
 }
 
-int dht_bep42_ok6(const uint8_t id[DHT_ID], const uint8_t ip[16]) {
-    PlatAddr a;
-    memset(&a, 0, sizeof(a));
-    memcpy(a.ip, ip, 16);
-    a.v6 = 1;
-    return bep42_ok_addr(id, &a);
-}
-
 static void bep42_id_addr(const PlatAddr *a, uint8_t rnd, const uint8_t rest[DHT_ID], uint8_t out[DHT_ID]) {
     uint32_t c = bep42_prefix_addr(a, rnd & 7u);
     memcpy(out, rest, DHT_ID);
@@ -1545,9 +1567,9 @@ static void id_change(Dht *d, const uint8_t id[DHT_ID]) {
    it when it is not already (BEP 42: nodes that enforce it keep in their tables, and answer, only the identifiers made
    from their asker's address; the port's then stays in theirs), its other bits kept; a local network's address changes
    nothing. Made at most once in a run, and only from a clear majority: three nodes at least, two thirds of those that
-   told. A line whose router shows two public addresses (the friend's of 2 December 2026's trial: two nodes saw one, two
-   others another) made its identifier twice in a second, each time its table made again and the nodes that knew it
-   losing it; such a line keeps the identifier it has (its cache's), the disagreement said once. */
+   told. A line whose router shows two public addresses (the friend's's trial: two nodes saw one, two others another)
+   made its identifier twice in a second, each time its table made again and the nodes that knew it losing it; such a
+   line keeps the identifier it has (its cache's), the disagreement said once. */
 static void bep42_watch(Dht *d) {
     int i, j, best = -1, best_n = 0;
     for (i = 0; i < d->vote_n; i++) {
@@ -1597,7 +1619,7 @@ static void bep42_watch(Dht *d) {
 /* A node's answer told this one's address as it sees it (BEP 42's "ip"): that node's vote, its last one only. */
 static void vote_me(Dht *d, const PlatAddr *from, const uint8_t *c) {
     int i;
-    for (i = 0; i < d->vote_n && !addr_eq(&d->voter[i], from); i++) {
+    for (i = 0; i < d->vote_n && !na_eq(&d->voter[i], from); i++) {
     }
     if (i == d->vote_n) {
         if (d->vote_n < VOTES) {
@@ -1648,59 +1670,201 @@ static void error_of(const BDoc *b, int *code, char *text, int cap) {
     }
 }
 
-static void on_answer(Dht *d, const BDoc *b, const PlatAddr *from, const uint8_t *tid, int tlen, int error, double now) {
-    int i, r, pi = -1;
+/* The query an answer is for (its transaction id tid, from where it went), taken out of the pending ones into *p.
+   0 (counted as refused) when it is not one of ours, or not from where it went: a forged answer, or one later than
+   QUERY_LATE. */
+static int pending_take(Dht *d, const PlatAddr *from, const uint8_t *tid, int tlen, Pending *p) {
     uint32_t t;
-    const uint8_t *id, *ipf;
-    Pending p;
-    Search *s = 0;
+    int i, pi = -1;
     if (tlen != 4) {
         d->st.refused++;
-        return;
+        return 0;
     }
     t = (uint32_t)tid[0] | ((uint32_t)tid[1] << 8) | ((uint32_t)tid[2] << 16) | ((uint32_t)tid[3] << 24);
     for (i = 0; i < PENDING; i++) {
-        if (d->pend[i].used && d->pend[i].tid == t && addr_eq(&d->pend[i].to, from)) {
+        if (d->pend[i].used && d->pend[i].tid == t && na_eq(&d->pend[i].to, from)) {
             pi = i;
             break;
         }
     }
     if (pi < 0) {
-        /* not one of ours, or not from where it went: a forged answer, or one later than QUERY_LATE */
         d->st.refused++;
-        return;
+        return 0;
     }
-    p = d->pend[pi];
+    *p = d->pend[pi];
     d->pend[pi].used = 0;
+    return 1;
+}
+
+/* An error answered to query p (of lookup s, or none): an announce or a put refused named in the log (the first ones,
+   so that a trial on the Internet says why), another node that failed; its state in the lookup. */
+static void answer_error(Dht *d, const BDoc *b, const PlatAddr *from, const Pending *p, Search *s) {
+    int code, i;
+    char text[48];
+    error_of(b, &code, text, sizeof(text));
+    if (p->kind == Q_ANNOUNCE || p->kind == Q_PUT) {
+        d->st.ann_refused++;
+        if (d->refusals_said++ < 6) {
+            char a[64];
+            na_text(from, a, sizeof(a));
+            say(d, "%s refused by %s: %d \"%s\"", p->kind == Q_PUT ? "put" : "announce_peer", a, code, text);
+        }
+    } else if (p->kind != Q_GET) {
+        /* (a node that does not know BEP 44's get says so: it is not a node that failed) */
+        node_failed(d, from);
+    }
+    if (!s) return;
+    for (i = 0; i < s->count; i++) {
+        if (!na_eq(&s->n[i].addr, from)) continue;
+        if (p->kind == Q_ANNOUNCE || p->kind == Q_PUT) {
+            if (s->n[i].ann == AN_SENT) s->n[i].ann = AN_REFUSED, s->ann_err++;
+        } else if (s->n[i].state == SN_ASKED || s->n[i].state == SN_SLOW) {
+            s->n[i].state = SN_FAILED;
+        }
+    }
+}
+
+/* A witness's answer for a random key (Q_CONTROL; r: its answer's dictionary): the address lookup s needs among its
+   values too, a node that lies. */
+static void answer_control(Dht *d, const BDoc *b, int r, Search *s) {
+    int v = bget(b, r, "values"), k, n, lie = 0;
+    if (v >= 0 && b->t[v].type == B_LIST) {
+        for (n = 0, k = v + 1; n < b->t[v].len; n++, k = b->t[k].end) {
+            const uint8_t *c = bstr_n(b, k, ca_len(d));
+            PlatAddr a;
+            if (!c) continue;
+            compact_get_n(c, ca_len(d), &a);
+            lie |= na_eq(&a, &s->need);
+        }
+    }
+    if (lie) s->need_liars++;
+    else s->need_ok = 1;
+}
+
+/* The answering node's state in lookup s: its announce or put taken, or its answer (a slow node's late answer taken:
+   it counts again among the closest) with its token kept. */
+static void answer_mark_node(const BDoc *b, int r, const PlatAddr *from, const Pending *p, Search *s) {
+    const uint8_t *tok;
+    int i, tl;
+    for (i = 0; i < s->count; i++) {
+        if (!na_eq(&s->n[i].addr, from)) continue;
+        if (p->kind == Q_ANNOUNCE || p->kind == Q_PUT) {
+            if (s->n[i].ann == AN_SENT) s->n[i].ann = AN_OK;
+        } else if (s->n[i].state == SN_ASKED || s->n[i].state == SN_SLOW || s->n[i].state == SN_FAILED) {
+            s->n[i].state = SN_ANSWERED;
+            if (bstr(b, bget(b, r, "token"), &tok, &tl) && tl > 0 && tl <= (int)sizeof(s->n[i].token)) {
+                memcpy(s->n[i].token, tok, (size_t)tl);
+                s->n[i].token_len = (uint8_t)tl;
+            }
+        }
+        break;
+    }
+}
+
+/* BEP 44: an item of lookup s's key (its public key the one asked, its signature holding over the lookup's salt):
+   the newest reported, a store's read back counting the nodes that hold its sequence. */
+static void answer_item(Dht *d, const BDoc *b, int r, const PlatAddr *from, const Pending *p, Search *s) {
+    const uint8_t *k = bstr_n(b, bget(b, r, "k"), 32), *sig = bstr_n(b, bget(b, r, "sig"), 64);
+    int sq = bget(b, r, "seq"), vi = bget(b, r, "v"), i;
+    if (!(k && sig && sq >= 0 && b->t[sq].type == B_INT && b->t[sq].v >= 0 && vi >= 0 && memcmp(k, s->k, 32) == 0 &&
+          b->t[vi].to - b->t[vi].from <= ITEM_V &&
+          item_sig_ok(k, sig, s->salt, s->salt_len, b->t[sq].v, b->p + b->t[vi].from, b->t[vi].to - b->t[vi].from)))
+        return;
+    if (s->phase == PH_VERIFY) {
+        for (i = 0; i < s->count && !na_eq(&s->n[i].addr, from); i++) {
+        }
+        if (b->t[sq].v >= s->seq && i < s->count && !s->n[i].held) s->n[i].held = 1, s->held++;
+    } else if (b->t[sq].v > s->best) {
+        s->best = b->t[sq].v;
+        s->peers++;
+        if (d->io.item) d->io.item(d->io.ctx, p->search, k, b->t[sq].v, b->p + b->t[vi].from, b->t[vi].to - b->t[vi].from);
+    }
+}
+
+/* The peers of lookup s's key in a get_peers answer (v: its values' list): a store's read back counting this node
+   once when it holds this machine's address, else the needed address seen (its witness marked) and each new peer
+   reported. */
+static void answer_values(Dht *d, const BDoc *b, int v, const PlatAddr *from, const Pending *p, Search *s) {
+    int k = v + 1, n;
+    for (n = 0; n < b->t[v].len; n++, k = b->t[k].end) {
+        const uint8_t *c = bstr_n(b, k, ca_len(d));
+        PlatAddr a;
+        int j;
+        if (!c) continue;
+        compact_get_n(c, ca_len(d), &a);
+        if (!addr_ok(d, &a)) continue;
+        if (s->phase == PH_VERIFY) {
+            if (is_self(d, s, &a)) {
+                for (j = 0; j < s->count && !na_eq(&s->n[j].addr, from); j++) {
+                }
+                if (j < s->count && !s->n[j].held) s->n[j].held = 1, s->held++;
+            }
+            continue;
+        }
+        if (s->need_on && na_eq(&a, &s->need)) {
+            s->need_seen = 1;
+            for (j = 0; j < s->count && !na_eq(&s->n[j].addr, from); j++) {
+            }
+            if (j < s->count) s->n[j].witness = 1;
+        }
+        for (j = 0; j < s->seen_n && !na_eq(&s->seen[j], &a); j++) {
+        }
+        if (j < s->seen_n || s->seen_n >= SEEN_MAX) continue;
+        s->seen[s->seen_n++] = a;
+        s->peers++;
+        if (d->io.found) d->io.found(d->io.ctx, p->search, s->key, &a);
+    }
+}
+
+/* An answer to lookup s's query p (r: its dictionary): the node's state, its item (a get), the nodes it gives added
+   to the lookup, its peers (a get_peers). */
+static void answer_search(Dht *d, const BDoc *b, int r, const PlatAddr *from, const Pending *p, Search *s) {
+    const uint8_t *nodes;
+    int nl, v, i;
+    answer_mark_node(b, r, from, p, s);
+    if (p->kind == Q_ANNOUNCE || p->kind == Q_PUT) return;
+    if (p->kind == Q_GET && s->item) answer_item(d, b, r, from, p, s);
+    if (bstr(b, bget(b, r, nodes_key(d)), &nodes, &nl) && nl % ne_len(d) == 0) {
+        for (i = 0; i + ne_len(d) <= nl; i += ne_len(d)) {
+            PlatAddr a;
+            compact_get_n(nodes + i + DHT_ID, ca_len(d), &a);
+            if (addr_ok(d, &a) && memcmp(nodes + i, d->id, DHT_ID) != 0) search_add(s, nodes + i, &a);
+        }
+    }
+    other_nodes(d, b, r);
+    v = bget(b, r, "values");
+    if (p->kind == Q_PEERS && v >= 0 && b->t[v].type == B_LIST) answer_values(d, b, v, from, p, s);
+}
+
+/* A contact's or the upkeep's find_node outside a lookup (r: its answer's dictionary): its nodes asked in turn while
+   the table is small. */
+static void answer_find(Dht *d, const BDoc *b, int r, double now) {
+    const uint8_t *nodes;
+    int nl, good = 0, bb, k, i;
+    for (bb = 0; bb < BUCKETS; bb++) {
+        for (k = 0; k < DHT_K; k++) good += node_good(&d->table[bb][k], now);
+    }
+    if (good < 32 && bstr(b, bget(b, r, nodes_key(d)), &nodes, &nl) && nl % ne_len(d) == 0) {
+        for (i = 0; i + ne_len(d) <= nl && d->contact_n < CONTACTS; i += ne_len(d)) {
+            PlatAddr a;
+            compact_get_n(nodes + i + DHT_ID, ca_len(d), &a);
+            if (addr_ok(d, &a) && !node_find(d, nodes + i) && memcmp(nodes + i, d->id, DHT_ID) != 0) d->contact[d->contact_n++] = a;
+        }
+    }
+    other_nodes(d, b, r);
+}
+
+/* An answer (error: an error message) to one of this node's queries. */
+static void on_answer(Dht *d, const BDoc *b, const PlatAddr *from, const uint8_t *tid, int tlen, int error, double now) {
+    int r;
+    const uint8_t *id, *ipf;
+    Pending p;
+    Search *s = 0;
+    if (!pending_take(d, from, tid, tlen, &p)) return;
     /* its lookup, when it still runs (the same generation: a slot used again takes nothing of the last lookup) */
     if (p.search >= 0 && d->s[p.search].on && d->s[p.search].gen == p.gen) s = &d->s[p.search];
     if (error) {
-        int code;
-        char text[48];
-        error_of(b, &code, text, sizeof(text));
-        if (p.kind == Q_ANNOUNCE || p.kind == Q_PUT) {
-            /* an announce (or a put) refused: named in the log (the first ones), so that a trial on the Internet says
-               why */
-            d->st.ann_refused++;
-            if (d->refusals_said++ < 6) {
-                char a[64];
-                na_text(from, a, sizeof(a));
-                say(d, "%s refused by %s: %d \"%s\"", p.kind == Q_PUT ? "put" : "announce_peer", a, code, text);
-            }
-        } else if (p.kind != Q_GET) {
-            /* (a node that does not know BEP 44's get says so: it is not a node that failed) */
-            node_failed(d, from);
-        }
-        if (s) {
-            for (i = 0; i < s->count; i++) {
-                if (!addr_eq(&s->n[i].addr, from)) continue;
-                if (p.kind == Q_ANNOUNCE || p.kind == Q_PUT) {
-                    if (s->n[i].ann == AN_SENT) s->n[i].ann = AN_REFUSED, s->ann_err++;
-                } else if (s->n[i].state == SN_ASKED || s->n[i].state == SN_SLOW) {
-                    s->n[i].state = SN_FAILED;
-                }
-            }
-        }
+        answer_error(d, b, from, &p, s);
         return;
     }
     r = bget(b, 0, "r");
@@ -1712,116 +1876,9 @@ static void on_answer(Dht *d, const BDoc *b, const PlatAddr *from, const uint8_t
     node_seen(d, id, from, 1, now);
     ipf = bstr_n(b, bget(b, 0, "ip"), ca_len(d));
     if (ipf) vote_me(d, from, ipf);
-    if (s && p.kind == Q_CONTROL) {
-        /* a witness's answer for a random key: need among its values too, a node that lies */
-        int v = bget(b, r, "values"), k, n, lie = 0;
-        if (v >= 0 && b->t[v].type == B_LIST) {
-            for (n = 0, k = v + 1; n < b->t[v].len; n++, k = b->t[k].end) {
-                const uint8_t *c = bstr_n(b, k, ca_len(d));
-                PlatAddr a;
-                if (!c) continue;
-                compact_get_n(c, ca_len(d), &a);
-                lie |= addr_eq(&a, &s->need);
-            }
-        }
-        if (lie) s->need_liars++;
-        else s->need_ok = 1;
-        return;
-    }
-    if (s) {
-        const uint8_t *nodes, *tok;
-        int nl, tl, v;
-        for (i = 0; i < s->count; i++) {
-            if (!addr_eq(&s->n[i].addr, from)) continue;
-            if (p.kind == Q_ANNOUNCE || p.kind == Q_PUT) {
-                if (s->n[i].ann == AN_SENT) s->n[i].ann = AN_OK;
-            } else if (s->n[i].state == SN_ASKED || s->n[i].state == SN_SLOW || s->n[i].state == SN_FAILED) {
-                /* (a slow node's late answer taken: it counts again among the closest) */
-                s->n[i].state = SN_ANSWERED;
-                if (bstr(b, bget(b, r, "token"), &tok, &tl) && tl > 0 && tl <= (int)sizeof(s->n[i].token)) {
-                    memcpy(s->n[i].token, tok, (size_t)tl);
-                    s->n[i].token_len = (uint8_t)tl;
-                }
-            }
-            break;
-        }
-        if (p.kind == Q_ANNOUNCE || p.kind == Q_PUT) return;
-        if (p.kind == Q_GET && s->item) {
-            /* BEP 44: an item of this lookup's key (its public key the one asked, its signature holding over this
-               lookup's salt): the newest reported, a store's read back counting the nodes that hold its sequence */
-            const uint8_t *k = bstr_n(b, bget(b, r, "k"), 32), *sig = bstr_n(b, bget(b, r, "sig"), 64);
-            int sq = bget(b, r, "seq"), vi = bget(b, r, "v");
-            if (k && sig && sq >= 0 && b->t[sq].type == B_INT && b->t[sq].v >= 0 && vi >= 0 && memcmp(k, s->k, 32) == 0 &&
-                b->t[vi].to - b->t[vi].from <= ITEM_V &&
-                item_sig_ok(k, sig, s->salt, s->salt_len, b->t[sq].v, b->p + b->t[vi].from, b->t[vi].to - b->t[vi].from)) {
-                if (s->phase == PH_VERIFY) {
-                    for (i = 0; i < s->count && !addr_eq(&s->n[i].addr, from); i++) {
-                    }
-                    if (b->t[sq].v >= s->seq && i < s->count && !s->n[i].held) s->n[i].held = 1, s->held++;
-                } else if (b->t[sq].v > s->best) {
-                    s->best = b->t[sq].v;
-                    s->peers++;
-                    if (d->io.item) d->io.item(d->io.ctx, p.search, k, b->t[sq].v, b->p + b->t[vi].from, b->t[vi].to - b->t[vi].from);
-                }
-            }
-        }
-        if (bstr(b, bget(b, r, nodes_key(d)), &nodes, &nl) && nl % ne_len(d) == 0) {
-            for (i = 0; i + ne_len(d) <= nl; i += ne_len(d)) {
-                PlatAddr a;
-                compact_get_n(nodes + i + DHT_ID, ca_len(d), &a);
-                if (addr_ok(d, &a) && memcmp(nodes + i, d->id, DHT_ID) != 0) search_add(s, nodes + i, &a);
-            }
-        }
-        other_nodes(d, b, r);
-        v = bget(b, r, "values");
-        if (p.kind == Q_PEERS && v >= 0 && b->t[v].type == B_LIST) {
-            int k = v + 1, n;
-            for (n = 0; n < b->t[v].len; n++, k = b->t[k].end) {
-                const uint8_t *c = bstr_n(b, k, ca_len(d));
-                PlatAddr a;
-                int j;
-                if (!c) continue;
-                compact_get_n(c, ca_len(d), &a);
-                if (!addr_ok(d, &a)) continue;
-                if (s->phase == PH_VERIFY) {
-                    /* a store's read back: this node counted once when it holds this machine's address */
-                    if (is_self(d, s, &a)) {
-                        for (j = 0; j < s->count && !addr_eq(&s->n[j].addr, from); j++) {
-                        }
-                        if (j < s->count && !s->n[j].held) s->n[j].held = 1, s->held++;
-                    }
-                    continue;
-                }
-                if (s->need_on && addr_eq(&a, &s->need)) {
-                    s->need_seen = 1;
-                    for (j = 0; j < s->count && !addr_eq(&s->n[j].addr, from); j++) {
-                    }
-                    if (j < s->count) s->n[j].witness = 1;
-                }
-                for (j = 0; j < s->seen_n && !addr_eq(&s->seen[j], &a); j++) {
-                }
-                if (j < s->seen_n || s->seen_n >= SEEN_MAX) continue;
-                s->seen[s->seen_n++] = a;
-                s->peers++;
-                if (d->io.found) d->io.found(d->io.ctx, p.search, s->key, &a);
-            }
-        }
-    } else if (p.kind == Q_FIND) {
-        /* a contact's or the upkeep's find_node outside a lookup: its nodes asked in turn while the table is small */
-        const uint8_t *nodes;
-        int nl, good = 0, bb, k;
-        for (bb = 0; bb < BUCKETS; bb++) {
-            for (k = 0; k < DHT_K; k++) good += node_good(&d->table[bb][k], now);
-        }
-        if (good < 32 && bstr(b, bget(b, r, nodes_key(d)), &nodes, &nl) && nl % ne_len(d) == 0) {
-            for (i = 0; i + ne_len(d) <= nl && d->contact_n < CONTACTS; i += ne_len(d)) {
-                PlatAddr a;
-                compact_get_n(nodes + i + DHT_ID, ca_len(d), &a);
-                if (addr_ok(d, &a) && !node_find(d, nodes + i) && memcmp(nodes + i, d->id, DHT_ID) != 0) d->contact[d->contact_n++] = a;
-            }
-        }
-        other_nodes(d, b, r);
-    }
+    if (s && p.kind == Q_CONTROL) answer_control(d, b, r, s);
+    else if (s) answer_search(d, b, r, from, &p, s);
+    else if (p.kind == Q_FIND) answer_find(d, b, r, now);
 }
 
 int dht_input(Dht *d, const PlatAddr *from, const uint8_t *data, int n, double now) {
@@ -1863,7 +1920,7 @@ void dht_add_contact(Dht *d, const PlatAddr *a, double now) {
     (void)now;
     if (!d || !addr_ok(d, a)) return;
     for (i = 0; i < d->contact_n; i++) {
-        if (addr_eq(&d->contact[i], a)) return;
+        if (na_eq(&d->contact[i], a)) return;
     }
     if (d->contact_n < CONTACTS) d->contact[d->contact_n++] = *a;
 }
@@ -1881,7 +1938,7 @@ void dht_tick(Dht *d, double now) {
         if (p->search >= 0 && d->s[p->search].on && d->s[p->search].gen == p->gen) {
             Search *s = &d->s[p->search];
             for (b = 0; b < s->count; b++) {
-                if (!addr_eq(&s->n[b].addr, &p->to)) continue;
+                if (!na_eq(&s->n[b].addr, &p->to)) continue;
                 if (p->kind == Q_ANNOUNCE || p->kind == Q_PUT) {
                     if (s->n[b].ann == AN_SENT) s->n[b].ann = AN_REFUSED;
                 } else if (s->n[b].state == SN_ASKED || s->n[b].state == SN_SLOW) {
@@ -2037,7 +2094,7 @@ int dht_seen_addrs(const Dht *d, PlatAddr *out, int max) {
     int i, j, n = 0, cnt[VOTES];
     if (!d) return 0;
     for (i = 0; i < d->vote_n; i++) {
-        for (j = 0; j < n && !addr_eq(&out[j], &d->votes[i]); j++) {
+        for (j = 0; j < n && !na_eq(&out[j], &d->votes[i]); j++) {
         }
         if (j < n) {
             cnt[j]++;
@@ -2089,7 +2146,7 @@ void dht_stats(const Dht *d, DhtStats *out) {
         int best_n = 0;
         for (i = 0; i < d->vote_n; i++) {
             int same = 0;
-            for (j = 0; j < d->vote_n; j++) same += addr_eq(&d->votes[i], &d->votes[j]);
+            for (j = 0; j < d->vote_n; j++) same += na_eq(&d->votes[i], &d->votes[j]);
             if (same > best_n && (same >= 2 || (d->vote_n == 1 && d->io.loopback_only))) {
                 best_n = same;
                 out->me_known = 1;
@@ -2099,7 +2156,7 @@ void dht_stats(const Dht *d, DhtStats *out) {
     }
     /* a router that maps each destination apart: three answers or more, and no two of them see this node at the same
        port (one node's odd answer among agreeing ones changes nothing; a router of two public addresses that keeps the
-       socket's port on both is no such router: the friend's line of 2 December 2026) */
+       socket's port on both is no such router: the friend's line) */
     if (d->vote_n >= 3) {
         int agree = 0;
         for (i = 0; i < d->vote_n && !agree; i++) {

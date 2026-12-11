@@ -1,5 +1,11 @@
-/* SPDX-License-Identifier: GPL-3.0-or-later */
+/* SPDX-License-Identifier: MPL-2.0 */
+/* Copyright (c) 2026 retromodding90 and the Open-rFactor contributors */
+/* The session's weather (spec_annexes_physique 6). Times in seconds; H, the time of day, in seconds after midnight;
+   Omega = 2 pi / 86 400. */
 #include "weather.h"
+#include "byteorder.h"
+#include "common.h"
+#include "scalar.h"
 
 #include <ctype.h>
 #include <math.h>
@@ -11,20 +17,17 @@
 
 #include "simmath.h" /* last: the C library's transcendental functions are poisoned after it */
 
-/* The session's weather (spec_annexes_physique 6). Times in seconds; H, the time of day, in seconds after midnight;
-   Omega = 2 pi / 86 400. */
-
 #define DAY 86400.0
 #define OMEGA (6.283185307179586 / DAY)
 
-/* The weather's update and its frame run outside the game's world pass, from its frame (sub_5C3C80 -> sub_5C3730), with
-   the x87 at Direct3D's 24 bits: every addition, subtraction, multiplication and division rounded to 24 bits of
-   mantissa (spec_multicorps 23, 24). Their arguments, fields and constants are floats but Omega (a double, 2 pi /
-   86 400) and the cosines (fcos: 64 bits whatever the precision, kept in the register): float arithmetic here, as on
-   the console; a product by Omega is the float of the double product, and a cosine the double function of the 24-bit
-   argument, its next operation's result rounded to a float. Within the rounding of a double rounded again (a 53-bit
-   result on a 24-bit midpoint, about one operation in 2^29) and of the cosine's own (the x87's 64 bits against the
-   port's double), the game's numbers on both machines. */
+/* The weather's update and its frame run outside the game's world pass, from its frame, with the x87 at Direct3D's 24
+   bits: every addition, subtraction, multiplication and division rounded to 24 bits of mantissa (spec_multicorps 23,
+   24). Their arguments, fields and constants are floats but Omega (a double, 2 pi / 86 400) and the cosines (fcos: 64
+   bits whatever the precision, kept in the register): float arithmetic here, as on the console; a product by Omega is
+   the float of the double product, and a cosine the double function of the 24-bit argument, its next operation's result
+   rounded to a float. Within the rounding of a double rounded again (a 53-bit result on a 24-bit midpoint, about one
+   operation in 2^29) and of the cosine's own (the x87's 64 bits against the port's double), the game's numbers on both
+   machines. */
 static float om24(float x) {
     return (float)((double)x * OMEGA);
 }
@@ -74,27 +77,15 @@ static unsigned seed_state(unsigned seed) {
     return x ? x : RNG_START;
 }
 
-static float rnd_u(unsigned *s) {
-    unsigned x = *s;
-    x ^= x << 13;
-    x ^= x >> 17;
-    x ^= x << 5;
-    *s = x;
-    return (float)(x >> 8) * (1.0f / 16777216.0f);
-}
-
-static float rnd_n(unsigned *s) {
-    float a = rnd_u(s), b = rnd_u(s);
+/* A normal draw (Box-Muller) with the simulation's logarithm and cosine (simmath.h): the same on every machine. */
+static float normal_draw_simmath(unsigned *s) {
+    float a = xorshift_unit(s), b = xorshift_unit(s);
     if (a < 1e-7f) a = 1e-7f;
     return sqrtf(-2.0f * sim_logf(a)) * sim_cosf(6.2831853f * b);
 }
 
-static float clampf(float v, float lo, float hi) {
-    return v < lo ? lo : v > hi ? hi : v;
-}
-
-/* Clouds and rain of the conditions (sub_5C2020): c <= 0.6 none; (0.6, 0.65] clouds 20 (c - 0.6); (0.65, 0.7]
-   clouds; above, clouds and rain min(1, (c - 0.7) / 0.3). */
+/* Clouds and rain of the conditions: c <= 0.6 none; (0.6, 0.65] clouds 20 (c - 0.6); (0.65, 0.7] clouds; above, clouds
+   and rain min(1, (c - 0.7) / 0.3). */
 static void clouds_rain(float c, float *clouds, float *rain) {
     if (c <= 0.6f) {
         *clouds = 0;
@@ -117,9 +108,9 @@ static void lat_table(WeatherState *s) {
 }
 
 /* Air and conditions of the block's steps at weather time t: linear between the step at or before t and the next, the
-   last one's after it (sub_5C3730, at 24 bits: float arithmetic). Before the first step, the line of the first two
-   carried back, as the game's: its pointer starts at the first step and only the steps the time reaches move it on, so
-   that an earlier time takes the first two (the 30 updates before the start, from -300 s, sub_5C6860). */
+   last one's after it (at 24 bits: float arithmetic). Before the first step, the line of the first two carried back, as
+   the game's: its pointer starts at the first step and only the steps the time reaches move it on, so that an earlier
+   time takes the first two (the 30 updates before the start, from -300 s). */
 static void steps_at(float t, float *air, float *cond) {
     const WeatherStep *st = g_w.st ? g_w.st : g_w.step;
     int n = g_w.st ? g_w.nst : g_w.nsteps, i;
@@ -158,8 +149,8 @@ static double day_of(double t) {
     return h < 0 ? h + DAY : h;
 }
 
-/* One update (sub_5C3730, spec 6.3) of dt_m seconds of weather time, at weather time t and hour h (s after midnight),
-   with n vehicles: the game's operations in its order, at 24 bits (om24). */
+/* One update (spec 6.3) of dt_m seconds of weather time, at weather time t and hour h (s after midnight), with n
+   vehicles: the game's operations in its order, at 24 bits (om24). */
 static void update(float dt_m, float t, float h, int n) {
     WeatherState *s = &g_w.s;
     /* The daily law's cosine and the sun's term, both worked out first: -cos((h - 4500) Omega), and
@@ -246,7 +237,7 @@ static void variable_steps(void) {
                                        {0, 0.10f, 0.20f, 0.15f, 0.15f, 0.40f, 0}};
     static const float k_first[7] = {0.22f, 0.24f, 0.16f, 0.12f, 0.09f, 0.10f, 0.07f};
     double t = 0, spell_end;
-    float c, target, u = rnd_u(&g_rng), acc = 0;
+    float c, target, u = xorshift_unit(&g_rng), acc = 0;
     int spell = 6, n = 0, k, shower = 0;
     for (k = 0; k < 7; k++) {
         acc += k_first[k];
@@ -255,18 +246,18 @@ static void variable_steps(void) {
             break;
         }
     }
-    target = k_lo[spell] + rnd_u(&g_rng) * (k_hi[spell] - k_lo[spell]);
+    target = k_lo[spell] + xorshift_unit(&g_rng) * (k_hi[spell] - k_lo[spell]);
     c = target;
-    spell_end = (15.0 + 45.0 * rnd_u(&g_rng)) * 60.0;
+    spell_end = (15.0 + 45.0 * xorshift_unit(&g_rng)) * 60.0;
     while (n < WEATHER_STEPS + 1 && t <= DAY) {
         float aim;
         g_w.step[n].t = (float)t;
         g_w.step[n].cond = c;
         g_w.step[n].air = variable_air(c, day_of(t));
         n++;
-        t += (3.0 + 4.0 * rnd_u(&g_rng)) * 60.0;
+        t += (3.0 + 4.0 * xorshift_unit(&g_rng)) * 60.0;
         if (t >= spell_end) {
-            float v = rnd_u(&g_rng), a = 0;
+            float v = xorshift_unit(&g_rng), a = 0;
             int next = spell;
             for (k = 0; k < 7; k++) {
                 a += k_next[spell][k];
@@ -276,20 +267,22 @@ static void variable_steps(void) {
                 }
             }
             spell = next;
-            target = k_lo[spell] + rnd_u(&g_rng) * (k_hi[spell] - k_lo[spell]);
-            spell_end = t + (15.0 + 45.0 * rnd_u(&g_rng)) * 60.0;
+            target = k_lo[spell] + xorshift_unit(&g_rng) * (k_hi[spell] - k_lo[spell]);
+            spell_end = t + (15.0 + 45.0 * xorshift_unit(&g_rng)) * 60.0;
             shower = 0;
         } else if (spell >= 4) {
             /* The rain's intensity wanders inside its band. */
-            if (rnd_u(&g_rng) < 0.5f) target = k_lo[spell] + rnd_u(&g_rng) * (k_hi[spell] - k_lo[spell]);
+            if (xorshift_unit(&g_rng) < 0.5f) {
+                target = k_lo[spell] + xorshift_unit(&g_rng) * (k_hi[spell] - k_lo[spell]);
+            }
         } else if (spell == 1 || spell == 2) {
             /* A shower passing over a fair or cloudy sky. */
             if (shower > 0) shower--;
-            else if (rnd_u(&g_rng) < 0.12f) shower = 1 + (int)(rnd_u(&g_rng) * 3.0f);
+            else if (xorshift_unit(&g_rng) < 0.12f) shower = 1 + (int)(xorshift_unit(&g_rng) * 3.0f);
         }
-        aim = shower > 0 ? 0.82f + 0.15f * rnd_u(&g_rng) : target;
+        aim = shower > 0 ? 0.82f + 0.15f * xorshift_unit(&g_rng) : target;
         /* Half of the way toward it, with a little scatter of its own. */
-        c += 0.5f * (aim - c) + 0.02f * (rnd_u(&g_rng) - 0.5f);
+        c += 0.5f * (aim - c) + 0.02f * (xorshift_unit(&g_rng) - 0.5f);
         c = clampf(c, 0.02f, 0.99f);
     }
     g_w.nsteps = n;
@@ -338,9 +331,9 @@ void weather_restart(const WeatherSetup *su) {
         s->air = b->air;
         s->track = b->track;
     } else if (mode == 4 || mode == 5) {
-        /* 4 or 5 without a block (sub_5C6860 falls to the modes' switch, whose default is 0.30): one step at time 0,
-           air 20, conditions 0.30, which the mode's interpolation of the steps keeps (sub_5C3730): the air stays at
-           20 deg C (no daily law), clouds and rain 0; wetnesses 0, track 20. */
+        /* 4 or 5 without a block (the game falls to the modes' switch, whose default is 0.30): one step at time 0, air
+           20, conditions 0.30, which the mode's interpolation of the steps keeps: the air stays at 20 deg C (no daily
+           law), clouds and rain 0; wetnesses 0, track 20. */
         g_w.mode = 5;
         g_w.step[0].t = 0;
         g_w.step[0].air = 20.0f;
@@ -365,8 +358,8 @@ void weather_restart(const WeatherSetup *su) {
         g_w.wetted = 1;
         if (g_w.session >= 5) g_w.parc = 1;
     }
-    /* Thirty updates of 10 s up to the start, one car: the track has gone 45 % of the way to its target. Their hour is the
-       start's plus t, not taken modulo the day (sub_5C6860). */
+    /* Thirty updates of 10 s up to the start, one car: the track has gone 45 % of the way to its target. Their hour is
+       the start's plus t, not taken modulo the day. */
     for (k = 0; k < 30; k++) {
         float t = -300.0f + 10.0f * (float)k;
         update(10.0f, t, (float)g_w.start + t, 1);
@@ -375,7 +368,7 @@ void weather_restart(const WeatherSetup *su) {
     g_w.t = 0;
     /* The smoothed clouds start at the clouds (spec_meteo 3.7); the projection's e is drawn once per session. */
     s->clouds_s = s->clouds;
-    g_w.eps = 0.05f * rnd_n(&g_rng);
+    g_w.eps = 0.05f * normal_draw_simmath(&g_rng);
     storms_prepare(su ? su->lightning_p : 1.0f, su ? su->thunder_p : 1.5f);
 }
 
@@ -395,8 +388,8 @@ void weather_fixed(float air, float track, float rain, float wet_on, float wet_o
 
 static int g_ev_n, g_ev_i;
 
-/* The weather time of a session time and its hour as the game's frame works them out (sub_5C3C80, at 24 bits): the
-   session clock (a double) x the scale, then the start (a float) added and the day taken off (fmod, exact). */
+/* The weather time of a session time and its hour as the game's frame works them out (at 24 bits): the session clock (a
+   double) x the scale, then the start (a float) added and the day taken off (fmod, exact). */
 static float weather_t24(double session_t) {
     return (float)(session_t * (double)g_w.scale);
 }
@@ -409,7 +402,7 @@ int weather_frame(float frame_dt, double session_t, int cars) {
     int ran = 0;
     g_w.t = session_t;
     if (!g_w.on) return 0;
-    /* sub_5C3C80: the countdown less the frame's time; under 0, an update of (1 - countdown) x the scale. */
+    /* The countdown less the frame's time; under 0, an update of (1 - countdown) x the scale. */
     g_w.countdown -= frame_dt;
     if (g_w.countdown < 0) {
         float t = weather_t24(session_t);
@@ -456,16 +449,7 @@ void weather_replay_seed(unsigned seed, int mode) {
     }
 }
 
-/* ---- the replay's weather (spec_replay 10.6; sub_5C1D20, sub_5C23A0, sub_5C2470, sub_5C3C80 in a playback) ---- */
-
-static void put_u16(unsigned char *p, unsigned v) {
-    p[0] = (unsigned char)(v & 0xFF);
-    p[1] = (unsigned char)(v >> 8);
-}
-
-static unsigned get_u16(const unsigned char *p) {
-    return (unsigned)p[0] | ((unsigned)p[1] << 8);
-}
+/* ---- the replay's weather (spec_replay 10.6; in a playback) ---- */
 
 static int round_fpu(double v) {
     return (int)lrint(v);
@@ -477,21 +461,21 @@ void weather_pack(unsigned char out[14]) {
     int k, a = round_fpu(s->air * 128.0), t = round_fpu(s->track * 128.0);
     /* The four shares x 65535, truncated as the game converts them; air and track x 128 rounded (16 bits each); a byte of
        the parc ferme's flag (bit 7) and the start of the day in quarters of an hour (rounded); the scale x 4 (rounded). */
-    for (k = 0; k < 4; k++) put_u16(out + 2 * k, (unsigned)(int)(share[k] * 65535.0f) & 0xFFFFu);
-    put_u16(out + 8, (unsigned)a & 0xFFFFu);
-    put_u16(out + 10, (unsigned)t & 0xFFFFu);
+    for (k = 0; k < 4; k++) write_le16(out + 2 * k, (unsigned)(int)(share[k] * 65535.0f) & 0xFFFFu);
+    write_le16(out + 8, (unsigned)a & 0xFFFFu);
+    write_le16(out + 10, (unsigned)t & 0xFFFFu);
     out[12] = (unsigned char)(((g_w.parc ? 1u : 0u) << 7) + (unsigned)round_fpu(g_w.start * 0.0011111111));
     out[13] = (unsigned char)round_fpu(g_w.scale * 4.0);
 }
 
 void weather_replay_state(const unsigned char in[14]) {
     WeatherState *s = &g_w.s;
-    s->clouds = (float)get_u16(in) * 0.000015259022f;
-    s->rain = (float)get_u16(in + 2) * 0.000015259022f;
-    s->wet_on = (float)get_u16(in + 4) * 0.000015259022f;
-    s->wet_off = (float)get_u16(in + 6) * 0.000015259022f;
-    s->air = (float)(short)get_u16(in + 8) * 0.0078125f;
-    s->track = (float)(short)get_u16(in + 10) * 0.0078125f;
+    s->clouds = (float)read_le16(in) * 0.000015259022f;
+    s->rain = (float)read_le16(in + 2) * 0.000015259022f;
+    s->wet_on = (float)read_le16(in + 4) * 0.000015259022f;
+    s->wet_off = (float)read_le16(in + 6) * 0.000015259022f;
+    s->air = (float)(short)read_le16(in + 8) * 0.0078125f;
+    s->track = (float)(short)read_le16(in + 10) * 0.0078125f;
     g_w.parc = in[12] >> 7;
     g_w.start = (double)(in[12] & 0x7F) * 900.0;
     g_w.scale = (float)in[13] * 0.25f;
@@ -500,18 +484,18 @@ void weather_replay_state(const unsigned char in[14]) {
     lat_table(s);
 }
 
-/* The server's state on a multiplayer client (spec_multijoueur 9.1; the game's class 1 subtype 4 applied live by
-   sub_5C2470): the clouds, the rain, both wetnesses, the air, the track and the parc ferme's flag become the server's;
-   the start and the scale stay those of the session's setup (they came with it exactly), and the client's own update
-   goes on from there. The smoothed clouds glide when within 0.5 of the clouds, else jump (a client that joins). */
+/* The server's state on a multiplayer client (spec_multijoueur 9.1; the game's class 1 subtype 4 applied live): the
+   clouds, the rain, both wetnesses, the air, the track and the parc ferme's flag become the server's; the start and the
+   scale stay those of the session's setup (they came with it exactly), and the client's own update goes on from there.
+   The smoothed clouds glide when within 0.5 of the clouds, else jump (a client that joins). */
 void weather_net_state(const unsigned char in[14]) {
     WeatherState *s = &g_w.s;
-    s->clouds = (float)get_u16(in) * 0.000015259022f;
-    s->rain = (float)get_u16(in + 2) * 0.000015259022f;
-    s->wet_on = (float)get_u16(in + 4) * 0.000015259022f;
-    s->wet_off = (float)get_u16(in + 6) * 0.000015259022f;
-    s->air = (float)(short)get_u16(in + 8) * 0.0078125f;
-    s->track = (float)(short)get_u16(in + 10) * 0.0078125f;
+    s->clouds = (float)read_le16(in) * 0.000015259022f;
+    s->rain = (float)read_le16(in + 2) * 0.000015259022f;
+    s->wet_on = (float)read_le16(in + 4) * 0.000015259022f;
+    s->wet_off = (float)read_le16(in + 6) * 0.000015259022f;
+    s->air = (float)(short)read_le16(in + 8) * 0.0078125f;
+    s->track = (float)(short)read_le16(in + 10) * 0.0078125f;
     g_w.parc = in[12] >> 7;
     if (s->wet_off > 0) g_w.wetted = 1;
     if (fabsf(s->clouds_s - s->clouds) > 0.5f) s->clouds_s = s->clouds;
@@ -574,7 +558,7 @@ float weather_wet_at(float d) {
     return g_w.s.lat[k] + (x - (float)k) * (g_w.s.lat[k + 1] - g_w.s.lat[k]);
 }
 
-/* The hour as the game's frame keeps it at each frame (sub_5C3C80: the weather's +100, a float of 24 bits). */
+/* The hour as the game's frame keeps it at each frame (the weather's +100, a float of 24 bits). */
 double weather_day_seconds(void) {
     return hour24(weather_t24(g_w.t));
 }
@@ -700,14 +684,14 @@ static void storm_add(int kind, double t, float intensity) {
     g_ev[g_ev_n].kind = kind;
     g_ev[g_ev_n].t = t;
     g_ev[g_ev_n].intensity = intensity;
-    g_ev[g_ev_n].file = 1 + (int)(rnd_u(&g_rng) * 3.0f) % 3;
+    g_ev[g_ev_n].file = 1 + (int)(xorshift_unit(&g_rng) * 3.0f) % 3;
     g_ev[g_ev_n].delay = -1.0f;
     g_ev_n++;
 }
 
 static void storms_prepare(float lightning_p, float thunder_p) {
     static float r[STORM_STEPS];
-    float theta = 0.375f + 0.125f * rnd_n(&g_rng);
+    float theta = 0.375f + 0.125f * normal_draw_simmath(&g_rng);
     double T;
     int k, any = 0, i;
     g_ev_n = g_ev_i = 0;
@@ -729,7 +713,7 @@ static void storms_prepare(float lightning_p, float thunder_p) {
     if (!any) return;
     /* A cursor over the two hours by 2 + 2u s: near the rain over the threshold, a storm with the probability
        0.12 - 0.06 X, X the distance to the nearest such step over 300 s. */
-    for (T = 0; T < 7200.0; T += 2.0 + 2.0 * rnd_u(&g_rng)) {
+    for (T = 0; T < 7200.0; T += 2.0 + 2.0 * xorshift_unit(&g_rng)) {
         float rho = 0, D = 1e9f, X, I;
         for (k = 0; k < STORM_STEPS; k++) {
             float d, q;
@@ -741,18 +725,18 @@ static void storms_prepare(float lightning_p, float thunder_p) {
         }
         if (!(rho > 0) || !(D < 300.0f)) continue;
         X = D / 300.0f;
-        if (!(rnd_u(&g_rng) < 0.12f - 0.06f * X)) continue;
-        I = sim_fminf(1.0f, 0.8f + 50.0f * rho - 0.3f * X - 0.35f * rnd_u(&g_rng));
+        if (!(xorshift_unit(&g_rng) < 0.12f - 0.06f * X)) continue;
+        I = sim_fminf(1.0f, 0.8f + 50.0f * rho - 0.3f * X - 0.35f * xorshift_unit(&g_rng));
         if (!(I > 0)) continue;
         {
             /* The same draws in the same order as before; the storm's two events then carry the delay between them. */
             int li = -1;
-            if (rnd_u(&g_rng) < lightning_p - 0.5f * X && g_ev_n < STORM_EVENTS) {
+            if (xorshift_unit(&g_rng) < lightning_p - 0.5f * X && g_ev_n < STORM_EVENTS) {
                 li = g_ev_n;
                 storm_add(WEATHER_EV_LIGHTNING, T, I);
             }
-            if (rnd_u(&g_rng) < thunder_p - 0.5f * X) {
-                double tt = T + rnd_u(&g_rng) * (X + 1.0f) + 6.0f * X;
+            if (xorshift_unit(&g_rng) < thunder_p - 0.5f * X) {
+                double tt = T + xorshift_unit(&g_rng) * (X + 1.0f) + 6.0f * X;
                 int ti = g_ev_n;
                 storm_add(WEATHER_EV_THUNDER, tt, I);
                 if (li >= 0 && ti < g_ev_n) g_ev[li].delay = g_ev[ti].delay = (float)(tt - T);
@@ -784,19 +768,6 @@ int weather_storm_count(void) {
 
 /* ---- mode 4: <track>weather.txt (spec_meteo 8) ---- */
 
-static size_t text_add(char *out, size_t cap, size_t at, const char *fmt, ...) __attribute__((format(printf, 4, 5)));
-
-static size_t text_add(char *out, size_t cap, size_t at, const char *fmt, ...) {
-    va_list ap;
-    int n;
-    if (at >= cap) return cap;
-    va_start(ap, fmt);
-    n = vsnprintf(out + at, cap - at, fmt, ap);
-    va_end(ap);
-    if (n < 0 || (size_t)n >= cap - at) return cap;
-    return at + (size_t)n;
-}
-
 size_t weather_random_text(float avg_temp, float avg_rain, const double start[8], unsigned seed, char *out, size_t cap) {
     static const char *const k_names[8] = {"TestDay", "Practice1", "Practice2", "Practice3", "Practice4", "Qualify", "Warmup", "Race"};
     const double span = 6.0 * DAY;
@@ -812,10 +783,10 @@ size_t weather_random_text(float avg_temp, float avg_rain, const double start[8]
     tl = malloc(sizeof(WeatherStep) * (size_t)max_steps);
     if (!tl) return 0;
     /* The chronology: two damped random walks, the conditions' and the temperature's (spec 8.1). */
-    ec = clampf(0.4f * rnd_n(&rs), -1.0f, 1.0f);
-    vc = clampf(0.4f * rnd_n(&rs) * 0.005625f, -0.1f, 0.1f);
-    eT = clampf(5.0f * rnd_n(&rs), -12.5f, 12.5f);
-    B = clampf(360.0f * rnd_n(&rs), -900.0f, 900.0f);
+    ec = clampf(0.4f * normal_draw_simmath(&rs), -1.0f, 1.0f);
+    vc = clampf(0.4f * normal_draw_simmath(&rs) * 0.005625f, -0.1f, 0.1f);
+    eT = clampf(5.0f * normal_draw_simmath(&rs), -12.5f, 12.5f);
+    B = clampf(360.0f * normal_draw_simmath(&rs), -900.0f, 900.0f);
     for (t = 0; t < span && n < max_steps; n++) {
         double h = fmod(t, DAY);
         int day = h >= 8.0 * 3600.0 && h < 16.0 * 3600.0;
@@ -828,9 +799,9 @@ size_t weather_random_text(float avg_temp, float avg_rain, const double start[8]
         c_prev = c;
         B = clampf(B, day ? -280.0f : -900.0f, day ? 280.0f : 900.0f);
         t += (day ? 400.0 : 1200.0) + B;
-        vc = clampf(0.85f * (0.013f * rnd_n(&rs) + vc - 0.005625f * ec), -0.1f, 0.1f);
+        vc = clampf(0.85f * (0.013f * normal_draw_simmath(&rs) + vc - 0.005625f * ec), -0.1f, 0.1f);
         ec = clampf(ec + vc, -1.0f, 1.0f);
-        vT = clampf(0.9f * (0.19f * rnd_n(&rs) + vT - 0.0025f * eT), -2.0f, 2.0f);
+        vT = clampf(0.9f * (0.19f * normal_draw_simmath(&rs) + vT - 0.0025f * eT), -2.0f, 2.0f);
         eT = clampf(eT + vT, -12.5f, 12.5f);
     }
     /* Each session's state at its start: the weather run by 10 s (one car) from 0 to it over the chronology, the
@@ -877,25 +848,25 @@ size_t weather_random_text(float avg_temp, float avg_rain, const double start[8]
         g_w.parc = keep_parc;
         g_w.cursor = keep_cursor;
     }
-    /* The file (sub_5C39C0): a Weather block, each session's start and its following steps up to 1 500 min (test
-       day, race) or 180 min (the others) in Minute sub-blocks. */
-    len = text_add(out, cap, len, "Weather\n{\n");
+    /* The file: a Weather block, each session's start and its following steps up to 1 500 min (test day, race) or 180
+       min (the others) in Minute sub-blocks. */
+    len = text_appendf(out, cap, len, "Weather\n{\n");
     for (s = 0; s < 8; s++) {
         double limit = (s == 0 || s == 7 ? 1500.0 : 180.0) * 60.0;
-        len = text_add(out, cap, len, "  %s\n  {\n", k_names[s]);
-        len = text_add(out, cap, len, "    Conditions=%.2f\n    OnPathWetness=%.2f\n    OffPathWetness=%.2f\n", 100.0f * at[s].cond,
+        len = text_appendf(out, cap, len, "  %s\n  {\n", k_names[s]);
+        len = text_appendf(out, cap, len, "    Conditions=%.2f\n    OnPathWetness=%.2f\n    OffPathWetness=%.2f\n", 100.0f * at[s].cond,
                        100.0f * at[s].wet_on, 100.0f * at[s].wet_off);
-        len = text_add(out, cap, len, "    AmbientTemp=%.2f\n    TrackTemp=%.2f\n", at[s].air, at[s].track);
+        len = text_appendf(out, cap, len, "    AmbientTemp=%.2f\n    TrackTemp=%.2f\n", at[s].air, at[s].track);
         for (k = 0; k < n; k++) {
             double m = (double)tl[k].t - start[s];
             if (m <= 0) continue;
             if (m > limit) break;
-            len = text_add(out, cap, len, "    Minute=%.2f\n    {\n      Conditions=%.2f\n      AmbientTemp=%.2f\n    }\n", m / 60.0,
+            len = text_appendf(out, cap, len, "    Minute=%.2f\n    {\n      Conditions=%.2f\n      AmbientTemp=%.2f\n    }\n", m / 60.0,
                            100.0f * tl[k].cond, tl[k].air);
         }
-        len = text_add(out, cap, len, "  }\n");
+        len = text_appendf(out, cap, len, "  }\n");
     }
-    len = text_add(out, cap, len, "}\n");
+    len = text_appendf(out, cap, len, "}\n");
     free(tl);
     return len < cap ? len : 0;
 }
@@ -982,8 +953,8 @@ int weather_text_block(const char *text, int session, WeatherBlock *out) {
             *c = 0;
             if (*t) snprintf(pending, sizeof(pending), "%s", t);
             if (depth < 4) snprintf(names[depth], sizeof(names[0]), "%s", pending);
-            /* The first child of a name only (sub_60D3A0, spec_circuits 9): a later Weather block, or a later block of the
-               session in it, is read as no block. */
+            /* The first child of a name only (spec_circuits 9): a later Weather block, or a later block of the session
+               in it, is read as no block. */
             if (depth == 0 && strcasecmp(names[0], "Weather") == 0) {
                 if (wx_seen) names[0][0] = 0;
                 wx_seen = 1;

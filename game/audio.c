@@ -1,11 +1,17 @@
-/* SPDX-License-Identifier: GPL-3.0-or-later */
+/* SPDX-License-Identifier: MPL-2.0 */
+/* Copyright (c) 2026 retromodding90 and the Open-rFactor contributors */
+/* The sound's mixer (audio.h): voices of cached samples and MP3 streams mixed at 48 kHz in stereo on the platform's
+   sound output. */
 #include "audio.h"
 
+#include "byteorder.h"
 #include "common.h"
 #include "fsutil.h"
+#include "jobs.h"
 #include "mas.h"
 #include "modfs.h"
 #include "plat.h"
+#include "scalar.h"
 #include "sndfmt.h"
 #include "third_party/dr_mp3.h"
 
@@ -81,10 +87,6 @@ static void lock(void) {
 
 static void unlock(void) {
     thread_mutex_unlock(&g_mutex);
-}
-
-static float clampf(float v, float lo, float hi) {
-    return v < lo ? lo : v > hi ? hi : v;
 }
 
 static void mix_voice(Voice *v, float *out) {
@@ -377,10 +379,6 @@ static void src_close(Source *s) {
     s->fd = -1;
 }
 
-static uint32_t le32(const uint8_t *p) {
-    return (uint32_t)p[0] | ((uint32_t)p[1] << 8) | ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24);
-}
-
 /* MAS directory: count at byte 20, 256-byte records from 0x20 (name, raw size at 0xF0, stored size at 0xF4);
    member data follows the directory back to back. Stored members are read in place. */
 static int src_open_mas(Source *s, const char *archive, const char *member) {
@@ -391,7 +389,7 @@ static int src_open_mas(Source *s, const char *archive, const char *member) {
     s->fd = plat_open(archive, PLAT_O_READ);
     if (s->fd < 0) return 0;
     if (plat_read(s->fd, head, 24) != 24) return 0;
-    count = le32(head + 20);
+    count = read_le32(head + 20);
     if (count == 0 || count > 65536) return 0;
     dir = malloc((size_t)count * 0x100);
     if (!dir) return 0;
@@ -404,7 +402,7 @@ static int src_open_mas(Source *s, const char *archive, const char *member) {
     for (i = 0; i < count; i++) {
         const uint8_t *rec = dir + (size_t)i * 0x100;
         char name[120];
-        uint32_t raw = le32(rec + 0xF0), stored = le32(rec + 0xF4);
+        uint32_t raw = read_le32(rec + 0xF0), stored = read_le32(rec + 0xF4);
         /* The member's whole name, compared as the game's _stricmp (mas.h). */
         mas_member_name(rec, name, sizeof(name), 0);
         if (strcasecmp(name, member) == 0) {
@@ -474,12 +472,12 @@ static int wav_open(Stream *st) {
     st->wav = 0;
     if (src_read(&st->src, h, 12) != 12 || memcmp(h, "RIFF", 4) != 0 || memcmp(h + 8, "WAVE", 4) != 0) return 0;
     while (src_read(&st->src, c, 8) == 8) {
-        uint32_t n = le32(c + 4);
+        uint32_t n = read_le32(c + 4);
         if (memcmp(c, "fmt ", 4) == 0 && n >= 16) {
             if (src_read(&st->src, f, 16) != 16) return 0;
             if ((f[0] | (f[1] << 8)) != 1) return 0;
             st->wav_ch = f[2] | (f[3] << 8);
-            st->rate = (int)le32(f + 4);
+            st->rate = (int)read_le32(f + 4);
             st->wav_bits = f[14] | (f[15] << 8);
             if ((st->wav_ch != 1 && st->wav_ch != 2) || (st->wav_bits != 8 && st->wav_bits != 16) || st->rate <= 0) return 0;
             fmt = 1;
@@ -678,10 +676,10 @@ static int16_t clamp_s16(int v) {
 }
 
 /* A plain PCM (or float) WAV read straight into its final buffer, a slice of the file at a time (port memory measure).
-   Before, the whole file and its decoded copy were held together, and a stereo file kept as mono was decoded in
-   stereo first: 12 MiB for the longest engine loop of RallyWorld (a 6 MiB file), which a heap left full by a heavy
-   track refused, in silence: no engine sound. Now the peak is the sample kept (3 MiB for that one). The same samples
-   as wav_decode and the mono fold give. Returns 1 done, 0 another kind of file (the caller decodes it whole), -1
+   Holding the whole file and its decoded copy together, and decoding a stereo file kept as mono in stereo first, would
+   take 12 MiB for the longest engine loop of RallyWorld (a 6 MiB file), which a heap left full by a heavy track
+   refuses, in silence: no engine sound. Now the peak is the sample kept (3 MiB for that one). The same samples as
+   wav_decode and the mono fold give. Returns 1 done, 0 another kind of file (the caller decodes it whole), -1
    unreadable or no memory. */
 static int wav_stream(const char *path, int mono, Pcm *out) {
     uint8_t head[64], *slice;
@@ -698,7 +696,7 @@ static int wav_stream(const char *path, int mono, Pcm *out) {
         return 0;
     }
     while (at + 8 <= file_size && plat_pread(fd, head, 8, at) == 8) {
-        uint32_t len = le32(head + 4), avail = file_size - (at + 8);
+        uint32_t len = read_le32(head + 4), avail = file_size - (at + 8);
         if (len > avail) len = avail;
         if (memcmp(head, "fmt ", 4) == 0 && len >= 16) {
             uint8_t f[40];
@@ -706,7 +704,7 @@ static int wav_stream(const char *path, int mono, Pcm *out) {
             if (plat_pread(fd, f, n, at + 8) != (int)n) break;
             tag = f[0] | (f[1] << 8);
             ch = f[2] | (f[3] << 8);
-            rate = le32(f + 4);
+            rate = read_le32(f + 4);
             bits = f[14] | (f[15] << 8);
             if (tag == 0xFFFE && n >= 26) tag = f[24] | (f[25] << 8);
             have_fmt = 1;
@@ -715,9 +713,9 @@ static int wav_stream(const char *path, int mono, Pcm *out) {
             data_len = len;
         } else if (memcmp(head, "smpl", 4) == 0 && len >= 52) {
             uint8_t sm[52];
-            if (plat_pread(fd, sm, 52, at + 8) == 52 && le32(sm + 28) > 0) {
-                loop_start = (int)le32(sm + 44);
-                loop_end = (int)le32(sm + 48) + 1;
+            if (plat_pread(fd, sm, 52, at + 8) == 52 && read_le32(sm + 28) > 0) {
+                loop_start = (int)read_le32(sm + 44);
+                loop_end = (int)read_le32(sm + 48) + 1;
             }
         }
         at += 8 + len + (len & 1);
@@ -754,7 +752,7 @@ static int wav_stream(const char *path, int mono, Pcm *out) {
                     const uint8_t *s = slice + k * per + (size_t)c * bytes;
                     if (tag == 3) {
                         float f;
-                        uint32_t u = le32(s);
+                        uint32_t u = read_le32(s);
                         memcpy(&f, &u, 4);
                         v[c] = clamp_s16((int)(f * 32767.0f));
                     } else if (bytes == 1) {
@@ -811,12 +809,12 @@ int audio_probe(const char *path, char *why, size_t cap) {
         return 0;
     }
     while (at + 8 <= n && !(have_fmt && have_data)) {
-        uint32_t clen = le32(head + at + 4);
+        uint32_t clen = read_le32(head + at + 4);
         if (memcmp(head + at, "fmt ", 4) == 0 && clen >= 16 && at + 8 + 16 <= n) {
             const uint8_t *f = head + at + 8;
             tag = f[0] | (f[1] << 8);
             ch = f[2] | (f[3] << 8);
-            rate = le32(f + 4);
+            rate = read_le32(f + 4);
             align = f[12] | (f[13] << 8);
             bits = f[14] | (f[15] << 8);
             if (tag == 0xFFFE && clen >= 26 && at + 8 + 26 <= n) tag = f[24] | (f[25] << 8);
@@ -841,56 +839,31 @@ int audio_probe(const char *path, char *why, size_t cap) {
     return 0;
 }
 
-AudioSample *audio_sample(const char *path, int group) {
-    AudioSample *s;
+/* A sample's file decoded into s->pcm (s->group and s->path set), by any thread: 1 done, else 0 and why. Its plain
+   PCM or float WAV read straight into its final buffer (wav_stream), an MP3 or a compressed WAV decoded from the whole
+   file; a stereo file kept as mono when the group asks (AUDIO_MONO). */
+static int sample_decode(AudioSample *s, const char *path, int group, const char **why) {
     uint8_t *data = 0;
-    size_t size = 0;
-    size_t len;
-    int i, ok;
-    if (!path || !path[0]) return 0;
-    for (i = 0; i < g_cache_count; i++) {
-        if (strcasecmp(g_cache[i]->path, path) == 0) return g_cache[i];
-    }
-    if (g_cache_count >= g_cache_cap) {
-        int cap = g_cache_cap ? 2 * g_cache_cap : 256;
-        AudioSample **grown = realloc(g_cache, (size_t)cap * sizeof(*grown));
-        if (!grown) {
-            load_failed(path, "sample list full");
-            return 0;
-        }
-        g_cache = grown;
-        g_cache_cap = cap;
-    }
-    s = calloc(1, sizeof(*s));
-    if (!s) {
-        load_failed(path, "no memory");
-        return 0;
-    }
-    len = strlen(path);
-    ok = len > 4 && strcasecmp(path + len - 4, ".mp3") == 0 ? 0 : wav_stream(path, (group & AUDIO_MONO) != 0, &s->pcm);
+    size_t size = 0, len = strlen(path);
+    int i, ok, mp3 = len > 4 && strcasecmp(path + len - 4, ".mp3") == 0;
+    ok = mp3 ? 0 : wav_stream(path, (group & AUDIO_MONO) != 0, &s->pcm);
     if (ok < 0) {
-        free(s);
-        load_failed(path, "not read, or no memory for it");
+        *why = "not read, or no memory for it";
         return 0;
     }
     if (!ok) {
         /* An MP3, or a compressed WAV (ADPCM): decoded from the whole file. */
         if (!read_file(path, &data, &size)) {
-            free(s);
-            load_failed(path, "not read, or no memory for its file");
+            *why = "not read, or no memory for its file";
             return 0;
         }
-        if (len > 4 && strcasecmp(path + len - 4, ".mp3") == 0) ok = decode_mp3(data, size, &s->pcm);
-        else ok = wav_decode(data, size, &s->pcm);
+        ok = mp3 ? decode_mp3(data, size, &s->pcm) : wav_decode(data, size, &s->pcm);
         free(data);
         if (!ok) {
-            free(s);
-            load_failed(path, "not decoded (format, or no memory)");
+            *why = "not decoded (format, or no memory)";
             return 0;
         }
     }
-    g_ld.ok++;
-    g_ld.kib += (unsigned)((size_t)s->pcm.frames * (size_t)s->pcm.channels * sizeof(int16_t) / 1024u);
     if ((group & AUDIO_MONO) && s->pcm.channels == 2) {
         int16_t *d = s->pcm.data;
         int16_t *mono;
@@ -901,8 +874,111 @@ AudioSample *audio_sample(const char *path, int group) {
     }
     s->group = group & 0xFF;
     str_copy(s->path, sizeof(s->path), path);
+    return 1;
+}
+
+static AudioSample *cached(const char *path) {
+    int i;
+    for (i = 0; i < g_cache_count; i++) {
+        if (strcasecmp(g_cache[i]->path, path) == 0) return g_cache[i];
+    }
+    return 0;
+}
+
+/* Room for one more sample in the cache: 0 when the list cannot grow. */
+static int cache_room(void) {
+    if (g_cache_count < g_cache_cap) return 1;
+    {
+        int cap = g_cache_cap ? 2 * g_cache_cap : 256;
+        AudioSample **grown = realloc(g_cache, (size_t)cap * sizeof(*grown));
+        if (!grown) return 0;
+        g_cache = grown;
+        g_cache_cap = cap;
+    }
+    return 1;
+}
+
+/* A sample decoded (or not: s freed, why said) taken into the cache and the load's figures. */
+static AudioSample *cache_keep(AudioSample *s, const char *path, int ok, const char *why) {
+    if (!ok) {
+        free(s);
+        load_failed(path, why);
+        return 0;
+    }
+    if (!cache_room()) {
+        pcm_free(&s->pcm);
+        free(s);
+        load_failed(path, "sample list full");
+        return 0;
+    }
+    g_ld.ok++;
+    g_ld.kib += (unsigned)((size_t)s->pcm.frames * (size_t)s->pcm.channels * sizeof(int16_t) / 1024u);
     g_cache[g_cache_count++] = s;
     return s;
+}
+
+AudioSample *audio_sample(const char *path, int group) {
+    AudioSample *s;
+    const char *why = "";
+    int ok;
+    if (!path || !path[0]) return 0;
+    if ((s = cached(path)) != 0) return s;
+    if (!cache_room()) {
+        load_failed(path, "sample list full");
+        return 0;
+    }
+    s = calloc(1, sizeof(*s));
+    if (!s) {
+        load_failed(path, "no memory");
+        return 0;
+    }
+    ok = sample_decode(s, path, group, &why);
+    return cache_keep(s, path, ok, why);
+}
+
+/* audio_samples_read's work: one file each, decoded by the thread that takes it. */
+typedef struct SampleRead {
+    const char *path;
+    AudioSample *s;
+    const char *why;
+    int ok;
+} SampleRead;
+
+typedef struct SampleReads {
+    SampleRead *r;
+    int group;
+} SampleReads;
+
+static void sample_read_one(void *arg, int item) {
+    SampleReads *rs = (SampleReads *)arg;
+    SampleRead *r = &rs->r[item];
+    r->ok = r->s ? sample_decode(r->s, r->path, rs->group, &r->why) : 0;
+}
+
+int audio_samples_read(const char *const *paths, int n, int group, Jobs *pool) {
+    SampleReads rs;
+    int i, j, k = 0, ok = 0;
+    if (n <= 0) return 0;
+    rs.group = group;
+    rs.r = calloc((size_t)n, sizeof(*rs.r));
+    if (!rs.r) return 0;
+    /* the paths the cache does not hold yet, each once, in the list's order */
+    for (i = 0; i < n; i++) {
+        if (!paths[i] || !paths[i][0] || cached(paths[i])) continue;
+        for (j = 0; j < k && strcasecmp(rs.r[j].path, paths[i]) != 0; j++) {
+        }
+        if (j < k) continue;
+        rs.r[k].path = paths[i];
+        rs.r[k].why = "no memory";
+        rs.r[k++].s = calloc(1, sizeof(AudioSample));
+    }
+    if (pool && k > 1) jobs_run(pool, sample_read_one, &rs, k);
+    else
+        for (i = 0; i < k; i++) sample_read_one(&rs, i);
+    /* taken in the list's order: the cache as the same reads one by one would leave it */
+    for (i = 0; i < k; i++) ok += cache_keep(rs.r[i].s, rs.r[i].path, rs.r[i].ok, rs.r[i].why) != 0;
+    free(rs.r);
+    return ok;
 }
 
 void audio_free_group(int group) {
@@ -921,10 +997,6 @@ void audio_free_group(int group) {
         }
     }
     g_cache_count = kept;
-}
-
-float audio_sample_seconds(const AudioSample *s) {
-    return s && s->pcm.rate ? (float)s->pcm.frames / (float)s->pcm.rate : 0.0f;
 }
 
 static uint64_t step_for(const AudioSample *s, float pitch) {
@@ -1004,25 +1076,6 @@ int audio_active(int voice) {
     on = voice_of(voice) != 0;
     unlock();
     return on;
-}
-
-void audio_stop_bus(int bus) {
-    int i;
-    lock();
-    for (i = 0; i < AUDIO_VOICES; i++) {
-        if (g_voice[i].active && g_voice[i].bus == bus) g_voice[i].stopping = 1;
-    }
-    unlock();
-}
-
-int audio_bus_voices(int bus) {
-    int i, n = 0;
-    lock();
-    for (i = 0; i < AUDIO_VOICES; i++) {
-        n += g_voice[i].active && !g_voice[i].stopping && g_voice[i].bus == bus;
-    }
-    unlock();
-    return n;
 }
 
 void audio_bus_volume(int bus, float volume) {

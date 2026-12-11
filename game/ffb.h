@@ -1,8 +1,5 @@
-/* SPDX-License-Identifier: GPL-3.0-or-later */
-#pragma once
-
-#include <stddef.h>
-
+/* SPDX-License-Identifier: MPL-2.0 */
+/* Copyright (c) 2026 retromodding90 and the Open-rFactor contributors */
 /* Force feedback (spec_pc_entrees 5; step D1 of the PC version): the game's ten DirectInput effects, computed here the
    same way on every machine, played by the platform (plat.h plat_ffb_*: DirectInput 8 on the PC; nothing on the Vita,
    which has no motor). One reading of the controller file's [ Force Feedback ] keys (with Mimic Steering and Reset FFB
@@ -21,10 +18,13 @@
    ffbmodel.h, PORTING "Force feedback: Real Feel"): the game's effects, effect 0's value replaced as the plugin replaces
    it (5.4 point 9) from the player car's telemetry; the game's gain carried by the effects' values as with the port's
    model. */
+#pragma once
+
+#include <stddef.h>
 
 enum { FFB_STEER, FFB_FRICTION, FFB_DAMPER, FFB_SPRING0, FFB_SPRING1, FFB_SPRING2, FFB_THROTTLE, FFB_BRAKE, FFB_JOLT, FFB_RUMBLE, FFB_VIBE, FFB_EFFECTS };
 
-/* The keys, with the game's defaults and bounds when a key is missing (5.8, sub_4A0310). */
+/* The keys, with the game's defaults and bounds when a key is missing (5.8). */
 typedef struct FfbParams {
     int device_type, level, ignore, throttle_on_steer, brake_on_steer;
     float gain;
@@ -72,11 +72,12 @@ float ffb_neutral_factor(float n, float range, float function);
 /* The distance n for a wheel on a linear centred axis (command 2p - 1) at the car's steering command, Steer Left on its
    - half (the test words' virtual wheel, the harness). */
 struct PhysFfb;
-float ffb_neutral_linear(const struct PhysFfb *ph);
 /* The same on any axis (ffbmodel.c, the game's rule shared with the harness): curve(ctx, p) the axis's command at the
    position p (0..1) of its travel, sign the binding's (-1 for the + half), pcur the position now; vr Steer Ratio Speed,
    sens Speed Sensitive Steering (the controller file's). */
 float ffb_neutral_distance(const struct PhysFfb *ph, float vr, float sens, float sign, float (*curve)(void *ctx, float p), void *ctx, float pcur);
+/* The curve of a linear centred axis for ffb_neutral_distance: the command 2p - 1 at the position p of its travel. */
+float ffb_curve_linear(void *ctx, float p);
 
 /* ---- the game's moments (5.3) ---- */
 /* Stops and frees every effect, then creates them again unless FFB Effects Level or FFB Gain is 0 (the start of the
@@ -89,19 +90,19 @@ void ffb_set_log(void (*fn)(const char *line));
    the wheel it measured and the force feedback runs (ffb_reset); 0 otherwise. */
 float ffb_measured_rotation(void);
 /* A session loaded (Reset FFB Time's timer from the start); its driving begins (the passage to real time: the devices
-   enumerated again and the effects made again when the force feedback's options changed since, sub_4BC3B0); the
-   session left for the menus (a reset: friction, damper and springs stay on, at zero force otherwise). */
+   enumerated again and the effects made again when the force feedback's options changed since); the session left for
+   the menus (a reset: friction, damper and springs stay on, at zero force otherwise). */
 void ffb_session_start(void);
 void ffb_session_drive(void);
 void ffb_session_end(void);
 /* A force feedback option changed in the options pages while a session is loaded (states 3 to 5). */
 void ffb_settings_touched(void);
-/* The strength slider shown (sub_4DF100 each frame, sub_4BBA50): the same mark set while a session is loaded, cleared
-   otherwise (in_session 0: the main menus). */
+/* The strength slider shown (each frame): the same mark set while a session is loaded, cleared otherwise (in_session 0:
+   the main menus). */
 void ffb_settings_mark(int in_session);
 /* Every effect freed, then the devices enumerated again (plat_joy_enumerate); ffb_reset makes the effects again. */
 void ffb_enumerate(void);
-/* The menus' button that loads the session (LOAD CIRCUIT, sub_4E3B50; spec_pc_entrees 6): with a Logitech G27 among the
+/* The menus' button that loads the session (LOAD CIRCUIT; spec_pc_entrees 6): with a Logitech G27 among the
    controllers, the game's devices are enumerated again and the effects made again, as the game does. */
 void ffb_start_button(void);
 /* Once a frame in a session, on the main thread after the frame's steps (5.4); never in the menus. */

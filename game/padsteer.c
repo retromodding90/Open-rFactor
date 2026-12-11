@@ -1,18 +1,15 @@
-/* SPDX-License-Identifier: GPL-3.0-or-later */
+/* SPDX-License-Identifier: MPL-2.0 */
+/* Copyright (c) 2026 retromodding90 and the Open-rFactor contributors */
+/* The pad's steering column (padsteer.h; PORTING "The pad's steering by the force feedback"). Nothing transcendental
+   but the power steering's boost (steerfile.c, a cube root brought to its root by Newton's steps): the same bits on the
+   PC and the Vita without a power steering. */
 #include "padsteer.h"
 
+#include "scalar.h"
 #include "steerfile.h"
 
 #include <math.h>
 #include <string.h>
-
-/* The pad's steering column (padsteer.h; PORTING "The pad's steering by the force feedback"). Nothing transcendental
-   but the power steering's boost (steerfile.c, a cube root brought to its root by Newton's steps): the same bits on the
-   PC and the Vita without a power steering. */
-
-static float clampf(float v, float lo, float hi) {
-    return v < lo ? lo : v > hi ? hi : v;
-}
 
 void padsteer_reset(PadSteer *p) {
     float ref = p->ref, full = p->full, rotation = p->rotation, hop = p->hop, psa = p->ps_assist, psv = p->ps_speed;

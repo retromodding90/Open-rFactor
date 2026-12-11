@@ -1,12 +1,5 @@
-/* SPDX-License-Identifier: GPL-3.0-or-later */
-#pragma once
-
-#include "nethash.h"
-#include "netproto.h"
-
-#include <stddef.h>
-#include <stdint.h>
-
+/* SPDX-License-Identifier: MPL-2.0 */
+/* Copyright (c) 2026 retromodding90 and the Open-rFactor contributors */
 /* A downloaded file's bytes as they travel (docs/MULTIPLAYER.md, "The downloads' speed"; netdl.h): stored (the file's
    own bytes) or deflated (a member of a zip of the server's Mods folder, its compressed bytes sent as the archive holds
    them, never compressed again: the client keeps them as they came, as its own zip's member). Checked as they come: a
@@ -15,6 +8,13 @@
    largest ratio of the compressed size (netproto.h net_dl_sizes_ok, NET_WIRE_RATIO), the inflating stops at the first
    byte past the announced size, the stream must end with the last compressed byte (nothing after it, nothing missing),
    and the whole is refused unless the size, the SHA-256 and the CRC-32 are the manifest's. Nothing is written here. */
+#pragma once
+
+#include "nethash.h"
+#include "netproto.h"
+
+#include <stddef.h>
+#include <stdint.h>
 
 typedef struct NetWire {
     int method;

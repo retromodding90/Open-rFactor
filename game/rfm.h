@@ -1,10 +1,12 @@
-/* SPDX-License-Identifier: GPL-3.0-or-later */
+/* SPDX-License-Identifier: MPL-2.0 */
+/* Copyright (c) 2026 retromodding90 and the Open-rFactor contributors */
+/* The game's rFm files (rfm.c): a mod's seasons, its scoring, its rules and its session's start, and the current rFm.
+   */
 #pragma once
 #include "common.h"
 
 #include <stddef.h>
 
-#define RFM_MAX 32
 #define RFM_SEASONS 24
 #define RFM_SCENES 24
 #define RFM_START_VEHICLES 8
@@ -64,8 +66,8 @@ typedef struct Rfm {
     float formation_kph;
     int rolling_loc;
     /* PitGroupOrder: the pit (AIW TeamIndex) of each VEH PitGroup, and how many vehicles share it. The game keeps the
-       whole name (a node value, up to 255 characters, sub_60D920) and compares it with the slot's copy of the VEH's
-       PitGroup, 63 characters at most (sub_47F690): 64 are kept here, so that a longer name never equals a slot's. */
+       whole name (a node value, up to 255 characters) and compares it with the slot's copy of the VEH's PitGroup, 63
+       characters at most: 64 are kept here, so that a longer name never equals a slot's. */
     char pit_groups[RFM_PIT_GROUPS][65];
     unsigned char pit_share[RFM_PIT_GROUPS];
     int pit_group_count;
@@ -90,8 +92,8 @@ typedef struct Rfm {
        SideLeadingExponent, SideFollowingExponent; bit k of draft_mask when the file gives key k. */
     float draft[RFM_DRAFT_KEYS];
     unsigned draft_mask;
-    /* The rules' other levels (sub_484650, spec_seances 2): every numeric (or true / yes / false / no) key of the file's
-       root and of each Season block, as written. */
+    /* The rules' other levels (spec_seances 2): every numeric (or true / yes / false / no) key of the file's root and
+       of each Season block, as written. */
     char root_key[RFM_ROOT_KEYS][28];
     float root_val[RFM_ROOT_KEYS];
     int root_count;
@@ -102,24 +104,25 @@ typedef struct Rfm {
     char root_ses_start[8][12]; /* the root's <Session>Start as written */
 } Rfm;
 
+/* The series found: a list as long as GamesDir has rFm files (the game's own list has no bound), grown with LIST_ROOM;
+   its block is kept from one scan to the next and only grows (a series' address moves only when more are found). */
 typedef struct RfmList {
-    Rfm items[RFM_MAX];
-    int count;
+    Rfm *items;
+    int count, cap;
 } RfmList;
 
-/* Every *.RFM under GamesDir, at any depth, ordered by file name without case. */
+/* Every *.RFM under GamesDir, at any depth, ordered by file name without case. The current rFm (rfm_set_current) of the
+   list is found again by its file after the scan (0 when it has gone). */
 int rfm_scan(const char *install_root, RfmList *list);
 /* GamesDir (Config.ini, "RFM\" by default) as a folder on the card; 0 when it was not found (out is <root>/rFm then). */
 int rfm_games_dir(const char *install_root, char *out, size_t cap);
-/* Max Opponents and Min Championship Opponents as the game looks them up (sub_5BE880 as a landmark): the key of the
-   season (0 = none) first, then the rFm's; 19 and 2 without either (spec_nombre_adversaires 2.2, 2.3). */
+/* Max Opponents and Min Championship Opponents as the game looks them up: the key of the season (0 = none) first, then
+   the rFm's; 19 and 2 without either (spec_nombre_adversaires 2.2, 2.3). */
 int rfm_max_opponents(const Rfm *rfm, const RfmSeason *season);
 int rfm_min_champ_opponents(const Rfm *rfm, const RfmSeason *season);
-/* A numeric DefaultScoring key (MinimumYellowLaps, ClosePits...), or fallback when the rFm leaves it out. */
-float rfm_scoring(const Rfm *rfm, const char *key, float fallback);
-/* A rule as the game looks it up after the track's GDB (sub_484650, spec_seances 2): the Season block named season
-   ("" or 0: none), then DefaultScoring (unless no_default: sub_5BE880's three levels), then the file's root; fallback
-   without any. A value is a number, or true / yes (1) and false / no (0). */
+/* A rule as the game looks it up after the track's GDB (spec_seances 2): the Season block named season ("" or 0: none),
+   then DefaultScoring (unless no_default: the lookup's three levels), then the file's root; fallback without any. A
+   value is a number, or true / yes (1) and false / no (0). */
 float rfm_rule(const Rfm *rfm, const char *season, const char *key, float fallback, int no_default);
 /* A session's <Session>Start text (kind 0 test day .. 7 race) by the same levels after the GDB: 1 when found. */
 int rfm_session_start(const Rfm *rfm, const char *season, int kind, char *out, size_t cap);
@@ -131,11 +134,16 @@ const Rfm *rfm_current(void);
 int rfm_config_value(const char *root, const char *key, const char *fallback, char *out, size_t cap);
 /* Config.ini's own value, whatever the current rFm overrides (else fallback). Returns 1 when Config.ini gave it. */
 int rfm_config_ini_value(const char *root, const char *key, const char *fallback, char *out, size_t cap);
+/* A folder key (OptionsDir, MovieDir, OptionsSounds...) as the game sees it now, relative to the game folder: the
+   current rFm's ConfigOverrides, else Config.ini, else fallback (an empty value too), with the '\' the game adds at its
+   end (spec_reglages E.4). */
+void rfm_config_folder(const char *root, const char *key, const char *fallback, char *out, size_t cap);
+/* That folder as a folder of the machine, found without case under root: 1 when it is there. Else 0, and out is the
+   fallback's folder when that one is there, else root/fallback as written. */
+int rfm_config_dir(const char *root, const char *key, const char *fallback, char *out, size_t cap);
 int rfm_find(const RfmList *list, const char *file);
 /* The traces of the last rfm_scan (the additional seasons *.aos taken or refused, the network's name limits of 19
    characters), lines separated by '\n', "" without. */
 const char *rfm_scan_notes(void);
 /* Same grammar as the game: OR:/AND:/NOT: keywords or |&! prefixes, '*' wildcard, case-insensitive. */
 int rfm_filter_match(const char *filter, const char *properties);
-/* Positive terms of a vehicle filter. '*' and NOT: terms are left out. terms[][48]. */
-int rfm_filter_terms(const char *filter, char terms[][48], int cap);

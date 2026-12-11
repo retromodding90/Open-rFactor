@@ -1,4 +1,5 @@
-# SPDX-License-Identifier: GPL-3.0-or-later
+# SPDX-License-Identifier: MPL-2.0
+# Copyright (c) 2026 retromodding90 and the Open-rFactor contributors
 """The references of the code and the docs to the manuals' headings: finds them, checks them, rewrites them.
 
     python -I tools/doc_refs.py            check every reference of this repository, to both manuals (exit 1 when one

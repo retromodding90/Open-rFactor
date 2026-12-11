@@ -1,4 +1,7 @@
-/* SPDX-License-Identifier: GPL-3.0-or-later */
+/* SPDX-License-Identifier: MPL-2.0 */
+/* Copyright (c) 2026 retromodding90 and the Open-rFactor contributors */
+/* Direct3D's shader assembler (vs.1.1, ps.1.1 to ps.1.4) as HLSL text: see asm.h. The translation is written from the
+   instruction set's documented behaviour; each instruction becomes statements on float4 values. */
 #include "asm.h"
 
 #include <ctype.h>
@@ -8,15 +11,13 @@
 #include <string.h>
 #include <strings.h>
 
-/* Direct3D's shader assembler (vs.1.1, ps.1.1 to ps.1.4) as HLSL text: see asm.h. The translation is written from the
-   instruction set's documented behaviour; each instruction becomes statements on float4 values. */
-
 typedef struct Out {
     char *p;
     size_t n, cap;
 } Out;
 
-static void put(Out *o, const char *fmt, ...) {
+/* Text added to the output, which grows by doubling; a text longer than the room left is cut. */
+static void emit(Out *o, const char *fmt, ...) {
     va_list ap;
     int k;
     if (o->n + 512 > o->cap) {
@@ -236,15 +237,15 @@ static void dest_write(Asm *a, const Operand *d, const char *value, const char *
     }
     if (d->reg == 'a') {
         /* vs.1.1: the address register takes the value floored. */
-        put(&a->body, " a0 = floor(%s);\n", value);
+        emit(&a->body, " a0 = floor(%s);\n", value);
         return;
     }
     if (d->reg == 'o' && d->index >= 11) {
-        put(&a->body, " %s = (%s%s).x;\n", name, value, mods);
+        emit(&a->body, " %s = (%s%s).x;\n", name, value, mods);
         return;
     }
-    if (n == 4) put(&a->body, " %s = %s%s;\n", name, value, mods);
-    else put(&a->body, " %s.%s = (%s%s).%s;\n", name, m, value, mods, m);
+    if (n == 4) emit(&a->body, " %s = %s%s;\n", name, value, mods);
+    else emit(&a->body, " %s.%s = (%s%s).%s;\n", name, m, value, mods, m);
 }
 
 /* ---- textures (pixel) ---- */
@@ -293,256 +294,289 @@ static int split_operands(char *s, char ops[6][96]) {
     return n;
 }
 
+/* The instruction's modifiers after its name (_sat and the result's scale), cut from the name. */
+static int modifiers_read(Asm *a, char *op, int *sat, float *scale) {
+    char *m = strchr(op, '_');
+    char rest[32], *tok;
+    if (!m) return 1;
+    str_copy(rest, sizeof(rest), m + 1);
+    *m = 0;
+    for (tok = strtok(rest, "_"); tok; tok = strtok(0, "_")) {
+        if (strcmp(tok, "sat") == 0) *sat = 1;
+        else if (strcmp(tok, "x2") == 0) *scale = 2.0f;
+        else if (strcmp(tok, "x4") == 0) *scale = 4.0f;
+        else if (strcmp(tok, "x8") == 0) *scale = 8.0f;
+        else if (strcmp(tok, "d2") == 0) *scale = 0.5f;
+        else if (strcmp(tok, "d4") == 0) *scale = 0.25f;
+        else if (strcmp(tok, "d8") == 0) *scale = 0.125f;
+        else if (strcmp(tok, "pp") == 0) {
+            /* partial precision: none on the port's machines */
+        } else return fail(a, "instruction modifier _%s not understood", tok);
+    }
+    return 1;
+}
+
+/* def cN, x, y, z, w: the constant's value, given in the text. */
+static int constant_define(Asm *a, char ops[6][96], int nops) {
+    Operand c;
+    int i;
+    if (nops < 5 || !parse_operand(a, ops[0], &c, 1) || c.reg != 'c' || c.index < 0 || c.index >= 96) return fail(a, "def not understood");
+    a->def_k[c.index] = 1;
+    for (i = 0; i < 4; i++) a->def_v[c.index][i] = (float)atof(ops[i + 1]);
+    return 1;
+}
+
+/* dcl_<usage>[n] vN (vertex): the input's semantic; a pixel shader's dcl tN (ps 2.0) is not here. */
+static int input_declare(Asm *a, const char *op, char ops[6][96], int nops) {
+    Operand r;
+    char usage[24];
+    size_t j;
+    int idx = 0, found = -1;
+    if (a->pixel) return 1;
+    if (nops < 1 || !parse_operand(a, ops[0], &r, 1) || r.reg != 'v' || r.index < 0 || r.index > 15) return fail(a, "dcl not understood");
+    str_copy(usage, sizeof(usage), op[3] == '_' ? op + 4 : "position");
+    j = strlen(usage);
+    while (j > 0 && isdigit((unsigned char)usage[j - 1])) j--;
+    if (usage[j]) idx = atoi(usage + j);
+    usage[j] = 0;
+    for (j = 0; j < sizeof(k_sem) / sizeof(k_sem[0]); j++) {
+        if (strcmp(usage, k_sem[j]) == 0) found = (int)j;
+    }
+    if (found < 0) return fail(a, "dcl usage %s not understood", usage);
+    snprintf(a->dcl[r.index], sizeof(a->dcl[0]), "%s%d", k_hsem[found], idx);
+    return 1;
+}
+
+/* The pixel shaders' texm3x2 and texm3x3 families: their dot products, then the sample (texm3x3: or the vector).
+   1 done, 0 failed, -1 not one of them. */
+static int texture_matrix(Asm *a, const char *op, int n, char src[4][200], int nops) {
+    char c3[200], smp[260];
+    if (strcmp(op, "texm3x2pad") == 0 || strcmp(op, "texm3x3pad") == 0) {
+        if (a->m3_n == 0) a->m3_reg = n;
+        emit(&a->body, " float m3_%d = dot(%s.xyz, (%s).xyz);\n", a->m3_n, tc(a, n), src[0]);
+        a->m3_n++;
+        return 1;
+    }
+    if (strcmp(op, "texm3x2tex") == 0 || strcmp(op, "texm3x2depth") == 0) {
+        if (op[7] == 'd') return fail(a, "texm3x2depth is not translated");
+        emit(&a->body, " float m3_%d = dot(%s.xyz, (%s).xyz);\n", a->m3_n, tc(a, n), src[0]);
+        snprintf(c3, sizeof(c3), "float4(m3_0, m3_1, 0.0, 0.0)");
+        sample(a, n, c3, smp, sizeof(smp));
+        emit(&a->body, " t%d = %s;\n", n, smp);
+        a->m3_n = 0;
+        return 1;
+    }
+    if (strncmp(op, "texm3x3", 7) == 0) {
+        const char *kind = op + 7;
+        emit(&a->body, " float m3_%d = dot(%s.xyz, (%s).xyz);\n", a->m3_n, tc(a, n), src[0]);
+        if (!*kind) {
+            emit(&a->body, " t%d = float4(m3_0, m3_1, m3_2, 1.0);\n", n);
+        } else if (strcmp(kind, "tex") == 0) {
+            a->sampler_3d[n] = 1;
+            sample(a, n, "float4(m3_0, m3_1, m3_2, 0.0)", smp, sizeof(smp));
+            emit(&a->body, " t%d = %s;\n", n, smp);
+        } else if (strcmp(kind, "spec") == 0 || strcmp(kind, "vspec") == 0) {
+            /* The eye: a constant (spec) or the w of the three coordinates (vspec); R = 2 N (N.E) / (N.N) - E. */
+            char e[200];
+            if (kind[0] == 's') {
+                if (nops < 3) return fail(a, "texm3x3spec without its eye");
+                snprintf(e, sizeof(e), "(%s).xyz", src[1]);
+            } else {
+                int r0 = a->m3_reg;
+                a->tc_w[r0] = a->tc_w[r0 + 1] = a->tc_w[n] = 1;
+                snprintf(e, sizeof(e), "float3(%s.w, %s.w, %s.w)", tc(a, r0), tc(a, r0 + 1), tc(a, n));
+            }
+            emit(&a->body, " {\n  float3 nn = float3(m3_0, m3_1, m3_2), ee = %s;\n  float4 rr = float4(2.0 * nn * dot(nn, ee) / dot(nn, nn) - ee, 0.0);\n", e);
+            a->sampler_3d[n] = 1;
+            sample(a, n, "rr", smp, sizeof(smp));
+            emit(&a->body, "  t%d = %s;\n }\n", n, smp);
+        } else {
+            return fail(a, "%s is not translated", op);
+        }
+        a->m3_n = 0;
+        return 1;
+    }
+    return -1;
+}
+
+/* A pixel shader's texture addressing (ps.1.1 to 1.3, and 1.4's texld / texcrd): 1 done, 0 failed, -1 not one of them. */
+static int texture_instruction(Asm *a, const char *op, const Operand *d, const Operand s[4], char src[4][200], int nops) {
+    char c3[200], smp[260], v[600];
+    int n = d->index, done;
+    if (strcmp(op, "tex") == 0 || (strcmp(op, "texld") == 0 && a->minor < 4)) {
+        sample(a, n, tc(a, n), smp, sizeof(smp));
+        emit(&a->body, " t%d = %s;\n", n, smp);
+        return 1;
+    }
+    if (strcmp(op, "texld") == 0) {
+        /* ps.1.4: texld rN, tM / rM, the sampler of stage N. */
+        if (nops < 2) return fail(a, "texld without source");
+        if (s[0].reg == 't') snprintf(c3, sizeof(c3), "%s", tc(a, s[0].index));
+        else source(a, &s[0], c3, sizeof(c3));
+        if (s[0].dz) {
+            char w[240];
+            snprintf(w, sizeof(w), "((%s) / (%s).z)", c3, c3);
+            str_copy(c3, sizeof(c3), w);
+        } else if (s[0].dw) {
+            char w[240];
+            snprintf(w, sizeof(w), "((%s) / (%s).w)", c3, c3);
+            str_copy(c3, sizeof(c3), w);
+        }
+        sample(a, n, c3, smp, sizeof(smp));
+        dest_write(a, d, smp, "");
+        return 1;
+    }
+    if (strcmp(op, "texcrd") == 0) {
+        if (nops < 2 || s[0].reg != 't') return fail(a, "texcrd not understood");
+        snprintf(v, sizeof(v), "float4((%s).xyz, 1.0)", tc(a, s[0].index));
+        dest_write(a, d, v, "");
+        return 1;
+    }
+    if (strcmp(op, "texcoord") == 0) {
+        emit(&a->body, " t%d = float4(saturate(%s.xyz), 1.0);\n", n, tc(a, n));
+        return 1;
+    }
+    if (strcmp(op, "texkill") == 0) {
+        if (d->reg == 't') emit(&a->body, " clip(%s.xyz);\n", tc(a, n));
+        else emit(&a->body, " clip(r%d.xyz);\n", n);
+        return 1;
+    }
+    if (strcmp(op, "texreg2ar") == 0 || strcmp(op, "texreg2gb") == 0 || strcmp(op, "texreg2rgb") == 0) {
+        snprintf(c3, sizeof(c3), op[7] == 'a' ? "float4((%s).a, (%s).r, 0.0, 0.0)" : op[7] == 'g' ? "float4((%s).g, (%s).b, 0.0, 0.0)" :
+                                                                                   "float4((%s).rgb, 0.0)%s",
+                 src[0], op[7] == 'r' ? "" : src[0]);
+        if (op[7] == 'r') {
+            a->sampler_3d[n] = 1;
+            snprintf(c3, sizeof(c3), "float4((%s).rgb, 0.0)", src[0]);
+        }
+        sample(a, n, c3, smp, sizeof(smp));
+        emit(&a->body, " t%d = %s;\n", n, smp);
+        return 1;
+    }
+    if (strcmp(op, "texdp3") == 0 || strcmp(op, "texdp3tex") == 0) {
+        snprintf(c3, sizeof(c3), "dot(%s.xyz, (%s).xyz)", tc(a, n), src[0]);
+        if (op[6] == 't') {
+            char c2[260];
+            snprintf(c2, sizeof(c2), "float4(%s, 0.0, 0.0, 0.0)", c3);
+            sample(a, n, c2, smp, sizeof(smp));
+            emit(&a->body, " t%d = %s;\n", n, smp);
+        } else {
+            emit(&a->body, " t%d = %s.xxxx;\n", n, c3);
+        }
+        return 1;
+    }
+    done = texture_matrix(a, op, n, src, nops);
+    if (done >= 0) return done;
+    if (strncmp(op, "texbem", 6) == 0 || strcmp(op, "bem") == 0)
+        return fail(a, "%s is not translated (the stage's bump matrix is not a register the game fills)", op);
+    return -1;
+}
+
+/* The arithmetic instructions, pixel and vertex: the value's expression written to the destination. */
+static int arithmetic(Asm *a, const char *op, const Operand *d, const Operand s[4], char src[4][200], const char *mods, int sat) {
+    const char *A = src[0], *B = src[1], *Cc = src[2];
+    char v[600];
+    if (strcmp(op, "mov") == 0) snprintf(v, sizeof(v), "%s", A);
+    else if (strcmp(op, "add") == 0) snprintf(v, sizeof(v), "(%s + %s)", A, B);
+    else if (strcmp(op, "sub") == 0) snprintf(v, sizeof(v), "(%s - %s)", A, B);
+    else if (strcmp(op, "mul") == 0) snprintf(v, sizeof(v), "(%s * %s)", A, B);
+    else if (strcmp(op, "mad") == 0) snprintf(v, sizeof(v), "(%s * %s + %s)", A, B, Cc);
+    else if (strcmp(op, "lrp") == 0) snprintf(v, sizeof(v), "lerp(%s, %s, %s)", Cc, B, A);
+    else if (strcmp(op, "dp3") == 0) snprintf(v, sizeof(v), "dot((%s).xyz, (%s).xyz).xxxx", A, B);
+    else if (strcmp(op, "dp4") == 0) snprintf(v, sizeof(v), "dot(%s, %s).xxxx", A, B);
+    else if (strcmp(op, "cnd") == 0) {
+        /* ps.1.1-1.3: the condition is r0.a; ps.1.4: per component; > 0.5 picks the second operand. */
+        if (a->minor < 4) snprintf(v, sizeof(v), "lerp(%s, %s, step((%s).w, 0.5))", B, Cc, A);
+        else snprintf(v, sizeof(v), "lerp(%s, %s, step(%s, 0.5))", B, Cc, A);
+    } else if (strcmp(op, "cmp") == 0) snprintf(v, sizeof(v), "lerp(%s, %s, step(0.0, %s))", Cc, B, A);
+    else if (strcmp(op, "min") == 0) snprintf(v, sizeof(v), "min(%s, %s)", A, B);
+    else if (strcmp(op, "max") == 0) snprintf(v, sizeof(v), "max(%s, %s)", A, B);
+    else if (strcmp(op, "slt") == 0) snprintf(v, sizeof(v), "(1.0 - step(%s, %s))", B, A);
+    else if (strcmp(op, "sge") == 0) snprintf(v, sizeof(v), "step(%s, %s)", B, A);
+    else if (strcmp(op, "frc") == 0) snprintf(v, sizeof(v), "frac(%s)", A);
+    else if (strcmp(op, "rcp") == 0) {
+        snprintf(v, sizeof(v), "(1.0 / (%s).w).xxxx", A);
+    } else if (strcmp(op, "rsq") == 0) {
+        snprintf(v, sizeof(v), "(1.0 / sqrt(abs((%s).w))).xxxx", A);
+    } else if (strcmp(op, "exp") == 0 || strcmp(op, "expp") == 0) {
+        snprintf(v, sizeof(v), "exp2((%s).w).xxxx", A);
+    } else if (strcmp(op, "log") == 0 || strcmp(op, "logp") == 0) {
+        snprintf(v, sizeof(v), "log2(abs((%s).w)).xxxx", A);
+    } else if (strcmp(op, "lit") == 0) {
+        snprintf(v, sizeof(v),
+                 "float4(1.0, max((%s).x, 0.0), (%s).x > 0.0 ? exp2(clamp((%s).w, -128.0, 128.0) * log2(max((%s).y, 1e-30))) : 0.0, 1.0)", A, A,
+                 A, A);
+    } else if (strcmp(op, "dst") == 0) snprintf(v, sizeof(v), "float4(1.0, (%s).y * (%s).y, (%s).z, (%s).w)", A, B, A, B);
+    else if (op[0] == 'm' && op[2] == 'x' && isdigit((unsigned char)op[1]) && isdigit((unsigned char)op[3])) {
+        /* mAxB: B rows (constants s1, s1 + 1, ...) of A components each. */
+        int na = op[1] - '0', nb = op[3] - '0', r;
+        char row[6][120];
+        if (s[1].reg != 'c') return fail(a, "%s with a matrix not in the constants", op);
+        for (r = 0; r < nb && r < 4; r++) {
+            Operand rr = s[1];
+            char e[160];
+            rr.index += r;
+            if (!rr.rel && rr.index + 1 > a->max_c) a->max_c = rr.index + 1;
+            strcpy(rr.swz, "xyzw");
+            source(a, &rr, e, sizeof(e));
+            if (na == 4) snprintf(row[r], sizeof(row[r]), "dot(%s, %s)", A, e);
+            else snprintf(row[r], sizeof(row[r]), "dot((%s).xyz, (%s).xyz)", A, e);
+        }
+        for (; r < 4; r++) snprintf(row[r], sizeof(row[r]), "0.0");
+        snprintf(v, sizeof(v), "float4(%s, %s, %s, %s)", row[0], row[1], row[2], row[3]);
+    } else {
+        return fail(a, "instruction %s is not translated", op);
+    }
+    if (sat) {
+        char w[700];
+        snprintf(w, sizeof(w), "saturate(%s%s)", v, mods);
+        dest_write(a, d, w, "");
+    } else {
+        dest_write(a, d, v, mods);
+    }
+    return 1;
+}
+
+/* The source operands an arithmetic instruction reads (mAxB: the vector and the matrix's first constant). */
+static int sources_read(const char *op) {
+    static const char *const one[] = {"mov", "frc", "rcp", "rsq", "exp", "expp", "log", "logp", "lit"};
+    static const char *const three[] = {"mad", "lrp", "cnd", "cmp"};
+    size_t i;
+    for (i = 0; i < sizeof(one) / sizeof(one[0]); i++)
+        if (strcmp(op, one[i]) == 0) return 1;
+    for (i = 0; i < sizeof(three) / sizeof(three[0]); i++)
+        if (strcmp(op, three[i]) == 0) return 3;
+    return 2;
+}
+
+/* One instruction: its modifiers, then its kind (a definition, a declaration, a texture, an arithmetic). The operands a
+   malformed line does not give are empty, never read unset. */
 static int instruction(Asm *a, const char *op0, char ops[6][96], int nops) {
-    char op[32], mods[64] = "", src[4][200], v[600];
+    char op[32], mods[64] = "", src[4][200];
     Operand d, s[4];
-    int i, sat = 0;
-    const char *u;
+    int i, done, sat = 0;
     float scale = 1.0f;
+    memset(src, 0, sizeof(src));
+    memset(s, 0, sizeof(s));
     str_copy(op, sizeof(op), op0);
     for (i = 0; op[i]; i++) op[i] = (char)tolower((unsigned char)op[i]);
-    if (strncmp(op, "dcl", 3) != 0) {
-        /* instruction modifiers: _sat and the result's scale */
-        char *m = strchr(op, '_');
-        if (m) {
-            char rest[32], *tok;
-            str_copy(rest, sizeof(rest), m + 1);
-            *m = 0;
-            for (tok = strtok(rest, "_"); tok; tok = strtok(0, "_")) {
-                if (strcmp(tok, "sat") == 0) sat = 1;
-                else if (strcmp(tok, "x2") == 0) scale = 2.0f;
-                else if (strcmp(tok, "x4") == 0) scale = 4.0f;
-                else if (strcmp(tok, "x8") == 0) scale = 8.0f;
-                else if (strcmp(tok, "d2") == 0) scale = 0.5f;
-                else if (strcmp(tok, "d4") == 0) scale = 0.25f;
-                else if (strcmp(tok, "d8") == 0) scale = 0.125f;
-                else if (strcmp(tok, "pp") == 0) {
-                    /* partial precision: none on the port's machines */
-                } else return fail(a, "instruction modifier _%s not understood", tok);
-            }
-        }
-    }
+    if (strncmp(op, "dcl", 3) != 0 && !modifiers_read(a, op, &sat, &scale)) return 0;
     if (scale != 1.0f) snprintf(mods, sizeof(mods), " * %.4f", (double)scale);
     if (strcmp(op, "nop") == 0 || strcmp(op, "phase") == 0) return 1;
-    if (strcmp(op, "def") == 0) {
-        Operand c;
-        if (nops < 5 || !parse_operand(a, ops[0], &c, 1) || c.reg != 'c' || c.index < 0 || c.index >= 96) return fail(a, "def not understood");
-        a->def_k[c.index] = 1;
-        for (i = 0; i < 4; i++) a->def_v[c.index][i] = (float)atof(ops[i + 1]);
-        return 1;
-    }
-    if (strncmp(op, "dcl", 3) == 0) {
-        /* dcl_<usage>[n] vN (vertex) / dcl tN (ps 2.0, not here) */
-        Operand r;
-        char usage[24];
-        size_t j;
-        int idx = 0, found = -1;
-        if (a->pixel) return 1;
-        if (nops < 1 || !parse_operand(a, ops[0], &r, 1) || r.reg != 'v' || r.index < 0 || r.index > 15) return fail(a, "dcl not understood");
-        str_copy(usage, sizeof(usage), op[3] == '_' ? op + 4 : "position");
-        j = strlen(usage);
-        while (j > 0 && isdigit((unsigned char)usage[j - 1])) j--;
-        if (usage[j]) idx = atoi(usage + j);
-        usage[j] = 0;
-        for (j = 0; j < sizeof(k_sem) / sizeof(k_sem[0]); j++) {
-            if (strcmp(usage, k_sem[j]) == 0) found = (int)j;
-        }
-        if (found < 0) return fail(a, "dcl usage %s not understood", usage);
-        snprintf(a->dcl[r.index], sizeof(a->dcl[0]), "%s%d", k_hsem[found], idx);
-        return 1;
-    }
+    if (strcmp(op, "def") == 0) return constant_define(a, ops, nops);
+    if (strncmp(op, "dcl", 3) == 0) return input_declare(a, op, ops, nops);
     if (nops < 1) return fail(a, "%s without operands", op);
     if (!parse_operand(a, ops[0], &d, 1)) return 0;
     for (i = 1; i < nops && i < 5; i++) {
         if (!parse_operand(a, ops[i], &s[i - 1], 0)) return 0;
         source(a, &s[i - 1], src[i - 1], sizeof(src[0]));
     }
-    /* ---- texture addressing (pixel 1.1 to 1.3, and 1.4's texld / texcrd) ---- */
     if (a->pixel) {
-        char c3[200], smp[260];
-        int n = d.index;
-        if (strcmp(op, "tex") == 0 || (strcmp(op, "texld") == 0 && a->minor < 4)) {
-            sample(a, n, tc(a, n), smp, sizeof(smp));
-            put(&a->body, " t%d = %s;\n", n, smp);
-            return 1;
-        }
-        if (strcmp(op, "texld") == 0) {
-            /* ps.1.4: texld rN, tM / rM, the sampler of stage N. */
-            if (nops < 2) return fail(a, "texld without source");
-            if (s[0].reg == 't') snprintf(c3, sizeof(c3), "%s", tc(a, s[0].index));
-            else source(a, &s[0], c3, sizeof(c3));
-            if (s[0].dz) {
-                char w[240];
-                snprintf(w, sizeof(w), "((%s) / (%s).z)", c3, c3);
-                str_copy(c3, sizeof(c3), w);
-            } else if (s[0].dw) {
-                char w[240];
-                snprintf(w, sizeof(w), "((%s) / (%s).w)", c3, c3);
-                str_copy(c3, sizeof(c3), w);
-            }
-            sample(a, n, c3, smp, sizeof(smp));
-            dest_write(a, &d, smp, "");
-            return 1;
-        }
-        if (strcmp(op, "texcrd") == 0) {
-            if (nops < 2 || s[0].reg != 't') return fail(a, "texcrd not understood");
-            snprintf(v, sizeof(v), "float4((%s).xyz, 1.0)", tc(a, s[0].index));
-            dest_write(a, &d, v, "");
-            return 1;
-        }
-        if (strcmp(op, "texcoord") == 0) {
-            put(&a->body, " t%d = float4(saturate(%s.xyz), 1.0);\n", n, tc(a, n));
-            return 1;
-        }
-        if (strcmp(op, "texkill") == 0) {
-            if (d.reg == 't') put(&a->body, " clip(%s.xyz);\n", tc(a, n));
-            else put(&a->body, " clip(r%d.xyz);\n", n);
-            return 1;
-        }
-        if (strcmp(op, "texreg2ar") == 0 || strcmp(op, "texreg2gb") == 0 || strcmp(op, "texreg2rgb") == 0) {
-            snprintf(c3, sizeof(c3), op[7] == 'a' ? "float4((%s).a, (%s).r, 0.0, 0.0)" : op[7] == 'g' ? "float4((%s).g, (%s).b, 0.0, 0.0)" :
-                                                                                       "float4((%s).rgb, 0.0)%s",
-                     src[0], op[7] == 'r' ? "" : src[0]);
-            if (op[7] == 'r') {
-                a->sampler_3d[n] = 1;
-                snprintf(c3, sizeof(c3), "float4((%s).rgb, 0.0)", src[0]);
-            }
-            sample(a, n, c3, smp, sizeof(smp));
-            put(&a->body, " t%d = %s;\n", n, smp);
-            return 1;
-        }
-        if (strcmp(op, "texdp3") == 0 || strcmp(op, "texdp3tex") == 0) {
-            snprintf(c3, sizeof(c3), "dot(%s.xyz, (%s).xyz)", tc(a, n), src[0]);
-            if (op[6] == 't') {
-                char c2[260];
-                snprintf(c2, sizeof(c2), "float4(%s, 0.0, 0.0, 0.0)", c3);
-                sample(a, n, c2, smp, sizeof(smp));
-                put(&a->body, " t%d = %s;\n", n, smp);
-            } else {
-                put(&a->body, " t%d = %s.xxxx;\n", n, c3);
-            }
-            return 1;
-        }
-        if (strcmp(op, "texm3x2pad") == 0 || strcmp(op, "texm3x3pad") == 0) {
-            if (a->m3_n == 0) a->m3_reg = n;
-            put(&a->body, " float m3_%d = dot(%s.xyz, (%s).xyz);\n", a->m3_n, tc(a, n), src[0]);
-            a->m3_n++;
-            return 1;
-        }
-        if (strcmp(op, "texm3x2tex") == 0 || strcmp(op, "texm3x2depth") == 0) {
-            if (op[7] == 'd') return fail(a, "texm3x2depth is not translated");
-            put(&a->body, " float m3_%d = dot(%s.xyz, (%s).xyz);\n", a->m3_n, tc(a, n), src[0]);
-            snprintf(c3, sizeof(c3), "float4(m3_0, m3_1, 0.0, 0.0)");
-            sample(a, n, c3, smp, sizeof(smp));
-            put(&a->body, " t%d = %s;\n", n, smp);
-            a->m3_n = 0;
-            return 1;
-        }
-        if (strncmp(op, "texm3x3", 7) == 0) {
-            const char *kind = op + 7;
-            put(&a->body, " float m3_%d = dot(%s.xyz, (%s).xyz);\n", a->m3_n, tc(a, n), src[0]);
-            if (!*kind) {
-                put(&a->body, " t%d = float4(m3_0, m3_1, m3_2, 1.0);\n", n);
-            } else if (strcmp(kind, "tex") == 0) {
-                a->sampler_3d[n] = 1;
-                sample(a, n, "float4(m3_0, m3_1, m3_2, 0.0)", smp, sizeof(smp));
-                put(&a->body, " t%d = %s;\n", n, smp);
-            } else if (strcmp(kind, "spec") == 0 || strcmp(kind, "vspec") == 0) {
-                /* The eye: a constant (spec) or the w of the three coordinates (vspec); R = 2 N (N.E) / (N.N) - E. */
-                char e[200];
-                if (kind[0] == 's') {
-                    if (nops < 3) return fail(a, "texm3x3spec without its eye");
-                    snprintf(e, sizeof(e), "(%s).xyz", src[1]);
-                } else {
-                    int r0 = a->m3_reg;
-                    a->tc_w[r0] = a->tc_w[r0 + 1] = a->tc_w[n] = 1;
-                    snprintf(e, sizeof(e), "float3(%s.w, %s.w, %s.w)", tc(a, r0), tc(a, r0 + 1), tc(a, n));
-                }
-                put(&a->body, " {\n  float3 nn = float3(m3_0, m3_1, m3_2), ee = %s;\n  float4 rr = float4(2.0 * nn * dot(nn, ee) / dot(nn, nn) - ee, 0.0);\n", e);
-                a->sampler_3d[n] = 1;
-                sample(a, n, "rr", smp, sizeof(smp));
-                put(&a->body, "  t%d = %s;\n }\n", n, smp);
-            } else {
-                return fail(a, "%s is not translated", op);
-            }
-            a->m3_n = 0;
-            return 1;
-        }
-        if (strncmp(op, "texbem", 6) == 0 || strcmp(op, "bem") == 0)
-            return fail(a, "%s is not translated (the stage's bump matrix is not a register the game fills)", op);
+        done = texture_instruction(a, op, &d, s, src, nops);
+        if (done >= 0) return done;
     }
-    /* ---- arithmetic ---- */
-    {
-        const char *A = src[0], *B = src[1], *Cc = src[2];
-        int scalar_rep = 0;
-        char m[160];
-        snprintf(m, sizeof(m), "%s", mods);
-        if (strcmp(op, "mov") == 0) snprintf(v, sizeof(v), "%s", A);
-        else if (strcmp(op, "add") == 0) snprintf(v, sizeof(v), "(%s + %s)", A, B);
-        else if (strcmp(op, "sub") == 0) snprintf(v, sizeof(v), "(%s - %s)", A, B);
-        else if (strcmp(op, "mul") == 0) snprintf(v, sizeof(v), "(%s * %s)", A, B);
-        else if (strcmp(op, "mad") == 0) snprintf(v, sizeof(v), "(%s * %s + %s)", A, B, Cc);
-        else if (strcmp(op, "lrp") == 0) snprintf(v, sizeof(v), "lerp(%s, %s, %s)", Cc, B, A);
-        else if (strcmp(op, "dp3") == 0) snprintf(v, sizeof(v), "dot((%s).xyz, (%s).xyz).xxxx", A, B);
-        else if (strcmp(op, "dp4") == 0) snprintf(v, sizeof(v), "dot(%s, %s).xxxx", A, B);
-        else if (strcmp(op, "cnd") == 0) {
-            /* ps.1.1-1.3: the condition is r0.a; ps.1.4: per component; > 0.5 picks the second operand. */
-            if (a->minor < 4) snprintf(v, sizeof(v), "lerp(%s, %s, step((%s).w, 0.5))", B, Cc, A);
-            else snprintf(v, sizeof(v), "lerp(%s, %s, step(%s, 0.5))", B, Cc, A);
-        } else if (strcmp(op, "cmp") == 0) snprintf(v, sizeof(v), "lerp(%s, %s, step(0.0, %s))", Cc, B, A);
-        else if (strcmp(op, "min") == 0) snprintf(v, sizeof(v), "min(%s, %s)", A, B);
-        else if (strcmp(op, "max") == 0) snprintf(v, sizeof(v), "max(%s, %s)", A, B);
-        else if (strcmp(op, "slt") == 0) snprintf(v, sizeof(v), "(1.0 - step(%s, %s))", B, A);
-        else if (strcmp(op, "sge") == 0) snprintf(v, sizeof(v), "step(%s, %s)", B, A);
-        else if (strcmp(op, "frc") == 0) snprintf(v, sizeof(v), "frac(%s)", A);
-        else if (strcmp(op, "rcp") == 0) {
-            snprintf(v, sizeof(v), "(1.0 / (%s).w).xxxx", A);
-            scalar_rep = 1;
-        } else if (strcmp(op, "rsq") == 0) {
-            snprintf(v, sizeof(v), "(1.0 / sqrt(abs((%s).w))).xxxx", A);
-            scalar_rep = 1;
-        } else if (strcmp(op, "exp") == 0 || strcmp(op, "expp") == 0) {
-            snprintf(v, sizeof(v), "exp2((%s).w).xxxx", A);
-            scalar_rep = 1;
-        } else if (strcmp(op, "log") == 0 || strcmp(op, "logp") == 0) {
-            snprintf(v, sizeof(v), "log2(abs((%s).w)).xxxx", A);
-            scalar_rep = 1;
-        } else if (strcmp(op, "lit") == 0) {
-            snprintf(v, sizeof(v),
-                     "float4(1.0, max((%s).x, 0.0), (%s).x > 0.0 ? exp2(clamp((%s).w, -128.0, 128.0) * log2(max((%s).y, 1e-30))) : 0.0, 1.0)", A, A,
-                     A, A);
-        } else if (strcmp(op, "dst") == 0) snprintf(v, sizeof(v), "float4(1.0, (%s).y * (%s).y, (%s).z, (%s).w)", A, B, A, B);
-        else if (op[0] == 'm' && op[2] == 'x' && isdigit((unsigned char)op[1]) && isdigit((unsigned char)op[3])) {
-            /* mAxB: B rows (constants s1, s1 + 1, ...) of A components each. */
-            int na = op[1] - '0', nb = op[3] - '0', r;
-            char row[6][120];
-            if (s[1].reg != 'c') return fail(a, "%s with a matrix not in the constants", op);
-            for (r = 0; r < nb && r < 4; r++) {
-                Operand rr = s[1];
-                char e[160];
-                rr.index += r;
-                if (!rr.rel && rr.index + 1 > a->max_c) a->max_c = rr.index + 1;
-                strcpy(rr.swz, "xyzw");
-                source(a, &rr, e, sizeof(e));
-                if (na == 4) snprintf(row[r], sizeof(row[r]), "dot(%s, %s)", A, e);
-                else snprintf(row[r], sizeof(row[r]), "dot((%s).xyz, (%s).xyz)", A, e);
-            }
-            for (; r < 4; r++) snprintf(row[r], sizeof(row[r]), "0.0");
-            snprintf(v, sizeof(v), "float4(%s, %s, %s, %s)", row[0], row[1], row[2], row[3]);
-        } else {
-            return fail(a, "instruction %s is not translated", op);
-        }
-        (void)scalar_rep;
-        if (sat) {
-            char w[700];
-            snprintf(w, sizeof(w), "saturate(%s%s)", v, m);
-            dest_write(a, &d, w, "");
-        } else {
-            dest_write(a, &d, v, m);
-        }
-        (void)u;
-    }
-    return 1;
+    if (nops - 1 < sources_read(op)) return fail(a, "%s with %d source operands", op, nops - 1);
+    return arithmetic(a, op, &d, s, src, mods, sat);
 }
 
 /* ---- the text ---- */
@@ -606,33 +640,33 @@ char *asm_to_hlsl(const char *text, const char *entry, const int8_t stage_type[8
     }
     /* the declarations */
     if (a->pixel) {
-        put(&o, "float4 C[8] : register(c0);\n");
+        emit(&o, "float4 C[8] : register(c0);\n");
         for (i = 0; i < 8; i++) {
             if (!a->sampler_used[i]) continue;
-            if (a->sampler_3d[i] || (stage_type && (stage_type[i] == 11 || stage_type[i] == 4))) put(&o, "samplerCUBE s%d : register(s%d);\n", i, i);
-            else put(&o, "sampler2D s%d : register(s%d);\n", i, i);
+            if (a->sampler_3d[i] || (stage_type && (stage_type[i] == 11 || stage_type[i] == 4))) emit(&o, "samplerCUBE s%d : register(s%d);\n", i, i);
+            else emit(&o, "sampler2D s%d : register(s%d);\n", i, i);
         }
         {
             int any = 0;
             for (i = 0; i < 2; i++) any |= a->color_used[i];
             for (i = 0; i < 8; i++) any |= a->tc_used[i];
             if (any) {
-                put(&o, "struct ASM_PS_IN {\n");
+                emit(&o, "struct ASM_PS_IN {\n");
                 for (i = 0; i < 2; i++) {
-                    if (a->color_used[i]) put(&o, " float4 v%d : COLOR%d;\n", i, i);
+                    if (a->color_used[i]) emit(&o, " float4 v%d : COLOR%d;\n", i, i);
                 }
                 for (i = 0; i < 8; i++) {
-                    if (a->tc_used[i]) put(&o, " float4 T%d : TEXCOORD%d;\n", i, i);
+                    if (a->tc_used[i]) emit(&o, " float4 T%d : TEXCOORD%d;\n", i, i);
                 }
-                put(&o, "};\nfloat4 %s(ASM_PS_IN In) : COLOR0\n{\n", entry);
+                emit(&o, "};\nfloat4 %s(ASM_PS_IN In) : COLOR0\n{\n", entry);
             } else {
-                put(&o, "float4 %s() : COLOR0\n{\n", entry);
+                emit(&o, "float4 %s() : COLOR0\n{\n", entry);
             }
         }
-        put(&o, " float4 r0 = float4(0.0, 0.0, 0.0, 0.0), r1 = r0, r2 = r0, r3 = r0, r4 = r0, r5 = r0;\n"
+        emit(&o, " float4 r0 = float4(0.0, 0.0, 0.0, 0.0), r1 = r0, r2 = r0, r3 = r0, r4 = r0, r5 = r0;\n"
                 " float4 t0 = r0, t1 = r0, t2 = r0, t3 = r0, t4 = r0, t5 = r0;\n");
         for (i = 0; i < 2; i++) {
-            if (a->color_used[i]) put(&o, " float4 v%d = saturate(In.v%d);\n", i, i);
+            if (a->color_used[i]) emit(&o, " float4 v%d = saturate(In.v%d);\n", i, i);
         }
     } else {
         /* The inputs, as the entry's parameters (the mods' path binds them by their semantic): by their dcl, else at
@@ -641,33 +675,33 @@ char *asm_to_hlsl(const char *text, const char *entry, const int8_t stage_type[8
                                               "TEXCOORD1", "TEXCOORD2", "TEXCOORD3", "TEXCOORD4", "TEXCOORD5", "TEXCOORD6", "TEXCOORD7", "TANGENT0"};
         int any_dcl = 0, j, first = 1;
         for (j = 0; j < 16; j++) any_dcl |= a->dcl[j][0] != 0;
-        put(&o, "float4 C[96] : register(c0);\n");
-        put(&o, "struct ASM_VS_OUT {\n float4 oPos : POSITION;\n");
-        if (a->out_used[1]) put(&o, " float4 oD0 : COLOR0;\n");
-        if (a->out_used[2]) put(&o, " float4 oD1 : COLOR1;\n");
+        emit(&o, "float4 C[96] : register(c0);\n");
+        emit(&o, "struct ASM_VS_OUT {\n float4 oPos : POSITION;\n");
+        if (a->out_used[1]) emit(&o, " float4 oD0 : COLOR0;\n");
+        if (a->out_used[2]) emit(&o, " float4 oD1 : COLOR1;\n");
         for (i = 0; i < 8; i++) {
-            if (a->out_used[3 + i]) put(&o, " float4 oT%d : TEXCOORD%d;\n", i, i);
+            if (a->out_used[3 + i]) emit(&o, " float4 oT%d : TEXCOORD%d;\n", i, i);
         }
-        if (a->out_used[11]) put(&o, " float oFog : FOG;\n");
-        if (a->out_used[12]) put(&o, " float oPts : PSIZE;\n");
-        put(&o, "};\n");
-        put(&o, "ASM_VS_OUT %s(", entry);
+        if (a->out_used[11]) emit(&o, " float oFog : FOG;\n");
+        if (a->out_used[12]) emit(&o, " float oPts : PSIZE;\n");
+        emit(&o, "};\n");
+        emit(&o, "ASM_VS_OUT %s(", entry);
         for (i = 0; i < 16; i++) {
             const char *sem = any_dcl ? a->dcl[i] : k_dx8[i];
             if (!(any_dcl ? a->dcl[i][0] != 0 : a->vin_used[i])) continue;
-            put(&o, "%sfloat4 v%d : %s", first ? "" : ", ", i, sem);
+            emit(&o, "%sfloat4 v%d : %s", first ? "" : ", ", i, sem);
             first = 0;
         }
-        put(&o, ")\n{\n ASM_VS_OUT o = (ASM_VS_OUT)0;\n");
-        put(&o, " float4 r0 = float4(0.0, 0.0, 0.0, 0.0), r1 = r0, r2 = r0, r3 = r0, r4 = r0, r5 = r0, r6 = r0, r7 = r0, r8 = r0, r9 = r0, r10 = r0, r11 = r0;\n"
+        emit(&o, ")\n{\n ASM_VS_OUT o = (ASM_VS_OUT)0;\n");
+        emit(&o, " float4 r0 = float4(0.0, 0.0, 0.0, 0.0), r1 = r0, r2 = r0, r3 = r0, r4 = r0, r5 = r0, r6 = r0, r7 = r0, r8 = r0, r9 = r0, r10 = r0, r11 = r0;\n"
                 " float4 a0 = r0;\n");
     }
     for (i = 0; i < 96; i++) {
-        if (a->def_k[i]) put(&o, " float4 k%d = float4(%.9g, %.9g, %.9g, %.9g);\n", i, (double)a->def_v[i][0], (double)a->def_v[i][1],
+        if (a->def_k[i]) emit(&o, " float4 k%d = float4(%.9g, %.9g, %.9g, %.9g);\n", i, (double)a->def_v[i][0], (double)a->def_v[i][1],
                              (double)a->def_v[i][2], (double)a->def_v[i][3]);
     }
-    put(&o, "%s", a->body.p ? a->body.p : "");
-    put(&o, a->pixel ? " return r0;\n}\n" : " return o;\n}\n");
+    emit(&o, "%s", a->body.p ? a->body.p : "");
+    emit(&o, a->pixel ? " return r0;\n}\n" : " return o;\n}\n");
     free(a->body.p);
     free(a);
     return o.p;

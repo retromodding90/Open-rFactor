@@ -1,4 +1,5 @@
-/* SPDX-License-Identifier: GPL-3.0-or-later AND MIT */
+/* SPDX-License-Identifier: MPL-2.0 AND MIT */
+/* Copyright (c) 2026 retromodding90 and the Open-rFactor contributors */
 /*
  * The GT7 curve below (k_gt7: GTToneMappingCurveV2, the ST 2084 conversions, ICtCp, Jzazbz, GT7ToneMapping in its SDR
  * mode) is written after Polyphony Digital's sample implementation gt7_tone_mapping.cpp, under this notice:
@@ -25,15 +26,15 @@
  *   OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
  *   SOFTWARE.
  *
- * The rest of the file is the project's (GPL-3.0-or-later).
+ * The rest of the file is the project's (MPL-2.0).
  */
 /*
  * The port's tone mapping (port choice ~Tone Mapping; docs/PORTING_PC.md "Tone mapping (port choice)"): the 3D world is
- * drawn into a picture of floating point (vk_frame.c vkg_world) whose values may pass the game's white, then brought to
- * the screen by Gran Turismo 7's tone curve in its SDR mode, written here in GLSL after Polyphony Digital's published
- * sample (gt7_tone_mapping.cpp, version 1.0 of 2025-08-10, with the presentation "Driving Toward Reality: Physically
- * Based Tone Mapping and Perceptual Fidelity in Gran Turismo 7"; MIT licence, "Copyright (c) 2025 Polyphony Digital
- * Inc.": its notice in licenses/GT7-tone-mapping-LICENSE.txt and THIRD_PARTY_NOTICES.md).
+ * drawn into a picture of floating point (vk_frame_targets.c vkg_world) whose values may pass the game's white, then
+ * brought to the screen by Gran Turismo 7's tone curve in its SDR mode, written here in GLSL after Polyphony Digital's
+ * published sample (gt7_tone_mapping.cpp, version 1.0 of 2025-08-10, with the presentation "Driving Toward Reality:
+ * Physically Based Tone Mapping and Perceptual Fidelity in Gran Turismo 7"; MIT licence, "Copyright (c) 2025 Polyphony
+ * Digital Inc.": its notice in licenses/GT7-tone-mapping-LICENSE.txt and THIRD_PARTY_NOTICES.md).
  *
  *   - The curve is computed once, when the renderer starts (its settings are port choices read then) and after a device
  *     made again, into a table: N x N x N texels (N = TONE_N), laid out as N slices of N x N side by side in one 2D
@@ -514,8 +515,7 @@ static VkShaderModule module_of_text(const char *text, int stage, const char *wh
     return m;
 }
 
-/* A pipeline of one triangle over the target (no vertex, no depth, no blending) into `format` at `samples`. */
-static VkPipeline tri_pipeline(VkShaderModule fs, VkFormat format, int samples) {
+VkPipeline vk_triangle_pipeline(VkShaderModule vs, VkShaderModule fs, VkFormat format, int samples) {
     VkPipelineShaderStageCreateInfo st[2];
     VkPipelineVertexInputStateCreateInfo vi;
     VkPipelineInputAssemblyStateCreateInfo ia;
@@ -533,7 +533,7 @@ static VkPipeline tri_pipeline(VkShaderModule fs, VkFormat format, int samples) 
     memset(st, 0, sizeof(st));
     st[0].sType = st[1].sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
     st[0].stage = VK_SHADER_STAGE_VERTEX_BIT;
-    st[0].module = T.vs;
+    st[0].module = vs;
     st[0].pName = "main";
     st[1].stage = VK_SHADER_STAGE_FRAGMENT_BIT;
     st[1].module = fs;
@@ -620,7 +620,7 @@ static int lut_bake(VkCommandBuffer cb) {
     VkPush pc;
     VkDescriptorSet set;
     if (!T.lut && !lut_make()) return 0;
-    if (!T.bake) T.bake = tri_pipeline(T.bake_fs, VK_FORMAT_R16G16B16A16_SFLOAT, 1);
+    if (!T.bake) T.bake = vk_triangle_pipeline(T.vs, T.bake_fs, VK_FORMAT_R16G16B16A16_SFLOAT, 1);
     if (!T.bake) return 0;
     vk_barrier(cb, T.lut, VK_IMAGE_ASPECT_COLOR_BIT, 1, 1, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
                VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT, 0, VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT, VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT);
@@ -725,7 +725,7 @@ int vk_tone_pass(VkCommandBuffer cb, VkImageView ldr_view, int samples, unsigned
     if (!programs_make()) return 0;
     if (!T.lut_ready && !lut_bake(cb)) return 0;
     grade_check(cb);
-    if (!T.pass[samples]) T.pass[samples] = tri_pipeline(T.pass_fs, VK_FORMAT_R8G8B8A8_UNORM, samples);
+    if (!T.pass[samples]) T.pass[samples] = vk_triangle_pipeline(T.vs, T.pass_fs, VK_FORMAT_R8G8B8A8_UNORM, samples);
     hi = vk_tex_index(hdr_tex);
     li = vk_tex_index(T.lut_tex);
     if (page_tex) pi = vk_tex_index(page_tex);
@@ -779,7 +779,7 @@ int vk_tone_import(VkCommandBuffer cb, VkImageView hdr_view, int samples, unsign
     if (!T.on || !cb || !vk_live() || !rect->extent.width || !rect->extent.height) return 0;
     if (samples < 1 || samples > 16) samples = 1;
     if (!programs_make()) return 0;
-    if (!T.import[samples]) T.import[samples] = tri_pipeline(T.import_fs, T.hdr_format, samples);
+    if (!T.import[samples]) T.import[samples] = vk_triangle_pipeline(T.vs, T.import_fs, T.hdr_format, samples);
     pi = vk_tex_index(page_tex);
     if (!T.import[samples] || pi < 0) return 0;
     memset(&ca, 0, sizeof(ca));
@@ -820,17 +820,10 @@ int vk_tone_import(VkCommandBuffer cb, VkImageView hdr_view, int samples, unsign
 
 /* The pass of the effects: vk_tone_pass's, the HDR picture's value through vk_post.c's post_apply first (the block
    `post`, vk_post_begin). 0 when it cannot (the caller then makes the plain pass). */
-int vk_tone_post_pass(VkCommandBuffer cb, VkImageView ldr_view, int samples, unsigned hdr_tex, const VkRect2D *rect, int w, int h,
-                      VkDeviceAddress post) {
-    VkRenderingInfo ri;
-    VkRenderingAttachmentInfo ca;
-    VkViewport v;
-    VkPush pc;
-    VkDescriptorSet set;
-    int hi, li;
-    if (!T.on || !cb || !post || !vk_live() || !rect->extent.width || !rect->extent.height || T.post_failed) return 0;
-    if (samples < 1 || samples > 16) samples = 1;
-    if (!programs_make()) return 0;
+/* The pass of the sky's effects' program (vk_post.c's head and k_post_main) and its pipeline at samples, made at their
+   first need; 0 when they cannot be (the program's failure kept: the plain pass then). */
+static int post_pipeline_make(int samples) {
+    if (T.post_failed || !programs_make()) return 0;
     if (!T.post_fs) {
         const char *head = vk_post_tone_text();
         size_t cap = strlen(head) + sizeof(k_post_main) + 16;
@@ -844,9 +837,29 @@ int vk_tone_post_pass(VkCommandBuffer cb, VkImageView ldr_view, int samples, uns
             return 0;
         }
     }
+    if (!T.post[samples]) T.post[samples] = vk_triangle_pipeline(T.vs, T.post_fs, VK_FORMAT_R8G8B8A8_UNORM, samples);
+    return T.post[samples] != 0;
+}
+
+void vk_tone_post_prepare(int samples) {
+    if (!T.on || !vk_live()) return;
+    if (samples < 1 || samples > 16) samples = 1;
+    post_pipeline_make(samples);
+}
+
+int vk_tone_post_pass(VkCommandBuffer cb, VkImageView ldr_view, int samples, unsigned hdr_tex, const VkRect2D *rect, int w, int h,
+                      VkDeviceAddress post) {
+    VkRenderingInfo ri;
+    VkRenderingAttachmentInfo ca;
+    VkViewport v;
+    VkPush pc;
+    VkDescriptorSet set;
+    int hi, li;
+    if (!T.on || !cb || !post || !vk_live() || !rect->extent.width || !rect->extent.height || T.post_failed) return 0;
+    if (samples < 1 || samples > 16) samples = 1;
+    if (!post_pipeline_make(samples)) return 0;
     if (!T.lut_ready && !lut_bake(cb)) return 0;
     grade_check(cb);
-    if (!T.post[samples]) T.post[samples] = tri_pipeline(T.post_fs, VK_FORMAT_R8G8B8A8_UNORM, samples);
     hi = vk_tex_index(hdr_tex);
     li = vk_tex_index(T.lut_tex);
     if (!T.post[samples] || hi < 0 || li < 0) return 0;
@@ -884,10 +897,6 @@ int vk_tone_post_pass(VkCommandBuffer cb, VkImageView ldr_view, int samples, uns
     vkCmdEndRendering(cb);
     T.passes++;
     return 1;
-}
-
-unsigned vk_tone_passes(void) {
-    return T.passes;
 }
 
 /* ---- the device lost, the end ---- */

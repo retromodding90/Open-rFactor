@@ -1,4 +1,5 @@
-/* SPDX-License-Identifier: GPL-3.0-or-later */
+/* SPDX-License-Identifier: MPL-2.0 */
+/* Copyright (c) 2026 retromodding90 and the Open-rFactor contributors */
 /* Car Tool's list of the cars (carlist.h): the launcher's rule (orf_cars.c, the cars as its lists show them) read from
    the game's catalogue (content.h: every VEH of the copy, its mods' archives and folders included as modfs.c shows
    them) and its series (rfm.h). */
@@ -32,17 +33,6 @@ static const char *under(const char *path, const char *dir) {
     return path + n;
 }
 
-static void base_name(const char *path, char *out, size_t cap) {
-    const char *b = path, *s;
-    char *dot;
-    for (s = path; *s; s++) {
-        if (*s == '/' || *s == '\\') b = s + 1;
-    }
-    str_copy(out, cap, b);
-    dot = strrchr(out, '.');
-    if (dot && dot != out) *dot = 0;
-}
-
 /* a folder of the game named relative to its root ("GameData\Vehicles\"), full */
 static void game_dir(const char *root, const char *rel, char *out, size_t cap) {
     char r[PATH_CAP];
@@ -59,7 +49,7 @@ typedef struct Series {
     int all; /* its filter takes every vehicle ("*") */
 } Series;
 
-static int cmp_car(const void *a, const void *b) {
+static int cmp_car_by_folder(const void *a, const void *b) {
     const CarToolCar *x = a, *y = b;
     int r = strcasecmp(x->folder, y->folder);
     if (!r) r = strcasecmp(x->second, y->second);
@@ -147,7 +137,7 @@ int carlist_build(CarList *l) {
             memset(c, 0, sizeof(*c));
             pick_m[l->n] = -1;
             str_copy(c->hdv, sizeof(c->hdv), hrel);
-            base_name(hdv, c->name, sizeof(c->name));
+            path_stem(hdv, c->name, sizeof(c->name));
             /* its folders under VehiclesDir: the first (its group when no series takes it), the second */
             if (f) {
                 const char *b = f, *e = strpbrk(b, "\\/");
@@ -158,7 +148,7 @@ int carlist_build(CarList *l) {
                     if (e) snprintf(c->second, sizeof(c->second), "%.*s", (int)(e - b), b);
                 }
             }
-            if (!c->folder[0]) base_name(base, c->folder, sizeof(c->folder));
+            if (!c->folder[0]) path_stem(base, c->folder, sizeof(c->folder));
             ex = content_field(v, "Description");
             if (!ex || !ex[0]) ex = v->team;
             str_copy(c->example, sizeof(c->example), ex ? ex : "");
@@ -188,7 +178,7 @@ int carlist_build(CarList *l) {
     fs_cache_end();
     free(pick_m);
     free(ser);
-    if (l->n > 1) qsort(l->car, (size_t)l->n, sizeof(*l->car), cmp_car);
+    if (l->n > 1) qsort(l->car, (size_t)l->n, sizeof(*l->car), cmp_car_by_folder);
     return 1;
 }
 

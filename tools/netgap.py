@@ -1,4 +1,5 @@
-# SPDX-License-Identifier: GPL-3.0-or-later
+# SPDX-License-Identifier: MPL-2.0
+# Copyright (c) 2026 retromodding90 and the Open-rFactor contributors
 """The multiplayer's gaps (docs/MULTIPLAYER.md, "How every step is tried", "Comparison"): from the logs of two or more
 rfpc of one session run with the test word "mpgap", how far each car was, on another machine, from where its own machine
 had it at the same instant of the common clock.
@@ -14,7 +15,7 @@ session of a weekend's logs: the lines after the first "session: TEXT begins" li
 ...) and before the next "session: " line (the clock starts again at each session). The report: per car and machine,
 the count, the mean, median, 95th percentile and largest gap (m), and the state's mean age (ms).
 
-The frames (3 December 2026, the client's jumps): a machine also writes "mpgap drawn s=SLOT t=T p=X,Y,Z" for every remote
+The frames (the client's jumps): a machine also writes "mpgap drawn s=SLOT t=T p=X,Y,Z" for every remote
 car at each frame, as the frame draws it at its game clock T. Those are taken as a screen of 60 Hz shows them (at each
 refresh the latest frame drawn, a frame shown twice counted once: machines of different frame rates compare), and for
 each: the gap to the owner's car at T as above, and what the eye sees from one refresh to the next: the change of that gap

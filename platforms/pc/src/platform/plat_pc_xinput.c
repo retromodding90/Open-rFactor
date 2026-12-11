@@ -1,19 +1,5 @@
-/* SPDX-License-Identifier: GPL-3.0-or-later */
-#include "plat.h"
-#include "pc.h"
-#include "controls.h"
-
-#include <SDL3/SDL.h>
-
-#define WIN32_LEAN_AND_MEAN
-#include <windows.h>
-#include <xinput.h>
-
-#include <math.h>
-#include <stdio.h>
-#include <stdlib.h>
-#include <string.h>
-
+/* SPDX-License-Identifier: MPL-2.0 */
+/* Copyright (c) 2026 retromodding90 and the Open-rFactor contributors */
 /* The XInput pads among the game's controllers (port choice ~XInput Pads, PC 1; docs/PORTING_PC.md, "XInput pads").
 
    DirectInput, which the game reads, shows an Xbox pad with both triggers on one axis Z (the limit of 2006: the two
@@ -34,12 +20,26 @@
                jolt on both). The effects the game makes are played here as a rumble pad's driver plays them: each one's
                force on each axis at this instant, its magnitude summed per motor (conditions have no force on a motor).
    Its name is "Xbox Controller (XInput)" whatever the model (XInput gives every pad the same layout). No controller
-   file of the port goes with it (the user's choice, 15 November 2026): its bindings are made as in the game, on the
+   file of the port goes with it (the user's choice): its bindings are made as in the game, on the
    controls page or by one of the game's presets; the menus' pad (plat_pc_input.c) is the port's only layout.
 
    Which SDL gamepad is which DirectInput device: the same HID path when SDL has it, else the same vendor and product,
    else the first one left, in XInput's user order (DirectInput and XInput say nothing that ties them: with two
    identical pads, their order may differ from DirectInput's). */
+#include "plat.h"
+#include "pc.h"
+#include "controls.h"
+
+#include <SDL3/SDL.h>
+
+#define WIN32_LEAN_AND_MEAN
+#include <windows.h>
+#include <xinput.h>
+
+#include <math.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
 
 #define XPAD_NAME "Xbox Controller (XInput)"
 #define XFX_MAX 32
@@ -155,7 +155,8 @@ void pc_xpad_info(int slot, PlatJoyInfo *ji) {
 
 /* ---- which SDL gamepad ---- */
 
-static int contains_ci(const char *s, const char *what) {
+/* 1 when s holds what, case aside as SDL compares (its folding of UTF-8 names, not str_contains_ci's ASCII). */
+static int sdl_contains_ci(const char *s, const char *what) {
     size_t n = strlen(what);
     for (; s && *s; s++) {
         if (SDL_strncasecmp(s, what, n) == 0) return 1;
@@ -176,7 +177,7 @@ static int pad_taken(SDL_JoystickID id) {
 static int xinput_family(SDL_JoystickID id) {
     const char *path = SDL_GetGamepadPathForID(id);
     SDL_GamepadType t = SDL_GetGamepadTypeForID(id);
-    if (path && (strncmp(path, "XInput#", 7) == 0 || contains_ci(path, "IG_"))) return 1;
+    if (path && (strncmp(path, "XInput#", 7) == 0 || sdl_contains_ci(path, "IG_"))) return 1;
     return t == SDL_GAMEPAD_TYPE_XBOX360 || t == SDL_GAMEPAD_TYPE_XBOXONE;
 }
 

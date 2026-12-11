@@ -1,4 +1,5 @@
-# SPDX-License-Identifier: GPL-3.0-or-later
+# SPDX-License-Identifier: MPL-2.0
+# Copyright (c) 2026 retromodding90 and the Open-rFactor contributors
 """The force feedback's recordings (game/ffbrec.h; docs/PORTING_PC.md, "The force feedback's recorder"): a session's
 file <port>/ffbrec/ffb_<date>_<time>.ffbrec, written by rfpc with FFBRecord=1 in rfpc.ini (the launcher's card "Force
 feedback", "Record the force feedback (for a report)").
@@ -31,6 +32,9 @@ import os
 import struct
 import sys
 import zlib
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from helpers import percentile  # noqa: E402
 
 STREAMS = {1: "ticks", 2: "steps", 3: "frames", 4: "events"}
 
@@ -134,13 +138,6 @@ def parse_event(line):
     return e
 
 
-def pct(v, q):
-    if not v:
-        return 0.0
-    s = sorted(v)
-    return s[min(len(s) - 1, int(q * (len(s) - 1) + 0.5))]
-
-
 def window_index(t, a, b):
     lo = next((i for i, x in enumerate(t) if x >= a), len(t))
     hi = next((i for i in range(lo, len(t)) if t[i] > b), len(t))
@@ -167,7 +164,7 @@ def find_peaks(rec, top=10):
     rate = rec.col("ticks", "rate")
     if rate:
         speeds = [abs(r) for r in rate if r == r]
-        med = max(pct(speeds, 0.5), 0.02)
+        med = max(percentile(speeds, 0.5), 0.02)
         i = 0
         while i < len(t):
             lo, hi = window_index(t, t[i], t[i] + 1.0)
@@ -200,17 +197,17 @@ def summary(rec):
         dt = [x * 1000 for x in rec.col("ticks", "dt")[1:] if x > 0]
         late = sum(1 for x in dt if x > 10)
         print("the thread's period: mean %.3f ms, median %.3f, 99 %% %.3f, at most %.2f; %d ticks more than 10 ms late" %
-              (sum(dt) / max(1, len(dt)), pct(dt, 0.5), pct(dt, 0.99), max(dt) if dt else 0, late))
+              (sum(dt) / max(1, len(dt)), percentile(dt, 0.5), percentile(dt, 0.99), max(dt) if dt else 0, late))
         rd = [x for x, h_ in zip(rec.col("ticks", "read_us"), rec.col("ticks", "have_u"))]
         have = rec.col("ticks", "have_u")
         print("the wheel read: %d ticks of %d (%.1f %%); the reading %.1f us mean, 99 %% %.1f, at most %.1f" %
-              (sum(1 for x in have if x > 0.5), nt, 100.0 * sum(1 for x in have if x > 0.5) / nt, sum(rd) / nt, pct(rd, 0.99), max(rd)))
+              (sum(1 for x in have if x > 0.5), nt, 100.0 * sum(1 for x in have if x > 0.5) / nt, sum(rd) / nt, percentile(rd, 0.99), max(rd)))
         sent = [i for i, x in enumerate(rec.col("ticks", "sent")) if x > 0.5]
         cu, hr = rec.col("ticks", "call_us"), rec.col("ticks", "hr")
         fails = [i for i in sent if hr[i] < 0]
         cs = [cu[i] for i in sent]
         print("the level sent: %d times (%.1f %% of the ticks); the device's call %.1f us mean, 99 %% %.1f, at most %.1f; refused %d times%s" %
-              (len(sent), 100.0 * len(sent) / nt, sum(cs) / max(1, len(cs)), pct(cs, 0.99), max(cs) if cs else 0, len(fails),
+              (len(sent), 100.0 * len(sent) / nt, sum(cs) / max(1, len(cs)), percentile(cs, 0.99), max(cs) if cs else 0, len(fails),
                (" (first 0x%08x at %.3f s)" % (int(hr[fails[0]]) & 0xffffffff, t[fails[0]])) if fails else ""))
         out = rec.col("ticks", "out")
         clip = rec.col("ticks", "clip")

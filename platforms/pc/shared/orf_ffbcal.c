@@ -1,8 +1,10 @@
-/* SPDX-License-Identifier: GPL-3.0-or-later */
+/* SPDX-License-Identifier: MPL-2.0 */
+/* Copyright (c) 2026 retromodding90 and the Open-rFactor contributors */
 /* The steering wheel's calibration: the wheel on the desk, the rotation, the measures and their fits, the settings
    (orf_ffbcal.h; docs/PORTING_PC.md, "The wheel's calibration"). */
 #include "orf_ffbcal.h"
 #include "orf_wheels.h"
+#include "scalar.h"
 
 #include <ctype.h>
 #include <math.h>
@@ -10,10 +12,6 @@
 #include <string.h>
 
 #define PI 3.14159265358979323846
-
-static double clampd(double v, double lo, double hi) {
-    return v < lo ? lo : v > hi ? hi : v;
-}
 
 static double sgn(double v) {
     return v > 0 ? 1.0 : v < 0 ? -1.0 : 0.0;
@@ -97,11 +95,11 @@ const char *orf_wheel_profile(OrfWheel *w, int p) {
         name = "Entry direct drive (a PXN's kind), 6 N m, 900 degrees: a slow driver, a 14-bit noisy encoder, the rim's resonance";
         break;
     case ORF_WHEEL_DD15_BARE:
-        /* the user's base as he calibrated it (29 November 2026): a 15 N m direct drive without its rim (the rotor alone),
-           its software left as he likes it: the power at 50 %, a strong simulated inertia (more than the rotor's own), a
-           little damping and friction of its own, no spring; the motor's cogging. The values are the model's, made so
-           that the calibration of 29 November 2026 reads on it what it read on his (an acceleration of 134 units a
-           second squared at level 1, a damping of 0.45 level per unit a second, a delay of 5 ms) */
+        /* the user's base as he calibrated it: a 15 N m direct drive without its rim (the rotor alone), its software
+           left as he likes it: the power at 50 %, a strong simulated inertia (more than the rotor's own), a little
+           damping and friction of its own, no spring; the motor's cogging. The values are the model's, made so that the
+           calibration reads on it what it read on his (an acceleration of 134 units a second squared at level 1, a
+           damping of 0.45 level per unit a second, a delay of 5 ms) */
         w->inertia = 0.0035f, w->peak = 15.0f, w->power = 0.5f, w->coulomb = 0.01f, w->stiction = 0.015f, w->viscous = 0.02f;
         w->sw_inertia = 0.0037f, w->sw_inertia_hz = 100.0f, w->sw_damp = 0.40f, w->sw_fric = 0.10f, w->sw_fric_v = 1.0f;
         w->cogging = 0.08f, w->cog_period = 15.0f;
@@ -109,14 +107,13 @@ const char *orf_wheel_profile(OrfWheel *w, int p) {
         name = "Direct drive, 15 N m, 900 degrees, without its rim: its software's power 50 %, simulated inertia, damping and friction, the motor's cogging";
         break;
     case ORF_WHEEL_PXN_TESTER:
-        /* the PXN tester's direct drive, made so that the calibration of 30 November 2026 reads on it what it read on his
-           (its report: a delay of 22.0 ms, 1,791 rad/s^2 at full force, a "resonance" at 8 Hz cut by the port, a dip of
-           the response from 8 to 30 Hz, its friction, its cogging; read on this model: 21.8 ms, 1,702 rad/s^2, 7.9 Hz,
-           the same dip; his "17.9 % from a line" is read here as a dead zone of 4.7 %, the same lack of force at small
-           levels); its peak torque is not known (10 N m is the model's). A light rim, its force 16 ms late through its
-           firmware and a 2 ms smoothing, x^1.25 of the level, a dry friction, a little damping, the motor's cogging, a
-           clean 16-bit axis, every update taken; his controller file has no damper nor friction (CDAMP 0, CFRIC 0 in the
-           harness) */
+        /* the PXN tester's direct drive, made so that the calibration reads on it what it read on his (its report: a
+           delay of 22.0 ms, 1,791 rad/s^2 at full force, a "resonance" at 8 Hz cut by the port, a dip of the response
+           from 8 to 30 Hz, its friction, its cogging; read on this model: 21.8 ms, 1,702 rad/s^2, 7.9 Hz, the same dip;
+           his "17.9 % from a line" is read here as a dead zone of 4.7 %, the same lack of force at small levels); its
+           peak torque is not known (10 N m is the model's). A light rim, its force 16 ms late through its firmware and
+           a 2 ms smoothing, x^1.25 of the level, a dry friction, a little damping, the motor's cogging, a clean 16-bit
+           axis, every update taken; his controller file has no damper nor friction (CDAMP 0, CFRIC 0 in the harness) */
         w->inertia = 0.00505f, w->peak = 10.0f, w->coulomb = 0.207f, w->stiction = 0.247f, w->viscous = 0.091f, w->curve = 1.25f;
         w->cogging = 0.125f, w->cog_period = 30.0f;
         w->rotation = 900, w->lag_in = 0.002f, w->lag_out = 0.0162f, w->filter = 0.002f;
@@ -358,12 +355,12 @@ int orf_rot_step(OrfRot *r, double t, double u) {
     if (travel > fabs(r->u_far - r->u0)) r->u_far = u;
     if (r->state == 0 && travel > 0.02) r->state = 1;
     if (r->state == 1) {
-        /* held (30 November 2026, evening, the user's: the half turn that did not validate): the readings within ORF_ROT_BAND_DEG
+        /* held (the case the user met: the half turn that did not validate): the readings within ORF_ROT_BAND_DEG
            degrees of the turn, peak to peak, for ORF_ROT_HOLD_S seconds, where the hand stopped, its readings averaged
-           over the hold. The band is in the turn's degrees: the travel so far stands for turn_deg. Before (30 November
-           2026): a speed under 0.01 of the half travel a second for 1.2 s at 97 % of the farthest it went; a hand's
-           tremor restarted it, a hand that went past and came back a little never got there. A button's press takes it
-           at once (orf_rot_press): this is the fallback. */
+           over the hold. The band is in the turn's degrees: the travel so far stands for turn_deg. Before: a speed
+           under 0.01 of the half travel a second for 1.2 s at 97 % of the farthest it went; a hand's tremor restarted
+           it, a hand that went past and came back a little never got there. A button's press takes it at once
+           (orf_rot_press): this is the fallback. */
         band = ORF_ROT_BAND_DEG / r->turn_deg * travel;
         if (travel <= 0.05) {
             r->h_t0 = -1;
@@ -817,15 +814,9 @@ static void travel_step(OrfCal *c, double t, double u) {
     }
 }
 
-double orf_cal_step(OrfCal *c, double t, double u, int read_ok) {
-    double moved, thr;
-    if (c->state != ORF_CAL_RUNNING) return 0;
-    c->t_now = t;
-    if (!read_ok) {
-        if (c->raw_same_since < 0) c->raw_same_since = t;
-        if (t - c->raw_same_since > 0.05) orf_cal_stop(c, ORF_WHY_LOST);
-        return c->state == ORF_CAL_RUNNING ? c->level : 0;
-    }
+/* A reading of the axis at t: its step (at rest), the history, the speeds over 8 ms, 16 ms and the still wheel's
+   window, and the speed through the brake's two 16 ms filters. */
+static void cal_read(OrfCal *c, double t, double u) {
     if (c->hist_n > 0 && u != c->hist_u[(c->hist_n - 1) % ORF_CAL_HIST]) {
         double dq = fabs(u - c->hist_u[(c->hist_n - 1) % ORF_CAL_HIST]);
         if (c->phase == ORF_PH_REST && (!(c->quantum > 0) || dq < c->quantum)) c->quantum = dq;
@@ -841,6 +832,11 @@ double orf_cal_step(OrfCal *c, double t, double u, int read_ok) {
         c->v_c1 += a * (c->v - c->v_c1);
         c->v_ctl += a * (c->v_c1 - c->v_ctl);
     }
+}
+
+/* The watches: the position that does not answer under a force that should move it, the time, the angle's and
+   the speed's limits. 0: the calibration stopped. */
+static int cal_watch(OrfCal *c, double t, double u) {
     /* the position that does not answer under a force that should move it */
     if (u != c->raw_last) {
         c->raw_last = u;
@@ -865,421 +861,474 @@ double orf_cal_step(OrfCal *c, double t, double u, int read_ok) {
             return 0;
         }
     }
-    thr = thr_of(c);
-    switch (c->phase) {
-    case ORF_PH_REST:
-        /* half a second still: where it rests, the axis's noise (rms) and its step; up to 3 s for a wheel still moving */
-        if (c->step_i == 0) {
-            c->ramp_u0 = u;
-            c->u_rest = u;
-            c->noise = 0;
-            c->step_i = 1;
-            c->rest_n = c->rest_s = c->rest_q = 0;
-            c->t_phase = t;
-            c->stiction[0] = u, c->stiction[1] = u; /* min, max */
-        } else {
-            double m;
-            c->rest_n += 1;
-            c->rest_s += u, c->rest_q += u * u;
-            c->u_rest = c->rest_s / c->rest_n;
-            if (u < c->stiction[0]) c->stiction[0] = u;
-            if (u > c->stiction[1]) c->stiction[1] = u;
-            m = c->stiction[1] - c->stiction[0];
-            if (t - c->t_phase >= 0.5) {
-                if (m > 0.004 + 6.0 / 32767.0) {
-                    /* still moving: start again, at most 3 s */
-                    if (t - c->t_start > 3.0) {
-                        orf_cal_stop(c, ORF_WHY_MOVES);
-                        return 0;
-                    }
-                    c->step_i = 0;
-                    c->quantum = 0;
-                } else {
-                    double var = c->rest_q / c->rest_n - c->u_rest * c->u_rest, s;
-                    c->noise = var > 0 ? sqrt(var) : 0.0;
-                    /* the speed's window for the still wheel: its noise within 0.003 of the half rotation a second, a
-                       line through n samples a millisecond apart over w seconds: sqrt 12 s / (w sqrt n) */
-                    s = noise_of(c);
-                    c->win_slow = clampd(pow(36.5 * s, 2.0 / 3.0), 0.008, 0.06);
-                    c->step_i = 0;
-                    c->stiction[0] = c->stiction[1] = 0;
-                    c->ramp_u0 = u;
-                    c->rest_n = c->rest_s = c->rest_q = 0;
-                    c->phase = c->fric_coef > 0 ? ORF_PH_FRICTION : ORF_PH_START;
-                    next_sub(c, c->fric_coef > 0 ? S_SETTLE : S_RAMP);
+    return 1;
+}
+
+/* ORF_PH_REST: half a second still. */
+static void phase_rest(OrfCal *c, double t, double u) {
+    /* half a second still: where it rests, the axis's noise (rms) and its step; up to 3 s for a wheel still moving */
+    if (c->step_i == 0) {
+        c->ramp_u0 = u;
+        c->u_rest = u;
+        c->noise = 0;
+        c->step_i = 1;
+        c->rest_n = c->rest_s = c->rest_q = 0;
+        c->t_phase = t;
+        c->stiction[0] = u, c->stiction[1] = u; /* min, max */
+    } else {
+        double m;
+        c->rest_n += 1;
+        c->rest_s += u, c->rest_q += u * u;
+        c->u_rest = c->rest_s / c->rest_n;
+        if (u < c->stiction[0]) c->stiction[0] = u;
+        if (u > c->stiction[1]) c->stiction[1] = u;
+        m = c->stiction[1] - c->stiction[0];
+        if (t - c->t_phase >= 0.5) {
+            if (m > 0.004 + 6.0 / 32767.0) {
+                /* still moving: start again, at most 3 s */
+                if (t - c->t_start > 3.0) {
+                    orf_cal_stop(c, ORF_WHY_MOVES);
+                    return;
                 }
-            }
-        }
-        c->level = 0;
-        break;
-    case ORF_PH_FRICTION:
-        /* the device's own friction effect at the game's coefficient, the wheel at rest: a firmware that takes the sign
-           of its own noisy speed shakes it (its rms rises over the noise) */
-        c->fx_friction = c->fric_coef;
-        c->level = 0;
-        if (c->sub == S_SETTLE) {
-            if (t - c->t_phase > 0.1) next_sub(c, S_MEASURE);
-        } else {
-            c->rest_n += 1;
-            c->rest_s += u, c->rest_q += u * u;
-            if (t - c->t_phase >= 0.5) {
-                double mean = c->rest_s / c->rest_n, var = c->rest_q / c->rest_n - mean * mean;
-                c->noise_fx = var > 0 ? sqrt(var) : 0.0;
-                c->fx_friction = 0;
-                c->phase = ORF_PH_START;
+                c->step_i = 0;
+                c->quantum = 0;
+            } else {
+                double var = c->rest_q / c->rest_n - c->u_rest * c->u_rest, s;
+                c->noise = var > 0 ? sqrt(var) : 0.0;
+                /* the speed's window for the still wheel: its noise within 0.003 of the half rotation a second, a
+                   line through n samples a millisecond apart over w seconds: sqrt 12 s / (w sqrt n) */
+                s = noise_of(c);
+                c->win_slow = clampd(pow(36.5 * s, 2.0 / 3.0), 0.008, 0.06);
+                c->step_i = 0;
+                c->stiction[0] = c->stiction[1] = 0;
                 c->ramp_u0 = u;
-                next_sub(c, S_RAMP);
+                c->rest_n = c->rest_s = c->rest_q = 0;
+                c->phase = c->fric_coef > 0 ? ORF_PH_FRICTION : ORF_PH_START;
+                next_sub(c, c->fric_coef > 0 ? S_SETTLE : S_RAMP);
             }
         }
-        break;
-    case ORF_PH_START:
-        if (c->sub == S_RAMP) {
-            /* a level rising slowly until the wheel starts: first +, then the other way */
-            double way = c->step_i == 0 ? 1.0 : -(double)c->sign;
-            double lv = RAMP_RATE * (t - c->t_phase);
-            moved = u - c->ramp_u0;
-            if (fabs(moved) > thr && fabs(c->v_slow) > move_speed(c)) {
-                /* the level that started it, kept for the axis's way it went (0 up, 1 down) */
-                if (c->step_i == 0) c->sign = moved > 0 ? 1 : -1;
-                c->stiction[moved > 0 ? 0 : 1] = fabs(c->level);
-                c->level = 0;
-                next_sub(c, S_BRAKE);
-                break;
-            }
-            if (lv > RAMP_MAX) {
-                orf_cal_stop(c, ORF_WHY_STILL);
-                return 0;
-            }
-            c->level = way * lv;
-        } else {
-            c->level = brake_level(c);
-            if (still_for(c, t, 0.15)) {
-                c->level = 0;
-                if (c->step_i == 0) {
-                    c->step_i = 1;
-                    c->ramp_u0 = u;
-                    next_sub(c, S_RAMP);
-                } else {
-                    c->phase = ORF_PH_STEPS;
-                    c->step_i = 0;
-                    /* the first step's level: a probe (0.02 over the start), or the one the previous pass's acceleration
-                       gives for the steps' aim (orf_cal_start_prior: no probe again) */
-                    c->step_net = c->prior_a > 0 && c->prior_lo > 0 ? c->prior_lo : 0.02;
-                    next_sub(c, S_WAIT);
-                }
-            }
+    }
+    c->level = 0;
+}
+
+/* ORF_PH_FRICTION: the device's own friction effect on the wheel at rest. */
+static void phase_friction(OrfCal *c, double t, double u) {
+    /* the device's own friction effect at the game's coefficient, the wheel at rest: a firmware that takes the sign
+       of its own noisy speed shakes it (its rms rises over the noise) */
+    c->fx_friction = c->fric_coef;
+    c->level = 0;
+    if (c->sub == S_SETTLE) {
+        if (t - c->t_phase > 0.1) next_sub(c, S_MEASURE);
+    } else {
+        c->rest_n += 1;
+        c->rest_s += u, c->rest_q += u * u;
+        if (t - c->t_phase >= 0.5) {
+            double mean = c->rest_s / c->rest_n, var = c->rest_q / c->rest_n - mean * mean;
+            c->noise_fx = var > 0 ? sqrt(var) : 0.0;
+            c->fx_friction = 0;
+            c->phase = ORF_PH_START;
+            c->ramp_u0 = u;
+            next_sub(c, S_RAMP);
         }
-        break;
-    case ORF_PH_STEPS: {
-        /* the steps (ORF_CAL_STEPS), then the updates' test (step_i ORF_CAL_STEPS) */
-        int upd = c->step_i >= ORF_CAL_STEPS, upd2 = c->step_i > ORF_CAL_STEPS;
-        OrfCalStep *s = upd2 ? &c->upd2 : upd ? &c->upd : &c->step[c->step_i], *k = upd2 ? &c->upd2_coast : upd ? &c->upd_coast : &c->coast[c->step_i];
-        int dir_i = upd ? c->step_i - ORF_CAL_STEPS : c->step_i;
-        if (c->sub == S_WAIT && c->a_quick > 0 && !c->returned && fabs(u - c->u_rest) > 0.2 * c->lim_u && (u - c->u_rest) * (dir_i % 2 ? -1 : 1) > 0) {
-            /* the step would take it further from where it rested: back there first */
-            c->returned = 1;
-            c->target = c->u_rest;
-            next_sub(c, S_RETURN);
-        }
-        if (c->sub == S_RETURN) {
-            /* a soft spring and damper towards the target, made for the wheel's acceleration (a tenth of a second),
-               over its start's friction; 2 s at most */
-            double e = c->target - u;
-            c->level = return_level(c, e);
-            if (fabs(e) < 0.1 * c->lim_u && fabs(c->v_slow) < still_speed(c)) {
-                if (c->still_since < 0) c->still_since = t;
-                if (t - c->still_since > 0.15) {
-                    c->level = 0;
-                    next_sub(c, S_WAIT);
-                }
-            } else {
-                c->still_since = -1;
-            }
-            if (t - c->t_phase > 2.0) {
-                c->level = 0;
-                next_sub(c, S_WAIT);
-            }
-            break;
-        }
-        if (c->sub == S_WAIT) {
-            /* a step from rest */
-            c->returned = 0;
-            memset(s, 0, sizeof(*s));
-            memset(k, 0, sizeof(*k));
-            /* the updates' test: the third level up, its level sent again every 5 ms (a unit of 1/10,000 either way) */
-            s->level = upd ? step_level(c, 4 + dir_i) : step_level(c, c->step_i);
-            s->dir = dir_i % 2 ? -1 : 1;
-            s->t0 = t;
-            s->u0 = u;
-            c->level = s->level;
-            c->upd_last = t;
-            c->upd_flip = 0;
-            next_sub(c, S_STEP);
-            if (s->n < ORF_CAL_SAMPLES) s->t[s->n] = 0, s->u[s->n] = 0, s->n++;
-            break;
-        }
-        if (c->sub == S_STEP) {
-            double T = t - s->t0;
-            if (step_record(c, s, k, t, u)) {
-                double net = fabs(s->level) - c->stiction[s->dir > 0 ? 0 : 1], d = fabs(s->u[s->n_drive - 1]);
-                if (upd) {
-                    /* its motion against the step of the same level at the same time: a device that cuts the force at
-                       each update moved less (the sweep's sines then not sent) */
-                    const OrfCalStep *r = &c->step[4 + dir_i];
-                    int n = s->n_drive < r->n_drive ? s->n_drive : r->n_drive;
-                    if (n > 8 && fabs(r->u[n - 1]) > 0 && fabs(s->u[n - 1]) / fabs(r->u[n - 1]) < 0.85) c->sw_skip = 1;
-                }
-                /* a quick reading: the axis's acceleration per level over the start (the delay taken as 10 ms); a pass
-                   planned from the previous one keeps its reading */
-                if (!upd && T > 0.03 && net > 0 && !(c->prior_a > 0)) {
-                    double a = 2.0 * d / ((T - 0.01) * (T - 0.01));
-                    c->a_quick = a / net;
-                }
-                c->level = 0;
-                next_sub(c, S_COAST);
-            } else if (upd) {
-                if (t - c->upd_last >= UPDATE_EVERY) {
-                    c->upd_last = t;
-                    c->upd_flip = !c->upd_flip;
-                }
-                c->level = s->level + (c->upd_flip ? 1e-4 : -1e-4) * sgn(s->level);
-            } else {
-                c->level = s->level;
-            }
-            break;
-        }
-        if (c->sub == S_COAST) {
-            /* the force off: the wheel coasts on its frictions, its damping and a spring of its own */
-            if (k->n < ORF_CAL_SAMPLES) k->t[k->n] = t - k->t0, k->u[k->n] = u, k->n++;
+    }
+}
+
+/* ORF_PH_START: the level that starts the wheel, each way (thr: the start's threshold). */
+static void phase_start(OrfCal *c, double t, double u, double thr) {
+    double moved;
+    if (c->sub == S_RAMP) {
+        /* a level rising slowly until the wheel starts: first +, then the other way */
+        double way = c->step_i == 0 ? 1.0 : -(double)c->sign;
+        double lv = RAMP_RATE * (t - c->t_phase);
+        moved = u - c->ramp_u0;
+        if (fabs(moved) > thr && fabs(c->v_slow) > move_speed(c)) {
+            /* the level that started it, kept for the axis's way it went (0 up, 1 down) */
+            if (c->step_i == 0) c->sign = moved > 0 ? 1 : -1;
+            c->stiction[moved > 0 ? 0 : 1] = fabs(c->level);
             c->level = 0;
-            if (t - k->t0 >= COAST_TIME || (c->v_mid * k->dir <= 0 && t - k->t0 > 0.03)) {
-                k->n_drive = k->n;
-                next_sub(c, S_BRAKE);
-            }
-            break;
+            next_sub(c, S_BRAKE);
+            return;
         }
-        /* S_BRAKE: to rest, then the next step (the first one's size made for the target motion) */
+        if (lv > RAMP_MAX) {
+            orf_cal_stop(c, ORF_WHY_STILL);
+            return;
+        }
+        c->level = way * lv;
+    } else {
         c->level = brake_level(c);
         if (still_for(c, t, 0.15)) {
             c->level = 0;
             if (c->step_i == 0) {
-                double d = fabs(s->u[s->n_drive - 1]), T = s->t[s->n_drive - 1];
-                /* a step that lasted its whole time and moved too little to read (one stopped by the speed moved what
-                   that speed allows, whatever its level) */
-                if (d < 20 * thr && T >= STEP_TIME - 0.002 && c->step_net < 0.3) {
-                    /* too small to read: three times the level, again */
-                    c->step_net *= 3;
-                    next_sub(c, S_WAIT);
-                    break;
-                }
-                if (c->a_quick > 0) {
-                    /* the steps aim at 40 % of the angle limit in their time: the first, a probe, again when its
-                       level was a quarter off */
-                    double target = 0.4 * c->lim_u / 2.0, net = 2.0 * target / (c->a_quick * STEP_TIME * STEP_TIME), was = c->step_net;
-                    c->step_net = clampd(net, 0.01, 0.3);
-                    if (!c->probed) {
-                        c->probed = 1;
-                        if (fabs(c->step_net / was - 1.0) > 0.25) {
-                            next_sub(c, S_WAIT);
-                            break;
-                        }
-                    }
-                }
-                curve_levels(c);
-            }
-            c->step_i++;
-            if (c->step_i > ORF_CAL_STEPS + 1) {
-                c->phase = ORF_PH_SWEEP;
-                c->sw_k = 0;
-                c->sw_u0 = u;
-                c->target = c->u_rest;
-                next_sub(c, S_RETURN);
+                c->step_i = 1;
+                c->ramp_u0 = u;
+                next_sub(c, S_RAMP);
             } else {
+                c->phase = ORF_PH_STEPS;
+                c->step_i = 0;
+                /* the first step's level: a probe (0.02 over the start), or the one the previous pass's acceleration
+                   gives for the steps' aim (orf_cal_start_prior: no probe again) */
+                c->step_net = c->prior_a > 0 && c->prior_lo > 0 ? c->prior_lo : 0.02;
                 next_sub(c, S_WAIT);
             }
         }
-        break;
     }
-    case ORF_PH_SWEEP: {
-        /* small sines from 8 to 90 Hz, the wheel held about where it rests by a soft spring (a second's period): the
-           response at each against what it sent (its resonance). Each frequency probed first at a small level (two
-           cycles), then measured at the level that gives the motion aimed at (a resonance's rise is known before it is
-           driven); none on a device that loses force at frequent updates (the sines need one a millisecond) */
-        double kp = c->a_quick > 0 ? 39.5 / c->a_quick : 0, kd = c->a_quick > 0 ? 8.8 / c->a_quick : 0, hold;
-        if (c->sub == S_RETURN) {
-            double e = c->target - u;
-            c->level = return_level(c, e);
-            if ((fabs(e) < 0.1 * c->lim_u && fabs(c->v_slow) < still_speed(c)) || t - c->t_phase > 2.0) {
-                if (c->still_since < 0) c->still_since = t;
-                if (t - c->still_since > 0.1 || t - c->t_phase > 2.0) {
-                    c->sw_u0 = u;
-                    next_sub(c, S_SETTLE);
-                    c->sw_t0 = t;
-                    c->sw_f = sweep_freq(0);
-                    c->sw_amp = 0;
-                    if (c->sw_skip) c->sw_k = ORF_CAL_FREQS;
-                }
-            } else {
-                c->still_since = -1;
-            }
-            if (c->sub == S_RETURN || c->sw_k < ORF_CAL_FREQS) break;
-        }
-        hold = c->sign * clampd(-kp * (u - c->sw_u0) - kd * c->v_ctl, -0.1, 0.1);
-        if (c->sub == S_BRAKE) {
-            /* a frequency the wheel answered too strongly: braked to rest, then the next one */
-            c->level = brake_level(c);
-            if (still_for(c, t, 0.1)) {
+}
+
+/* ORF_PH_STEPS: the steps from rest, each coasting, then braked (thr: the start's threshold). */
+static void phase_steps(OrfCal *c, double t, double u, double thr) {
+    /* the steps (ORF_CAL_STEPS), then the updates' test (step_i ORF_CAL_STEPS) */
+    int upd = c->step_i >= ORF_CAL_STEPS, upd2 = c->step_i > ORF_CAL_STEPS;
+    OrfCalStep *s = upd2 ? &c->upd2 : upd ? &c->upd : &c->step[c->step_i], *k = upd2 ? &c->upd2_coast : upd ? &c->upd_coast : &c->coast[c->step_i];
+    int dir_i = upd ? c->step_i - ORF_CAL_STEPS : c->step_i;
+    if (c->sub == S_WAIT && c->a_quick > 0 && !c->returned && fabs(u - c->u_rest) > 0.2 * c->lim_u && (u - c->u_rest) * (dir_i % 2 ? -1 : 1) > 0) {
+        /* the step would take it further from where it rested: back there first */
+        c->returned = 1;
+        c->target = c->u_rest;
+        next_sub(c, S_RETURN);
+    }
+    if (c->sub == S_RETURN) {
+        /* a soft spring and damper towards the target, made for the wheel's acceleration (a tenth of a second),
+           over its start's friction; 2 s at most */
+        double e = c->target - u;
+        c->level = return_level(c, e);
+        if (fabs(e) < 0.1 * c->lim_u && fabs(c->v_slow) < still_speed(c)) {
+            if (c->still_since < 0) c->still_since = t;
+            if (t - c->still_since > 0.15) {
                 c->level = 0;
-                c->sw_k++;
-                c->sw_f = sweep_freq(c->sw_k);
-                c->sw_t0 = t;
-                c->sw_u0 = u;
-                c->sw_amp = 0;
-                next_sub(c, S_SETTLE);
+                next_sub(c, S_WAIT);
             }
-            if (c->sw_k < ORF_CAL_FREQS) break;
-        } else if (c->sw_k < ORF_CAL_FREQS && fabs(c->v) > 0.3 * c->lim_v) {
-            /* the wheel goes faster than a third of the limit at a small level: a resonance there; that frequency's
-               response the speed reached against a rigid wheel's at that level, the sines stopped */
-            double f = c->sw_f, w = 2.0 * PI * f, a = c->sw_amp > 0 ? c->sw_amp : 0.0, rigid;
-            double gl = c->sw_lr * c->sw_lr + c->sw_li * c->sw_li;
-            if (!(a > 0) && gl > 0 && c->sw_n > 0) a = 2.0 * sqrt(gl) / c->sw_n;
-            rigid = c->a_quick > 0 && a > 0 ? c->a_quick * a / w : 0.0;
-            if (rigid > 0 && c->sw_done < ORF_CAL_FREQS) {
-                /* the frequency the wheel rings at: the crossings of its mean position over the last 128 samples */
-                int i, cross = 0, n = c->hist_n < ORF_CAL_HIST ? c->hist_n : ORF_CAL_HIST, prev = 0;
-                double mean = 0, span;
-                for (i = 0; i < n; i++) mean += c->hist_u[(c->hist_n - 1 - i) % ORF_CAL_HIST];
-                mean /= n > 0 ? n : 1;
-                for (i = 0; i < n; i++) {
-                    /* past twice the axis's noise either way (its noise is not a crossing) */
-                    double d = c->hist_u[(c->hist_n - 1 - i) % ORF_CAL_HIST] - mean, hy = 2.0 * noise_of(c);
-                    int sg = d > hy ? 1 : d < -hy ? -1 : 0;
-                    if (sg && prev && sg != prev) cross++;
-                    if (sg) prev = sg;
+        } else {
+            c->still_since = -1;
+        }
+        if (t - c->t_phase > 2.0) {
+            c->level = 0;
+            next_sub(c, S_WAIT);
+        }
+        return;
+    }
+    if (c->sub == S_WAIT) {
+        /* a step from rest */
+        c->returned = 0;
+        memset(s, 0, sizeof(*s));
+        memset(k, 0, sizeof(*k));
+        /* the updates' test: the third level up, its level sent again every 5 ms (a unit of 1/10,000 either way) */
+        s->level = upd ? step_level(c, 4 + dir_i) : step_level(c, c->step_i);
+        s->dir = dir_i % 2 ? -1 : 1;
+        s->t0 = t;
+        s->u0 = u;
+        c->level = s->level;
+        c->upd_last = t;
+        c->upd_flip = 0;
+        next_sub(c, S_STEP);
+        if (s->n < ORF_CAL_SAMPLES) s->t[s->n] = 0, s->u[s->n] = 0, s->n++;
+        return;
+    }
+    if (c->sub == S_STEP) {
+        double T = t - s->t0;
+        if (step_record(c, s, k, t, u)) {
+            double net = fabs(s->level) - c->stiction[s->dir > 0 ? 0 : 1], d = fabs(s->u[s->n_drive - 1]);
+            if (upd) {
+                /* its motion against the step of the same level at the same time: a device that cuts the force at
+                   each update moved less (the sweep's sines then not sent) */
+                const OrfCalStep *r = &c->step[4 + dir_i];
+                int n = s->n_drive < r->n_drive ? s->n_drive : r->n_drive;
+                if (n > 8 && fabs(r->u[n - 1]) > 0 && fabs(s->u[n - 1]) / fabs(r->u[n - 1]) < 0.85) c->sw_skip = 1;
+            }
+            /* a quick reading: the axis's acceleration per level over the start (the delay taken as 10 ms); a pass
+               planned from the previous one keeps its reading */
+            if (!upd && T > 0.03 && net > 0 && !(c->prior_a > 0)) {
+                double a = 2.0 * d / ((T - 0.01) * (T - 0.01));
+                c->a_quick = a / net;
+            }
+            c->level = 0;
+            next_sub(c, S_COAST);
+        } else if (upd) {
+            if (t - c->upd_last >= UPDATE_EVERY) {
+                c->upd_last = t;
+                c->upd_flip = !c->upd_flip;
+            }
+            c->level = s->level + (c->upd_flip ? 1e-4 : -1e-4) * sgn(s->level);
+        } else {
+            c->level = s->level;
+        }
+        return;
+    }
+    if (c->sub == S_COAST) {
+        /* the force off: the wheel coasts on its frictions, its damping and a spring of its own */
+        if (k->n < ORF_CAL_SAMPLES) k->t[k->n] = t - k->t0, k->u[k->n] = u, k->n++;
+        c->level = 0;
+        if (t - k->t0 >= COAST_TIME || (c->v_mid * k->dir <= 0 && t - k->t0 > 0.03)) {
+            k->n_drive = k->n;
+            next_sub(c, S_BRAKE);
+        }
+        return;
+    }
+    /* S_BRAKE: to rest, then the next step (the first one's size made for the target motion) */
+    c->level = brake_level(c);
+    if (still_for(c, t, 0.15)) {
+        c->level = 0;
+        if (c->step_i == 0) {
+            double d = fabs(s->u[s->n_drive - 1]), T = s->t[s->n_drive - 1];
+            /* a step that lasted its whole time and moved too little to read (one stopped by the speed moved what
+               that speed allows, whatever its level) */
+            if (d < 20 * thr && T >= STEP_TIME - 0.002 && c->step_net < 0.3) {
+                /* too small to read: three times the level, again */
+                c->step_net *= 3;
+                next_sub(c, S_WAIT);
+                return;
+            }
+            if (c->a_quick > 0) {
+                /* the steps aim at 40 % of the angle limit in their time: the first, a probe, again when its
+                   level was a quarter off */
+                double target = 0.4 * c->lim_u / 2.0, net = 2.0 * target / (c->a_quick * STEP_TIME * STEP_TIME), was = c->step_net;
+                c->step_net = clampd(net, 0.01, 0.3);
+                if (!c->probed) {
+                    c->probed = 1;
+                    if (fabs(c->step_net / was - 1.0) > 0.25) {
+                        next_sub(c, S_WAIT);
+                        return;
+                    }
                 }
-                span = n > 1 ? c->hist_t[(c->hist_n - 1) % ORF_CAL_HIST] - c->hist_t[(c->hist_n - n) % ORF_CAL_HIST] : 0;
-                c->sw_H[c->sw_done][0] = fabs(c->v) / rigid;
-                c->sw_H[c->sw_done][1] = span > 0 && cross >= 2 ? 0.5 * cross / span : 0.0;
+            }
+            curve_levels(c);
+        }
+        c->step_i++;
+        if (c->step_i > ORF_CAL_STEPS + 1) {
+            c->phase = ORF_PH_SWEEP;
+            c->sw_k = 0;
+            c->sw_u0 = u;
+            c->target = c->u_rest;
+            next_sub(c, S_RETURN);
+        } else {
+            next_sub(c, S_WAIT);
+        }
+    }
+}
+
+/* ORF_PH_SWEEP: the small sines. */
+static void phase_sweep(OrfCal *c, double t, double u) {
+    /* small sines from 8 to 90 Hz, the wheel held about where it rests by a soft spring (a second's period): the
+       response at each against what it sent (its resonance). Each frequency probed first at a small level (two
+       cycles), then measured at the level that gives the motion aimed at (a resonance's rise is known before it is
+       driven); none on a device that loses force at frequent updates (the sines need one a millisecond) */
+    double kp = c->a_quick > 0 ? 39.5 / c->a_quick : 0, kd = c->a_quick > 0 ? 8.8 / c->a_quick : 0, hold;
+    if (c->sub == S_RETURN) {
+        double e = c->target - u;
+        c->level = return_level(c, e);
+        if ((fabs(e) < 0.1 * c->lim_u && fabs(c->v_slow) < still_speed(c)) || t - c->t_phase > 2.0) {
+            if (c->still_since < 0) c->still_since = t;
+            if (t - c->still_since > 0.1 || t - c->t_phase > 2.0) {
+                c->sw_u0 = u;
+                next_sub(c, S_SETTLE);
+                c->sw_t0 = t;
+                c->sw_f = sweep_freq(0);
+                c->sw_amp = 0;
+                if (c->sw_skip) c->sw_k = ORF_CAL_FREQS;
+            }
+        } else {
+            c->still_since = -1;
+        }
+        if (c->sub == S_RETURN || c->sw_k < ORF_CAL_FREQS) return;
+    }
+    hold = c->sign * clampd(-kp * (u - c->sw_u0) - kd * c->v_ctl, -0.1, 0.1);
+    if (c->sub == S_BRAKE) {
+        /* a frequency the wheel answered too strongly: braked to rest, then the next one */
+        c->level = brake_level(c);
+        if (still_for(c, t, 0.1)) {
+            c->level = 0;
+            c->sw_k++;
+            c->sw_f = sweep_freq(c->sw_k);
+            c->sw_t0 = t;
+            c->sw_u0 = u;
+            c->sw_amp = 0;
+            next_sub(c, S_SETTLE);
+        }
+        if (c->sw_k < ORF_CAL_FREQS) return;
+    } else if (c->sw_k < ORF_CAL_FREQS && fabs(c->v) > 0.3 * c->lim_v) {
+        /* the wheel goes faster than a third of the limit at a small level: a resonance there; that frequency's
+           response the speed reached against a rigid wheel's at that level, the sines stopped */
+        double f = c->sw_f, w = 2.0 * PI * f, a = c->sw_amp > 0 ? c->sw_amp : 0.0, rigid;
+        double gl = c->sw_lr * c->sw_lr + c->sw_li * c->sw_li;
+        if (!(a > 0) && gl > 0 && c->sw_n > 0) a = 2.0 * sqrt(gl) / c->sw_n;
+        rigid = c->a_quick > 0 && a > 0 ? c->a_quick * a / w : 0.0;
+        if (rigid > 0 && c->sw_done < ORF_CAL_FREQS) {
+            /* the frequency the wheel rings at: the crossings of its mean position over the last 128 samples */
+            int i, cross = 0, n = c->hist_n < ORF_CAL_HIST ? c->hist_n : ORF_CAL_HIST, prev = 0;
+            double mean = 0, span;
+            for (i = 0; i < n; i++) mean += c->hist_u[(c->hist_n - 1 - i) % ORF_CAL_HIST];
+            mean /= n > 0 ? n : 1;
+            for (i = 0; i < n; i++) {
+                /* past twice the axis's noise either way (its noise is not a crossing) */
+                double d = c->hist_u[(c->hist_n - 1 - i) % ORF_CAL_HIST] - mean, hy = 2.0 * noise_of(c);
+                int sg = d > hy ? 1 : d < -hy ? -1 : 0;
+                if (sg && prev && sg != prev) cross++;
+                if (sg) prev = sg;
+            }
+            span = n > 1 ? c->hist_t[(c->hist_n - 1) % ORF_CAL_HIST] - c->hist_t[(c->hist_n - n) % ORF_CAL_HIST] : 0;
+            c->sw_H[c->sw_done][0] = fabs(c->v) / rigid;
+            c->sw_H[c->sw_done][1] = span > 0 && cross >= 2 ? 0.5 * cross / span : 0.0;
+            c->sw_fk[c->sw_done] = f;
+            c->sw_A[c->sw_done] = a;
+            c->sw_hot[c->sw_done] = 1;
+            c->sw_done++;
+        }
+        c->sw_ur = c->sw_ui = c->sw_lr = c->sw_li = 0;
+        c->sw_n = 0;
+        c->level = 0;
+        next_sub(c, S_BRAKE);
+        return;
+    }
+    if (c->sw_k < ORF_CAL_FREQS) {
+        double f = c->sw_f, w = 2.0 * PI * f, tt = t - c->sw_t0, cyc = tt * f, s = noise_of(c), qn = c->quantum > 0 ? c->quantum : Q16;
+        int m = (int)ceil(0.15 * f), measuring = 0;
+        double xt, ap, a, env;
+        if (m < 3) m = 3;
+        /* the motion aimed at: ten times the noise, three steps of the axis, within a quarter of the speed limit */
+        xt = 10.0 * s;
+        if (xt < 3.0 * qn) xt = 3.0 * qn;
+        if (xt > 0.25 * c->lim_v / w) xt = 0.25 * c->lim_v / w;
+        /* the probe: a fortieth of the level a rigid wheel would need (a resonance's rise, ten times, seen on a
+           motor four times lighter than the whole), over its start's friction */
+        ap = c->a_quick > 0 ? xt * w * w / c->a_quick / 40.0 : 0.0;
+        ap += 0.5 * (c->stiction[0] + c->stiction[1]);
+        if (ap > SWEEP_MAX) ap = SWEEP_MAX;
+        /* cycles 0 to 1 in, 1 to 3 the probe read, 3 to 4 to the level found, 4 to 4 + m measured, one cycle out */
+        if (cyc < 1.0) a = ap * 0.5 * (1.0 - cos(PI * cyc));
+        else if (cyc < 3.0) a = ap, measuring = 1;
+        else {
+            if (c->sw_amp <= 0) {
+                /* the probe's response: the level for the motion aimed at */
+                double gl = c->sw_lr * c->sw_lr + c->sw_li * c->sw_li, gu = c->sw_ur * c->sw_ur + c->sw_ui * c->sw_ui, r = gl > 0 ? sqrt(gu / gl) : 0;
+                c->sw_amp = r > 0 ? xt / r : SWEEP_MAX;
+                if (c->sw_amp > SWEEP_MAX) c->sw_amp = SWEEP_MAX;
+                if (c->sw_amp < 0.2 * ap) c->sw_amp = 0.2 * ap;
+                c->sw_ur = c->sw_ui = c->sw_lr = c->sw_li = 0;
+                c->sw_n = 0;
+            }
+            if (cyc < 4.0) a = ap + (c->sw_amp - ap) * 0.5 * (1.0 - cos(PI * (cyc - 3.0)));
+            else if (cyc < 4.0 + m) a = c->sw_amp, measuring = 2;
+            else a = c->sw_amp * 0.5 * (1.0 + cos(PI * (cyc - 4.0 - m)));
+        }
+        env = a;
+        c->level = c->sign * env * sin(w * tt) + hold;
+        if (measuring) {
+            double cs = cos(w * tt), sn = sin(w * tt), l = c->level * c->sign;
+            c->sw_ur += u * cs, c->sw_ui -= u * sn;
+            c->sw_lr += l * cs, c->sw_li -= l * sn;
+            c->sw_n++;
+        }
+        if (cyc >= 5.0 + m) {
+            /* this frequency's response: the axis's over the level's, kept when the motion was read (one and a half
+               times the noise and a step of the axis) and the sine's level was three times the start's friction at
+               least (under it the wheel sticks and slips, its friction's response, not its own; the PXN tester's
+               dip from 8 to 30 Hz) */
+            double den = c->sw_lr * c->sw_lr + c->sw_li * c->sw_li, amp = c->sw_n > 0 ? 2.0 * sqrt(c->sw_ur * c->sw_ur + c->sw_ui * c->sw_ui) / c->sw_n : 0;
+            if (den > 0 && c->sw_n > 8 && amp > 1.5 * s && amp > qn && c->sw_amp >= 1.5 * (c->stiction[0] + c->stiction[1])) {
+                c->sw_H[c->sw_done][0] = (c->sw_ur * c->sw_lr + c->sw_ui * c->sw_li) / den;
+                c->sw_H[c->sw_done][1] = (c->sw_ui * c->sw_lr - c->sw_ur * c->sw_li) / den;
                 c->sw_fk[c->sw_done] = f;
-                c->sw_A[c->sw_done] = a;
-                c->sw_hot[c->sw_done] = 1;
+                c->sw_A[c->sw_done] = c->sw_amp;
                 c->sw_done++;
             }
             c->sw_ur = c->sw_ui = c->sw_lr = c->sw_li = 0;
             c->sw_n = 0;
-            c->level = 0;
+            c->sw_amp = 0;
+            c->sw_k++;
+            c->sw_f = sweep_freq(c->sw_k);
+            c->sw_t0 = t;
+        }
+    }
+    if (c->sw_k >= ORF_CAL_FREQS) {
+        c->level = 0;
+        travel_start(c, u);
+    }
+}
+
+/* ORF_PH_SPRING: a spring of the wheel's own software. */
+static void phase_spring(OrfCal *c, double t, double u) {
+    /* held still on each side, then let go: a spring of the wheel's own software moves it from rest */
+    OrfCalStep *k = &c->spr[c->step_i];
+    if (c->sub == S_RETURN) {
+        double e = c->target - u;
+        c->level = return_level(c, e);
+        if ((fabs(e) < 0.1 * c->lim_u && fabs(c->v_slow) < still_speed(c)) || t - c->t_phase > 2.0) {
+            if (c->still_since < 0) c->still_since = t;
+            if (t - c->still_since > 0.2 || t - c->t_phase > 2.0) {
+                memset(k, 0, sizeof(*k));
+                k->t0 = t;
+                k->u0 = u;
+                c->level = 0;
+                next_sub(c, S_COAST);
+            }
+        } else {
+            c->still_since = -1;
+        }
+        return;
+    }
+    if (c->sub == S_COAST) {
+        if (k->n < ORF_CAL_SAMPLES) k->t[k->n] = t - k->t0, k->u[k->n] = u, k->n++;
+        c->level = 0;
+        if (t - k->t0 >= 0.15) {
+            k->n_drive = k->n;
             next_sub(c, S_BRAKE);
-            break;
         }
-        if (c->sw_k < ORF_CAL_FREQS) {
-            double f = c->sw_f, w = 2.0 * PI * f, tt = t - c->sw_t0, cyc = tt * f, s = noise_of(c), qn = c->quantum > 0 ? c->quantum : Q16;
-            int m = (int)ceil(0.15 * f), measuring = 0;
-            double xt, ap, a, env;
-            if (m < 3) m = 3;
-            /* the motion aimed at: ten times the noise, three steps of the axis, within a quarter of the speed limit */
-            xt = 10.0 * s;
-            if (xt < 3.0 * qn) xt = 3.0 * qn;
-            if (xt > 0.25 * c->lim_v / w) xt = 0.25 * c->lim_v / w;
-            /* the probe: a fortieth of the level a rigid wheel would need (a resonance's rise, ten times, seen on a
-               motor four times lighter than the whole), over its start's friction */
-            ap = c->a_quick > 0 ? xt * w * w / c->a_quick / 40.0 : 0.0;
-            ap += 0.5 * (c->stiction[0] + c->stiction[1]);
-            if (ap > SWEEP_MAX) ap = SWEEP_MAX;
-            /* cycles 0 to 1 in, 1 to 3 the probe read, 3 to 4 to the level found, 4 to 4 + m measured, one cycle out */
-            if (cyc < 1.0) a = ap * 0.5 * (1.0 - cos(PI * cyc));
-            else if (cyc < 3.0) a = ap, measuring = 1;
-            else {
-                if (c->sw_amp <= 0) {
-                    /* the probe's response: the level for the motion aimed at */
-                    double gl = c->sw_lr * c->sw_lr + c->sw_li * c->sw_li, gu = c->sw_ur * c->sw_ur + c->sw_ui * c->sw_ui, r = gl > 0 ? sqrt(gu / gl) : 0;
-                    c->sw_amp = r > 0 ? xt / r : SWEEP_MAX;
-                    if (c->sw_amp > SWEEP_MAX) c->sw_amp = SWEEP_MAX;
-                    if (c->sw_amp < 0.2 * ap) c->sw_amp = 0.2 * ap;
-                    c->sw_ur = c->sw_ui = c->sw_lr = c->sw_li = 0;
-                    c->sw_n = 0;
-                }
-                if (cyc < 4.0) a = ap + (c->sw_amp - ap) * 0.5 * (1.0 - cos(PI * (cyc - 3.0)));
-                else if (cyc < 4.0 + m) a = c->sw_amp, measuring = 2;
-                else a = c->sw_amp * 0.5 * (1.0 + cos(PI * (cyc - 4.0 - m)));
-            }
-            env = a;
-            c->level = c->sign * env * sin(w * tt) + hold;
-            if (measuring) {
-                double cs = cos(w * tt), sn = sin(w * tt), l = c->level * c->sign;
-                c->sw_ur += u * cs, c->sw_ui -= u * sn;
-                c->sw_lr += l * cs, c->sw_li -= l * sn;
-                c->sw_n++;
-            }
-            if (cyc >= 5.0 + m) {
-                /* this frequency's response: the axis's over the level's, kept when the motion was read (one and a half
-                   times the noise and a step of the axis) and the sine's level was three times the start's friction at
-                   least (30 November 2026: under it the wheel sticks and slips, its friction's response, not its own;
-                   the PXN tester's dip from 8 to 30 Hz) */
-                double den = c->sw_lr * c->sw_lr + c->sw_li * c->sw_li, amp = c->sw_n > 0 ? 2.0 * sqrt(c->sw_ur * c->sw_ur + c->sw_ui * c->sw_ui) / c->sw_n : 0;
-                if (den > 0 && c->sw_n > 8 && amp > 1.5 * s && amp > qn && c->sw_amp >= 1.5 * (c->stiction[0] + c->stiction[1])) {
-                    c->sw_H[c->sw_done][0] = (c->sw_ur * c->sw_lr + c->sw_ui * c->sw_li) / den;
-                    c->sw_H[c->sw_done][1] = (c->sw_ui * c->sw_lr - c->sw_ur * c->sw_li) / den;
-                    c->sw_fk[c->sw_done] = f;
-                    c->sw_A[c->sw_done] = c->sw_amp;
-                    c->sw_done++;
-                }
-                c->sw_ur = c->sw_ui = c->sw_lr = c->sw_li = 0;
-                c->sw_n = 0;
-                c->sw_amp = 0;
-                c->sw_k++;
-                c->sw_f = sweep_freq(c->sw_k);
-                c->sw_t0 = t;
-            }
-        }
-        if (c->sw_k >= ORF_CAL_FREQS) {
-            c->level = 0;
-            travel_start(c, u);
-        }
-        break;
+        return;
     }
-    case ORF_PH_SPRING: {
-        /* held still on each side, then let go: a spring of the wheel's own software moves it from rest */
-        OrfCalStep *k = &c->spr[c->step_i];
-        if (c->sub == S_RETURN) {
-            double e = c->target - u;
-            c->level = return_level(c, e);
-            if ((fabs(e) < 0.1 * c->lim_u && fabs(c->v_slow) < still_speed(c)) || t - c->t_phase > 2.0) {
-                if (c->still_since < 0) c->still_since = t;
-                if (t - c->still_since > 0.2 || t - c->t_phase > 2.0) {
-                    memset(k, 0, sizeof(*k));
-                    k->t0 = t;
-                    k->u0 = u;
-                    c->level = 0;
-                    next_sub(c, S_COAST);
-                }
-            } else {
-                c->still_since = -1;
-            }
-            break;
+    c->level = brake_level(c);
+    if (still_for(c, t, 0.15)) {
+        c->level = 0;
+        if (++c->step_i >= 2) {
+            c->phase = ORF_PH_BACK;
+            next_sub(c, S_WAIT);
+        } else {
+            c->target = c->u_rest - 0.5 * c->lim_u;
+            next_sub(c, S_RETURN);
         }
-        if (c->sub == S_COAST) {
-            if (k->n < ORF_CAL_SAMPLES) k->t[k->n] = t - k->t0, k->u[k->n] = u, k->n++;
-            c->level = 0;
-            if (t - k->t0 >= 0.15) {
-                k->n_drive = k->n;
-                next_sub(c, S_BRAKE);
-            }
-            break;
-        }
-        c->level = brake_level(c);
-        if (still_for(c, t, 0.15)) {
-            c->level = 0;
-            if (++c->step_i >= 2) {
-                c->phase = ORF_PH_BACK;
-                next_sub(c, S_WAIT);
-            } else {
-                c->target = c->u_rest - 0.5 * c->lim_u;
-                next_sub(c, S_RETURN);
-            }
-        }
-        break;
     }
+}
+
+/* The level sent: never more than the game itself will send, a held level not sent again within 10 ms. */
+static double cal_output(OrfCal *c, double t) {
+    /* never more than the game itself will send (the card's Wheel force: orf_cal_set_cap), 0.6 at most */
+    double cap = c->level_cap > 0 && c->level_cap < LEVEL_MAX ? c->level_cap : LEVEL_MAX, out = clampd(c->level, -cap, cap);
+    /* the ramps', the brakes' and the returns' levels sent every 10 ms at most (a firmware that cuts its force at
+       each update still gets them); a step's, a coast's and the sweep's at once */
+    int held = c->sub == S_RAMP || c->sub == S_BRAKE || c->sub == S_RETURN || c->phase == ORF_PH_TRAVEL;
+    if (held && out != 0 && c->t_sent > 0 && t - c->t_sent < 0.01) return c->sent;
+    c->sent = out;
+    c->t_sent = t;
+    return out;
+}
+
+double orf_cal_step(OrfCal *c, double t, double u, int read_ok) {
+    if (c->state != ORF_CAL_RUNNING) return 0;
+    c->t_now = t;
+    if (!read_ok) {
+        if (c->raw_same_since < 0) c->raw_same_since = t;
+        if (t - c->raw_same_since > 0.05) orf_cal_stop(c, ORF_WHY_LOST);
+        return c->state == ORF_CAL_RUNNING ? c->level : 0;
+    }
+    cal_read(c, t, u);
+    if (!cal_watch(c, t, u)) return 0;
+    switch (c->phase) {
+    case ORF_PH_REST:
+        phase_rest(c, t, u);
+        break;
+    case ORF_PH_FRICTION:
+        phase_friction(c, t, u);
+        break;
+    case ORF_PH_START:
+        phase_start(c, t, u, thr_of(c));
+        break;
+    case ORF_PH_STEPS:
+        phase_steps(c, t, u, thr_of(c));
+        break;
+    case ORF_PH_SWEEP:
+        phase_sweep(c, t, u);
+        break;
+    case ORF_PH_SPRING:
+        phase_spring(c, t, u);
+        break;
     case ORF_PH_TRAVEL:
         travel_step(c, t, u);
         break;
@@ -1293,17 +1342,7 @@ double orf_cal_step(OrfCal *c, double t, double u, int read_ok) {
         break;
     }
     if (c->state != ORF_CAL_RUNNING) return 0;
-    {
-        /* never more than the game itself will send (the card's Wheel force: orf_cal_set_cap), 0.6 at most */
-        double cap = c->level_cap > 0 && c->level_cap < LEVEL_MAX ? c->level_cap : LEVEL_MAX, out = clampd(c->level, -cap, cap);
-        /* the ramps', the brakes' and the returns' levels sent every 10 ms at most (a firmware that cuts its force at
-           each update still gets them); a step's, a coast's and the sweep's at once */
-        int held = c->sub == S_RAMP || c->sub == S_BRAKE || c->sub == S_RETURN || c->phase == ORF_PH_TRAVEL;
-        if (held && out != 0 && c->t_sent > 0 && t - c->t_sent < 0.01) return c->sent;
-        c->sent = out;
-        c->t_sent = t;
-        return out;
-    }
+    return cal_output(c, t);
 }
 
 /* ---- the fits ---- */
@@ -1575,9 +1614,9 @@ static void fit_curve(OrfCalResult *res, const double *lv, const double *fc, int
     memset(res->curve, 0, sizeof(res->curve));
     if (res->curve_exp != 1.0 && res->curve_exp > 0) {
         /* the power law: its share past the dead zone x = y^(1/p) for each force y; how far it is from the line, over
-           the levels the game uses (10 to 60 %). Only where it was read (30 November 2026): past half again the highest
-           force a step reached, the inverse goes on in proportion to (1, 1), never the power law guessed from a few
-           percent (the PXN tester's: its steps reached 9 % of its force, the law was taken up to 60 %) */
+           the levels the game uses (10 to 60 %). Only where it was read: past half again the highest force a step
+           reached, the inverse goes on in proportion to (1, 1), never the power law guessed from a few percent (the PXN
+           tester's: its steps reached 9 % of its force, the law was taken up to 60 %) */
         double p = res->curve_exp, ee = 0, ytop = 0;
         int nk = 0;
         for (i = 0; i < m; i++)
@@ -1710,52 +1749,37 @@ static void fit_travel(const OrfCal *c, OrfCalResult *r) {
     }
 }
 
-int orf_cal_result(OrfCal *c, OrfCalResult *res) {
-    double *b = malloc(sizeof(double) * BASIS_N);
-    double best, bt = 0, bf = 0, bb = 0, a[ORF_CAL_STEPS], A, dz, q = 0, p = 0, kappa = 0, sd[2], cd[2];
-    double lv[ORF_CAL_STEPS], fc[ORF_CAL_STEPS];
-    int k, ok = 1, nc = 0;
-    memset(res, 0, sizeof(*res));
-    res->curve_exp = 1.0;
-    res->sign = c->sign;
-    res->noise = c->noise;
-    res->quantum = c->quantum;
-    res->noise_fx = c->noise_fx;
-    res->duration = c->t_now - c->t_start;
-    res->pass = c->pass;
-    if (!b) return 0;
-    fit_travel(c, res);
-    for (k = 0; k < 4; k++)
-        if (c->step[k].n_drive < 20) ok = 0;
-    if (c->state != ORF_CAL_DONE) {
-        free(b);
-        c->why = ORF_WHY_FIT;
-        return 0;
-    }
-    A = 0;
-    if (!ok) {
-        /* the steps too short to read (play in its gears, a resonance): what the rest, the updates and the sweep showed
-           is still read */
-        res->rigid = 0;
-        goto sweep;
-    }
+/* What the steps' fit found (orf_cal_result), the sweep reading it again. */
+typedef struct StepsFit {
+    double A;                /* the acceleration at level 1 (0: not read) */
+    double bt, bf, bb;       /* the delay, the filter, the damping */
+    double q, p, kappa;      /* the coasts' friction and spring, the spring the steps' fit took */
+    double a[ORF_CAL_STEPS]; /* each step's acceleration */
+    double sd[2], cd[2];     /* each way's line over the levels: its slope, its constant */
+} StepsFit;
+
+/* The steps' dynamics: the delay, the filter and the damping, the coasts' friction and spring, each step's acceleration
+   with its own delay. */
+static void steps_dynamics(OrfCal *c, OrfCalResult *res, double *b, StepsFit *f) {
+    double best;
+    int k;
     /* first without a spring; with the coasts' spring when they find one (a spring of the wheel's software pulls the
        steps back as they go: their fit needs it) */
-    best = fit_dynamics(c, 0, b, &bt, &bf, &bb, a);
-    fit_coasts(c, bt + 3.0 * bf + 0.004, bb, &q, &p);
-    if (p > 1.0) {
-        kappa = p;
-        best = fit_dynamics(c, kappa, b, &bt, &bf, &bb, a);
-        fit_coasts(c, bt + 3.0 * bf + 0.004, bb, &q, &p);
+    best = fit_dynamics(c, 0, b, &f->bt, &f->bf, &f->bb, f->a);
+    fit_coasts(c, f->bt + 3.0 * f->bf + 0.004, f->bb, &f->q, &f->p);
+    if (f->p > 1.0) {
+        f->kappa = f->p;
+        best = fit_dynamics(c, f->kappa, b, &f->bt, &f->bf, &f->bb, f->a);
+        fit_coasts(c, f->bt + 3.0 * f->bf + 0.004, f->bb, &f->q, &f->p);
     }
     {
         /* each step again with its own delay: the accelerations, the delays' spread (a device's hold) */
         double tmin = 1e9, tmax = -1e9, tsum = 0, nk = 0, rsum = 0;
         for (k = 0; k < ORF_CAL_STEPS; k++) {
-            double tk = bt;
+            double tk = f->bt;
             if (c->step[k].n_drive < 8) continue;
-            rsum += step_fit_own(&c->step[k], b, bt, &a[k], &tk);
-            if (kappa > 0) a[k] += kappa * c->step[k].u0;
+            rsum += step_fit_own(&c->step[k], b, f->bt, &f->a[k], &tk);
+            if (f->kappa > 0) f->a[k] += f->kappa * c->step[k].u0;
             if (tk < tmin) tmin = tk;
             if (tk > tmax) tmax = tk;
             tsum += tk, nk += 1;
@@ -1763,54 +1787,49 @@ int orf_cal_result(OrfCal *c, OrfCalResult *res) {
         if (nk > 0) {
             res->hold = tmax - tmin;
             /* the loop's delay the mean of the steps' (a hold's half on average) */
-            bt = tsum / nk;
+            f->bt = tsum / nk;
             best = rsum;
         }
     }
-    res->latency = bt;
-    res->filter = bf;
+    res->latency = f->bt;
+    res->filter = f->bf;
     res->fit_rms = sqrt(best / ORF_CAL_STEPS);
-    /* each way (the even steps up, the odd down): a = s |L| + c over its levels, least squares */
+}
+
+/* Each way (the even steps up, the odd down): a = s |L| + c over its levels, least squares. */
+static void steps_ways(const OrfCal *c, StepsFit *f) {
+    int k;
     for (k = 0; k < 2; k++) {
         double sl = 0, sa = 0, sll = 0, sla = 0, n = 0;
         int i;
         for (i = k; i < ORF_CAL_STEPS; i += 2) {
             const OrfCalStep *s = &c->step[i];
-            double l = fabs(s->level), ai = a[i] * s->dir;
-            if (s->n_drive < 8 || a[i] == 0) continue;
+            double l = fabs(s->level), ai = f->a[i] * s->dir;
+            if (s->n_drive < 8 || f->a[i] == 0) continue;
             sl += l, sa += ai, sll += l * l, sla += l * ai, n += 1;
         }
         {
             double d = n * sll - sl * sl;
-            sd[k] = n >= 2 && d > 1e-12 ? (n * sla - sl * sa) / d : 0.0;
-            cd[k] = n > 0 ? (sa - sd[k] * sl) / n : 0.0;
+            f->sd[k] = n >= 2 && d > 1e-12 ? (n * sla - sl * sa) / d : 0.0;
+            f->cd[k] = n > 0 ? (sa - f->sd[k] * sl) / n : 0.0;
         }
     }
-    /* the dead zone, the acceleration, the frictions */
-    A = 0, dz = 0;
-    for (k = 0; k < 2; k++) {
-        double d = sd[k] > 0 ? -(cd[k] + q) / sd[k] : 0;
-        if (d < 0) d = 0;
-        dz += 0.5 * d;
-        A += 0.5 * sd[k] * (1.0 - d);
-    }
-    if (!(A > 0)) {
-        A = 0;
-        res->rigid = 0;
-        goto sweep;
-    }
-    /* a drive whose force is not in proportion to its level (a cheap wheel's curve): F = A x^p fits its steps clearly
-       better than the line, over levels a factor 1.6 apart at least, on steps the model fits (a rigid wheel's): its A
-       (at level 1 on that curve) and its dead zone; the curve's inverse below (fit_curve). Not with a spring of its
-       software (more than 0.05 of a level per unit: it bends the steps' forces; said, its curve read once it is off) */
+}
+
+/* A drive whose force is not in proportion to its level (a cheap wheel's curve): F = A x^p fits its steps clearly better
+   than the line, over levels a factor 1.6 apart at least, on steps the model fits (a rigid wheel's): its A (at level 1
+   on that curve) and its dead zone (*dz); the curve's inverse below (fit_curve). Not with a spring of its software (more
+   than 0.05 of a level per unit: it bends the steps' forces; said, its curve read once it is off). */
+static void steps_power_curve(const OrfCal *c, OrfCalResult *res, StepsFit *f, double *dz) {
+    int k;
     res->curve_exp = 1.0;
-    if (!(p > 0.05 * A) && res->fit_rms <= 0.03) {
+    if (!(f->p > 0.05 * f->A) && res->fit_rms <= 0.03) {
         double F[ORF_CAL_STEPS], L[ORF_CAL_STEPS], a1, d1, p1, ap, dp, pp, e1, ep, lo = 1e9, hi = 0;
         int n = 0;
         for (k = 0; k < ORF_CAL_STEPS; k++) {
             const OrfCalStep *s = &c->step[k];
-            if (s->n_drive < 8 || a[k] == 0) continue;
-            L[n] = fabs(s->level), F[n] = a[k] * s->dir + q;
+            if (s->n_drive < 8 || f->a[k] == 0) continue;
+            L[n] = fabs(s->level), F[n] = f->a[k] * s->dir + f->q;
             if (L[n] < lo) lo = L[n];
             if (L[n] > hi) hi = L[n];
             n++;
@@ -1819,29 +1838,20 @@ int orf_cal_result(OrfCal *c, OrfCalResult *res) {
             e1 = fit_power(L, F, n, 0, &a1, &d1, &p1);
             ep = fit_power(L, F, n, 1, &ap, &dp, &pp);
             if (ap > 0 && fabs(pp - 1.0) >= 0.1 && ep < 0.6 * e1 && (hi - dp) > 1.6 * (lo - dp)) {
-                A = ap, dz = dp;
+                f->A = ap, *dz = dp;
                 res->curve_exp = pp;
             }
         }
     }
-    if (dz < 0.004) dz = 0;
-    {
-        /* a dead zone is a level under which the drive gives nothing: the ramp could not start the wheel below it. A
-           "dead zone" past the level that started it (and the axis's noise's) is the steps' own bias (a software's
-           smooth friction, a simulated inertia's lag): none, the acceleration the line's slope alone */
-        double ls = 0.5 * (c->stiction[0] + c->stiction[1]);
-        res->dead_checked = 1;
-        if (dz > 0 && dz > 1.3 * ls + 0.002) {
-            A = A / (1.0 - dz);
-            dz = 0;
-            res->dead_checked = 0;
-        }
-    }
-    res->accel = A;
+}
+
+/* The result's acceleration, dead zone, frictions, spring and damping (the travel's when it was read), its stiction. */
+static void steps_model(const OrfCal *c, OrfCalResult *res, const StepsFit *f, double dz) {
+    res->accel = f->A;
     res->dead = dz;
-    res->friction = q > 0 ? q / A : 0;
-    res->spring = p > 0 ? p / A : 0;
-    res->damping = bb / A;
+    res->friction = f->q > 0 ? f->q / f->A : 0;
+    res->spring = f->p > 0 ? f->p / f->A : 0;
+    res->damping = f->bb / f->A;
     if (res->travel && dz > 0) {
         /* the travel's levels are the drive's: its dead zone in them (the friction's), its force (1 - d) of the rest */
         int j;
@@ -1866,12 +1876,17 @@ int orf_cal_result(OrfCal *c, OrfCalResult *res) {
         double ls = 0.5 * (c->stiction[0] + c->stiction[1]), fs = dz < 1 ? (ls - dz) / (1.0 - dz) : 0;
         res->stiction = fs > res->friction ? fs : res->friction;
     }
-    /* the force curve: each step's force against its level */
+}
+
+/* The force curve: each step's force against its level. */
+static void steps_force_curve(const OrfCal *c, OrfCalResult *res, const StepsFit *f, double dz) {
+    double lv[ORF_CAL_STEPS], fc[ORF_CAL_STEPS];
+    int k, nc = 0;
     for (k = 0; k < ORF_CAL_STEPS; k++) {
         const OrfCalStep *s = &c->step[k];
-        if (s->n_drive < 8 || a[k] == 0) continue;
+        if (s->n_drive < 8 || f->a[k] == 0) continue;
         lv[nc] = fabs(s->level);
-        fc[nc] = (a[k] * s->dir + q) / A * (1.0 - dz) / (1.0 - dz);
+        fc[nc] = (f->a[k] * s->dir + f->q) / f->A * (1.0 - dz) / (1.0 - dz);
         if (lv[nc] > res->l_max) res->l_max = lv[nc];
         res->curve_l[nc] = lv[nc], res->curve_f[nc] = fc[nc];
         nc++;
@@ -1880,47 +1895,88 @@ int orf_cal_result(OrfCal *c, OrfCalResult *res) {
     fit_curve(res, lv, fc, nc);
     if (res->fit_rms > 0.03) memset(res->curve, 0, sizeof(res->curve));
     res->rigid = res->fit_rms <= 0.05;
-    /* the updates: the step sent again every 5 ms against the line of its way at its level */
-    if (c->upd.n_drive >= 8) {
-        double au = 0, pred = sd[0] * fabs(c->upd.level) + cd[0], loss;
-        step_fit_own(&c->upd, b, bt, &au, 0);
-        if (kappa > 0) au += kappa * c->upd.u0;
-        loss = pred > 0 ? 1.0 - au * c->upd.dir / pred : 0.0;
-        if (c->upd2.n_drive >= 8) {
-            /* the same test the other way: a firmware that loses force does it both ways; a reading's scatter (a
-               cogging, a simulated inertia's reaction) not: the smaller of the two, none when they disagree in sign */
-            double a2 = 0, p2 = sd[1] * fabs(c->upd2.level) + cd[1], l2;
-            step_fit_own(&c->upd2, b, bt, &a2, 0);
-            if (kappa > 0) a2 += kappa * c->upd2.u0;
-            l2 = p2 > 0 ? 1.0 - a2 * c->upd2.dir / p2 : 0.0;
-            loss = loss > 0 && l2 > 0 ? (loss < l2 ? loss : l2) : 0.0;
-        }
-        res->update_loss = loss;
-        if (loss > 0.04) {
-            /* a force cut at each update: loss x 5 ms each; the interval that keeps 95 % of it, in ticks of 2.5 ms */
-            double cut = loss * UPDATE_EVERY, iv = cut / 0.05;
-            iv = ceil(iv / 0.0025 - 1e-6) * 0.0025;
-            res->update = clampd(iv, 0.0025, 0.02);
+}
+
+/* The updates: the step sent again every 5 ms against the line of its way at its level. */
+static void steps_updates(OrfCal *c, OrfCalResult *res, double *b, const StepsFit *f) {
+    double au = 0, pred = f->sd[0] * fabs(c->upd.level) + f->cd[0], loss;
+    step_fit_own(&c->upd, b, f->bt, &au, 0);
+    if (f->kappa > 0) au += f->kappa * c->upd.u0;
+    loss = pred > 0 ? 1.0 - au * c->upd.dir / pred : 0.0;
+    if (c->upd2.n_drive >= 8) {
+        /* the same test the other way: a firmware that loses force does it both ways; a reading's scatter (a
+           cogging, a simulated inertia's reaction) not: the smaller of the two, none when they disagree in sign */
+        double a2 = 0, p2 = f->sd[1] * fabs(c->upd2.level) + f->cd[1], l2;
+        step_fit_own(&c->upd2, b, f->bt, &a2, 0);
+        if (f->kappa > 0) a2 += f->kappa * c->upd2.u0;
+        l2 = p2 > 0 ? 1.0 - a2 * c->upd2.dir / p2 : 0.0;
+        loss = loss > 0 && l2 > 0 ? (loss < l2 ? loss : l2) : 0.0;
+    }
+    res->update_loss = loss;
+    if (loss > 0.04) {
+        /* a force cut at each update: loss x 5 ms each; the interval that keeps 95 % of it, in ticks of 2.5 ms */
+        double cut = loss * UPDATE_EVERY, iv = cut / 0.05;
+        iv = ceil(iv / 0.0025 - 1e-6) * 0.0025;
+        res->update = clampd(iv, 0.0025, 0.02);
+    }
+}
+
+/* The steps read as a rigid wheel's, then the updates' test; f->A stays 0 when they give no acceleration (res->rigid 0). */
+static void result_steps(OrfCal *c, OrfCalResult *res, double *b, StepsFit *f) {
+    double dz;
+    int k;
+    steps_dynamics(c, res, b, f);
+    steps_ways(c, f);
+    /* the dead zone, the acceleration, the frictions */
+    f->A = 0, dz = 0;
+    for (k = 0; k < 2; k++) {
+        double d = f->sd[k] > 0 ? -(f->cd[k] + f->q) / f->sd[k] : 0;
+        if (d < 0) d = 0;
+        dz += 0.5 * d;
+        f->A += 0.5 * f->sd[k] * (1.0 - d);
+    }
+    if (!(f->A > 0)) {
+        f->A = 0;
+        res->rigid = 0;
+        return;
+    }
+    steps_power_curve(c, res, f, &dz);
+    if (dz < 0.004) dz = 0;
+    {
+        /* a dead zone is a level under which the drive gives nothing: the ramp could not start the wheel below it. A
+           "dead zone" past the level that started it (and the axis's noise's) is the steps' own bias (a software's
+           smooth friction, a simulated inertia's lag): none, the acceleration the line's slope alone */
+        double ls = 0.5 * (c->stiction[0] + c->stiction[1]);
+        res->dead_checked = 1;
+        if (dz > 0 && dz > 1.3 * ls + 0.002) {
+            f->A = f->A / (1.0 - dz);
+            dz = 0;
+            res->dead_checked = 0;
         }
     }
-sweep:
-    free(b);
-    /* the sweep: each response over a rigid wheel's of the delay, the filter and the damping found (a frequency stopped
-       on its speed: its ringing alone, without a rigid wheel's fit) */
+    steps_model(c, res, f, dz);
+    steps_force_curve(c, res, f, dz);
+    if (c->upd.n_drive >= 8) steps_updates(c, res, b, f);
+}
+
+/* The sweep: each response over a rigid wheel's of the delay, the filter and the damping found (a frequency stopped on
+   its speed: its ringing alone, without a rigid wheel's fit). */
+static void result_sweep(const OrfCal *c, OrfCalResult *res, const StepsFit *f) {
+    int k;
     for (k = 0; k < c->sw_done; k++) {
-        double f = c->sw_fk[k], w = 2.0 * PI * f, Hr = c->sw_H[k][0], Hi = c->sw_H[k][1];
-        if (c->sw_hot[k] || !(A > 0)) {
+        double fk = c->sw_fk[k], w = 2.0 * PI * fk, Hr = c->sw_H[k][0], Hi = c->sw_H[k][1];
+        if (c->sw_hot[k] || !(f->A > 0)) {
             /* stopped on its speed: the motion's gain over a rigid wheel's (the speed reached at that level) */
-            res->freq[k] = f;
+            res->freq[k] = fk;
             res->resp[k] = c->sw_hot[k] ? Hr : 0.0;
             (void)w;
             continue;
         }
         /* M = A e^(-i w tau) / ((1 + i w tf) (-w^2 + i w beta)) */
-        double dr = -w * w - w * w * bb * bf, di = w * bb - w * w * w * bf; /* (1 + i w tf)(-w^2 + i w b) */
-        double ph = -w * bt, mr = A * (cos(ph) * dr + sin(ph) * di) / (dr * dr + di * di), mi = A * (sin(ph) * dr - cos(ph) * di) / (dr * dr + di * di);
+        double dr = -w * w - w * w * f->bb * f->bf, di = w * f->bb - w * w * w * f->bf; /* (1 + i w tf)(-w^2 + i w b) */
+        double ph = -w * f->bt, mr = f->A * (cos(ph) * dr + sin(ph) * di) / (dr * dr + di * di), mi = f->A * (sin(ph) * dr - cos(ph) * di) / (dr * dr + di * di);
         double m2 = mr * mr + mi * mi;
-        res->freq[k] = f;
+        res->freq[k] = fk;
         res->resp[k] = m2 > 0 ? sqrt((Hr * Hr + Hi * Hi) / m2) : 0.0;
         if (res->curve_exp != 1.0 && res->curve_exp > 0 && c->sw_A[k] > 0) {
             /* a drive's curve: a sine of level a gives the fundamental of A sgn |a sin|^p, kappa(p) a^p, not A a */
@@ -1929,13 +1985,18 @@ sweep:
         }
     }
     res->n_freq = c->sw_done;
+}
+
+/* The resonance: a frequency stopped on its speed that rang, else the sweep's peak. */
+static void result_resonance(const OrfCal *c, OrfCalResult *res) {
+    int k;
     {
         /* a frequency stopped on its speed: the wheel rang at its resonance when that speed was HOT_RISE times a rigid
-           wheel's at the level sent (30 November 2026: before, any stop was taken for a resonance, at the frequency its
-           motion crossed its mean: the PXN tester's wheel, stuck by its friction under the probe's level and then broken
-           free past a third of the speed limit, gave a "resonance" at 8 Hz, the sweep's own first frequency); the highest
-           ringing read is taken (the noise's hysteresis can only miss crossings), a cut of 18 dB there (its height is not
-           read: a ringing that tripped a third of the speed limit at a fortieth of a rigid wheel's level rose by ten and
+           wheel's at the level sent (before, any stop was taken for a resonance, at the frequency its motion crossed
+           its mean: the PXN tester's wheel, stuck by its friction under the probe's level and then broken free past a
+           third of the speed limit, gave a "resonance" at 8 Hz, the sweep's own first frequency); the highest ringing
+           read is taken (the noise's hysteresis can only miss crossings), a cut of 18 dB there (its height is not read:
+           a ringing that tripped a third of the speed limit at a fortieth of a rigid wheel's level rose by ten and
            more) */
         double ring = 0;
         for (k = 0; k < c->sw_done; k++)
@@ -1973,6 +2034,63 @@ sweep:
             res->res_peak = best_r;
         }
     }
+}
+
+/* A simulated inertia of its software (read through its own filtered acceleration) fades with the frequency: the
+   response rises steadily across the whole sweep (its logarithm on the frequency's a line: a slope past 0.25, 80 % of it
+   explained), from the low frequencies' heavy wheel to the top's light one; a single high point or a step is not that.
+   The loop is made at its own frequencies (5 to 20 Hz), where the steps read the wheel as its software makes it: the
+   share is told, the loop unchanged. */
+static void result_inertia(const OrfCal *c, OrfCalResult *res, double A) {
+    double lx[ORF_CAL_FREQS], ly[ORF_CAL_FREQS], a0, sdv, rms, b, my = 0, vy = 0;
+    int n = 0, i;
+    for (i = 0; i < res->n_freq; i++)
+        if (!c->sw_hot[i] && res->resp[i] > 0) lx[n] = log(res->freq[i]), ly[n] = log(res->resp[i]), my += ly[n], n++;
+    if (n >= 6) {
+        b = line_fit(lx, ly, n, &a0, &sdv, &rms);
+        my /= n;
+        for (i = 0; i < n; i++) vy += (ly[i] - my) * (ly[i] - my);
+        vy /= n;
+        if (b > 0.25 && vy > 0 && 1.0 - rms * rms / vy > 0.8) {
+            double lo = exp(a0 + b * lx[0]), hi = exp(a0 + b * lx[n - 1]);
+            res->accel_hf = A * hi / lo;
+            res->sw_inertia = 1.0 - lo / hi;
+        }
+    }
+}
+
+int orf_cal_result(OrfCal *c, OrfCalResult *res) {
+    double *b = malloc(sizeof(double) * BASIS_N);
+    StepsFit f;
+    int k, ok = 1;
+    memset(res, 0, sizeof(*res));
+    res->curve_exp = 1.0;
+    res->sign = c->sign;
+    res->noise = c->noise;
+    res->quantum = c->quantum;
+    res->noise_fx = c->noise_fx;
+    res->duration = c->t_now - c->t_start;
+    res->pass = c->pass;
+    if (!b) return 0;
+    fit_travel(c, res);
+    for (k = 0; k < 4; k++)
+        if (c->step[k].n_drive < 20) ok = 0;
+    if (c->state != ORF_CAL_DONE) {
+        free(b);
+        c->why = ORF_WHY_FIT;
+        return 0;
+    }
+    memset(&f, 0, sizeof(f));
+    if (ok) {
+        result_steps(c, res, b, &f);
+    } else {
+        /* the steps too short to read (play in its gears, a resonance): what the rest, the updates and the sweep showed
+           is still read */
+        res->rigid = 0;
+    }
+    free(b);
+    result_sweep(c, res, &f);
+    result_resonance(c, res);
     if (res->travel && !res->rigid) {
         /* a wheel whose steps the rigid model does not fit (play, a resonance): its travel still tells its friction,
            its damping and a spring (the servo holds it whatever its motion's details) */
@@ -1983,28 +2101,7 @@ sweep:
     }
     res->sw_spring = res->spring;
     res->sw_spring_sd = res->tr_spring_sd;
-    if (A > 0 && !(res->res_hz > 0) && res->n_freq >= 6) {
-        /* a simulated inertia of its software (read through its own filtered acceleration) fades with the frequency:
-           the response rises steadily across the whole sweep (its logarithm on the frequency's a line: a slope past
-           0.25, 80 % of it explained), from the low frequencies' heavy wheel to the top's light one; a single high point
-           or a step is not that. The loop is made at its own frequencies (5 to 20 Hz), where the steps read the wheel
-           as its software makes it: the share is told, the loop unchanged */
-        double lx[ORF_CAL_FREQS], ly[ORF_CAL_FREQS], a0, sdv, rms, b, my = 0, vy = 0;
-        int n = 0, i;
-        for (i = 0; i < res->n_freq; i++)
-            if (!c->sw_hot[i] && res->resp[i] > 0) lx[n] = log(res->freq[i]), ly[n] = log(res->resp[i]), my += ly[n], n++;
-        if (n >= 6) {
-            b = line_fit(lx, ly, n, &a0, &sdv, &rms);
-            my /= n;
-            for (i = 0; i < n; i++) vy += (ly[i] - my) * (ly[i] - my);
-            vy /= n;
-            if (b > 0.25 && vy > 0 && 1.0 - rms * rms / vy > 0.8) {
-                double lo = exp(a0 + b * lx[0]), hi = exp(a0 + b * lx[n - 1]);
-                res->accel_hf = A * hi / lo;
-                res->sw_inertia = 1.0 - lo / hi;
-            }
-        }
-    }
+    if (f.A > 0 && !(res->res_hz > 0) && res->n_freq >= 6) result_inertia(c, res, f.A);
     return 1;
 }
 
@@ -2045,12 +2142,12 @@ static void software_effects(const OrfCalResult *r, double damper, double tau, i
     if (r->sw_inertia > 0.15) s->warn |= ORF_WARN_INERTIA;
 }
 
-/* A resonance found: cut by the notch only past ORF_NOTCH_MIN (30 November 2026). A notch's phase reaches far below its
-   frequency (a lag of about 2 (0.6 - 1 / (2 peak)) / (2 pi f) seconds at low frequencies: 21 ms at 8 Hz, 9 ms at 20 Hz,
-   4 ms at 40 Hz): at 8 Hz it sat in the steering's own band (a drift's transition, a grip coming back: 1 to 5 Hz), where
-   the loop crosses over, and the PXN tester's wheel swung at 4 Hz in a drift's transition (the harness's 180SX: the
-   motor's 3 to 20 Hz 0.174 N m rms with it, 0.091 without). Under it, nothing is cut: the loop is made for the wheel as
-   it is (the report says it). */
+/* A resonance found: cut by the notch only past ORF_NOTCH_MIN. A notch's phase reaches far below its frequency (a lag
+   of about 2 (0.6 - 1 / (2 peak)) / (2 pi f) seconds at low frequencies: 21 ms at 8 Hz, 9 ms at 20 Hz, 4 ms at 40 Hz):
+   at 8 Hz it sat in the steering's own band (a drift's transition, a grip coming back: 1 to 5 Hz), where the loop
+   crosses over, and the PXN tester's wheel swung at 4 Hz in a drift's transition (the harness's 180SX: the motor's 3 to
+   20 Hz 0.174 N m rms with it, 0.091 without). Under it, nothing is cut: the loop is made for the wheel as it is (the
+   report says it). */
 static void notch_rule(OrfCalSettings *s, double hz, double peak) {
     s->res_found = hz;
     if (hz >= ORF_NOTCH_MIN) {
@@ -2065,11 +2162,11 @@ static void notch_rule(OrfCalSettings *s, double hz, double peak) {
 void orf_cal_settings(const OrfCalResult *r, double rotation, double damper, double friction, double peak_nm, int drive, OrfCalSettings *s) {
     double half = 0.5 * rotation * PI / 180.0, lat;
     int i;
-    /* a direct drive: its maker's word when the wheels pack names it (30 November 2026, evening), else no dead zone read.
-       The maker's word is where the measures cannot tell: a wheel whose steps could not be read (play in its gears: no
-       dead zone read, which made a gear wheel a direct drive for its software's damping), its own friction past the
-       game's column (a direct drive's software, a gear wheel's mechanism). The dead zone itself stays the measured one
-       (the starting level bounds it: manual, "The calibration that adapts to the wheel's software"). */
+    /* a direct drive: its maker's word when the wheels pack names it, else no dead zone read. The maker's word is where
+       the measures cannot tell: a wheel whose steps could not be read (play in its gears: no dead zone read, which made
+       a gear wheel a direct drive for its software's damping), its own friction past the game's column (a direct
+       drive's software, a gear wheel's mechanism). The dead zone itself stays the measured one (the starting level
+       bounds it: manual, "The calibration that adapts to the wheel's software"). */
     int dd = drive == ORF_DRIVE_DIRECT ? 1 : drive != ORF_DRIVE_UNKNOWN ? 0 : r->dead < 0.005;
     memset(s, 0, sizeof(*s));
     s->loop_k = 1, s->clip_margin = 1, s->clip_gain = 9.9;
@@ -2100,12 +2197,12 @@ void orf_cal_settings(const OrfCalResult *r, double rotation, double damper, dou
     lat = (r->latency + r->filter) * 1000.0 + 2.5;
     lat = ceil(lat * 2.0) / 2.0;
     s->latency_ms = lat < 3.0 ? 3.0 : lat;
-    /* the minimum force fills a drive's dead zone; a direct drive has none: its motor, a servo driven in torque, gives a
-       torque in proportion to its current from nothing (no gears, no belt, no slack to take up). What the steps read as
-       a dead zone on one is its friction (or its software's, or a stick and slip) taken for it, and its fill would be a
-       step of that size at each crossing of the centre, played whole by the drive: a knock (30 November 2026; on the
-       desk the PXN tester's direct drive with a dry friction of a fifth of its force read a dead zone of 0.30 and no
-       friction, the minimum force at its bound). Its friction stays its own (~FFB Friction Compensation, its curve) */
+    /* the minimum force fills a drive's dead zone; a direct drive has none: its motor, a servo driven in torque, gives
+       a torque in proportion to its current from nothing (no gears, no belt, no slack to take up). What the steps read
+       as a dead zone on one is its friction (or its software's, or a stick and slip) taken for it, and its fill would
+       be a step of that size at each crossing of the centre, played whole by the drive: a knock (on the desk the PXN
+       tester's direct drive with a dry friction of a fifth of its force read a dead zone of 0.30 and no friction, the
+       minimum force at its bound). Its friction stays its own (~FFB Friction Compensation, its curve) */
     s->min_force = dd ? 0.0 : clampd(r->dead, 0, 0.3);
     s->friction_comp = clampd(r->friction, 0, friction > 0 ? (friction < 0.3 ? friction : 0.3) : 0);
     software_effects(r, damper, 0.001 * s->latency_ms, dd, s);

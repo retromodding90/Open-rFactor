@@ -1,4 +1,5 @@
-/* SPDX-License-Identifier: GPL-3.0-or-later */
+/* SPDX-License-Identifier: MPL-2.0 */
+/* Copyright (c) 2026 retromodding90 and the Open-rFactor contributors */
 /* The cars as a tree (cartree.h): the list the launcher's steering per car and Car Tool share. */
 #include "cartree.h"
 
@@ -163,12 +164,6 @@ void ct_select_car(CarTree *t, int car) {
             return;
         }
     }
-}
-
-void ct_expand_all(CarTree *t) {
-    int i;
-    for (i = 0; i < t->n; i++) t->node[i].expanded = 1;
-    visible_build(t);
 }
 
 void ct_free(CarTree *t) {

@@ -1,6 +1,8 @@
-/* SPDX-License-Identifier: GPL-3.0-or-later */
-/* Written by tools/gen_physrp.py from game/physics.c and game/mbody.c: do not edit. The player file's keys and the
-   port's choices the physics reads, which the re-simulation's copy takes from the client's window (netreplay.c). */
+/* SPDX-License-Identifier: MPL-2.0 */
+/* Copyright (c) 2026 retromodding90 and the Open-rFactor contributors */
+/* Written by tools/gen_physrp.py from the physics' and the multibody's files (its SOURCES):
+   do not edit. The player file's keys and the port's choices the physics reads, which the re-simulation's copy
+   takes from the client's window (netreplay.c). */
 #pragma once
 
 #define PHYSRP_KEY_COUNT 30

@@ -1,9 +1,5 @@
-/* SPDX-License-Identifier: GPL-3.0-or-later */
-#pragma once
-
-#include <stddef.h>
-#include <stdint.h>
-
+/* SPDX-License-Identifier: MPL-2.0 */
+/* Copyright (c) 2026 retromodding90 and the Open-rFactor contributors */
 /* A menu theme's own small store (sys.save and sys.load, theme_api.c; docs/MODDING_THEMES.md): texts under simple keys,
    kept in a file of the port's own folder (themes_data/<theme's folder>.txt), never in the game's folder nor in the
    theme's. Keys: 1 to 32 of A-Z a-z 0-9 _ -; texts: valid UTF-8, 64 KiB in all at most, 256 keys at most.
@@ -11,6 +7,10 @@
    The file: a first line "OpenRFactorThemeData 1", then for each key a line "<key> <bytes>", the text's bytes and a line
    feed. Its reading is bounded by the file's size and the limits above; a fault ends it, the keys read before it kept.
    tools/filefuzz fuzzes it (random and mutated files, each at the end of a page whose next page cannot be read). */
+#pragma once
+
+#include <stddef.h>
+#include <stdint.h>
 
 #define THEMESTORE_KEY 32
 #define THEMESTORE_KEYS 256

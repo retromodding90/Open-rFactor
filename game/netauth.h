@@ -1,9 +1,5 @@
-/* SPDX-License-Identifier: GPL-3.0-or-later */
-#pragma once
-
-#include <stddef.h>
-#include <stdint.h>
-
+/* SPDX-License-Identifier: MPL-2.0 */
+/* Copyright (c) 2026 retromodding90 and the Open-rFactor contributors */
 /* The password's channel (docs/MULTIPLAYER.md, step 3; port choice: the game sends its join password in the clear,
    spec_multijoueur 3.5): the client and the server agree a key at the handshake (X25519, each side's key pair made for
    that join), and the client proves the password inside that channel: an HMAC-SHA-512 of the server's cookie (its
@@ -11,6 +7,10 @@
    salt, sealed with XChaCha20-Poly1305 under the agreed key. The server keeps only that Argon2id key, never the clear
    password. Every primitive is Monocypher's (game/third_party/monocypher, CC0-1.0 or BSD-2-Clause, audited in 2020):
    nothing of the cryptography is written here. */
+#pragma once
+
+#include <stddef.h>
+#include <stdint.h>
 
 #define NETAUTH_KEY 32
 #define NETAUTH_SALT 16

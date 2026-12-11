@@ -141,7 +141,7 @@ type" exist in the exe without a reference from the code: they are not written (
   cars: a material whose stage 0 and stage 1 (its cube) name the same file (`RUBBER_TRIM`: `BLACK.BMP` twice, which
   `CMAPSD1.MAS`'s `BLACK.DDS`, a 2D DXT5, serves; the Laurel C33's `1.DDS`, `UNDERBODY.DDS`, `PLASTIK.DDS`), a cheap way
   to have no reflection.
-- Port (`spin.c` `tex_kind_of`, `upload_cube_2d`, 28 November 2026): it keeps base maps, other stages' maps and cube
+- Port (`spin_textures.c` `tex_kind_of`, `upload_cube_2d`, 28 November 2026): it keeps base maps, other stages' maps and cube
   maps under three keys (its backends make them differently), so the kind of a name's texture is followed apart: the
   first creation of each name in the load's order (the scene's registry before it: the track's or the showroom's, an
   earlier model's); a cube stage whose name's texture is 2D gets a cube made from that 2D picture, each texel the
@@ -253,7 +253,7 @@ map found by the track. RallyWorld also shares `SKY`, `WINDOWS`, `GRAVEL`, `CONE
 
 ## 8. The port before this work item (reading of 16 November 2026)
 
-- Materials: each one taken in its own GMT (`track.c` `mat_for`, `spin.c` `spin_mat_for`, deduplicated by
+- Materials: each one taken in its own GMT (`track_textures.c` `mat_for`, `spin_survey.c` `spin_mat_for`, deduplicated by
   content): no "first loaded" rule.
 - Textures: two registries, the track (`track.c`, key = name with extension in lower case + `#image`) and the cars
   (`spin.c` `g_reg`, key = base name); a car never takes a texture of the track.

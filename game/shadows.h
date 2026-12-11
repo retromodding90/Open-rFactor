@@ -1,10 +1,5 @@
-/* SPDX-License-Identifier: GPL-3.0-or-later */
-#pragma once
-
-#include "gfx.h"
-
-#include <stddef.h>
-
+/* SPDX-License-Identifier: MPL-2.0 */
+/* Copyright (c) 2026 retromodding90 and the Open-rFactor contributors */
 /*
  * The game's shadows (spec_ombres.md; PORTING "Shadows (the game's rule)").
  *
@@ -22,6 +17,11 @@
  * of render targets), the sun's camera, the Shadow Cache, the updates' budget and the pass. race.c gives the cars of
  * the frame.
  */
+#pragma once
+
+#include "gfx.h"
+
+#include <stddef.h>
 
 /* What a caster's line says (ShadowCaster / ShadowObject = (mode, kind, w, h[, blot])). */
 typedef struct ShadowSpec {
@@ -62,7 +62,7 @@ int shadows_moving_allowed(void);
 int shadows_mobile_receivers(void);
 /* 1 when a caster of an instance (moveable or not) gets its shadow. */
 int shadows_category(int moveable);
-/* A shadow of the track: tc the caster's number in track.c (track_shadow_caster_draw, track_shadow_caster_pose);
+/* A shadow of the track: tc the caster's number in track_draw.c (track_shadow_caster_draw, track_shadow_caster_pose);
    centre and radius of its mesh's sphere, world space (a moving one: as loaded, track.c gives its pose each frame).
    Returns its id, -1 when the table is full. */
 int shadows_add_track(int tc, int moving, const ShadowSpec *spec, const float centre[3], float radius);

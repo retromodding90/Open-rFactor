@@ -1,8 +1,9 @@
-/* SPDX-License-Identifier: GPL-3.0-or-later */
+/* SPDX-License-Identifier: MPL-2.0 */
+/* Copyright (c) 2026 retromodding90 and the Open-rFactor contributors */
 #pragma once
-/* The game's draw of the opponents (sub_471B20 "GenerateOpponents", sub_47C580, sub_46CD80, sub_471480; spec_carriere.md
-   4): for Test Day, Quick Race and Grand Prix at each weekend, Add AI (one car) and CREATE SEASON. Common code: the
-   caller gives the candidates; the game's rand() is gamerand.h, the talents' noise the effects' shared table. */
+/* The game's draw of the opponents ("GenerateOpponents"; spec_carriere.md 4): for Test Day, Quick Race and Grand Prix
+   at each weekend, Add AI (one car) and CREATE SEASON. Common code: the caller gives the candidates; the game's rand()
+   is gamerand.h, the talents' noise the effects' shared table. */
 
 /* A candidate: a vehicle of the base whose classes pass the filter with "!NO_AI" (no unlock test), in the base's
    order. */

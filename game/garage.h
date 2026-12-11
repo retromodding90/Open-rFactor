@@ -1,12 +1,13 @@
-/* SPDX-License-Identifier: GPL-3.0-or-later */
-#pragma once
-
-#include <stddef.h>
-
+/* SPDX-License-Identifier: MPL-2.0 */
+/* Copyright (c) 2026 retromodding90 and the Open-rFactor contributors */
 /* The vehicle's garage (spec_garage_moniteur): one garage object of 105 settings (57 general, 12 per wheel) built
    from the player's vehicle files, its rules, its texts, the .svm setup files and the monitor's garage pages
    (APP_SPINBOX_GARAGE_*, APP_SLIDER_GARAGE_*, APP_TEXTVALUE_GARAGE*, setup lists and buttons). The physics receives
    the setup only through the .svm format (tempGarage.svm) and the phys_setting_* API. */
+#pragma once
+
+#include <stddef.h>
+
 int garage_owns(const char *kind);
 int garage_is_spinner(const char *kind);
 int garage_is_slider(const char *kind);
@@ -31,12 +32,12 @@ int garage_gear_window(int *top, int *count);
 int garage_gear_scroll(int delta);
 float garage_slider_get(const char *kind);
 void garage_slider_set(const char *kind, float fraction);
-/* The basic sliders take the mouse and the arrows (sub_4C0010, sub_4C0110, sub_4C00D0: every setting free, not a fixed
-   setup nor parc ferme); otherwise they are greyed. */
+/* The basic sliders take the mouse and the arrows (every setting free, not a fixed setup nor parc ferme); otherwise
+   they are greyed. */
 int garage_slider_live(void);
-/* The basic sliders' text each frame (sub_4BFF80): while the setup is not the sliders' own (the garage's Custom flag,
-   byte_B23880: set at a load, a setting changed by hand; cleared by a slider's press, sub_5B8C10) the translated
-   "Custom", no thumb and the widget's value 0.5 (returns 1); otherwise no text and the thumb (returns 0). */
+/* The basic sliders' text each frame: while the setup is not the sliders' own (the garage's Custom flag, set at a load,
+   a setting changed by hand; cleared by a slider's press) the translated "Custom", no thumb and the widget's value 0.5
+   (returns 1); otherwise no text and the thumb (returns 0). */
 int garage_slider_text(const char *kind, char *out, size_t cap);
 /* Read-outs, Current: / Default: and the save name; returns 0 when the kind is not a garage text. */
 int garage_text(const char *kind, char *out, size_t cap);
@@ -52,22 +53,22 @@ void garage_set_player(const char *root, const char *player, const char *header)
 /* The player's vehicle for the .svm header: its .veh, VehicleClassSetting (the VEH Classes), and each upgrade type
    with its number of levels, in the upgrade file's order. */
 void garage_set_vehicle(const char *veh_path, const char *veh_class, const char *const *types, const int *level_counts, int n);
-/* A track of the mod's list (the game's track list, sub_5BBFF0): its GDB and its SettingsFolder as the GDB writes it
-   ("" without one: then its name, the GDB's file name in capitals). */
+/* A track of the mod's list (the game's track list): its GDB and its SettingsFolder as the GDB writes it ("" without
+   one: then its name, the GDB's file name in capitals). */
 typedef struct GarageTrack {
     const char *gdb;
     const char *folder;
 } GarageTrack;
-/* What the garage asks the menus: the player vehicle's classes as the .gal files them (sub_4786C0: the VEH Classes
-   without the classes of its upgrade file, then the class its installed upgrades score), and the mod's tracks (up to
-   cap; returns the count). */
+/* What the garage asks the menus: the player vehicle's classes as the .gal files them (the VEH Classes without the
+   classes of its upgrade file, then the class its installed upgrades score), and the mod's tracks (up to cap; returns
+   the count). */
 void garage_set_sources(const char *(*vehicle_classes)(void), int (*tracks)(GarageTrack *out, int cap));
 /* Every frame: a session that becomes active is a new arrival on the track (the garage object is built from the
    vehicle's files, the favourite setup loaded, the Settings folders made); while driving, the tyre temperatures and
    pressures are recorded. session_kind: the game's numbering (0 test day, 1 to 4 practice, 5 qualifying, 6 warmup,
    7 race). */
 void garage_frame(int session_active, int driving, int race_session, int session_kind);
-/* FavoriteAndFixedSetups.gal written as the game writes it with the player file (sub_45C3B0 calls sub_5BA960). */
+/* FavoriteAndFixedSetups.gal written as the game writes it with the player file. */
 void garage_gal_save(void);
 /* The garage's last journal line ("prof garage: ..."), "" when none; cleared when read. */
 const char *garage_take_log(void);
@@ -79,7 +80,7 @@ void garage_arrive(void);
 int garage_adjust_mask(void);
 /* Leaving the garage to drive: tempGarage.svm is written, and the car is prepared from it (spec 7.1). */
 void garage_prepare_car(void);
-/* The garage rules on the physics' own settings of the vehicle being read (physics.c, end of the reading). */
+/* The garage rules on the physics' own settings of the vehicle being read (physics_assembly.c, end of the reading). */
 void garage_rules_vehicle(void);
 
 /* Setup files (spec 6): the folders of UserData/<player>/Settings and the .svm of the picked folder. */
@@ -122,11 +123,11 @@ const char *garage_folder_text(int index);
 char *garage_setup_text(void);
 int garage_received_save(const char *base, const char *text, char *path, size_t cap);
 int garage_received_clear(void);
-/* The fixed setups on the network (spec_multijoueur 6.3, spec_garage_moniteur 3.8; sub_5BC880): the game holds a garage to
-   the FreeSettings only on a server with Fixed Setups (garage_net_fixed: its own car keeps its favourite, the .gal's
-   fixed setup) and on a client that has the server's fixed setup (garage_fixed_hold: its text, already read by
-   netsvm_check, loaded at once over the car's factory setup and again at each arrival on the track, "<Fixed Setup>" as
-   the current setup; 0 lets it go, as the session's end does). Off line nothing holds the garage. */
+/* The fixed setups on the network (spec_multijoueur 6.3, spec_garage_moniteur 3.8): the game holds a garage to the
+   FreeSettings only on a server with Fixed Setups (garage_net_fixed: its own car keeps its favourite, the .gal's fixed
+   setup) and on a client that has the server's fixed setup (garage_fixed_hold: its text, already read by netsvm_check,
+   loaded at once over the car's factory setup and again at each arrival on the track, "<Fixed Setup>" as the current
+   setup; 0 lets it go, as the session's end does). Off line nothing holds the garage. */
 void garage_net_fixed(int server_rule);
 int garage_fixed_hold(const char *text);
 
@@ -139,8 +140,8 @@ char *garage_svm_text(void);
 int garage_line_set(int index, int *cur, int *count, int *factory, int *present);
 /* Loads a .svm file into the garage object as the Load button does; 0 when refused. */
 int garage_load_file(const char *path);
-/* An AI car's setup (sub_5B91C0): the .svm read in setting mode over the factory setup of the vehicle the physics is
-   reading, its steps given to that vehicle's settings (physics.c applies them); 0 when unreadable or refused. */
+/* An AI car's setup: the .svm read in setting mode over the factory setup of the vehicle the physics is reading, its
+   steps given to that vehicle's settings (physics_assembly.c applies them); 0 when unreadable or refused. */
 int garage_vehicle_setup(const char *path);
-/* The setup assigned to the track and a vehicle class (the fixed setups, sub_5BBAD0): its path, 0 without one. */
+/* The setup assigned to the track and a vehicle class (the fixed setups): its path, 0 without one. */
 int garage_fixed_setup(const char *veh_class, char *out, size_t cap);

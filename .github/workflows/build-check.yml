@@ -1,8 +1,8 @@
 # Compiles the common code and the physics harness on Linux with zig cc, and the Python tools, without any file of the
-# game. bink.c needs a configured FFmpeg and is left out here; the PC build compiles it. The full PC build
-# (x86_64-windows-gnu with SDL3, FFmpeg's configure, the Vulkan SDK's headers and glslang) is build-pc.yml's, on
-# Windows. Running the port or the harness needs an rFactor 1 installation: that part stays with the
-# contributor (docs/CONTRIBUTING.md, "Required checks").
+# game, and keeps the code's readability figures from going up (tools/code_quality.py). bink.c needs a configured FFmpeg
+# and is left out here; the PC build compiles it. The full PC build (x86_64-windows-gnu with SDL3, FFmpeg's configure,
+# the Vulkan SDK's headers and glslang) is build-pc.yml's, on Windows. Running the port or the harness needs an
+# rFactor 1 installation: that part stays with the contributor (docs/CONTRIBUTING.md, "Required checks").
 name: Build check
 
 on:
@@ -36,8 +36,13 @@ jobs:
           echo "4f18ddae154e793e46eeab727c59ef1c0c0c2b744e7b94219710d76f530629ae  $RUNNER_TEMP/lua.tar.gz" | sha256sum -c -
           mkdir -p "$RUNNER_TEMP/lua"
           tar -xzf "$RUNNER_TEMP/lua.tar.gz" -C "$RUNNER_TEMP/lua" --strip-components=1
-      - name: Compile the common code and the physics harness
+      - name: Compile the common code and the physics harness (and the code's readability figures)
         run: python -I tools/check_build.py --zlib "$RUNNER_TEMP/zlib" --lua "$RUNNER_TEMP/lua/src" --target x86_64-linux-gnu
+      - name: "The code's readability reference: never loosened (tools/code_quality.py --check --base)"
+        run: |
+          base="${{ github.event.pull_request.base.sha || github.event.before }}"
+          git fetch --no-tags --depth=1 origin "$base" || true
+          python -I tools/code_quality.py --check --base "$base"
       - name: Compile the Python tools
         run: python -m compileall -q tools cmake platforms
       - name: Fuzz the multiplayer's protocol (libFuzzer, AddressSanitizer, UBSan; 120 s)

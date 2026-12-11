@@ -1,4 +1,7 @@
-/* SPDX-License-Identifier: GPL-3.0-or-later */
+/* SPDX-License-Identifier: MPL-2.0 */
+/* Copyright (c) 2026 retromodding90 and the Open-rFactor contributors */
+/* The track's free objects (objects.h): the moveable instances, their bodies stepped and hit by the cars in the game's
+   world pass. */
 #include "objects.h"
 
 #include "prof.h"
@@ -13,21 +16,20 @@
 
 #include "simmath.h" /* last: the C library's transcendental functions are poisoned after it */
 #include "simreal.h"
-/* The free objects run in the game's world pass at 53 bits (sub_4625A0, sub_558BF0; spec_multicorps 23): their float
-   expressions evaluated so on the PC, their functions on the value as evaluated (simeval.h, PORT_AI_FLOAT_EVAL). */
+/* The free objects run in the game's world pass at 53 bits (spec_multicorps 23): their float expressions evaluated so
+   on the PC, their functions on the value as evaluated (simeval.h, PORT_AI_FLOAT_EVAL). */
 #include "simeval.h"
+#include "simvec.h"
 
 /* Free objects of the track and the cars' parts (spec_circuits 1.7, 4; spec_collisions_joueur 12, 25; spec_contact 17).
-   Behaviour notes only: the game's CollObjects / DynMan / searchgrid code (sub_444640, sub_443930..sub_443CA0,
-   sub_4441B0, sub_558680, sub_558370, sub_558BF0, sub_559C50, sub_557A60, sub_557E50, sub_59AC10, sub_445A50 as
-   landmarks) was not reproduced. */
+   Behaviour notes only: the game's CollObjects / DynMan / searchgrid code was not reproduced. */
 
 #define OBJ_STEP PR(0.0125)        /* the 40 Hz pass in two steps */
 #define OBJ_GONE PR(1.0e9)         /* where a taken away object goes */
 #define OBJ_FORCE_MAX PR(131072.0) /* ground contact force bound, N */
 #define OBJ_G PR(9.81)
 #define OBJ_PTS 9               /* contact points: the origin and up to 8 */
-#define OBJ_RECS 16             /* an object's pass keeps 16 records (sub_557A30) */
+#define OBJ_RECS 16             /* an object's pass keeps 16 records */
 #define GRID_CARS 256           /* car keys of the search grid */
 
 typedef struct ObjDef {
@@ -60,7 +62,7 @@ typedef struct ObjState {
     double hit_t, last_ev;  /* last hit, last replay event */
     double ev_t;            /* event time kept by a replay scan */
     int awake, gone, wp, used;
-    int rp_state;           /* the replay's state (sub_441C90, its +12): 0 moved since its last event, 1 written, 2 launched */
+    int rp_state;           /* the replay's state (its +12): 0 moved since its last event, 1 written, 2 launched */
     int tri[OBJ_PTS + 1];   /* the ground probes' triangles of last time (track_ground) */
 } ObjState;
 
@@ -69,11 +71,11 @@ typedef struct Obj {
     int type, number;
     float mass, inertia[3], spring, damper, mu;
     float drag, drag_ang, hold, sleep_rate;
-    float radius;           /* the search grid's: its farthest vertex from the origin (sub_589790) */
-    float reach;            /* its contact points' (sub_558680: out by the sag) */
+    float radius;           /* the search grid's: its farthest vertex from the origin */
+    float reach;            /* its contact points' (out by the sag) */
     float pts[OBJ_PTS][3];  /* about the origin, 0 the origin itself */
     int npts;
-    float wheel_x, wheel_r; /* a wheel's cylinder: half width and radius, the sag in (sub_558370) */
+    float wheel_x, wheel_r; /* a wheel's cylinder: half width and radius, the sag in */
     float *v;               /* the vertices of its first mesh (the cars' vertex test), about the origin */
     int nv;
     float *big;             /* the vertices of its largest mesh (the contact points' sampling) */
@@ -150,11 +152,6 @@ static void to_float(float *d, const preal *s, int n) {
     for (k = 0; k < n; k++) d[k] = (float)s[k];
 }
 
-/* The same for the definitions' geometry (their meshes and points, float as the game keeps them). */
-static float dot3f(const float a[3], const float b[3]) {
-    return a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
-}
-
 static void cross3(const preal a[3], const preal b[3], preal out[3]) {
     preal x = a[1] * b[2] - a[2] * b[1], y = a[2] * b[0] - a[0] * b[2], z = a[0] * b[1] - a[1] * b[0];
     out[0] = x;
@@ -189,7 +186,7 @@ static void identity(preal rot[9]) {
 }
 
 /* rot turned by the rotation vector w (rad) about world axes: the exact rotation of angle |w| about w, applied to the
-   axes (the body's sub_634B20). Nothing makes the axes orthonormal again: the game does not either. */
+   axes (as the game's body does). Nothing makes the axes orthonormal again: the game does not either. */
 static void turn(preal rot[9], const preal w[3]) {
     preal a2 = dot3(w, w), a, u[3], c, s, t, out[9];
     int k;
@@ -210,7 +207,7 @@ static void turn(preal rot[9], const preal w[3]) {
     memcpy(rot, out, sizeof(out));
 }
 
-/* The world inverse inertia R diag(1/I) R^T applied to a world vector (sub_622FD0, sub_557620). */
+/* The world inverse inertia R diag(1/I) R^T applied to a world vector. */
 static void inv_inertia(const Obj *o, const preal rot[9], const preal tq[3], preal out[3]) {
     preal b[3];
     int k;
@@ -219,7 +216,7 @@ static void inv_inertia(const Obj *o, const preal rot[9], const preal tq[3], pre
     to_world(rot, b, out);
 }
 
-/* The world inertia R diag(I) R^T applied to a world vector: the angular momentum of a spin (sub_623100). */
+/* The world inertia R diag(I) R^T applied to a world vector: the angular momentum of a spin. */
 static void world_inertia(const Obj *o, const preal rot[9], const preal w[3], preal out[3]) {
     preal b[3];
     int k;
@@ -228,7 +225,7 @@ static void world_inertia(const Obj *o, const preal rot[9], const preal w[3], pr
     to_world(rot, b, out);
 }
 
-/* The spin set (sub_624710): the angular momentum follows from it. */
+/* The spin set: the angular momentum follows from it. */
 static void set_spin(Obj *o, const preal w[3]) {
     memcpy(o->s.avel, w, sizeof(o->s.avel));
     world_inertia(o, o->s.rot, w, o->s.mom);
@@ -283,7 +280,7 @@ static int list_push(int **arr, int *n, int *cap, int e) {
     return 1;
 }
 
-/* Out of a list: its place taken by the last one (sub_445C40, sub_445CF0). */
+/* Out of a list: its place taken by the last one. */
 static void list_drop(int *arr, int *n, int e) {
     int i;
     for (i = 0; i < *n; i++) {
@@ -320,7 +317,7 @@ static void wake_push(int e) {
     }
 }
 
-/* Out of the awake list (sub_442240): the last one takes its place. */
+/* Out of the awake list: the last one takes its place. */
 static void wake_drop(int e) {
     int at = e >= 0 ? g_obj[e].wake_at : g_gcar[-2 - e].at, last;
     if (at < 0 || at >= g_nwake) return;
@@ -334,7 +331,7 @@ static void wake_drop(int e) {
     else g_gcar[-2 - e].at = -1;
 }
 
-/* An object into the sleeping lists at its cells (sub_446470). */
+/* An object into the sleeping lists at its cells. */
 static void obj_list_asleep(int id) {
     Obj *o = &g_obj[id];
     cells_of(o->s.pos, o->radius, o->cell);
@@ -354,7 +351,7 @@ static void obj_unlist(int id) {
     o->list = 0;
 }
 
-/* Awake (sub_443E00): into the awake list, out of the sleeping lists, into the awake ones at its cells. */
+/* Awake: into the awake list, out of the sleeping lists, into the awake ones at its cells. */
 static void obj_list_awake(int id) {
     Obj *o = &g_obj[id];
     if (o->wake_at >= 0) return;
@@ -365,7 +362,7 @@ static void obj_list_awake(int id) {
     o->list = 1;
 }
 
-/* Asleep (sub_443E30): out of the awake list and every awake list of the cells, into the sleeping ones. */
+/* Asleep: out of the awake list and every awake list of the cells, into the sleeping ones. */
 static void obj_list_sleep(int id) {
     wake_drop(id);
     cells_drop(id, 1);
@@ -484,8 +481,8 @@ static void obj_defaults(Obj *o, int type) {
     o->spring = k_def[type].spring;
     o->damper = k_def[type].damper;
     o->mu = k_def[type].mu;
-    /* Body defaults (sub_557700): quadratic drag 0.001 / 0.0005 (a sign 0.005 / 0.005), kept awake 25 s after a hit (a
-       wheel 50), sleep rate 0.04 (a wheel 0.02). */
+    /* Body defaults: quadratic drag 0.001 / 0.0005 (a sign 0.005 / 0.005), kept awake 25 s after a hit (a wheel 50),
+       sleep rate 0.04 (a wheel 0.02). */
     o->drag = type == OBJ_SIGN ? 0.005f : 0.001f;
     o->drag_ang = type == OBJ_SIGN ? 0.005f : 0.0005f;
     o->hold = type == OBJ_WHEEL ? 50.0f : 25.0f;
@@ -534,7 +531,7 @@ int objects_add(const char *name, int type, int number, const GmtMesh *mesh, int
             base += pr->vcount;
         }
         if (o->tri) {
-            /* The triangles in the mesh's own order (the game's test, sub_5DC880), each as three vertex numbers. */
+            /* The triangles in the mesh's own order (the game's test), each as three vertex numbers. */
             int t, *off = malloc(((size_t)mesh->prim_count + 1) * sizeof(int));
             if (off) {
                 off[0] = 0;
@@ -562,15 +559,15 @@ int objects_add(const char *name, int type, int number, const GmtMesh *mesh, int
         }
         (void)base;
     }
-    /* Centre of gravity (sub_442B20): 0.3 x the vertices' mean + 0.7 x the box centre; a sign 0.65 / 0.35. The object's
-       origin is put on it and the mesh recentred. */
+    /* Centre of gravity: 0.3 x the vertices' mean + 0.7 x the box centre; a sign 0.65 / 0.35. The object's origin is
+       put on it and the mesh recentred. */
     w = type == OBJ_SIGN ? 0.65f : 0.3f;
     for (k = 0; k < 3; k++) cg[k] = w * sum[k] / (float)o->nv + (1.0f - w) * 0.5f * (lo[k] + hi[k]);
     o->radius = 0;
     for (i = 0; i < o->nv; i++) {
         float *v = o->v + i * 3, d;
         for (k = 0; k < 3; k++) v[k] -= cg[k];
-        d = dot3f(v, v);
+        d = sim_dot3(v, v);
         if (d > o->radius) o->radius = d;
     }
     o->radius = sqrtf(o->radius);
@@ -587,7 +584,7 @@ int objects_add(const char *name, int type, int number, const GmtMesh *mesh, int
     }
     obj_defaults(o, type);
     if (type == OBJ_SIGN) {
-        /* A sign's inertia is its mesh box's (sub_443A50): (m / 12)(dy^2 + dz^2)... */
+        /* A sign's inertia is its mesh box's: (m / 12)(dy^2 + dz^2)... */
         float dx = hi[0] - lo[0], dy = hi[1] - lo[1], dz = hi[2] - lo[2];
         o->inertia[0] = o->mass / 12.0f * (dy * dy + dz * dz);
         o->inertia[1] = o->mass / 12.0f * (dx * dx + dz * dz);
@@ -614,10 +611,10 @@ static void gdb_override(Obj *o, const char *key) {
     }
 }
 
-/* The contact points of a mesh object (sub_558680): the vertices of its largest mesh, the farthest from the origin
-   first, then each time the one farthest from those already taken (the first of equals), 8 at most; each pushed out
-   from the origin by the sag s = (m / k) sqrt 2 + 0.015 m when it lies beyond s, the reach the farthest of those; then
-   the origin is point 0 and the first one taken comes last. */
+/* The contact points of a mesh object: the vertices of its largest mesh, the farthest from the origin first, then each
+   time the one farthest from those already taken (the first of equals), 8 at most; each pushed out from the origin by
+   the sag s = (m / k) sqrt 2 + 0.015 m when it lies beyond s, the reach the farthest of those; then the origin is point
+   0 and the first one taken comes last. */
 static void obj_mesh_points(Obj *o) {
     float pts[OBJ_PTS][3], sag = (float)((double)o->mass / (double)o->spring * 1.4142135623730951 + 0.015);
     int n = 0, want = o->nbig < 8 ? o->nbig : 8, i, j;
@@ -644,7 +641,7 @@ static void obj_mesh_points(Obj *o) {
         memcpy(pts[n++], bp, sizeof(bp));
     }
     for (i = 0; i < n; i++) {
-        float d = sqrtf(dot3f(pts[i], pts[i]));
+        float d = sqrtf(sim_dot3(pts[i], pts[i]));
         if (d > sag) {
             float e = d + sag, f = e / d;
             if (e > o->reach) o->reach = e;
@@ -657,8 +654,8 @@ static void obj_mesh_points(Obj *o) {
     o->npts = n > 0 ? n + 1 : 0;
 }
 
-/* A wheel's nine points (sub_558370): its cylinder's half width (half the box's x) and radius (half the larger of its y
-   and z), each with the sag m / k; the reach their diagonal. The points follow the wheel's turn (wheel_points). */
+/* A wheel's nine points: its cylinder's half width (half the box's x) and radius (half the larger of its y and z), each
+   with the sag m / k; the reach their diagonal. The points follow the wheel's turn (wheel_points). */
 static void obj_wheel_shape(Obj *o) {
     float s = o->mass / o->spring, ey = o->hi[1] - o->lo[1], ez = o->hi[2] - o->lo[2];
     o->wheel_x = (o->hi[0] - o->lo[0]) * 0.5f + s;
@@ -668,8 +665,8 @@ static void obj_wheel_shape(Obj *o) {
     memset(o->pts, 0, sizeof(o->pts));
 }
 
-/* A wheel's points at its turn (sub_558470): the world's down in the wheel's plane (y, z), d; the side of x that is lower;
-   on that side the rim down, at +90 degrees, up, at -90 degrees, and the hub; on the other side the rim down, +90, -90. */
+/* A wheel's points at its turn: the world's down in the wheel's plane (y, z), d; the side of x that is lower; on that
+   side the rim down, at +90 degrees, up, at -90 degrees, and the hub; on the other side the rim down, +90, -90. */
 static void wheel_points(Obj *o, const preal rot[9]) {
     preal down[3] = {-rot[1], -rot[4], -rot[7]}, l = PR_SQRT(down[1] * down[1] + down[2] * down[2]), x = o->wheel_x, dy, dz;
     if (down[0] < 0) x = -x;
@@ -707,8 +704,8 @@ void objects_finish(void) {
     /* Small, and needed: the instant replay keeps the live state there. */
     g_saved = g_n > 0 ? xmalloc((size_t)g_n * sizeof(ObjState)) : 0;
     if (g_saved) memset(g_saved, 0, (size_t)g_n * sizeof(ObjState));
-    /* Into the grid's sleeping lists in the game's order of creation (sub_444640): the cones, the posts, the signs, the
-       track's wheels, wings and parts, each type by its number. */
+    /* Into the grid's sleeping lists in the game's order of creation: the cones, the posts, the signs, the track's
+       wheels, wings and parts, each type by its number. */
     for (i = 0; i < g_n; i++) obj_place(&g_obj[i]);
     for (t = 0; t < OBJ_TYPES; t++) {
         int num, best;
@@ -799,9 +796,8 @@ void objects_record(int on) {
 
 /* ---------- the road (spec 4.4, 4.6): the nearest AIW waypoint and its widths ---------- */
 
-/* The nearest waypoint as the game finds it for an object (sub_41AEE0 with the collision widths; track_nearest_wp): from
-   the last one, else a full search. Until 16 November 2026 (night) the port walked downhill over the neighbours by the
-   horizontal distance to the line point, with a full search beyond 20 m. */
+/* The nearest waypoint as the game finds it for an object (with the collision widths; track_nearest_wp): from the last
+   one, else a full search. */
 static int wp_nearest(int hint, const preal p[3]) {
     float q[3] = {(float)p[0], (float)p[1], (float)p[2]};
     return track_nearest_wp(q, hint, 0);
@@ -813,8 +809,8 @@ static preal wp_lateral(const TrackPoint *t, const preal p[3]) {
     return (p[0] - wx) * t->px + (p[1] - wy) * t->py + (p[2] - wz) * t->pz;
 }
 
-/* Taken away when stopped (sub_557890: the nearest waypoint searched again): a cone, post or sign whose offset from the
-   road's edge on its side (the road widths) is under its reach + 1 m; a car's part always (sub_519CA0). */
+/* Taken away when stopped (the nearest waypoint searched again): a cone, post or sign whose offset from the road's edge
+   on its side (the road widths) is under its reach + 1 m; a car's part always. */
 static int obj_removable(const Obj *o) {
     TrackPoint t;
     preal lat;
@@ -827,9 +823,9 @@ static int obj_removable(const Obj *o) {
     return o->reach + PR(1.0) > lat;
 }
 
-/* On the road's surface (sub_558BF0): within the AIW's collision widths (the smallest of the waypoint and its two
-   neighbours on each side) less the segments' radius and 0.5 m. The nearest waypoint is searched again once the
-   object has moved 0.75 m. */
+/* On the road's surface: within the AIW's collision widths (the smallest of the waypoint and its two neighbours on each
+   side) less the segments' radius and 0.5 m. The nearest waypoint is searched again once the object has moved 0.75
+   m. */
 static int obj_on_road(Obj *o, const preal pos[3], preal rseg) {
     TrackPoint t, q;
     preal d[3], lat, wl, wr, rr = rseg + PR(0.5);
@@ -860,7 +856,7 @@ static void obj_event(Obj *o, double t) {
     if (!g_record || (o->car >= 0 && o->number < 0)) return;
     r.number = o->car >= 0 ? o->number : k_reserved[o->type] + o->number;
     r.t = t;
-    /* The state before this event goes with it (bits 27..28), then it is "written" (sub_441C90). */
+    /* The state before this event goes with it (bits 27..28), then it is "written". */
     r.state = o->s.rp_state;
     o->s.rp_state = 1;
     to_float(r.pos, o->s.pos, 3);
@@ -888,8 +884,8 @@ static void obj_place(Obj *o) {
 
 void objects_reset(void) {
     int i, t;
-    /* The track's objects (sub_4440C0, sub_443E60): back to their pose, out of the awake list or the sleeping lists,
-       into the sleeping lists again, in the order of creation. The cars' parts are taken away. */
+    /* The track's objects: back to their pose, out of the awake list or the sleeping lists, into the sleeping lists
+       again, in the order of creation. The cars' parts are taken away. */
     for (i = g_track_n; i < g_n; i++) {
         obj_unlist(i);
         obj_free_mesh(&g_obj[i]);
@@ -916,8 +912,8 @@ void objects_reset(void) {
     g_last_pass = -1.0e30;
 }
 
-/* A sleeping object wakes (sub_443D40): its rest state at its last event (5 s back at most) and its state just before
-   the hit go to the replay; it joins the awake list. */
+/* A sleeping object wakes: its rest state at its last event (5 s back at most) and its state just before the hit go to
+   the replay; it joins the awake list. */
 static void obj_wake(int id, double now) {
     Obj *o = &g_obj[id];
     if (o->wake_at >= 0) return;
@@ -932,9 +928,8 @@ static void obj_wake(int id, double now) {
     g_st_hits++;
 }
 
-/* An impulse J at the world point p (sub_444000, sub_558B70): the object wakes, its last hit is now and it is kept
-   awake for its hold; the impulse goes into its velocity (J / m) and its angular momentum (r x J, sub_6248A0), the spin
-   following from the momentum. */
+/* An impulse J at the world point p: the object wakes, its last hit is now and it is kept awake for its hold; the
+   impulse goes into its velocity (J / m) and its angular momentum (r x J), the spin following from the momentum. */
 static void obj_hit(int id, const preal j[3], const preal p[3], double now) {
     Obj *o = &g_obj[id];
     preal r[3], tq[3];
@@ -952,13 +947,13 @@ static void obj_hit(int id, const preal j[3], const preal p[3], double now) {
     inv_inertia(o, o->s.rot, o->s.mom, o->s.avel);
 }
 
-/* An object moved by d along n (sub_441BC0, sub_557810): its pose, without speed. */
+/* An object moved by d along n: its pose, without speed. */
 static void obj_move(Obj *o, const preal n[3], preal d) {
     int k;
     for (k = 0; k < 3; k++) o->s.pos[k] += n[k] * d;
 }
 
-/* ---------- the ground (sub_558BF0) ---------- */
+/* ---------- the ground ---------- */
 
 /* A ground contact of a segment: the point where it goes under the surface and the normal there. */
 typedef struct Hit {
@@ -1060,11 +1055,10 @@ static void ground_hits(Obj *o, const preal pos[3], const preal rot[9], const pr
     }
 }
 
-/* Forces of one evaluation at the given state (sub_558BF0): gravity; drag -c v^2 by axis on the speed and the spin, the
-   vector of the squares held to 16384; the ground at points 1.. of the evaluation's hits: depth d = (H - F).n,
-   F = k d - c v_n while d >= 0 (halved when it pulls; 0 when d < 0), held to 131072 N, friction mu F against the
-   point's velocity along the surface (held to 1 m/s), at C = (H + F) / 2; several contacts share the largest
-   (largest / sum). */
+/* Forces of one evaluation at the given state: gravity; drag -c v^2 by axis on the speed and the spin, the vector of
+   the squares held to 16384; the ground at points 1.. of the evaluation's hits: depth d = (H - F).n, F = k d - c v_n
+   while d >= 0 (halved when it pulls; 0 when d < 0), held to 131072 N, friction mu F against the point's velocity along
+   the surface (held to 1 m/s), at C = (H + F) / 2; several contacts share the largest (largest / sum). */
 static void forces(const Obj *o, const preal pos[3], const preal rot[9], const preal vel[3], const preal avel[3], const Hit *hits, preal f[3],
                    preal tq[3]) {
     preal fc[OBJ_PTS][3], fmag[OBJ_PTS], arm[OBJ_PTS][3], sq[3], l2, fmax = 0, fsum = 0;
@@ -1130,16 +1124,16 @@ static void forces(const Obj *o, const preal pos[3], const preal rot[9], const p
     }
 }
 
-/* One step of 12.5 ms by the midpoint (sub_558BF0 over the body's sub_623410 and sub_623640). The body carries its
-   place, axes, velocity and angular momentum L; its spin is always I_world^-1 L (the world inverse inertia of its axes
-   of the moment), never integrated on its own. The first evaluation's forces F0 and torque T0 take the start state half
-   a step on (place by the velocity, velocity by F0 / m, axes turned by the spin, L by T0); at that midpoint the second
-   evaluation's F1 and T1 take the start state a whole step on (place by the midpoint velocity, velocity by F1 / m, axes
-   turned by the midpoint spin, L by T1). The first evaluation's segments all start at the origin; at the midpoint the
-   travel segment starts where the last midpoint was (that place kept), its radius the larger of that travel and the
-   reach. After the step, a travel segment that went under the ground at the midpoint puts the origin back over it
-   along its normal (1 cm), takes the whole velocity along that normal away, and the next travel segment starts from
-   that corrected place. */
+/* One step of 12.5 ms by the midpoint (as the game's object step does). The body carries its place, axes, velocity and
+   angular momentum L; its spin is always I_world^-1 L (the world inverse inertia of its axes of the moment), never
+   integrated on its own. The first evaluation's forces F0 and torque T0 take the start state half a step on (place by
+   the velocity, velocity by F0 / m, axes turned by the spin, L by T0); at that midpoint the second evaluation's F1 and
+   T1 take the start state a whole step on (place by the midpoint velocity, velocity by F1 / m, axes turned by the
+   midpoint spin, L by T1). The first evaluation's segments all start at the origin; at the midpoint the travel segment
+   starts where the last midpoint was (that place kept), its radius the larger of that travel and the reach. After the
+   step, a travel segment that went under the ground at the midpoint puts the origin back over it along its normal (1
+   cm), takes the whole velocity along that normal away, and the next travel segment starts from that corrected
+   place. */
 static void obj_step(Obj *o) {
     ObjState *s = &o->s;
     Hit hits[OBJ_PTS];
@@ -1176,7 +1170,7 @@ static void obj_step(Obj *o) {
     inv_inertia(o, s->rot, s->mom, s->avel);
     {
         /* The sleep's third and fourth tests read the last evaluation's force and torque, the torque through the world
-           inverse inertia of the new axes (sub_559C50). */
+           inverse inertia of the new axes. */
         preal iwt[3];
         inv_inertia(o, s->rot, tq, iwt);
         s->f2 = dot3(f, f) / o->mass;
@@ -1188,7 +1182,7 @@ static void obj_step(Obj *o) {
         for (k = 0; k < 3; k++) dv[k] = hits[0].h[k] - (p0[k] + s->pos[k]);
         up = dot3(dv, hits[0].n) + PR(0.01);
         obj_move(o, hits[0].n, up);
-        /* The place moved is also where the next travel segment starts (sub_557810 writes it there). */
+        /* The place moved is also where the next travel segment starts (as the game writes it there). */
         memcpy(s->old, s->pos, sizeof(s->old));
         vn = dot3(s->vel, hits[0].n);
         for (k = 0; k < 3; k++) s->vel[k] -= vn * hits[0].n[k];
@@ -1204,7 +1198,7 @@ static int obj_finite(const ObjState *s) {
     return sum - sum == PR(0.0);
 }
 
-/* One awake object at the pass (sub_559C50). Returns 0 when it leaves the awake list. */
+/* One awake object at the pass. Returns 0 when it leaves the awake list. */
 static int obj_advance(int id, double now) {
     Obj *o = &g_obj[id];
     ObjState *s = &o->s;
@@ -1281,20 +1275,20 @@ void objects_advance(double now) {
     g_last_pass = now;
     g_integrated_prev = g_integrated;
     g_integrated = 0;
-    /* The awake lists of the cells are made again (sub_446430), in the awake list's order. */
+    /* The awake lists of the cells are made again, in the awake list's order. */
     for (i = 0; i < 64; i++) g_cell[i].na = 0;
     for (i = 0; i < g_nwake; i++) {
         int e = g_wake[i];
         if (e >= 0) {
             Obj *o = &g_obj[e];
             int stay = o->s.gone ? 0 : obj_advance(e, now);
-            /* Moved by this step: written again at the next frame of a recording (sub_441F00). */
+            /* Moved by this step: written again at the next frame of a recording. */
             if (stay) o->s.rp_state = 0;
             cells_of(o->s.pos, o->radius, o->cell);
             cells_add(e, o->cell, 1);
             o->list = 1;
             if (!stay) {
-                /* It leaves (sub_441C90, sub_443E30): its event, then the sleeping lists; the last one takes its place. */
+                /* It leaves: its event, then the sleeping lists; the last one takes its place. */
                 obj_event(o, now);
                 obj_list_sleep(e);
                 i--;
@@ -1318,11 +1312,11 @@ double objects_tick_due(double now) {
     return g_last_pass + 0.05 <= now ? g_last_pass + 0.025 : 0;
 }
 
-/* ---------- contacts with a car (spec_collisions_joueur 12.1, 12.2; sub_59AC10) ---------- */
+/* ---------- contacts with a car (spec_collisions_joueur 12.1, 12.2) ---------- */
 
-/* The query of a car's pass (sub_446940): the entries of the cells of the square p +- rq, x then z, each cell's awake
-   ones then its sleeping ones, each once, the car itself left out; an object only when its sphere meets the query's.
-   Cars as -2 - key (their sphere is the caller's). */
+/* The query of a car's pass: the entries of the cells of the square p +- rq, x then z, each cell's awake ones then its
+   sleeping ones, each once, the car itself left out; an object only when its sphere meets the query's. Cars as -2 - key
+   (their sphere is the caller's). */
 static int cb_candidates(int self, const float pf[3], float rq, int *out, int cap) {
     int c[4], x, z, i, n = 0;
     preal rr, p[3];
@@ -1378,7 +1372,7 @@ static int cb_body(int obj, PhysObjBody *b) {
     return 1;
 }
 
-/* H inside the face a, b, c (normal nn = (c - a) x (b - a)) as the game tests it (sub_5DC310). */
+/* H inside the face a, b, c (normal nn = (c - a) x (b - a)) as the game tests it. */
 static int tri_inside(const float *a, const float *b, const float *c, const preal nn[3], const preal h[3]) {
     const float *v[3];
     preal ax = PR_FABS(nn[0]), ay = PR_FABS(nn[1]), az = PR_FABS(nn[2]), sg;
@@ -1399,8 +1393,8 @@ static int tri_inside(const float *a, const float *b, const float *c, const prea
     return 1;
 }
 
-/* Segments from st (one start) to ends[] against an object's CollTarget triangles at its pose (sub_5DC880): one-sided,
-   the last cut in the triangles' order kept for a segment. Fills hp, hn (world) of the segments cut; their mask. */
+/* Segments from st (one start) to ends[] against an object's CollTarget triangles at its pose: one-sided, the last cut
+   in the triangles' order kept for a segment. Fills hp, hn (world) of the segments cut; their mask. */
 static unsigned obj_cut(const Obj *o, const preal st[3], const preal (*ends)[3], int n, preal (*hp)[3], preal (*hn)[3]) {
     preal sl[3], q[3], fl[32][3];
     unsigned mask = 0;
@@ -1440,8 +1434,7 @@ static unsigned obj_cut(const Obj *o, const preal st[3], const preal (*ends)[3],
     return mask;
 }
 
-/* A sign (spec 12.2; sub_441A70 case 2): the car's segments, started 0.025 s of the sign's speed ahead, against its
-   triangles. */
+/* A sign (spec 12.2): the car's segments, started 0.025 s of the sign's speed ahead, against its triangles. */
 static unsigned cb_cut(const PhysObjCar *car, int obj, float (*hp)[3], float (*hn)[3]) {
     const Obj *o;
     preal st[3], ends[32][3], p[32][3], q[32][3];
@@ -1460,12 +1453,12 @@ static unsigned cb_cut(const PhysObjCar *car, int obj, float (*hp)[3], float (*h
     return mask;
 }
 
-/* Cone, post, wheel, wing, part (spec 12.1; sub_59AC10): the object's centre within the car's box widened by the
-   object's radius; then the vertices of its first mesh, in the car's frame from the CG, strictly inside the box; the
-   nearest the CG is kept. Push: from that vertex towards the CG's far side, R_grid - distance (R_grid = R_max + 0.1 m),
-   plus the way out through the nearer of the x and z faces; depth 10 % of it, the normal the push (up without one),
-   the car pushed along it; C the vertex less the depth along it. The impulse: the car's point speed along the surface
-   (no wheel) less the object's whole speed, held to 1 m/s; mu 0.2; both effective masses. */
+/* Cone, post, wheel, wing, part (spec 12.1): the object's centre within the car's box widened by the object's radius;
+   then the vertices of its first mesh, in the car's frame from the CG, strictly inside the box; the nearest the CG is
+   kept. Push: from that vertex towards the CG's far side, R_grid - distance (R_grid = R_max + 0.1 m), plus the way out
+   through the nearer of the x and z faces; depth 10 % of it, the normal the push (up without one), the car pushed along
+   it; C the vertex less the depth along it. The impulse: the car's point speed along the surface (no wheel) less the
+   object's whole speed, held to 1 m/s; mu 0.2; both effective masses. */
 static int cb_vertex(const PhysObjCar *car, int obj, PhysObjContact *q) {
     const Obj *o;
     preal best = PR(3.4028235e38), qb[3] = {0, 0, 0}, d, len, push[3], dir[3], no[3], ql[3], dv[3], ex, ez;
@@ -1560,8 +1553,8 @@ static int cb_vertex(const PhysObjCar *car, int obj, PhysObjContact *q) {
     return 1;
 }
 
-/* The object's side of a car's record (sub_444000 for the object): the opposite impulse at the point (it wakes), and its
-   part of the depth along -n, once the car's records are done. */
+/* The object's side of a car's record: the opposite impulse at the point (it wakes), and its part of the depth along
+   -n, once the car's records are done. */
 static void cb_react(const PhysObjContact *c, float j, float delta) {
     Obj *o;
     preal imp[3], cc[3], cn[3];
@@ -1584,12 +1577,11 @@ const PhysObjects *objects_phys(void) {
     return &k_phys;
 }
 
-/* ---------- objects against objects (sub_557A60, sub_557E50) ----------
-   Each object of the awake list (those woken meanwhile too) meets, in the grid's order, the objects within
-   max(0.05 |v|, its reach) of it: its segments (the travel one from 0.025 s of the speed difference ahead, the others
-   from its origin to its points) against the other's CollTarget triangles. A record per segment cut: C = (H + F) / 2,
-   the face's normal, depth (H - F).n; the whole speed difference held to 1 m/s, mu 0.25, both effective masses; 16 at
-   most. Shared (max / sum), the impulses to both, then the depth by the masses. */
+/* ---------- objects against objects ---------- Each object of the awake list (those woken meanwhile too) meets, in the
+   grid's order, the objects within max(0.05 |v|, its reach) of it: its segments (the travel one from 0.025 s of the
+   speed difference ahead, the others from its origin to its points) against the other's CollTarget triangles. A record
+   per segment cut: C = (H + F) / 2, the face's normal, depth (H - F).n; the whole speed difference held to 1 m/s, mu
+   0.25, both effective masses; 16 at most. Shared (max / sum), the impulses to both, then the depth by the masses. */
 typedef struct OORec {
     int other, k;
     preal c[3], n[3], delta, j, e[3];
@@ -1710,7 +1702,7 @@ void objects_pass(double now) {
     g_st_us += (unsigned)(prof_now() - t0);
 }
 
-/* ---------- the cars' parts (spec_circuits 4.9; sub_445A50, sub_443510, sub_4418D0, sub_444220) ---------- */
+/* ---------- the cars' parts (spec_circuits 4.9) ---------- */
 
 static ObjPartSource g_part_src;
 static ObjSlotCar g_slot_car;
@@ -1720,12 +1712,11 @@ void objects_set_part_source(ObjPartSource src, ObjSlotCar car_of_slot) {
     g_slot_car = car_of_slot;
 }
 
-/* The object of a car's piece set up from the car's instance (sub_443510 on it): its mesh, its values (the type's at the
-   first time, else those it had) under the GDB's keys (the type's, then the instance's name), its contact points from
-   them (the object's reset, vt[0]); then, when given, the damage file's seven values over them (sub_4418D0). The same
-   object comes back for the same piece, in the lists it was in. -1 when the car has no such instance. pivot gets where
-   its instance was (its grid centre until the next pass, sub_441730): the instance's pivot on the car the first time,
-   its last place after. */
+/* The object of a car's piece set up from the car's instance: its mesh, its values (the type's at the first time, else
+   those it had) under the GDB's keys (the type's, then the instance's name), its contact points from them (the object's
+   reset, vt[0]); then, when given, the damage file's seven values over them. The same object comes back for the same
+   piece, in the lists it was in. -1 when the car has no such instance. pivot gets where its instance was (its grid
+   centre until the next pass): the instance's pivot on the car the first time, its last place after. */
 static int obj_part_make(int car, int type, int index, const float coll[7], float pivot[3]) {
     ObjPartMesh m;
     Obj *o, keep;
@@ -1817,7 +1808,7 @@ static int obj_part_make(int car, int type, int index, const float coll[7], floa
     return id;
 }
 
-/* Into the awake list (sub_443E00) when not in it: out of the sleeping lists, into the awake ones at the cells of c. */
+/* Into the awake list when not in it: out of the sleeping lists, into the awake ones at the cells of c. */
 static void obj_part_wake(int id, const preal c[3]) {
     Obj *o = &g_obj[id];
     if (o->wake_at >= 0) return;
@@ -1828,9 +1819,9 @@ static void obj_part_wake(int id, const preal c[3]) {
     o->list = 1;
 }
 
-/* A piece knocked off (physics.c through PhysObjects.launch; sub_445A50, sub_444220): its life ends Parts Duration (PLR,
-   1 000 s) from now, its last stop is now and its hold runs from now (set before the state, nothing goes to the replay:
-   the replay has the piece from its first stop); it takes the launch state and joins the awake list at once. */
+/* A piece knocked off (physics_damage.c through PhysObjects.launch): its life ends Parts Duration (PLR, 1 000 s) from
+   now, its last stop is now and its hold runs from now (set before the state, nothing goes to the replay: the replay
+   has the piece from its first stop); it takes the launch state and joins the awake list at once. */
 static void cb_launch(int car, int type, int index, const float coll[7], const float pos[3], const float rot[9], const float vel[3],
                       const float spin[3]) {
     float c0[3];
@@ -1852,38 +1843,17 @@ static void cb_launch(int car, int type, int index, const float coll[7], const f
     to_preal(o->s.old, pos, 3);
     to_preal(o->s.rot, rot, 9);
     to_preal(o->s.vel, vel, 3);
-    /* The spin given, the angular momentum from it with the axes just set (sub_444220: the pose, then sub_624710). */
+    /* The spin given, the angular momentum from it with the axes just set (the pose). */
     to_preal(w, spin, 3);
     set_spin(o, w);
     memcpy(o->pos0, pos, sizeof(o->pos0));
     to_preal(c0p, c0, 3);
     obj_part_wake(id, c0p);
-    /* A wake (sub_443E00) for the counts. */
+    /* A wake for the counts. */
     g_st_hits++;
 }
 
-int objects_part_of(int car, int type, int index) {
-    int i;
-    for (i = g_track_n; i < g_n; i++) {
-        const Obj *o = &g_obj[i];
-        if (o->car == car && o->type == type && o->index == index && o->s.used && !o->s.gone) return i;
-    }
-    return -1;
-}
-
-void objects_parts_drop(int car) {
-    int i;
-    for (i = g_track_n; i < g_n; i++) {
-        Obj *o = &g_obj[i];
-        if (o->car != car || !o->s.used) continue;
-        obj_unlist(i);
-        o->s.used = 0;
-        o->s.gone = 1;
-    }
-}
-
-/* Each frame of a recording (sub_441F00): every awake object once a quarter of a second, else those moved since their
-   last event. */
+/* Each frame of a recording: every awake object once a quarter of a second, else those moved since their last event. */
 static double g_rp_all_t = -1.0e30;
 
 void objects_replay_frame(double now) {
@@ -1941,9 +1911,9 @@ void objects_scan_begin(int mode) {
     for (i = 0; i < g_n; i++) g_obj[i].s.ev_t = mode == 2 ? 1.0e30 : -1.0e30;
 }
 
-/* An event puts the object back in the recorded state and wakes it (sub_444220); its physics plays it on to the next
-   one. A state at 1e9 m is a removal. A car's piece not in the awake list is first set up again from the car's instance
-   (sub_445660 -> sub_443510: the type's and the GDB's values, not the damage file's). */
+/* An event puts the object back in the recorded state and wakes it; its physics plays it on to the next one. A state at
+   1e9 m is a removal. A car's piece not in the awake list is first set up again from the car's instance (the type's and
+   the GDB's values, not the damage file's). */
 static void obj_take_event(int id, const ReplayObject *r, double now, int mode);
 
 void objects_replay_event(int type, const void *data, int size, double now, int mode) {

@@ -1,4 +1,9 @@
-/* SPDX-License-Identifier: GPL-3.0-or-later */
+/* SPDX-License-Identifier: MPL-2.0 */
+/* Copyright (c) 2026 retromodding90 and the Open-rFactor contributors */
+/* The archives' formats (modarc.h; PORTING "Mod archives (port choice)"). A zip is read from its central directory
+   (zip64 included: an archive or a member past 4 GiB), its members stored (method 0) or deflated (8) unpacked by zlib;
+   a 7z from its header by the LZMA SDK's reader (7zArcIn.c), its blocks decoded by its LZMA and LZMA2 decoders as
+   streams, or by its block decoder (7zDec.c: BCJ, BCJ2, the branch filters, delta) in memory. */
 #include "modarc.h"
 
 #include <stdlib.h>
@@ -7,33 +12,14 @@
 
 #include <zlib.h>
 
+#include "byteorder.h"
+#include "reason.h"
 #include "third_party/lzma/7z.h"
 #include "third_party/lzma/7zCrc.h"
 #include "third_party/lzma/LzmaDec.h"
 #include "third_party/lzma/Lzma2Dec.h"
 
-/* The archives' formats (modarc.h; PORTING "Mod archives (port choice)"). A zip is read from its central directory
-   (zip64 included: an archive or a member past 4 GiB), its members stored (method 0) or deflated (8) unpacked by zlib;
-   a 7z from its header by the LZMA SDK's reader (7zArcIn.c), its blocks decoded by its LZMA and LZMA2 decoders as
-   streams, or by its block decoder (7zDec.c: BCJ, BCJ2, the branch filters, delta) in memory. */
-
 #define SLICE (256u * 1024u)
-
-static uint16_t rd16(const uint8_t *p) {
-    return (uint16_t)(p[0] | (p[1] << 8));
-}
-
-static uint32_t rd32(const uint8_t *p) {
-    return (uint32_t)p[0] | ((uint32_t)p[1] << 8) | ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24);
-}
-
-static uint64_t rd64(const uint8_t *p) {
-    return (uint64_t)rd32(p) | ((uint64_t)rd32(p + 4) << 32);
-}
-
-static void say(char *err, size_t cap, const char *text) {
-    if (err && cap) snprintf(err, cap, "%s", text);
-}
 
 int arc_kind(const uint8_t *h, size_t n) {
     if (n >= 4 && h[0] == 'P' && h[1] == 'K' && ((h[2] == 3 && h[3] == 4) || (h[2] == 5 && h[3] == 6))) return ARC_ZIP;
@@ -244,8 +230,8 @@ static int over_add(ArcList *l, int entry, const uint8_t *v, size_t len) {
     }
     o = &l->over[l->nover];
     o->entry = entry;
-    o->crc = rd32(v + 4);
-    o->size = rd64(v + 8);
+    o->crc = read_le32(v + 4);
+    o->size = read_le64(v + 8);
     o->note = malloc(len - 16 + 1);
     if (!o->note) return 0;
     memcpy(o->note, v + 16, len - 16);
@@ -266,54 +252,54 @@ const ArcOver *arc_over(const ArcList *l, int entry) {
     return 0;
 }
 
-static int zip_list(ArcList *l, const ArcIo *io, char *err, size_t cap) {
-    uint8_t *tail = 0, *cd = 0;
-    size_t tn = io->size < 65557 ? (size_t)io->size : 65557, i, at;
+/* The central directory's count of entries, size and place, read from the end of the zip (its zip64 record when the
+   end says so). 0, with the reason, when it has none. */
+static int zip_directory_place(const ArcIo *io, uint64_t *n_out, uint64_t *cd_size_out, uint64_t *cd_off_out, char *err,
+                               size_t cap) {
+    uint8_t *tail = 0;
+    size_t tn = io->size < 65557 ? (size_t)io->size : 65557;
     uint64_t eocd = 0, n, cd_size, cd_off;
     long k;
-    int found = 0, ok = 0;
-    Build b;
-    memset(&b, 0, sizeof(b));
-    b.l = l;
+    int found = 0;
     if (tn < 22) {
-        say(err, cap, "too short for a zip");
+        reason_set(err, cap, "too short for a zip");
         return 0;
     }
     tail = malloc(tn);
     if (!tail || !io->pread(io->ctx, tail, tn, io->size - tn)) {
-        say(err, cap, "its end could not be read");
+        reason_set(err, cap, "its end could not be read");
         free(tail);
         return 0;
     }
     for (k = (long)tn - 22; k >= 0; k--) {
-        if (rd32(tail + k) == 0x06054b50u) {
+        if (read_le32(tail + k) == 0x06054b50u) {
             found = 1;
             break;
         }
     }
     if (!found) {
-        say(err, cap, "no end of central directory (not a zip, or cut short)");
+        reason_set(err, cap, "no end of central directory (not a zip, or cut short)");
         free(tail);
         return 0;
     }
     eocd = io->size - tn + (uint64_t)k;
-    if (rd16(tail + k + 4) != 0 || rd16(tail + k + 6) != 0) {
-        say(err, cap, "a zip on several disks");
+    if (read_le16(tail + k + 4) != 0 || read_le16(tail + k + 6) != 0) {
+        reason_set(err, cap, "a zip on several disks");
         free(tail);
         return 0;
     }
-    n = rd16(tail + k + 10);
-    cd_size = rd32(tail + k + 12);
-    cd_off = rd32(tail + k + 16);
+    n = read_le16(tail + k + 10);
+    cd_size = read_le32(tail + k + 12);
+    cd_off = read_le32(tail + k + 16);
     if (n == 0xFFFF || cd_size == 0xFFFFFFFFu || cd_off == 0xFFFFFFFFu) {
         uint8_t loc[20], z[56];
-        if (eocd >= 20 && io->pread(io->ctx, loc, 20, eocd - 20) && rd32(loc) == 0x07064b50u &&
-            io->pread(io->ctx, z, 56, rd64(loc + 8)) && rd32(z) == 0x06064b50u) {
-            n = rd64(z + 32);
-            cd_size = rd64(z + 40);
-            cd_off = rd64(z + 48);
+        if (eocd >= 20 && io->pread(io->ctx, loc, 20, eocd - 20) && read_le32(loc) == 0x07064b50u &&
+            io->pread(io->ctx, z, 56, read_le64(loc + 8)) && read_le32(z) == 0x06064b50u) {
+            n = read_le64(z + 32);
+            cd_size = read_le64(z + 40);
+            cd_off = read_le64(z + 48);
         } else if (cd_size == 0xFFFFFFFFu || cd_off == 0xFFFFFFFFu) {
-            say(err, cap, "a zip64 record is missing");
+            reason_set(err, cap, "a zip64 record is missing");
             free(tail);
             return 0;
         } else {
@@ -322,13 +308,28 @@ static int zip_list(ArcList *l, const ArcIo *io, char *err, size_t cap) {
         }
     }
     free(tail);
+    *n_out = n;
+    *cd_size_out = cd_size;
+    *cd_off_out = cd_off;
+    return 1;
+}
+
+static int zip_list(ArcList *l, const ArcIo *io, char *err, size_t cap) {
+    uint8_t *cd = 0;
+    size_t i, at;
+    uint64_t n, cd_size, cd_off;
+    int ok = 0;
+    Build b;
+    memset(&b, 0, sizeof(b));
+    b.l = l;
+    if (!zip_directory_place(io, &n, &cd_size, &cd_off, err, cap)) return 0;
     if (cd_off + cd_size > io->size || cd_size > (512u << 20) || n > 4000000u) {
-        say(err, cap, "its central directory is out of the file");
+        reason_set(err, cap, "its central directory is out of the file");
         return 0;
     }
     cd = malloc(cd_size ? (size_t)cd_size : 1);
     if (!cd || (cd_size && !io->pread(io->ctx, cd, (size_t)cd_size, cd_off))) {
-        say(err, cap, "its central directory could not be read");
+        reason_set(err, cap, "its central directory could not be read");
         free(cd);
         return 0;
     }
@@ -342,16 +343,16 @@ static int zip_list(ArcList *l, const ArcIo *io, char *err, size_t cap) {
         int dir, utf8;
         size_t j, rn = 0, over_len = 0;
         ArcEntry *e;
-        if (rd32(h) != 0x02014b50u) break;
-        flags = rd16(h + 8);
-        method = rd16(h + 10);
-        nlen = rd16(h + 28);
-        xlen = rd16(h + 30);
-        clen = rd16(h + 32);
+        if (read_le32(h) != 0x02014b50u) break;
+        flags = read_le16(h + 8);
+        method = read_le16(h + 10);
+        nlen = read_le16(h + 28);
+        xlen = read_le16(h + 30);
+        clen = read_le16(h + 32);
         if (at + 46 + (size_t)nlen + xlen + clen > cd_size) break;
-        usize = rd32(h + 24);
-        csize = rd32(h + 20);
-        lho = rd32(h + 42);
+        usize = read_le32(h + 24);
+        csize = read_le32(h + 20);
+        lho = read_le32(h + 42);
         utf8 = (flags & 0x800) != 0;
         x = h + 46 + nlen;
         xe = x + xlen;
@@ -367,20 +368,20 @@ static int zip_list(ArcList *l, const ArcIo *io, char *err, size_t cap) {
         }
         raw[rn] = 0;
         while (x + 4 <= xe) {
-            uint16_t tag = rd16(x), len = rd16(x + 2);
+            uint16_t tag = read_le16(x), len = read_le16(x + 2);
             const uint8_t *v = x + 4;
             if (v + len > xe) break;
             if (tag == 0x0001) {
                 const uint8_t *q = v, *qe = v + len;
                 if (usize == 0xFFFFFFFFu && q + 8 <= qe) {
-                    usize = rd64(q);
+                    usize = read_le64(q);
                     q += 8;
                 }
                 if (csize == 0xFFFFFFFFu && q + 8 <= qe) {
-                    csize = rd64(q);
+                    csize = read_le64(q);
                     q += 8;
                 }
-                if (lho == 0xFFFFFFFFu && q + 8 <= qe) lho = rd64(q);
+                if (lho == 0xFFFFFFFFu && q + 8 <= qe) lho = read_le64(q);
             } else if (tag == 0x7075 && len > 5 && v[0] == 1 && (size_t)len - 5 < sizeof(raw)) {
                 memcpy(raw, v + 5, (size_t)len - 5);
                 raw[len - 5] = 0;
@@ -396,23 +397,23 @@ static int zip_list(ArcList *l, const ArcIo *io, char *err, size_t cap) {
             continue;
         }
         /* A folder: its name ends with a separator (or the DOS folder bit with no data). */
-        if (!dir && (rd32(h + 38) & 0x10u) && usize == 0 && csize == 0) dir = 1;
+        if (!dir && (read_le32(h + 38) & 0x10u) && usize == 0 && csize == 0) dir = 1;
         e = build_add(&b, name);
         if (!e) {
-            say(err, cap, "out of memory");
+            reason_set(err, cap, "out of memory");
             goto done;
         }
         e->is_dir = (uint8_t)dir;
         e->size = dir ? 0 : usize;
         e->packed = dir ? 0 : csize;
         e->at = lho;
-        e->crc = rd32(h + 16);
+        e->crc = read_le32(h + 16);
         e->has_crc = !dir;
         e->method = method;
-        dos_time(rd16(h + 12), rd16(h + 14), &e->mtime);
+        dos_time(read_le16(h + 12), read_le16(h + 14), &e->mtime);
         if (dir) continue;
         if (over && !over_add(l, l->n - 1, over, over_len)) {
-            say(err, cap, "out of memory");
+            reason_set(err, cap, "out of memory");
             goto done;
         }
         if (flags & 1) unreadable(l, e, "an encrypted member");
@@ -435,8 +436,8 @@ done:
 uint64_t arc_zip_data(const ArcIo *io, const ArcEntry *e) {
     uint8_t h[30];
     uint64_t data;
-    if (!io->pread(io->ctx, h, 30, e->at) || rd32(h) != 0x04034b50u) return 0;
-    data = e->at + 30 + rd16(h + 26) + rd16(h + 28);
+    if (!io->pread(io->ctx, h, 30, e->at) || read_le32(h) != 0x04034b50u) return 0;
+    data = e->at + 30 + read_le16(h + 26) + read_le16(h + 28);
     if (data + e->packed > io->size) return 0;
     return data;
 }
@@ -451,19 +452,19 @@ int arc_unpack_zip(const ArcList *l, const ArcIo *io, int entry, const ArcSink *
     if (!l || entry < 0 || entry >= l->n || l->kind != ARC_ZIP) return 0;
     e = &l->e[entry];
     if (!e->readable || e->is_dir) {
-        say(err, cap, "not a member the port reads");
+        reason_set(err, cap, "not a member the port reads");
         return 0;
     }
     data = arc_zip_data(io, e);
     if (!data) {
-        say(err, cap, "its local header is not there");
+        reason_set(err, cap, "its local header is not there");
         return 0;
     }
     if (!s->begin(s->ctx, entry)) return 1;
     in = malloc(SLICE);
     out = malloc(SLICE);
     if (!in || !out) {
-        say(err, cap, "out of memory");
+        reason_set(err, cap, "out of memory");
         goto end;
     }
     left = e->packed;
@@ -472,7 +473,7 @@ int arc_unpack_zip(const ArcList *l, const ArcIo *io, int entry, const ArcSink *
         while (left) {
             size_t n = left > SLICE ? SLICE : (size_t)left;
             if (!io->pread(io->ctx, in, n, at) || !s->write(s->ctx, in, n)) {
-                say(err, cap, "a read or a write failed");
+                reason_set(err, cap, "a read or a write failed");
                 goto end;
             }
             crc = crc32(crc, in, (uInt)n);
@@ -483,7 +484,7 @@ int arc_unpack_zip(const ArcList *l, const ArcIo *io, int entry, const ArcSink *
     } else {
         memset(&zs, 0, sizeof(zs));
         if (inflateInit2(&zs, -MAX_WBITS) != Z_OK) {
-            say(err, cap, "zlib could not start");
+            reason_set(err, cap, "zlib could not start");
             goto end;
         }
         zinit = 1;
@@ -491,7 +492,7 @@ int arc_unpack_zip(const ArcList *l, const ArcIo *io, int entry, const ArcSink *
             if (zs.avail_in == 0 && left) {
                 size_t n = left > SLICE ? SLICE : (size_t)left;
                 if (!io->pread(io->ctx, in, n, at)) {
-                    say(err, cap, "a read failed");
+                    reason_set(err, cap, "a read failed");
                     goto end;
                 }
                 at += n;
@@ -503,25 +504,25 @@ int arc_unpack_zip(const ArcList *l, const ArcIo *io, int entry, const ArcSink *
             zs.avail_out = SLICE;
             zr = inflate(&zs, Z_NO_FLUSH);
             if (zr != Z_OK && zr != Z_STREAM_END && !(zr == Z_BUF_ERROR && zs.avail_in == 0 && left)) {
-                say(err, cap, "its deflate stream is damaged");
+                reason_set(err, cap, "its deflate stream is damaged");
                 goto end;
             }
             if (SLICE - zs.avail_out) {
                 size_t n = SLICE - zs.avail_out;
                 if (total + n > e->size || !s->write(s->ctx, out, n)) {
-                    say(err, cap, total + n > e->size ? "more bytes than its size" : "a write failed");
+                    reason_set(err, cap, total + n > e->size ? "more bytes than its size" : "a write failed");
                     goto end;
                 }
                 crc = crc32(crc, out, (uInt)n);
                 total += n;
             } else if (zr != Z_STREAM_END && zs.avail_in == 0 && !left) {
-                say(err, cap, "its deflate stream is cut short");
+                reason_set(err, cap, "its deflate stream is cut short");
                 goto end;
             }
         }
     }
-    if (total != e->size) say(err, cap, "not the size its directory gives");
-    else if (e->has_crc && crc != e->crc) say(err, cap, "its CRC does not match");
+    if (total != e->size) reason_set(err, cap, "not the size its directory gives");
+    else if (e->has_crc && crc != e->crc) reason_set(err, cap, "its CRC does not match");
     else ok = 1;
 end:
     if (zinit) inflateEnd(&zs);
@@ -688,7 +689,7 @@ static int sz_list(ArcList *l, const ArcIo *io, char *err, size_t cap) {
     if (!sz || !buf) {
         free(sz);
         free(buf);
-        say(err, cap, "out of memory");
+        reason_set(err, cap, "out of memory");
         return 0;
     }
     if (!g_crc_ready) {
@@ -707,7 +708,7 @@ static int sz_list(ArcList *l, const ArcIo *io, char *err, size_t cap) {
                  : r == SZ_ERROR_MEM ? "out of memory"
                  : r == SZ_ERROR_CRC ? "a CRC error"
                  : "a damaged or cut archive");
-        say(err, cap, why);
+        reason_set(err, cap, why);
         SzArEx_Free(&sz->db, &sz->main.vt);
         free(sz);
         return 0;
@@ -840,218 +841,256 @@ static uint32_t lzma2_dict(unsigned prop) {
     return prop >= 40 ? 0xFFFFFFFFu : (2u | (prop & 1u)) << (prop / 2 + 11);
 }
 
-uint64_t arc_7z_block_memory(const ArcList *l, uint32_t f, int *streamed) {
-    Sz *sz = l ? l->sz : 0;
+/* The router of block f's bytes to its files (in their order in the stream), each fed to sink s. 0 out of memory. */
+static int route_open(Router *r, const ArcList *l, const ArcSink *s, uint32_t f) {
+    int i;
+    memset(r, 0, sizeof(*r));
+    r->l = l;
+    r->s = s;
+    r->files = malloc((size_t)(l->n ? l->n : 1) * sizeof(int));
+    if (!r->files) return 0;
+    for (i = 0; i < l->n; i++) {
+        if (!l->e[i].is_dir && l->e[i].folder == f) r->files[r->count++] = i;
+    }
+    return 1;
+}
+
+/* Files the stream did not reach end, not whole. */
+static void route_end_unreached(Router *r) {
+    while (r->at < r->count) {
+        if (r->open) route_close(r, 0);
+        else r->at++;
+    }
+}
+
+/* A 7z block being unpacked: its archive's list and reader, its block f and its coders, the router to its files, the
+   decoding's allocations counted, its unpacked size, the bytes out so far, its packed stream's place and what is left of
+   it, the buffers (a stream's packed and unpacked slices, a whole block), where to say what is wrong. */
+typedef struct SzUnpack {
+    const ArcList *l;
+    const ArcIo *io;
+    uint32_t f;
     CSzFolder folder;
     const uint8_t *props;
+    Router r;
+    ArcAlloc alloc;
+    uint64_t unpack, total, pack_at, pack_left;
+    uint8_t *in, *out, *whole;
+    char *err;
+    size_t cap;
+} SzUnpack;
+
+/* A block with filters or several coders: the SDK's block decoder, the whole block in memory (mem_cap bytes at most),
+   then routed to its files. 1 when it came whole. */
+static int sz_unpack_whole(SzUnpack *u, uint64_t mem_cap) {
+    Sz *sz = u->l->sz;
+    CLookToRead2 look;
+    ArcSeek seek;
+    uint8_t *buf;
+    SRes res;
     char why[160];
-    uint64_t unpack, dict = 0;
-    int kind;
-    if (streamed) *streamed = 0;
-    if (!sz || f >= l->folders) return 0;
-    kind = folder_kind(&sz->db.db, f, &folder, &props, why, sizeof(why));
-    unpack = SzAr_GetFolderUnpackSize(&sz->db.db, f);
-    if (kind != 1) return kind == 2 ? unpack : 0;
-    if (streamed) *streamed = 1;
-    if (folder.Coders[0].MethodID == M_LZMA && folder.Coders[0].PropsSize >= 5)
-        dict = rd32(props + folder.Coders[0].PropsOffset + 1);
-    else if (folder.Coders[0].MethodID == M_LZMA2 && folder.Coders[0].PropsSize >= 1) {
-        unsigned prop = props[folder.Coders[0].PropsOffset], want = prop > 40 ? 40 : prop;
-        while (want > 0 && lzma2_dict(want - 1) >= (unpack < 4096 ? 4096 : unpack)) want--;
-        return (uint64_t)lzma2_dict(want) + 2 * SLICE;
+    if (u->unpack > mem_cap || (size_t)u->unpack != u->unpack) {
+        snprintf(why, sizeof(why), "a block of %llu MiB with filters, decoded only in memory (at most %llu MiB here)",
+                 (unsigned long long)(u->unpack >> 20), (unsigned long long)(mem_cap >> 20));
+        reason_set(u->err, u->cap, why);
+        return 0;
     }
-    if (dict > unpack) dict = unpack < 4096 ? 4096 : unpack;
-    return dict + 2 * SLICE;
+    u->whole = aa_alloc(&u->alloc.vt, u->unpack ? (size_t)u->unpack : 1);
+    buf = aa_alloc(&u->alloc.vt, 1u << 16);
+    if (!u->whole || !buf) {
+        aa_free(&u->alloc.vt, buf);
+        reason_set(u->err, u->cap, "out of memory for the block");
+        return 0;
+    }
+    look_init(&look, &seek, u->io, buf, 1u << 16);
+    res = SzAr_DecodeFolder(&sz->db.db, u->f, &look.vt, sz->db.dataPos, u->whole, (size_t)u->unpack, &u->alloc.vt);
+    aa_free(&u->alloc.vt, buf);
+    if (res != SZ_OK) {
+        reason_set(u->err, u->cap,
+                   res == SZ_ERROR_CRC ? "the block's CRC does not match" : "the block cannot be decoded");
+        return 0;
+    }
+    route(&u->r, u->whole, (size_t)u->unpack);
+    u->total = u->unpack;
+    return 1;
+}
+
+/* A block's stream being decoded: its decoder (started: 0 a copy, 1 LZMA, 2 LZMA2), the packed slice's bytes in the
+   buffer and those used, the block's CRC so far. */
+typedef struct SzStream {
+    CLzmaDec lz;
+    CLzma2Dec lz2;
+    int started;
+    size_t have, off;
+    uint32_t crc;
+} SzStream;
+
+/* The block's one coder started: a copy needs nothing; LZMA's and LZMA2's dictionary is the block's size when smaller.
+   0 when it cannot start (what is wrong said). */
+static int sz_decoder_start(SzUnpack *u, SzStream *st) {
+    uint32_t method = u->folder.Coders[0].MethodID;
+    const uint8_t *pr = u->props + u->folder.Coders[0].PropsOffset;
+    unsigned psize = u->folder.Coders[0].PropsSize;
+    st->started = 0;
+    if (method == M_LZMA) {
+        uint8_t p5[5];
+        uint32_t dict;
+        if (psize < 5) {
+            reason_set(u->err, u->cap, "an LZMA block without its properties");
+            return 0;
+        }
+        /* The dictionary the decoder holds: the block's size when smaller (nothing further back is ever read). */
+        memcpy(p5, pr, 5);
+        dict = read_le32(p5 + 1);
+        if (dict > u->unpack) dict = (uint32_t)(u->unpack < 4096 ? 4096 : u->unpack);
+        p5[1] = (uint8_t)dict;
+        p5[2] = (uint8_t)(dict >> 8);
+        p5[3] = (uint8_t)(dict >> 16);
+        p5[4] = (uint8_t)(dict >> 24);
+        LzmaDec_Construct(&st->lz);
+        if (LzmaDec_Allocate(&st->lz, p5, 5, &u->alloc.vt) != SZ_OK) {
+            reason_set(u->err, u->cap, "out of memory for the LZMA dictionary");
+            return 0;
+        }
+        LzmaDec_Init(&st->lz);
+        st->started = 1;
+    } else if (method == M_LZMA2) {
+        unsigned prop, want;
+        if (psize < 1 || pr[0] > 40) {
+            reason_set(u->err, u->cap, "an LZMA2 block without its properties");
+            return 0;
+        }
+        prop = pr[0];
+        want = prop;
+        while (want > 0 && lzma2_dict(want - 1) >= (u->unpack < 4096 ? 4096 : u->unpack)) want--;
+        Lzma2Dec_Construct(&st->lz2);
+        if (Lzma2Dec_Allocate(&st->lz2, (Byte)want, &u->alloc.vt) != SZ_OK) {
+            reason_set(u->err, u->cap, "out of memory for the LZMA2 dictionary");
+            return 0;
+        }
+        Lzma2Dec_Init(&st->lz2);
+        st->started = 2;
+    }
+    return 1;
+}
+
+/* One slice of the stream: the next packed bytes read once the last are used, decoded (or copied) into the unpacked
+   slice, routed to the files. 0 when the stream stops (a read failed, damaged, cut short, ended before its size: what
+   is wrong said). */
+static int sz_stream_step(SzUnpack *u, SzStream *st) {
+    SizeT outn, inn;
+    ELzmaStatus status = LZMA_STATUS_NOT_SPECIFIED;
+    SRes res = SZ_OK;
+    if (st->off == st->have && u->pack_left) {
+        size_t n = u->pack_left > SLICE ? SLICE : (size_t)u->pack_left;
+        if (!u->io->pread(u->io->ctx, u->in, n, u->pack_at)) {
+            reason_set(u->err, u->cap, "a read failed");
+            return 0;
+        }
+        u->pack_at += n;
+        u->pack_left -= n;
+        st->have = n;
+        st->off = 0;
+    }
+    outn = u->unpack - u->total < SLICE ? (SizeT)(u->unpack - u->total) : SLICE;
+    inn = st->have - st->off;
+    if (!st->started) {
+        if (inn > outn) inn = outn;
+        memcpy(u->out, u->in + st->off, inn);
+        outn = inn;
+    } else if (st->started == 1) {
+        res = LzmaDec_DecodeToBuf(&st->lz, u->out, &outn, u->in + st->off, &inn, LZMA_FINISH_ANY, &status);
+    } else {
+        res = Lzma2Dec_DecodeToBuf(&st->lz2, u->out, &outn, u->in + st->off, &inn, LZMA_FINISH_ANY, &status);
+    }
+    st->off += inn;
+    if (res != SZ_OK) {
+        reason_set(u->err, u->cap, "the block's stream is damaged");
+        return 0;
+    }
+    if (outn) {
+        st->crc = (uint32_t)crc32(st->crc, u->out, (uInt)outn);
+        route(&u->r, u->out, outn);
+        u->total += outn;
+    } else if (inn == 0 && st->off == st->have && !u->pack_left) {
+        reason_set(u->err, u->cap, "the block's stream is cut short");
+        return 0;
+    } else if (inn == 0 && st->off < st->have) {
+        reason_set(u->err, u->cap, "the block's stream ends before its size");
+        return 0;
+    }
+    return 1;
+}
+
+/* A block of one LZMA, LZMA2 or copy coder over one packed stream: decoded as a stream, a slice at a time, each routed
+   to its files as it comes, the block's CRC checked at its end. 1 when it came whole. */
+static int sz_unpack_stream(SzUnpack *u) {
+    Sz *sz = u->l->sz;
+    SzStream st;
+    int ok = 0;
+    u->in = aa_alloc(&u->alloc.vt, SLICE);
+    u->out = aa_alloc(&u->alloc.vt, SLICE);
+    if (!u->in || !u->out) {
+        reason_set(u->err, u->cap, "out of memory");
+        return 0;
+    }
+    st.have = st.off = 0;
+    st.crc = (uint32_t)crc32(0L, Z_NULL, 0);
+    if (!sz_decoder_start(u, &st)) return 0;
+    while (u->total < u->unpack) {
+        if (!sz_stream_step(u, &st)) break;
+    }
+    if (st.started == 1) LzmaDec_Free(&st.lz, &u->alloc.vt);
+    if (st.started == 2) Lzma2Dec_Free(&st.lz2, &u->alloc.vt);
+    if (u->total == u->unpack) {
+        if (SzBitWithVals_Check(&sz->db.db.FolderCRCs, u->f) && st.crc != sz->db.db.FolderCRCs.Vals[u->f])
+            reason_set(u->err, u->cap, "the block's CRC does not match");
+        else
+            ok = 1;
+    }
+    return ok;
 }
 
 int arc_unpack_7z(const ArcList *l, const ArcIo *io, uint32_t f, const ArcSink *s, uint64_t mem_cap, uint64_t *mem, char *err,
                   size_t cap) {
     Sz *sz = l ? l->sz : 0;
-    CSzFolder folder;
-    const uint8_t *props;
+    SzUnpack u;
     char why[160];
-    Router r;
-    ArcAlloc alloc;
-    uint64_t unpack, total = 0, pack_at, pack_left;
-    uint8_t *in = 0, *out = 0, *whole = 0;
-    uint32_t fcrc = (uint32_t)crc32(0L, Z_NULL, 0);
-    int kind, i, ok = 0;
+    uint32_t ps;
+    int kind, ok;
     if (mem) *mem = 0;
     if (!sz || f >= l->folders) {
-        say(err, cap, "no such block");
+        reason_set(err, cap, "no such block");
         return 0;
     }
-    kind = folder_kind(&sz->db.db, f, &folder, &props, why, sizeof(why));
+    memset(&u, 0, sizeof(u));
+    u.l = l;
+    u.io = io;
+    u.f = f;
+    u.err = err;
+    u.cap = cap;
+    kind = folder_kind(&sz->db.db, f, &u.folder, &u.props, why, sizeof(why));
     if (!kind) {
-        say(err, cap, why);
+        reason_set(err, cap, why);
         return 0;
     }
-    memset(&r, 0, sizeof(r));
-    r.l = l;
-    r.s = s;
-    r.files = malloc((size_t)(l->n ? l->n : 1) * sizeof(int));
-    if (!r.files) {
-        say(err, cap, "out of memory");
+    if (!route_open(&u.r, l, s, f)) {
+        reason_set(err, cap, "out of memory");
         return 0;
     }
-    for (i = 0; i < l->n; i++) {
-        if (!l->e[i].is_dir && l->e[i].folder == f) r.files[r.count++] = i;
-    }
-    aa_init(&alloc);
-    unpack = SzAr_GetFolderUnpackSize(&sz->db.db, f);
-    {
-        uint32_t ps = sz->db.db.FoStartPackStreamIndex[f];
-        pack_at = sz->db.dataPos + sz->db.db.PackPositions[ps];
-        pack_left = sz->db.db.PackPositions[ps + 1] - sz->db.db.PackPositions[ps];
-    }
-    if (kind == 2) {
-        /* Filters or several coders: the SDK's block decoder, the whole block in memory. */
-        CLookToRead2 look;
-        ArcSeek seek;
-        uint8_t *buf;
-        SRes res;
-        if (unpack > mem_cap || (size_t)unpack != unpack) {
-            snprintf(why, sizeof(why), "a block of %llu MiB with filters, decoded only in memory (at most %llu MiB here)",
-                     (unsigned long long)(unpack >> 20), (unsigned long long)(mem_cap >> 20));
-            say(err, cap, why);
-            goto end;
-        }
-        whole = aa_alloc(&alloc.vt, unpack ? (size_t)unpack : 1);
-        buf = aa_alloc(&alloc.vt, 1u << 16);
-        if (!whole || !buf) {
-            aa_free(&alloc.vt, buf);
-            say(err, cap, "out of memory for the block");
-            goto end;
-        }
-        look_init(&look, &seek, io, buf, 1u << 16);
-        res = SzAr_DecodeFolder(&sz->db.db, f, &look.vt, sz->db.dataPos, whole, (size_t)unpack, &alloc.vt);
-        aa_free(&alloc.vt, buf);
-        if (res != SZ_OK) {
-            say(err, cap, res == SZ_ERROR_CRC ? "the block's CRC does not match" : "the block cannot be decoded");
-            goto end;
-        }
-        route(&r, whole, (size_t)unpack);
-        total = unpack;
-        ok = 1;
-        goto end;
-    }
-    in = aa_alloc(&alloc.vt, SLICE);
-    out = aa_alloc(&alloc.vt, SLICE);
-    if (!in || !out) {
-        say(err, cap, "out of memory");
-        goto end;
-    }
-    {
-        uint32_t method = folder.Coders[0].MethodID;
-        const uint8_t *pr = props + folder.Coders[0].PropsOffset;
-        unsigned psize = folder.Coders[0].PropsSize;
-        CLzmaDec lz;
-        CLzma2Dec lz2;
-        size_t have = 0, off = 0;
-        int started = 0;
-        if (method == M_LZMA) {
-            uint8_t p5[5];
-            uint32_t dict;
-            if (psize < 5) {
-                say(err, cap, "an LZMA block without its properties");
-                goto end;
-            }
-            /* The dictionary the decoder holds: the block's size when smaller (nothing further back is ever read). */
-            memcpy(p5, pr, 5);
-            dict = rd32(p5 + 1);
-            if (dict > unpack) dict = (uint32_t)(unpack < 4096 ? 4096 : unpack);
-            p5[1] = (uint8_t)dict;
-            p5[2] = (uint8_t)(dict >> 8);
-            p5[3] = (uint8_t)(dict >> 16);
-            p5[4] = (uint8_t)(dict >> 24);
-            LzmaDec_Construct(&lz);
-            if (LzmaDec_Allocate(&lz, p5, 5, &alloc.vt) != SZ_OK) {
-                say(err, cap, "out of memory for the LZMA dictionary");
-                goto end;
-            }
-            LzmaDec_Init(&lz);
-            started = 1;
-        } else if (method == M_LZMA2) {
-            unsigned prop, want;
-            if (psize < 1 || pr[0] > 40) {
-                say(err, cap, "an LZMA2 block without its properties");
-                goto end;
-            }
-            prop = pr[0];
-            want = prop;
-            while (want > 0 && lzma2_dict(want - 1) >= (unpack < 4096 ? 4096 : unpack)) want--;
-            Lzma2Dec_Construct(&lz2);
-            if (Lzma2Dec_Allocate(&lz2, (Byte)want, &alloc.vt) != SZ_OK) {
-                say(err, cap, "out of memory for the LZMA2 dictionary");
-                goto end;
-            }
-            Lzma2Dec_Init(&lz2);
-            started = 2;
-        }
-        while (total < unpack) {
-            SizeT outn, inn;
-            ELzmaStatus st = LZMA_STATUS_NOT_SPECIFIED;
-            SRes res = SZ_OK;
-            if (off == have && pack_left) {
-                size_t n = pack_left > SLICE ? SLICE : (size_t)pack_left;
-                if (!io->pread(io->ctx, in, n, pack_at)) {
-                    say(err, cap, "a read failed");
-                    break;
-                }
-                pack_at += n;
-                pack_left -= n;
-                have = n;
-                off = 0;
-            }
-            outn = unpack - total < SLICE ? (SizeT)(unpack - total) : SLICE;
-            inn = have - off;
-            if (!started) {
-                if (inn > outn) inn = outn;
-                memcpy(out, in + off, inn);
-                outn = inn;
-            } else if (started == 1) {
-                res = LzmaDec_DecodeToBuf(&lz, out, &outn, in + off, &inn, LZMA_FINISH_ANY, &st);
-            } else {
-                res = Lzma2Dec_DecodeToBuf(&lz2, out, &outn, in + off, &inn, LZMA_FINISH_ANY, &st);
-            }
-            off += inn;
-            if (res != SZ_OK) {
-                say(err, cap, "the block's stream is damaged");
-                break;
-            }
-            if (outn) {
-                fcrc = (uint32_t)crc32(fcrc, out, (uInt)outn);
-                route(&r, out, outn);
-                total += outn;
-            } else if (inn == 0 && off == have && !pack_left) {
-                say(err, cap, "the block's stream is cut short");
-                break;
-            } else if (inn == 0 && off < have) {
-                say(err, cap, "the block's stream ends before its size");
-                break;
-            }
-        }
-        if (started == 1) LzmaDec_Free(&lz, &alloc.vt);
-        if (started == 2) Lzma2Dec_Free(&lz2, &alloc.vt);
-        if (total == unpack) {
-            if (SzBitWithVals_Check(&sz->db.db.FolderCRCs, f) && fcrc != sz->db.db.FolderCRCs.Vals[f])
-                say(err, cap, "the block's CRC does not match");
-            else
-                ok = 1;
-        }
-    }
-end:
-    /* Files the stream did not reach end, not whole. */
-    while (r.at < r.count) {
-        if (r.open) route_close(&r, 0);
-        else r.at++;
-    }
-    if (r.failed) ok = 0;
-    aa_free(&alloc.vt, whole);
-    aa_free(&alloc.vt, in);
-    aa_free(&alloc.vt, out);
-    if (mem) *mem = alloc.peak;
-    free(r.files);
+    aa_init(&u.alloc);
+    u.unpack = SzAr_GetFolderUnpackSize(&sz->db.db, f);
+    ps = sz->db.db.FoStartPackStreamIndex[f];
+    u.pack_at = sz->db.dataPos + sz->db.db.PackPositions[ps];
+    u.pack_left = sz->db.db.PackPositions[ps + 1] - sz->db.db.PackPositions[ps];
+    ok = kind == 2 ? sz_unpack_whole(&u, mem_cap) : sz_unpack_stream(&u);
+    route_end_unreached(&u.r);
+    if (u.r.failed) ok = 0;
+    aa_free(&u.alloc.vt, u.whole);
+    aa_free(&u.alloc.vt, u.in);
+    aa_free(&u.alloc.vt, u.out);
+    if (mem) *mem = u.alloc.peak;
+    free(u.r.files);
     return ok;
 }
 
@@ -1063,14 +1102,14 @@ int arc_list(ArcList *l, const ArcIo *io, char *err, size_t cap) {
     memset(l, 0, sizeof(*l));
     if (err && cap) err[0] = 0;
     if (io->size < 8 || !io->pread(io->ctx, head, sizeof(head), 0)) {
-        say(err, cap, "too short for an archive");
+        reason_set(err, cap, "too short for an archive");
         return 0;
     }
     kind = arc_kind(head, sizeof(head));
     if (kind == ARC_ZIP) return zip_list(l, io, err, cap);
     if (kind == ARC_7Z) return sz_list(l, io, err, cap);
     l->kind = kind;
-    say(err, cap, kind == ARC_RAR ? "a RAR archive" : "neither a zip nor a 7z");
+    reason_set(err, cap, kind == ARC_RAR ? "a RAR archive" : "neither a zip nor a 7z");
     return 0;
 }
 

@@ -120,9 +120,9 @@ Certainty: high for the writers of the status and the conditions; medium for "dr
 
 ## 8. What the port does since 16 November 2026
 
-Addition of 16 November 2026 (evening): the timetable of the jacks of §6 also applies to the player's service (`race.c` `pit_update`, `physics.c` `phys_set_jacks4`, one lift per corner).
+Addition of 16 November 2026 (evening): the timetable of the jacks of §6 also applies to the player's service (`race_pits.c` `pit_update`, `physics.c` `phys_set_jacks4`, one lift per corner).
 
-`physics.c`: `ai_rates_now`, `step_ai` (points 2 to 7 of §3), `ai_radius_mount`, inertia × 2, rule of the two `BrakeTorqueAI`, `ai_roll_front` (§5), intake speed, signed wear of the timer, `phys_ai_jacks`, `phys_ai_box_stuck`, `phys_ai_effects_off`; `undertray_contact` and `UNDERTRAY_REACH` removed. `ai.c`: `jack_lifts` and the served car whose physics runs, `bot_removal` (recorded retirement, AI finished), retirement at the stall with the gearbox stuck, `ai_driver_out`.
+`physics_ai.c`: `ai_rates_now`, `step_ai` (points 2 to 7 of §3), `ai_radius_mount`, inertia × 2, rule of the two `BrakeTorqueAI`, `ai_roll_front` (§5), intake speed, signed wear of the timer, `phys_ai_jacks`, `phys_ai_box_stuck`, `phys_ai_effects_off`; `undertray_contact` and `UNDERTRAY_REACH` removed. `ai_pits.c`: `jack_lifts` and the served car whose physics runs, `bot_removal` (recorded retirement, AI finished), retirement at the stall with the gearbox stuck, `ai_driver_out`.
 
 **Not ported, with the reason**:
 - ~~the AI's drag according to its heights and its lateral and vertical drags~~: ported on 16 November 2026 (night), `spec_ai_physics.md` §16;

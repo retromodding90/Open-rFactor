@@ -1,4 +1,5 @@
-/* SPDX-License-Identifier: GPL-3.0-or-later */
+/* SPDX-License-Identifier: MPL-2.0 */
+/* Copyright (c) 2026 retromodding90 and the Open-rFactor contributors */
 /* The drone camera (port choice ~Drone Camera; drone.h, docs/PORTING_PC.md "The drone camera (the port's own)"). Not a
    camera of the game's: nothing here comes from the executable. Its angles are a heading (from the world's +z toward
    +x, the picture's right being up x forward as track_draw makes it), a pitch (up positive) and a bank, which only a
@@ -12,6 +13,7 @@
 #include "port.h"
 #include "porttext.h"
 #include "replay.h"
+#include "scalar.h"
 #include "settings.h"
 #include "textinput.h"
 #include "track.h"
@@ -148,10 +150,6 @@ static int g_pad_allow, g_pad_seen;
 static unsigned g_pad_masked;
 
 static void pad_release(unsigned keep);
-
-static float clampf(float v, float lo, float hi) {
-    return v < lo ? lo : v > hi ? hi : v;
-}
 
 /* The line of sight of a heading and a pitch. */
 static void forward_of(float yaw, float pitch, float f[3]) {

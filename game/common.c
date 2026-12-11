@@ -1,4 +1,7 @@
-/* SPDX-License-Identifier: GPL-3.0-or-later */
+/* SPDX-License-Identifier: MPL-2.0 */
+/* Copyright (c) 2026 retromodding90 and the Open-rFactor contributors */
+/* The helpers every file of the port shares (common.h): the heap and its allocations that log their failure, the
+   language's lookup, the paths and names as the system writes them, the texts' helpers. */
 #include "common.h"
 #include "lang.h"
 
@@ -11,6 +14,9 @@
 #endif
 /* ~Rain Tyre Name (lang_compound): the harness links port.c too (its physics reads port.h). */
 #include "port.h"
+
+#include <stdarg.h>
+#include <strings.h>
 
 static void (*g_mem_log)(const char *what, size_t bytes, int kind);
 static void *g_mem_reserve;
@@ -166,6 +172,19 @@ void *xrealloc(void *ptr, size_t size) {
         next = last_resort(ptr, size ? size : 1);
     }
     return next;
+}
+
+/* common.h. */
+void *list_grow(void *items, int *cap, int need, size_t size) {
+    int n = *cap > 0 ? *cap : 16;
+    void *p;
+    if (need <= *cap) return items;
+    while (n < need) n *= 2;
+    p = realloc(items, (size_t)n * size);
+    if (!p) return items;
+    memset((char *)p + (size_t)*cap * size, 0, (size_t)(n - *cap) * size);
+    *cap = n;
+    return p;
 }
 
 /* The game's translation (lang.h): lang.c installs the dictionary's lookup; a program without it (the physics harness)
@@ -344,6 +363,13 @@ char *xstrdup(const char *text) {
     return copy;
 }
 
+char *str_dup(const char *text) {
+    size_t len = strlen(text ? text : "");
+    char *copy = malloc(len + 1);
+    if (copy) memcpy(copy, text ? text : "", len + 1);
+    return copy;
+}
+
 /* The C locale's: the ASCII letters only, every other byte as it is (the game's _strupr and _stricmp while no
    dictionary sets a locale, spec_shared 2.4), the same on both machines whatever the C library. */
 void str_tolower(char *text) {
@@ -423,4 +449,115 @@ char *str_trim(char *text) {
         *end-- = 0;
     }
     return text;
+}
+
+int str_ends_ci(const char *s, const char *tail) {
+    size_t n = strlen(s), m = strlen(tail);
+    return n >= m && strcasecmp(s + n - m, tail) == 0;
+}
+
+int str_has_ext(const char *name, const char *ext) {
+    size_t n = strlen(name), e = strlen(ext);
+    return n > e && strcasecmp(name + n - e, ext) == 0;
+}
+
+int str_contains_ci(const char *hay, const char *needle) {
+    size_t n = strlen(needle);
+    for (; hay && *hay; hay++) {
+        if (strncasecmp(hay, needle, n) == 0) return 1;
+    }
+    return 0;
+}
+
+void str_unquote(char *dst, size_t cap, const char *src) {
+    char tmp[256];
+    char *t;
+    str_copy(tmp, sizeof(tmp), src);
+    t = str_trim(tmp);
+    if (t[0] == '"') {
+        char *end;
+        t++;
+        end = strchr(t, '"');
+        if (end) {
+            *end = 0;
+        }
+    }
+    str_copy(dst, cap, t);
+}
+
+const char *skip_blanks(const char *p) {
+    while (*p == ' ' || *p == '\t') {
+        p++;
+    }
+    return p;
+}
+
+const char *text_next_line(const char *p, char *out, size_t cap) {
+    size_t n = 0;
+    while (*p && *p != '\n' && *p != '\r') {
+        if (n + 1 < cap) out[n++] = *p;
+        p++;
+    }
+    if (*p == '\r') p++;
+    if (*p == '\n') p++;
+    out[n] = 0;
+    return p;
+}
+
+size_t text_appendf(char *out, size_t cap, size_t at, const char *fmt, ...) {
+    va_list ap;
+    int n;
+    if (at >= cap) return cap;
+    va_start(ap, fmt);
+    n = vsnprintf(out + at, cap - at, fmt, ap);
+    va_end(ap);
+    if (n < 0 || (size_t)n >= cap - at) return cap;
+    return at + (size_t)n;
+}
+
+void format_thousands(char *out, size_t cap, int v) {
+    char digits[16], text[24];
+    int n, k, at = 0;
+    snprintf(digits, sizeof(digits), "%d", v < 0 ? -v : v);
+    n = (int)strlen(digits);
+    if (v < 0) text[at++] = '-';
+    for (k = 0; k < n; k++) {
+        if (k && (n - k) % 3 == 0) text[at++] = ',';
+        text[at++] = digits[k];
+    }
+    text[at] = 0;
+    str_copy(out, cap, text);
+}
+
+int cmp_text_ci(const void *a, const void *b) {
+    return strcasecmp((const char *)a, (const char *)b);
+}
+
+int cmp_text_pointer_ci(const void *a, const void *b) {
+    return strcasecmp(*(const char *const *)a, *(const char *const *)b);
+}
+
+int cmp_u64(const void *a, const void *b) {
+    uint64_t x = *(const uint64_t *)a, y = *(const uint64_t *)b;
+    return x < y ? -1 : x > y;
+}
+
+int cmp_first_float(const void *a, const void *b) {
+    float x = ((const float *)a)[0], y = ((const float *)b)[0];
+    return x < y ? -1 : x > y;
+}
+
+int point_in_rect(int x, int y, int rx, int ry, int rw, int rh) {
+    return rw > 0 && rh > 0 && x >= rx && y >= ry && x < rx + rw && y < ry + rh;
+}
+
+int point_in_rect_float(int x, int y, float rx, float ry, float rw, float rh) {
+    return x >= rx && x < rx + rw && y >= ry && y < ry + rh;
+}
+
+int bytes_all_zero(const uint8_t *p, size_t n) {
+    size_t k;
+    int any = 0;
+    for (k = 0; k < n; k++) any |= p[k];
+    return !any;
 }

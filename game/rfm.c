@@ -1,4 +1,7 @@
-/* SPDX-License-Identifier: GPL-3.0-or-later */
+/* SPDX-License-Identifier: MPL-2.0 */
+/* Copyright (c) 2026 retromodding90 and the Open-rFactor contributors */
+/* The game's rFm files (rfm.h): the mods' seasons and rules found and read, the current rFm, its filters and its
+   configuration's values. */
 #include "rfm.h"
 
 #include "common.h"
@@ -98,24 +101,6 @@ int rfm_filter_match(const char *filter, const char *properties) {
     return matched;
 }
 
-int rfm_filter_terms(const char *filter, char terms[][48], int cap) {
-    static char all[FILTER_TERMS][48];
-    char modes[FILTER_TERMS];
-    int n, i, o = 0;
-    if (!terms || cap < 1) {
-        return 0;
-    }
-    n = split_terms(filter, " ,\t|&!", all, modes, FILTER_TERMS);
-    for (i = 0; i < n && o < cap; i++) {
-        if (modes[i] == '!' || !all[i][0] || strcmp(all[i], "*") == 0) {
-            continue;
-        }
-        memcpy(terms[o], all[i], 48);
-        o++;
-    }
-    return o;
-}
-
 static char *read_all(const char *path) {
     int fd = plat_open(path, PLAT_O_READ);
     int64_t size;
@@ -151,28 +136,12 @@ static void strip_comment(char *line) {
     }
 }
 
-static void copy_trimmed(char *dst, size_t cap, const char *src) {
-    char tmp[256];
-    char *t;
-    str_copy(tmp, sizeof(tmp), src);
-    t = str_trim(tmp);
-    if (t[0] == '"') {
-        char *end;
-        t++;
-        end = strchr(t, '"');
-        if (end) {
-            *end = 0;
-        }
-    }
-    str_copy(dst, cap, t);
-}
-
 static int key_is(const char *key, const char *want) {
     return strcasecmp(key, want) == 0;
 }
 
-/* ConfigOverrides keys the game applies (sub_4654D0 as a landmark); GamesDir, the commentary and video keys are
-   ignored. The last two are file names, the others folders. */
+/* ConfigOverrides keys the game applies; GamesDir, the commentary and video keys are ignored. The last two are file
+   names, the others folders. */
 static const char *const k_config_keys[RFM_CONFIG_KEYS] = {
     "SoundDir", "VehicleSound", "OptionsAnim", "OptionsFlags", "OptionsSounds", "OSCFile", "OptionsDir", "MovieDir",
     "TracksDir", "PitsDir", "VehiclesDir", "DriversDir", "HelmetsDir", "MusicDir", "ReplayDir", "ReplayPluginsDir",
@@ -233,6 +202,174 @@ static int rule_value(const char *value, float *out) {
     return 0;
 }
 
+/* DefaultScoring, the rules of the series: every numeric (or true / false) value kept by name; the start keys also fill
+   their fields. */
+static void scoring_value(Rfm *rfm, const char *key, const char *value) {
+    float f;
+    if (rule_value(value, &f) && rfm->score_count < RFM_SCORE_KEYS) {
+        str_copy(rfm->score_key[rfm->score_count], sizeof(rfm->score_key[0]), key);
+        rfm->score_val[rfm->score_count++] = f;
+    }
+    {
+        int s;
+        for (s = 0; s < 8; s++) {
+            char k2[24];
+            snprintf(k2, sizeof(k2), "%sDay", k_ses_names[s]);
+            if (key_is(key, k2)) str_copy(rfm->ses_day[s], sizeof(rfm->ses_day[s]), value);
+            snprintf(k2, sizeof(k2), "%sStart", k_ses_names[s]);
+            if (key_is(key, k2)) str_copy(rfm->ses_start[s], sizeof(rfm->ses_start[s]), value);
+        }
+    }
+    if (key_is(key, "RacePitKPH")) rfm->race_pit_kph = (float)atof(value);
+    else if (key_is(key, "NormalPitKPH")) rfm->normal_pit_kph = (float)atof(value);
+    else if (key_is(key, "FormationSpeedKPH")) rfm->formation_kph = (float)atof(value);
+    else if (key_is(key, "RollingStartLoc")) rfm->rolling_loc = atoi(value);
+    else if (key_is(key, "FormationAndStart")) {
+        rfm->formation_set = 1;
+        rfm->formation_and_start = atoi(value);
+    }
+}
+
+/* Drafting: the series' wake (spec_annexes_physique 4.2), which an HDV's [BODYAERO] keys override. */
+static void drafting_value(Rfm *rfm, const char *key, const char *value) {
+    static const char *const keys[RFM_DRAFT_KEYS] = {"BaseDropoff", "LeadingExponent", "FollowingExponent", "VehicleWidth",
+                                                     "SideEffect", "SideLeadingExponent", "SideFollowingExponent"};
+    int k;
+    for (k = 0; k < RFM_DRAFT_KEYS; k++) {
+        char *end;
+        float f = strtof(value, &end);
+        if (key_is(key, keys[k]) && end != value) {
+            rfm->draft[k] = f;
+            rfm->draft_mask |= 1u << k;
+        }
+    }
+}
+
+/* PitGroupOrder's "PitGroup = <vehicles sharing the pit>, <group name>" (spec_nombre_adversaires 3.3): the game keeps
+   52 groups at most ("Cannot handle number of teams"), a number from 1 to 3 ("Number sharing pit out of range") and a
+   name after the comma ("must be in format"); any other line is left out, and the pits of the groups after it move
+   up. */
+static void pit_group_add(Rfm *rfm, const char *value) {
+    char *comma = strchr(value, ',');
+    long share = atol(value);
+    const char *name = comma ? comma + 1 : "";
+    while (*name == ' ' || *name == '	') name++;
+    if (rfm->pit_group_count < RFM_PIT_GROUPS && share >= 1 && share <= 3 && *name) {
+        int i = rfm->pit_group_count++;
+        rfm->pit_share[i] = (unsigned char)share;
+        str_unquote(rfm->pit_groups[i], sizeof(rfm->pit_groups[i]), name);
+    }
+}
+
+/* A key outside every block: the series' own values; a Season key opens a season (returned: the season the keys of
+   its block go to). */
+static RfmSeason *root_value(Rfm *rfm, RfmSeason *season, const char *key, const char *value) {
+    float rv;
+    int ss = ses_start_key(key);
+    if (ss >= 0) str_copy(rfm->root_ses_start[ss], sizeof(rfm->root_ses_start[ss]), value);
+    else if (!key_is(key, "Season") && rfm->root_count < RFM_ROOT_KEYS && rule_value(value, &rv)) {
+        str_copy(rfm->root_key[rfm->root_count], sizeof(rfm->root_key[0]), key);
+        rfm->root_val[rfm->root_count++] = rv;
+    }
+    if (key_is(key, "Season")) {
+        if (rfm->season_count < RFM_SEASONS) {
+            season = &rfm->seasons[rfm->season_count++];
+            memset(season, 0, sizeof(*season));
+            str_copy(season->name, sizeof(season->name), value);
+            str_copy(season->full_name, sizeof(season->full_name), value);
+        }
+    } else if (key_is(key, "Mod Name")) {
+        str_copy(rfm->name, sizeof(rfm->name), value);
+        rfm->has_mod_name = 1;
+    } else if (key_is(key, "Game Name")) {
+        str_copy(rfm->game_name, sizeof(rfm->game_name), value);
+        rfm->has_game_name = 1;
+    } else if (key_is(key, "Vehicle Filter")) {
+        str_copy(rfm->vehicle_filter, sizeof(rfm->vehicle_filter), value);
+    } else if (key_is(key, "Track Filter")) {
+        str_copy(rfm->track_filter, sizeof(rfm->track_filter), value);
+    } else if (key_is(key, "SafetyCar")) {
+        str_copy(rfm->safety_car, sizeof(rfm->safety_car), value);
+    } else if (key_is(key, "Max Opponents")) {
+        rfm->max_opponents = atoi(value);
+        rfm->has_max_opponents = 1;
+    } else if (key_is(key, "Min Championship Opponents")) {
+        rfm->min_championship_opponents = atoi(value);
+        rfm->has_min_championship_opponents = 1;
+    } else if (key_is(key, "Loading Bar Color")) {
+        /* The loading screen's bar (the game reads it with atol; spec_affichage_restes 1.1). */
+        if (!rfm->has_loading_bar_color) rfm->loading_bar_color = atol(value);
+        rfm->has_loading_bar_color = 1;
+    } else if (key_is(key, "StartingMoney")) {
+        rfm->starting_money = atoi(value);
+    } else if (key_is(key, "StartingExperience")) {
+        rfm->starting_experience = atoi(value);
+    } else if (key_is(key, "StartingVehicle") && rfm->starting_vehicle_count < RFM_START_VEHICLES) {
+        str_copy(rfm->starting_vehicles[rfm->starting_vehicle_count++], 96, value);
+    } else if (key_is(key, "DriveAnyUnlocked")) {
+        /* "no", "false", "0" -> 0 (own to drive); "all" or "2" -> 2 (drive anything); any other value -> 1
+           (unlocked to drive), as a missing key. */
+        if (key_is(value, "no") || key_is(value, "false") || str_eq(value, "0")) rfm->drive_any_unlocked = 0;
+        else if (str_eq(value, "2") || key_is(value, "all")) rfm->drive_any_unlocked = 2;
+        else rfm->drive_any_unlocked = 1;
+    } else if (key_is(key, "Practice1Duration") || key_is(key, "Practice2Duration") ||
+               key_is(key, "Practice3Duration") || key_is(key, "Practice4Duration")) {
+        rfm->session_minutes[key[8] - '1'] = (float)atof(value);
+    } else if (key_is(key, "QualifyDuration")) {
+        rfm->session_minutes[4] = (float)atof(value);
+    } else if (key_is(key, "WarmupDuration")) {
+        rfm->session_minutes[5] = (float)atof(value);
+    } else if (key_is(key, "QualifyLaps")) {
+        rfm->qualify_laps = atoi(value);
+    } else if (key_is(key, "RaceLaps")) {
+        rfm->race_laps = atoi(value);
+    } else if (key_is(key, "RaceTime")) {
+        rfm->race_minutes = (float)atof(value);
+    } else if (key_is(key, "RacePitKPH")) {
+        rfm->race_pit_kph = (float)atof(value);
+    } else if (key_is(key, "FormationAndStart")) {
+        rfm->formation_set = 1;
+        rfm->formation_and_start = atoi(value);
+    } else if (key_is(key, "FormationSpeedKPH")) {
+        rfm->formation_kph = (float)atof(value);
+    } else if (key_is(key, "RollingStartLoc")) {
+        rfm->rolling_loc = atoi(value);
+    } else if (key_is(key, "NormalPitKPH")) {
+        rfm->normal_pit_kph = (float)atof(value);
+    } else if (key_is(key, "PitOrderByQualifying")) {
+        rfm->pit_by_qualifying = atoi(value) != 0 || strcasecmp(value, "true") == 0;
+    }
+    return season;
+}
+
+/* A key of a Season block. */
+static void season_value(Rfm *rfm, RfmSeason *season, const char *key, const char *value) {
+    float rv;
+    int ss = ses_start_key(key);
+    if (ss >= 0) str_copy(season->ses_start[ss], sizeof(season->ses_start[ss]), value);
+    else if (rfm->season_key_count < RFM_SEASON_KEYS && rule_value(value, &rv)) {
+        int k = rfm->season_key_count++;
+        str_copy(rfm->season_key[k], sizeof(rfm->season_key[0]), key);
+        rfm->season_val[k] = rv;
+        rfm->season_of[k] = (unsigned char)(season - rfm->seasons);
+    }
+    if (key_is(key, "FullSeasonName")) {
+        str_copy(season->full_name, sizeof(season->full_name), value);
+    } else if (key_is(key, "Vehicle Filter")) {
+        str_copy(season->vehicle_filter, sizeof(season->vehicle_filter), value);
+    } else if (key_is(key, "Min Championship Opponents")) {
+        season->min_opponents = atoi(value);
+        season->has_min_opponents = 1;
+    } else if (key_is(key, "Max Opponents")) {
+        season->max_opponents = atoi(value);
+        season->has_max_opponents = 1;
+    } else if (key_is(key, "MinExperience")) {
+        season->min_experience = atoi(value);
+    } else if (key_is(key, "EntryFee")) {
+        season->entry_fee = atoi(value);
+    }
+}
+
 static void parse_rfm(Rfm *rfm, char *text) {
     char block[8][32];
     int depth = 0;
@@ -276,9 +413,9 @@ static void parse_rfm(Rfm *rfm, char *text) {
             const char *top = depth > 0 && depth <= 8 ? block[depth - 1] : "";
             if (key_is(top, "SceneOrder")) {
                 if (season && depth >= 2 && season->scene_count < RFM_SCENES) {
-                    copy_trimmed(season->scenes[season->scene_count++], 48, trim);
+                    str_unquote(season->scenes[season->scene_count++], 48, trim);
                 } else if (!season && rfm->scene_count < RFM_SCENES) {
-                    copy_trimmed(rfm->scenes[rfm->scene_count++], 48, trim);
+                    str_unquote(rfm->scenes[rfm->scene_count++], 48, trim);
                 }
             } else {
                 str_copy(pending, sizeof(pending), trim);
@@ -290,166 +427,22 @@ static void parse_rfm(Rfm *rfm, char *text) {
         {
             char key[64];
             char value[192];
-            copy_trimmed(key, sizeof(key), trim);
-            copy_trimmed(value, sizeof(value), eq + 1);
+            str_unquote(key, sizeof(key), trim);
+            str_unquote(value, sizeof(value), eq + 1);
             if (depth == 1 && !season && key_is(block[0], "ConfigOverrides")) {
                 config_override(rfm, key, value);
             } else if (depth == 1 && !season && key_is(block[0], "DefaultScoring")) {
-                /* Rules of the series: every numeric (or true / false) value kept by name; the start keys also fill
-                   their fields. */
-                float f;
-                if (rule_value(value, &f) && rfm->score_count < RFM_SCORE_KEYS) {
-                    str_copy(rfm->score_key[rfm->score_count], sizeof(rfm->score_key[0]), key);
-                    rfm->score_val[rfm->score_count++] = f;
-                }
-                {
-                    static const char *const ses[8] = {"TestDay", "Practice1", "Practice2", "Practice3", "Practice4", "Qualify", "Warmup", "Race"};
-                    int s;
-                    for (s = 0; s < 8; s++) {
-                        char k2[24];
-                        snprintf(k2, sizeof(k2), "%sDay", ses[s]);
-                        if (key_is(key, k2)) str_copy(rfm->ses_day[s], sizeof(rfm->ses_day[s]), value);
-                        snprintf(k2, sizeof(k2), "%sStart", ses[s]);
-                        if (key_is(key, k2)) str_copy(rfm->ses_start[s], sizeof(rfm->ses_start[s]), value);
-                    }
-                }
-                if (key_is(key, "RacePitKPH")) rfm->race_pit_kph = (float)atof(value);
-                else if (key_is(key, "NormalPitKPH")) rfm->normal_pit_kph = (float)atof(value);
-                else if (key_is(key, "FormationSpeedKPH")) rfm->formation_kph = (float)atof(value);
-                else if (key_is(key, "RollingStartLoc")) rfm->rolling_loc = atoi(value);
-                else if (key_is(key, "FormationAndStart")) {
-                    rfm->formation_set = 1;
-                    rfm->formation_and_start = atoi(value);
-                }
+                scoring_value(rfm, key, value);
             } else if (depth == 1 && !season && key_is(block[0], "Drafting")) {
-                /* The series' wake (spec_annexes_physique 4.2), which an HDV's [BODYAERO] keys override. */
-                static const char *const keys[RFM_DRAFT_KEYS] = {"BaseDropoff", "LeadingExponent", "FollowingExponent", "VehicleWidth",
-                                                                 "SideEffect", "SideLeadingExponent", "SideFollowingExponent"};
-                int k;
-                for (k = 0; k < RFM_DRAFT_KEYS; k++) {
-                    char *end;
-                    float f = strtof(value, &end);
-                    if (key_is(key, keys[k]) && end != value) {
-                        rfm->draft[k] = f;
-                        rfm->draft_mask |= 1u << k;
-                    }
-                }
+                drafting_value(rfm, key, value);
             } else if (depth == 1 && !season && key_is(block[0], "PitGroupOrder") && key_is(key, "PitGroup")) {
-                /* "PitGroup = <vehicles sharing the pit>, <group name>" (sub_483220 as a landmark,
-                   spec_nombre_adversaires 3.3): the game keeps 52 groups at most ("Cannot handle number of teams"),
-                   a number from 1 to 3 ("Number sharing pit out of range") and a name after the comma ("must be in
-                   format"); any other line is left out, and the pits of the groups after it move up. */
-                char *comma = strchr(value, ',');
-                long share = atol(value);
-                const char *name = comma ? comma + 1 : "";
-                while (*name == ' ' || *name == '	') name++;
-                if (rfm->pit_group_count < RFM_PIT_GROUPS && share >= 1 && share <= 3 && *name) {
-                    int i = rfm->pit_group_count++;
-                    rfm->pit_share[i] = (unsigned char)share;
-                    copy_trimmed(rfm->pit_groups[i], sizeof(rfm->pit_groups[i]), name);
-                }
+                pit_group_add(rfm, value);
             } else if (depth == 0) {
-                float rv;
-                int ss = ses_start_key(key);
-                if (ss >= 0) str_copy(rfm->root_ses_start[ss], sizeof(rfm->root_ses_start[ss]), value);
-                else if (!key_is(key, "Season") && rfm->root_count < RFM_ROOT_KEYS && rule_value(value, &rv)) {
-                    str_copy(rfm->root_key[rfm->root_count], sizeof(rfm->root_key[0]), key);
-                    rfm->root_val[rfm->root_count++] = rv;
-                }
-                if (key_is(key, "Season")) {
-                    if (rfm->season_count < RFM_SEASONS) {
-                        season = &rfm->seasons[rfm->season_count++];
-                        memset(season, 0, sizeof(*season));
-                        str_copy(season->name, sizeof(season->name), value);
-                        str_copy(season->full_name, sizeof(season->full_name), value);
-                    }
-                    str_copy(pending, sizeof(pending), "Season");
-                } else if (key_is(key, "Mod Name")) {
-                    str_copy(rfm->name, sizeof(rfm->name), value);
-                    rfm->has_mod_name = 1;
-                } else if (key_is(key, "Game Name")) {
-                    str_copy(rfm->game_name, sizeof(rfm->game_name), value);
-                    rfm->has_game_name = 1;
-                } else if (key_is(key, "Vehicle Filter")) {
-                    str_copy(rfm->vehicle_filter, sizeof(rfm->vehicle_filter), value);
-                } else if (key_is(key, "Track Filter")) {
-                    str_copy(rfm->track_filter, sizeof(rfm->track_filter), value);
-                } else if (key_is(key, "SafetyCar")) {
-                    str_copy(rfm->safety_car, sizeof(rfm->safety_car), value);
-                } else if (key_is(key, "Max Opponents")) {
-                    rfm->max_opponents = atoi(value);
-                    rfm->has_max_opponents = 1;
-                } else if (key_is(key, "Min Championship Opponents")) {
-                    rfm->min_championship_opponents = atoi(value);
-                    rfm->has_min_championship_opponents = 1;
-                } else if (key_is(key, "Loading Bar Color")) {
-                    /* The loading screen's bar (sub_48FC10 reads it with atol; spec_affichage_restes 1.1). */
-                    if (!rfm->has_loading_bar_color) rfm->loading_bar_color = atol(value);
-                    rfm->has_loading_bar_color = 1;
-                } else if (key_is(key, "StartingMoney")) {
-                    rfm->starting_money = atoi(value);
-                } else if (key_is(key, "StartingExperience")) {
-                    rfm->starting_experience = atoi(value);
-                } else if (key_is(key, "StartingVehicle") && rfm->starting_vehicle_count < RFM_START_VEHICLES) {
-                    str_copy(rfm->starting_vehicles[rfm->starting_vehicle_count++], 96, value);
-                } else if (key_is(key, "DriveAnyUnlocked")) {
-                    /* sub_4738D0 as a landmark: "no", "false", "0" -> 0 (own to drive); "all" or "2" -> 2 (drive
-                       anything); any other value -> 1 (unlocked to drive), as a missing key. */
-                    if (key_is(value, "no") || key_is(value, "false") || str_eq(value, "0")) rfm->drive_any_unlocked = 0;
-                    else if (str_eq(value, "2") || key_is(value, "all")) rfm->drive_any_unlocked = 2;
-                    else rfm->drive_any_unlocked = 1;
-                } else if (key_is(key, "Practice1Duration") || key_is(key, "Practice2Duration") ||
-                           key_is(key, "Practice3Duration") || key_is(key, "Practice4Duration")) {
-                    rfm->session_minutes[key[8] - '1'] = (float)atof(value);
-                } else if (key_is(key, "QualifyDuration")) {
-                    rfm->session_minutes[4] = (float)atof(value);
-                } else if (key_is(key, "WarmupDuration")) {
-                    rfm->session_minutes[5] = (float)atof(value);
-                } else if (key_is(key, "QualifyLaps")) {
-                    rfm->qualify_laps = atoi(value);
-                } else if (key_is(key, "RaceLaps")) {
-                    rfm->race_laps = atoi(value);
-                } else if (key_is(key, "RaceTime")) {
-                    rfm->race_minutes = (float)atof(value);
-                } else if (key_is(key, "RacePitKPH")) {
-                    rfm->race_pit_kph = (float)atof(value);
-                } else if (key_is(key, "FormationAndStart")) {
-                    rfm->formation_set = 1;
-                    rfm->formation_and_start = atoi(value);
-                } else if (key_is(key, "FormationSpeedKPH")) {
-                    rfm->formation_kph = (float)atof(value);
-                } else if (key_is(key, "RollingStartLoc")) {
-                    rfm->rolling_loc = atoi(value);
-                } else if (key_is(key, "NormalPitKPH")) {
-                    rfm->normal_pit_kph = (float)atof(value);
-                } else if (key_is(key, "PitOrderByQualifying")) {
-                    rfm->pit_by_qualifying = atoi(value) != 0 || strcasecmp(value, "true") == 0;
-                }
+                season = root_value(rfm, season, key, value);
+                /* the block after a Season key is the season's */
+                if (key_is(key, "Season")) str_copy(pending, sizeof(pending), "Season");
             } else if (season && depth == 1) {
-                float rv;
-                int ss = ses_start_key(key);
-                if (ss >= 0) str_copy(season->ses_start[ss], sizeof(season->ses_start[ss]), value);
-                else if (rfm->season_key_count < RFM_SEASON_KEYS && rule_value(value, &rv)) {
-                    int k = rfm->season_key_count++;
-                    str_copy(rfm->season_key[k], sizeof(rfm->season_key[0]), key);
-                    rfm->season_val[k] = rv;
-                    rfm->season_of[k] = (unsigned char)(season - rfm->seasons);
-                }
-                if (key_is(key, "FullSeasonName")) {
-                    str_copy(season->full_name, sizeof(season->full_name), value);
-                } else if (key_is(key, "Vehicle Filter")) {
-                    str_copy(season->vehicle_filter, sizeof(season->vehicle_filter), value);
-                } else if (key_is(key, "Min Championship Opponents")) {
-                    season->min_opponents = atoi(value);
-                    season->has_min_opponents = 1;
-                } else if (key_is(key, "Max Opponents")) {
-                    season->max_opponents = atoi(value);
-                    season->has_max_opponents = 1;
-                } else if (key_is(key, "MinExperience")) {
-                    season->min_experience = atoi(value);
-                } else if (key_is(key, "EntryFee")) {
-                    season->entry_fee = atoi(value);
-                }
+                season_value(rfm, season, key, value);
             }
         }
         line = next;
@@ -508,9 +501,9 @@ int rfm_config_ini_value(const char *root, const char *key, const char *fallback
             if (eq) {
                 char k[64];
                 *eq = 0;
-                copy_trimmed(k, sizeof(k), line);
+                str_unquote(k, sizeof(k), line);
                 if (key_is(k, key)) {
-                    copy_trimmed(out, cap, eq + 1);
+                    str_unquote(out, cap, eq + 1);
                     found = 1;
                 }
             }
@@ -521,13 +514,32 @@ int rfm_config_ini_value(const char *root, const char *key, const char *fallback
     return found;
 }
 
-float rfm_scoring(const Rfm *rfm, const char *key, float fallback) {
-    int i;
-    if (!rfm || !key) return fallback;
-    for (i = 0; i < rfm->score_count; i++) {
-        if (strcasecmp(rfm->score_key[i], key) == 0) return rfm->score_val[i];
+void rfm_config_folder(const char *root, const char *key, const char *fallback, char *out, size_t cap) {
+    size_t n;
+    if (!rfm_config_value(root, key, "", out, cap) || !out[0]) str_copy(out, cap, fallback);
+    n = strlen(out);
+    if (n > 0 && out[n - 1] != '\\' && out[n - 1] != '/' && n + 1 < cap) {
+        out[n] = '\\';
+        out[n + 1] = 0;
     }
-    return fallback;
+}
+
+/* A folder of the game (relative, either separator, a trailing one or not) as a folder of the machine. */
+static int game_folder(const char *root, const char *rel, char *out, size_t cap) {
+    char trim[PATH_CAP];
+    size_t n;
+    str_copy(trim, sizeof(trim), rel);
+    n = strlen(trim);
+    while (n > 0 && (trim[n - 1] == '\\' || trim[n - 1] == '/')) trim[--n] = 0;
+    return root && trim[0] && resolve_from(root, trim, out, cap);
+}
+
+int rfm_config_dir(const char *root, const char *key, const char *fallback, char *out, size_t cap) {
+    char rel[PATH_CAP];
+    rfm_config_folder(root, key, fallback, rel, sizeof(rel));
+    if (game_folder(root, rel, out, cap)) return 1;
+    if (!game_folder(root, fallback, out, cap)) snprintf(out, cap, "%s/%s", root ? root : ".", fallback);
+    return 0;
 }
 
 float rfm_rule(const Rfm *rfm, const char *season, const char *key, float fallback, int no_default) {
@@ -579,7 +591,7 @@ static void scan_dir(const char *dir, RfmList *list, int depth) {
     fd = plat_dir_open(dir);
     if (fd < 0) return;
     memset(&ent, 0, sizeof(ent));
-    while (plat_dir_read(fd, &ent) > 0 && list->count < RFM_MAX) {
+    while (plat_dir_read(fd, &ent) > 0) {
         size_t n = strlen(ent.name);
         char path[PATH_CAP];
         if (ent.name[0] == '.' || strlen(dir) + n + 2 > sizeof(path)) {
@@ -589,7 +601,8 @@ static void scan_dir(const char *dir, RfmList *list, int depth) {
         snprintf(path, sizeof(path), "%s/%s", dir, ent.name);
         if (ent.st.is_dir) {
             scan_dir(path, list, depth + 1);
-        } else if (n > 4 && strcasecmp(ent.name + n - 4, ".rfm") == 0) {
+        } else if (n > 4 && strcasecmp(ent.name + n - 4, ".rfm") == 0 &&
+                   LIST_ROOM(list->items, list->cap, list->count + 1)) {
             char *text = read_all(path);
             Rfm *rfm = &list->items[list->count];
             if (text) {
@@ -641,12 +654,12 @@ const char *rfm_scan_notes(void) {
     return g_notes;
 }
 
-/* An additional season (sub_464F90, spec_petits_systemes 4): a file *.aos of GamesDir whose root has only the keys RFM
-   and SEASON. It is for this mod when an RFM value equals, without case, the mod's Mod Name (63 characters at most;
-   the file name without its extension without one); it is refused with a second SEASON ("There can be only one season
-   per AOS file"), a season of the mod of the same name ("Trying to add season %s but it already exists") or any
-   other key. Taken, the file is read into the mod as its rFm is: its SEASON block is one more season, after the
-   others (the game adds SeasonSum, the file's sum, for the network only). */
+/* An additional season (spec_petits_systemes 4): a file *.aos of GamesDir whose root has only the keys RFM and SEASON.
+   It is for this mod when an RFM value equals, without case, the mod's Mod Name (63 characters at most; the file name
+   without its extension without one); it is refused with a second SEASON ("There can be only one season per AOS file"),
+   a season of the mod of the same name ("Trying to add season %s but it already exists") or any other key. Taken, the
+   file is read into the mod as its rFm is: its SEASON block is one more season, after the others (the game adds
+   SeasonSum, the file's sum, for the network only). */
 static int aos_for(const Rfm *rfm, const char *src) {
     char *text = malloc(strlen(src) + 1), *line, *next;
     char season[64] = "", mod[64];
@@ -674,8 +687,8 @@ static int aos_for(const Rfm *rfm, const char *src) {
         {
             char key[64], value[192];
             if (eq) *eq = 0;
-            copy_trimmed(key, sizeof(key), trim);
-            copy_trimmed(value, sizeof(value), eq ? eq + 1 : "");
+            str_unquote(key, sizeof(key), trim);
+            str_unquote(value, sizeof(value), eq ? eq + 1 : "");
             if (key_is(key, "RFM")) {
                 if (key_is(value, mod)) matched = 1;
             } else if (key_is(key, "SEASON")) {
@@ -702,27 +715,23 @@ static int aos_for(const Rfm *rfm, const char *src) {
     return ok && matched;
 }
 
-static int cmp_name(const void *a, const void *b) {
-    return strcasecmp(*(const char *const *)a, *(const char *const *)b);
-}
-
 static void add_seasons(const char *dir, RfmList *list) {
-    char *names[64];
-    int fd, n = 0, i, k;
+    char **names = 0;
+    int fd, n = 0, cap = 0, i, k;
     PlatDirEntry ent;
     fd = plat_dir_open(dir);
     if (fd < 0) return;
     memset(&ent, 0, sizeof(ent));
-    while (plat_dir_read(fd, &ent) > 0 && n < 64) {
+    while (plat_dir_read(fd, &ent) > 0) {
         size_t len = strlen(ent.name);
-        if (!ent.st.is_dir && len > 4 && strcasecmp(ent.name + len - 4, ".aos") == 0) {
+        if (!ent.st.is_dir && len > 4 && strcasecmp(ent.name + len - 4, ".aos") == 0 && LIST_ROOM(names, cap, n + 1)) {
             names[n] = malloc(len + 1);
             if (names[n]) strcpy(names[n++], ent.name);
         }
         memset(&ent, 0, sizeof(ent));
     }
     plat_dir_close(fd);
-    if (n > 1) qsort(names, (size_t)n, sizeof(names[0]), cmp_name);
+    if (n > 1) qsort(names, (size_t)n, sizeof(names[0]), cmp_text_pointer_ci);
     for (i = 0; i < n; i++) {
         char path[PATH_CAP], *text;
         snprintf(path, sizeof(path), "%s/%s", dir, names[i]);
@@ -743,6 +752,7 @@ static void add_seasons(const char *dir, RfmList *list) {
         free(text);
         free(names[i]);
     }
+    free(names);
 }
 
 int rfm_games_dir(const char *install_root, char *out, size_t cap) {
@@ -758,22 +768,31 @@ int rfm_games_dir(const char *install_root, char *out, size_t cap) {
     return 1;
 }
 
-/* Every *.RFM of GamesDir (Config.ini; ConfigOverrides cannot move it), at any depth (sub_479C60), in the order of the
-   game's finder on NTFS: by name without case. */
+/* Every *.RFM of GamesDir (Config.ini; ConfigOverrides cannot move it), at any depth, in the order of the game's finder
+   on NTFS: by name without case. */
 int rfm_scan(const char *install_root, RfmList *list) {
-    char dir[PATH_CAP];
+    char dir[PATH_CAP], current[64] = "";
     const Rfm *was = g_current;
-    memset(list, 0, sizeof(*list));
+    int i;
+    /* The current rFm, when it is one of this list, is found again by its file after the scan. */
+    for (i = 0; i < list->count; i++) {
+        if (&list->items[i] == g_current) str_copy(current, sizeof(current), g_current->file);
+    }
+    list->count = 0;
     g_current = 0;
     rfm_games_dir(install_root, dir, sizeof(dir));
-    g_current = was;
     g_notes[0] = 0;
     scan_dir(dir, list, 0);
     if (list->count > 1) qsort(list->items, (size_t)list->count, sizeof(Rfm), cmp_rfm);
-    /* The additional seasons of GamesDir (sub_464F90, called by the rFm's loader sub_4654D0). */
+    if (current[0]) {
+        i = rfm_find(list, current);
+        was = i >= 0 ? &list->items[i] : 0;
+    }
+    g_current = was;
+    /* The additional seasons of GamesDir (called by the rFm's loader). */
     add_seasons(dir, list);
     {
-        /* The network's limits (sub_4654D0): traces only, the mod and its seasons stay as they are. */
+        /* The network's limits: traces only, the mod and its seasons stay as they are. */
         int i, s;
         for (i = 0; i < list->count; i++) {
             const Rfm *rfm = &list->items[i];

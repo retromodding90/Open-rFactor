@@ -1,11 +1,11 @@
 # Telemetry: licences
 
 - The theme's scripts (`*.lua`, `pages/*.lua`), its texts (`lang/*.txt`) and `theme.ini` are part of Open-rFactor,
-  GPL-3.0-or-later (the repository's `LICENSE`).
+  MPL-2.0 (the repository's `LICENSE`).
 - `images/hatch.png`: the background's fine hatch, drawn for the theme (a tile of thin diagonal lines, no source
-  picture), GPL-3.0-or-later like the scripts.
+  picture), MPL-2.0 like the scripts.
 - `preview.png`: the theme's preview in the launcher, drawn for the theme (shapes only, no file of the game),
-  GPL-3.0-or-later.
+  MPL-2.0.
 - The fonts in `fonts/` (fetched by the build from `FONTS.txt`, at fixed versions checked by their SHA-256), each under
   the SIL Open Font License 1.1, its text beside it:
   - Saira Condensed (SemiBold, Bold, ExtraBold) and Saira Semi Condensed (Regular, Medium, SemiBold, Bold), The Saira

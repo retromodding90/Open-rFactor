@@ -1,4 +1,5 @@
-/* SPDX-License-Identifier: GPL-3.0-or-later */
+/* SPDX-License-Identifier: MPL-2.0 */
+/* Copyright (c) 2026 retromodding90 and the Open-rFactor contributors */
 // rFactor 1's plugin interface, as far as the telemetry recorder (rfvita_telemetry.cpp) uses it.
 //
 // Written for Open-rFactor in place of the plugin SDK's headers, which are not free to redistribute: it declares the

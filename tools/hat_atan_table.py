@@ -1,4 +1,5 @@
-# SPDX-License-Identifier: GPL-3.0-or-later
+# SPDX-License-Identifier: MPL-2.0
+# Copyright (c) 2026 retromodding90 and the Open-rFactor contributors
 # Port tool: writes the table of hat.c's arc tangent (atan(k / 256), k = 0..256, each as a double and the rest that
 # the double leaves, so that their sum holds over 100 bits), computed here with 60 decimal digits.
 #   python -I tools/hat_atan_table.py > table.txt     (the lines go between the braces of k_atan in game/hat.c)

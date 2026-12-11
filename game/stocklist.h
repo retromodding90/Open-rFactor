@@ -1,15 +1,16 @@
-/* SPDX-License-Identifier: GPL-3.0-or-later */
+/* SPDX-License-Identifier: MPL-2.0 */
+/* Copyright (c) 2026 retromodding90 and the Open-rFactor contributors */
 #pragma once
 
-/* The game's own content (port choice ~Mods Folder Only, modfs.h; PORTING "Mods folder only (port choice)"): what a
-   clean rFactor 1.255 installation has under the four folders of its catalogue, rFm (the series), GameData\Vehicles
-   (the cars, their upgrades), GameData\Locations (the tracks) and GameData\Talent (the drivers' talents). Its six
-   series (OWChallenge06, NSCRS06, SRGrandPrix05, Panoz, Lienz2006, ANY_DEV_ONLY), their cars (with those the 1.250 and
-   1.255 updates brought: FBMW07, rF3...) and their tracks (Lienz with them), each folder and each file by its name:
-   game/stocklist_names.c, written by tools/stocklist.py from such an installation. Names only, never a byte of a game
-   file (AGENTS.md, "Clean room"); no size and no fingerprint either: the port's own changes to the stock files of an
-   Open-rFactor copy (the rain tyres' TBC, the rain treads' MAS) keep their names, and a stock file a mod changed is
-   still the game's file, read as the game reads it.
+/* The game's own content (Mods folder only, port.h PORT_MODS_FOLDER_ONLY, modfs.h; PORTING "Mods folder only (port
+   choice)"): what a clean rFactor 1.255 installation has under the four folders of its catalogue, rFm (the series),
+   GameData\Vehicles (the cars, their upgrades), GameData\Locations (the tracks) and GameData\Talent (the drivers'
+   talents). Its six series (OWChallenge06, NSCRS06, SRGrandPrix05, Panoz, Lienz2006, ANY_DEV_ONLY), their cars (with
+   those the 1.250 and 1.255 updates brought: FBMW07, rF3...) and their tracks (Lienz with them), each folder and each
+   file by its name: game/stocklist_names.c, written by tools/stocklist.py from such an installation. Names only, never
+   a byte of a game file (AGENTS.md, "Clean room"); no size and no fingerprint either: the port's own changes to the
+   stock files of an Open-rFactor copy (the rain tyres' TBC, the rain treads' MAS) keep their names, and a stock file a
+   mod changed is still the game's file, read as the game reads it.
 
    Everything else under those four folders (a mod's folder, a VEH or a GDB added in a stock folder, a skin's folder, an
    rFm, a talent file) is a mod installed loose; the rest of the game's folder (UIData, GameData\Sounds, Shared,

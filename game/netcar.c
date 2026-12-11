@@ -1,18 +1,14 @@
-/* SPDX-License-Identifier: GPL-3.0-or-later */
+/* SPDX-License-Identifier: MPL-2.0 */
+/* Copyright (c) 2026 retromodding90 and the Open-rFactor contributors */
+/* The game's remote cars (netcar.h; spec_multijoueur 11). Matrices are column-major: column k is car axis k in world
+   space; a world vector v = R l. */
 #include "netcar.h"
+#include "vec3.h"
 
 #include <math.h>
 #include <string.h>
 
-/* The game's remote cars (netcar.h; spec_multijoueur 11). Matrices are column-major: column k is car axis k in world
-   space; a world vector v = R l. */
-
 #define SUBSTEP 0.025f
-
-static void mat_vec(const float r[9], const float l[3], float out[3]) {
-    int k;
-    for (k = 0; k < 3; k++) out[k] = r[k] * l[0] + r[3 + k] * l[1] + r[6 + k] * l[2];
-}
 
 /* R turned by the world rotation vector v (|v| its angle): each axis rotated about v (Rodrigues), then made orthonormal
    again. */
@@ -80,17 +76,16 @@ static void rot_error(const float t[9], const float s[9], float e[3]) {
     }
 }
 
-/* The shares of the extrapolation (sub_5C0B30): of Δt for the acceleration (full under 0.4 s: Δt (1 - 1.25 |Δt|),
-   then 0.2 s), for the roll and pitch rates (under 0.1 s: Δt (1 - 5 |Δt|), then 0.05 s) and for the yaw rate (under
-   0.75 s: Δt (1 - |Δt| / 1.5), then 0.375 s); each continuous at its bound. */
+/* The shares of the extrapolation: of Δt for the acceleration (full under 0.4 s: Δt (1 - 1.25 |Δt|), then 0.2 s), for
+   the roll and pitch rates (under 0.1 s: Δt (1 - 5 |Δt|), then 0.05 s) and for the yaw rate (under 0.75 s: Δt (1 - |Δt|
+   / 1.5), then 0.375 s); each continuous at its bound. */
 static float share(float dt, float bound, float k, float cap) {
     float a = fabsf(dt);
     if (a >= bound) return dt >= 0 ? cap : -cap;
     return dt * (1.0f - k * a);
 }
 
-/* A frame of the path (sub_5BF4C0): -z along its velocity, y its normal made square to it, x = y x z. 0 when the velocity
-   is nil. */
+/* A frame of the path: -z along its velocity, y its normal made square to it, x = y x z. 0 when the velocity is nil. */
 static int path_frame(const float v[3], const float up[3], float r[9]) {
     float l = sqrtf(v[0] * v[0] + v[1] * v[1] + v[2] * v[2]), *x = r, *y = r + 3, *z = r + 6, n;
     int k;
@@ -125,13 +120,12 @@ void netcar_extrapolate(const NetCarState *s, double t, const NetCarParams *p, f
     rv[0] = s->spin[0] * srp;
     rv[1] = s->spin[1] * syw;
     rv[2] = s->spin[2] * srp;
-    /* The AI path's bend (Path Prediction, sub_5C0B30 with sub_5BFC60): the path's velocity where the car was (a0) and
-       where it goes (a1); the path's change of velocity over the time, a_p = (a1 - a0) / dt, weighs
-       w = Path Prediction - |v - a0| / sqrt(|v|^2 + 0.01) (at least 0: a car moving as the path does follows it); it acts
-       over the part of dt the car's own acceleration does not, (dt - h): the position by a_p w (dt - h) dt / 2, the
-       velocity by a_p w (dt - h). The turn: the path's frame turning from a0 to a1, over dt, in the car's axes, over
-       (dt - yaw's share), weighed (pi/4 - the car's angle to the path's frame at a0) x 4/pi x Path Prediction (at least
-       0). */
+    /* The AI path's bend (Path Prediction): the path's velocity where the car was (a0) and where it goes (a1); the
+       path's change of velocity over the time, a_p = (a1 - a0) / dt, weighs w = Path Prediction - |v - a0| / sqrt(|v|^2
+       + 0.01) (at least 0: a car moving as the path does follows it); it acts over the part of dt the car's own
+       acceleration does not, (dt - h): the position by a_p w (dt - h) dt / 2, the velocity by a_p w (dt - h). The turn:
+       the path's frame turning from a0 to a1, over dt, in the car's axes, over (dt - yaw's share), weighed (pi/4 - the
+       car's angle to the path's frame at a0) x 4/pi x Path Prediction (at least 0). */
     if (p->path && p->path_prediction > 0 && dt != 0) {
         float a0[3], u0[3], a1[3], u1[3], dvv = 0, vv = 0, wgt, kk, r0[9], r1[9], e[3], turn[3], ang, wr;
         if (p->path(p->path_ctx, s->pos, a0, u0) && p->path(p->path_ctx, pos, a1, u1)) {
@@ -165,7 +159,7 @@ void netcar_extrapolate(const NetCarState *s, double t, const NetCarParams *p, f
     memcpy(rot, s->rot, 9 * sizeof(float));
     {
         float rw[3];
-        mat_vec(s->rot, rv, rw);
+        v3_rotate(rw, s->rot, rv);
         rotate_world(rot, rw);
     }
     if (dt != 0) {
@@ -173,14 +167,14 @@ void netcar_extrapolate(const NetCarState *s, double t, const NetCarParams *p, f
     } else {
         memcpy(wl, s->spin, sizeof(wl));
     }
-    mat_vec(rot, wl, w);
+    v3_rotate(w, rot, wl);
     if (clamped) {
         memset(vel, 0, 3 * sizeof(float));
         memset(w, 0, 3 * sizeof(float));
     }
 }
 
-/* One sub-step of 0.025 s of the springs to the time t (sub_524DA0). */
+/* One sub-step of 0.025 s of the springs to the time t. */
 static void spring_step(NetRemote *r, double t, float factor, const NetCarParams *p) {
     float apos[3], arot[9], avel[3], aw[3], bpos[3], brot[9], bvel[3], bw[3], d2 = 0, k, ky, c, cy, ko, co, rv[3], e[3];
     int i;
@@ -212,8 +206,8 @@ static void spring_step(NetRemote *r, double t, float factor, const NetCarParams
         r->w[i] += dw;
     }
     rotate_world(r->rot, rv);
-    /* The springs: stiffness at the latency's factor (sub_524CD0), held to the key's bound; the vertical one at least an
-       eighth of that bound (sub_524A10); damping 2 x Damping Multiplier x sqrt(stiffness) (critical at 1). */
+    /* The springs: stiffness at the latency's factor, held to the key's bound; the vertical one at least an eighth of
+       that bound; damping 2 x Damping Multiplier x sqrt(stiffness) (critical at 1). */
     k = factor * p->position_spring;
     if (k > p->position_max) k = p->position_max;
     ky = k > p->position_max * 0.125f ? k : p->position_max * 0.125f;
@@ -250,7 +244,7 @@ int netcar_shown(NetRemote *r, double t, int session, float latency, const NetCa
         return 0;
     }
     if (collide) *collide = fabs(age) <= p->fade;
-    /* The factor of the springs (sub_524CD0): 2 / (latency + age), the latency within 0..1 s, the age within 1 s. */
+    /* The factor of the springs: 2 / (latency + age), the latency within 0..1 s, the age within 1 s. */
     lat = latency < 0 ? 0 : latency > 1.0f ? 1.0f : latency;
     ag = (float)fabs(age);
     if (ag > 1.0f) ag = 1.0f;
@@ -259,16 +253,16 @@ int netcar_shown(NetRemote *r, double t, int session, float latency, const NetCa
         r->shown_ok = 0;
         r->shown_t = t - SUBSTEP;
     }
-    /* The fixed sub-steps up to t (one a tick of the AI's 40 Hz, sub_524DA0 in the game's tick). */
+    /* The fixed sub-steps up to t (one a tick of the AI's 40 Hz, in the game's tick). */
     while (r->shown_t + SUBSTEP <= t + 1.0e-6 && n++ < 64) {
         r->shown_t += SUBSTEP;
         spring_step(r, r->shown_t, factor, p);
     }
     /* A time between two sub-steps: the last carried on to it by its own velocity and spin, as the game carries every
-       car to its time (sub_5A6500). The game's tick and its springs' steps fall together; the port's steps keep the grid
-       of their first, and a clock moved by its synchronisation (net.c client_clock) by a share of a sub-step put the
-       tick that share after the last step: until 3 December 2026 that pose was taken as the tick's, and a client drew the
-       remote cars up to 25 ms late (10 ms on average: 0.4 m at 150 km/h). */
+       car to its time. The game's tick and its springs' steps fall together; the port's steps keep the grid of their
+       first, and a clock moved by its synchronisation (net_client.c client_clock) by a share of a sub-step put the tick
+       that share after the last step: taking that pose as the tick's would draw the remote cars up to 25 ms late on a
+       client (10 ms on average: 0.4 m at 150 km/h). */
     ahead = (float)(t - r->shown_t);
     if (!(ahead > 0) || ahead > SUBSTEP) ahead = 0;
     memcpy(rot, r->rot, 9 * sizeof(float));

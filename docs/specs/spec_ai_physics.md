@@ -252,7 +252,7 @@ Copy `p2_6` (outputs `r1.txt` to `r26.txt`). Landmarks: `sub_5BC880` (choice of 
 - installation: no circuit has a `.qual.svm` or a `.race.svm`; the `.svm` of a car folder are `FormulaIS/Season_2006/Orchard Lake Oval.svm` and `Toban Long.svm`, `rTrainer/Orchard Lake Oval.svm`, `Rayzor/Lienz_RHC.svm`, `Rhez/2006Rhez/Lienz_RHC.svm`, `Venom/Lienz_RHC.svm`; all the GDBs have `SettingsAI`, but none of the files named (`Brianza_JR.svm`, `Orchard Lake.svm`…) is in `UserData`: elsewhere, the HDV's setting;
 - the setting changes from one session to the other (qualifying / race) since the choice is redone at each loading of the cars.
 
-Port (16 November 2026, evening): `ai.c` `ai_setup_file` (choice), `physics.c` `phys_def_load_setup` (one definition per HDV, upgrade levels and setting file), `garage.c` `garage_vehicle_setup` ("setting" read on the car being read) and `garage_fixed_setup` (the `.gal` read by the garage since the menus' work item: same choice as for the player, with the class of the AI's `.veh`). An AI of the player's vehicle has its own definition (before: copy of the player's car, with its setting).
+Port (16 November 2026, evening): `ai_field.c` `ai_setup_file` (choice), `physics_load.c` `phys_def_load_setup` (one definition per HDV, upgrade levels and setting file), `garage.c` `garage_vehicle_setup` ("setting" read on the car being read) and `garage_fixed_setup` (the `.gal` read by the garage since the menus' work item: same choice as for the player, with the class of the AI's `.veh`). An AI of the player's vehicle has its own definition (before: copy of the player's car, with its setting).
 
 ## 7. Keys of the AIW read by the game (complement of 16 November 2026, evening)
 
@@ -337,7 +337,7 @@ When the call runs, the flag is reset to 0. It is set to 1 by the reset of the o
 
 **Reader of +0x108**: the waypoint step of the controller (`sub_425CC0`): reference speed = `sub_59A3B0(radius, 1)` of the car (its table speed at this radius) × pace, 70 m/s at most; r = v / this speed serves the reachable range (`spec_steer.md` §3.1 point 3, §3.5). `spec_steer.md` read there "the speed of the profile": it is the cornering speed at the radius of the third pass, without the braking of the profile. High certainty on the construction; medium on the equivalence of `sub_59A3B0(R, 1)` with the port's flat table speed (`table_speed`).
 
-Port (16 November 2026, evening): `ai.c` `line_radius` (in `geo_point`, therefore also for the wet path), `reach_range`. The radii of the lines 0 and 1 do not serve in the AI: not ported.
+Port (16 November 2026, evening): `ai_lines.c` `line_radius` (in `geo_point`, therefore also for the wet path), `reach_range`. The radii of the lines 0 and 1 do not serve in the AI: not ported.
 
 ## 14. What remains of work item 3, with what the exe says about it (16 November 2026, evening)
 
@@ -348,7 +348,7 @@ Port (16 November 2026, evening): `ai.c` `line_radius` (in `geo_point`, therefor
   - dry line: E = `wp_pos` + perp × l, and +48, +52 go back by the same displacement (the other lines stay in place); second line: +48 = l.
 - What for: `sub_59A3F0` is the cornering speed of the car (its tables, the banking and the gravity), called on the physics object passed by `sub_41F0F0`. The displacements add up from one car model to the next.
 - The port (`track.c` `refine_lines`) keeps its criterion: the smallest maximum curvature, in the order of the points, once only at the loading of the track.
-- To port: the adjustment must come after the building of the vehicles' tables (`ai.c`, `ai_start`), once per model, with the port's cornering speed (`corner_v`, tables, banking, gravity). A function of `track.c` that moves the latitude of a point is also needed.
+- To port: the adjustment must come after the building of the vehicles' tables (`ai_field.c`, `ai_start`), once per model, with the port's cornering speed (`corner_v`, tables, banking, gravity). A function of `track.c` that moves the latitude of a point is also needed.
 - Ported on 16 November 2026 (night), with the game's geometry of the points: §15.
 
 **Aerodynamic preparation of the AI** (`sub_5A1630`, l. 1500 to 1790 of `p2_6/r45.txt`).
@@ -404,7 +404,7 @@ Arguments: vertical curvature, local gravity, lateral curvature, grip of the poi
 
 ### 15.4 Port (16 November 2026, night)
 
-`track.c`: no more adjustment at loading (the port's criterion, the smallest maximum curvature); `track_line_move` (displacement of a point), `track_lines_serial`. `ai.c`: `curv_point` (§15.1), `circle_curv`, `curv_room` (geometry kept as long as the AIW stays loaded), `line_smooth` and `lines_build` (§15.3), called by `bake_speeds` during the loading of the session (`g_build_lines`), by `bh_build(1)` (player without a lap estimate, and `ai_brake_help_build` when the player takes the track); cornering speed, braking and traction with the grip of the point and the gravity along the line, geometry per line for the braking walk. The Brake Help profile at the start of the session stays a port choice (reference mode, without displacement).
+`track.c`: no more adjustment at loading (the port's criterion, the smallest maximum curvature); `track_line_move` (displacement of a point), `track_lines_serial`. `ai_lines.c`: `curv_point` (§15.1), `circle_curv`, `curv_room` (geometry kept as long as the AIW stays loaded), `line_smooth` and `lines_build` (§15.3), called by `bake_speeds` during the loading of the session (`g_build_lines`), by `bh_build(1)` (player without a lap estimate, and `ai_brake_help_build` when the player takes the track); cornering speed, braking and traction with the grip of the point and the gravity along the line, geometry per line for the braking walk. The Brake Help profile at the start of the session stays a port choice (reference mode, without displacement).
 
 Cost measured: PC 13.5 ms for three builds (Brianza_JR, 622 points); Vita3K 315.5 ms for twelve builds (RALLYWORLD4 field), that is about 26 ms per build: held by the loading, no line of `port.h`.
 
@@ -446,7 +446,7 @@ The reference plane of the AI is at −(height of the CG); the axles are the mid
 
 ### 16.4 Port (16 November 2026, night)
 
-`physics.c`: `AiAero`, `ai_aero_read` (the elements, from the player's reading), `ai_aero_at`, `ai_body_drag`, `ai_aero_setup` (redone by `phys_ai_rates`, the heights depending on the AI's rates), heights of the floor and loads in `step_ai`, `phys_ai_lift` / `phys_ai_drag` (downforce and drag of the preparation), `phys_ai_lift_now` (C_L′). `ai.c`: the braking walk reads C_L′ (`plan_speed`, `cl_now`). Before: three elements (body, wings) at the setting's values, without the height term of the front wing, without fenders or diffuser, constant isotropic drag, C_L′ = downforce of the tables. The port's aero damage (`drag_add`, `lift_add`) is added to the longitudinal drag and removed from the downforce, as before.
+`physics.c`: `AiAero`, `ai_aero_read` (the elements, from the player's reading), `ai_aero_at`, `ai_body_drag`, `ai_aero_setup` (redone by `phys_ai_rates`, the heights depending on the AI's rates), heights of the floor and loads in `step_ai`, `phys_ai_lift` / `phys_ai_drag` (downforce and drag of the preparation), `phys_ai_lift_now` (C_L′). `ai_walk.c`: the braking walk reads C_L′ (`plan_speed`, `cl_now`). Before: three elements (body, wings) at the setting's values, without the height term of the front wing, without fenders or diffuser, constant isotropic drag, C_L′ = downforce of the tables. The port's aero damage (`drag_add`, `lift_add`) is added to the longitudinal drag and removed from the downforce, as before.
 
 ## 17. Rolling start from the pit lane: exit from the lane in formation (complement of 16 November 2026, night)
 
@@ -457,7 +457,7 @@ Resolves the "fault of Orchard_Lake_Oval" of §14. Copy `p2_6` (outputs `a12.txt
 3. **Event 5 (exit from the lane, `sub_4292C0`)**: in the states 17 and 20, neither line request nor change of state; otherwise, without a caution, request of the line 9 (stall point on the + side) or 7 through `sub_423890` (fade 0.005, forced), state 6; under a caution, state 21. In all cases: line speed 500, deregistration from the lane, imposed latitude 0.
 4. **"Exiting Pits Under Red"** (`sub_560490`) is examined only for a car **marked in the pits** (+2032 of its pit object); the mark is set by the placement in the garage (`sub_47FA60` → `sub_55E180`) and the entry into the lane (`sub_560290`), removed by the placement on a grid cell (`sub_55E1A0`) and by the exit itself. A car that left its cell of `[ALTGRID]` in the lane is not marked: no disqualification at the exit.
 
-**Port** (16 November 2026, night, `ai.c`): `line_mode_at` returns the car's mode on any branch (before: the dry line on a pit branch and off the track: the line of the file arrived at once at the exit, 5.2 m to the side); bound of the aimed latitude in the states 17, 24, 25 (`aim_steer`); mark `pit_mark` (garage, entry into the lane; removed at the start from a cell and at the exit) for the disqualification at the exit at red (before: the whole field that left from the lane was disqualified at the exit). The formation lap already reset o₁ to 0.
+**Port** (16 November 2026, night, `ai_drive.c`): `line_mode_at` returns the car's mode on any branch (before: the dry line on a pit branch and off the track: the line of the file arrived at once at the exit, 5.2 m to the side); bound of the aimed latitude in the states 17, 24, 25 (`aim_steer`); mark `pit_mark` (garage, entry into the lane; removed at the start from a cell and at the exit) for the disqualification at the exit at red (before: the whole field that left from the lane was disqualified at the exit). The formation lap already reset o₁ to 0.
 
 **Proof** (PC, `race drive log laps=2 track=Orchard_Lake_Oval rfm=NSCRS06.rfm nopad`, 900,000 frames): before (5db9ae4), ai6, ai7, ai8 exceed 0.6 rad of heading difference between the points 302 and 316 (spin), then the whole field is disqualified at the exit and comes back to the pits; after, ai1 leaves the lane already on the line of its file (lateral gap 0.3 m, steering 0.03 instead of −0.46), no car exceeds 0.6 rad, no disqualification, the field drives at 73–77 m/s in the race.
 
@@ -474,7 +474,7 @@ Resolves the "fault of Lienz_GP" of §14 as far as the exe allows saying. Teleme
 
 **Engine torque transmitted to the wheels** (`sub_597890`, high certainty): the revs are gear ratio × mean speed of the driven wheels, held at idle and at the limiter. If they are equal to the wheels' revs, the engine torque passes; **held at idle above the wheels** (wheels too slow for the idle in this gear, or turning backwards), only a positive engine torque passes, the engine braking is **zero**; held at the limiter below the wheels, only the engine braking passes. The port passed the engine braking at idle (and reversed it when the wheels turned backwards): it drove the locked wheels backwards.
 
-**Port** (16 November 2026, night, `physics.c` `ai_driveline`): the rule above. Lienz_GP: wheel lines with a negative speed 146 → 87 on the same race (some remain when the mean of the driven wheels is above the idle: a wheel of an open differential receives its fixed share, §11); the locking of the rear at a corner's entry remains: it comes from the rules listed above, all read again in the exe (AI tyre, B_max, gearbox, fixed share of the 4 driven wheels). Harness: `aibrake` (end of the stop, the wheels below the idle in 1st) and `hit3nsc` (3 cm) change; smoke: a single difference, ai0 at step 19,680 (revs of 2 rpm); `simlog` identical between `workers=0` and `workers=2`.
+**Port** (16 November 2026, night, `physics_ai.c` `ai_driveline`): the rule above. Lienz_GP: wheel lines with a negative speed 146 → 87 on the same race (some remain when the mean of the driven wheels is above the idle: a wheel of an open differential receives its fixed share, §11); the locking of the rear at a corner's entry remains: it comes from the rules listed above, all read again in the exe (AI tyre, B_max, gearbox, fixed share of the 4 driven wheels). Harness: `aibrake` (end of the stop, the wheels below the idle in 1st) and `hit3nsc` (3 cm) change; smoke: a single difference, ai0 at step 19,680 (revs of 2 rpm); `simlog` identical between `workers=0` and `workers=2`.
 
 **Read, not ported (unrelated to the braking)**: during the second half of an upshift (`sub_597890`, flag +0x3236, timer +0x322C below half of +0x3224), when the revs of the new gear would be below the engine's revs, the game passes to the wheels an engine torque of 1.8 × the full torque at most, bounded by the remaining grip of the driven wheels (√(Fmax² − F_lat²) × radius, the weakest × 4 or × 2, / gear ratio), a quarter or a half per wheel. The port leaves the engine free during the shift. To be ported with the work item of the AI's gearbox.
 
@@ -665,7 +665,7 @@ So the player's car, loaded in type 0, keeps **S = 1** when the AI takes it (Tog
 
 **The memory U_prev** (0x3EAC) of the front predictor of `sub_426D90` receives the front use blend **before** its cap at 1 (0x4274FF).
 
-Port (rfvita, 18 November 2026): `physics.c` `ai_skill_of` (S = 1 for the object of the player's car, `pl_car`), the regulator of `ai_driveline` in rad/s, without a bound on the target, written into `ai_thr_fuel`; `phys_telem` sends this pedal and the gear engaged; `ai.c` `slip_reaction` (U_prev).
+Port (rfvita, 18 November 2026): `physics.c` `ai_skill_of` (S = 1 for the object of the player's car, `pl_car`), the regulator of `ai_driveline` in rad/s, without a bound on the target, written into `ai_thr_fuel`; `phys_telem` sends this pedal and the gear engaged; `ai_reactions.c` `slip_reaction` (U_prev).
 
 ## 28. Engine torque of the AI: table every 8 rad/s, `ClutchFriction`, boost and ram air; strength S of the player's car checked on the telemetry (complement of 19 November 2026) [H]
 
@@ -736,7 +736,7 @@ Described in §8 of `spec_speed.md`: k_tr (+0x37F4) = drag +0x331C + rolling of 
 
 Copy `p2_3` (`w23.txt`, disassembly of `sub_592B30`; decompilation `p1_susp/ia30.txt`). In the AI's tyre, the speed of the wheel point is decomposed on two axes of the floor turned by the wheel's angle: the lateral one and the **longitudinal one (s; 0; c), which points towards the rear of the car** (+z of the car's axes, the heading being −z); the longitudinal slip is s_x = v_long − r ω (ω negative when rolling forwards, as in the telemetry) and the force F_x = −Fmax · s_x / (p v_n) · shape: positive for a tyre that brakes (towards the rear), negative for a tyre that drives. The coupling C = F_y · (s_y / v_n) · (1 − p_j / p) is added to F_x **on this same axis** before going into the world (+0x174 to +0x17C), the wheel keeping only F_x. F_y opposes s_y, so F_y s_y ≤ 0: with the player's peak above that of the AI (p_j > p, case of the installed cars: BMW F1 2007, `AIPeakSlip` 0.06-0.07, `AITireModel` 0.30 of the TBC, p_j from 0.12 to 0.165, 1 − p_j/p ≈ −0.67), C is positive on the rear axis: **a drag** of a share of the lateral force while the tyre slides sideways (at 9° of slip angle, about 10 % of F_y, 400 to 700 N per tyre). §12 read it as a push forwards (axis taken forwards); the port applied it so since 16 November 2026.
 Proof in the recording 024: at the exit of turn 3-4 (s 708-716), throttle and slip angle equal (0.13 to 0.38; 8 to 10°), the game's car loses 4 to 7 m/s² more along its path than the port's with the push (121.6 → 115.4 km/h against 121.5 → 119.1); with the drag, the gap closes (119.9 → 116.7 km/h, comparable loss).
-Port (rfvita, 19 November 2026, evening): `physics.c` `step_ai`, the force along the wheel (axis forwards in the port) loses C instead of gaining it.
+Port (rfvita, 19 November 2026, evening): `physics_ai.c` `step_ai`, the force along the wheel (axis forwards in the port) loses C instead of gaining it.
 
 ## 31. The side force on the floor's axes (complement of 20 November 2026) [H]
 
@@ -746,7 +746,7 @@ Effects, in the car's axes: a steered front tyre in a corner, under braking or u
 
 Proof in the real game's recordings (Montreal, BMW Sauber #09 under the AI): `rfvita_telem_015.csv`, the garage exit: at 6 to 10 m/s, steering at -1, pedal 0.8 (the off-road cap), the car accelerates at 6.4 to 7.7 m/s^2 instead of the 4.7 m/s^2 of the same pedal in a straight line a second before; `rfvita_telem_024.csv`: deceleration in curved braking (pedal 0.7 to 0.95, |steer| 0.1 to 0.2) 22.8 / 22.7 / 26.8 m/s^2 at 60 / 100 / 140 km/h (port before 24.0 / 24.3 / 30.1, after 22.9 / 23.0 / 27.9), straight braking unchanged in both (2 % apart).
 
-Port (rfvita, 20 November 2026): `physics.c` `step_ai`, the side force of a wheel on the floor's axes sent along `right x cos a + fwd x sin a` (`lf`) instead of `l`.
+Port (rfvita, 20 November 2026): `physics_ai.c` `step_ai`, the side force of a wheel on the floor's axes sent along `right x cos a + fwd x sin a` (`lf`) instead of `l`.
 
 ## 32. The AI engine in neutral and in the first pass after a change (complement of 20 November 2026) [H]
 
@@ -757,7 +757,7 @@ Copy `p2_3`, decompilations `p1_aero/pcf03.txt` (`sub_598880`), `p1_susp/ia33.tx
 
 Proof in `rfvita_telem_024.csv` (downshifts under braking): engine speed / (ratio x rear wheels' spin) over the two lines in neutral, game 0.9513 / 1.0196 (to 2nd), 0.9855 / 1.0226 (to 3rd), 0.9912 / 1.0206 (to 4th); port before 0.9647 / 1.0235, 0.9982 / 1.0231, 1.0023 / 1.0208; after 0.9509 / 1.0193, 0.9862 / 1.0227, 0.9911 / 1.0205. The regulator's pedal of the second line of a downshift to 2nd: game 0.33, before 0.23, after 0.33. Braking in 2nd gear in a straight line: rear / front wheel spin 0.9865 (game), 0.9811 (before), 0.9864 (after); lines with a rear wheel saturated 49 / 68 / 57 %.
 
-Port (rfvita, 20 November 2026): `physics.c` `ai_driveline` (neutral and run-down over engine + clutch; the torque at `eng_omega` checked against `ai_x`), `ai_engine_follow` (`ai_x`).
+Port (rfvita, 20 November 2026): `physics_ai.c` `ai_driveline` (neutral and run-down over engine + clutch; the torque at `eng_omega` checked against `ai_x`), `ai_engine_follow` (`ai_x`).
 
 ## 33. The engine's speed and the coupled speed: units, roundings and the check (complement of 21 November 2026) [H]
 
@@ -797,7 +797,7 @@ its last bit for 14 % of the floats from 50 to 1,200 rad/s), checked against it 
 range; at 53 bits the two rpm keep the last bit in which they differ: the harness's `drive` 4 % slower), the torque at the
 speed's rpm round trip, the idle and the top in rpm, four-wheel drive's mean summed from wheel 0.
 
-Port (rfvita, 21 November 2026): `physics.c` `ai_engine_follow`, `ai_driven_mean`, `ai_driveline`, `engine_output`,
+Port (rfvita, 21 November 2026): `physics_ai.c` `ai_engine_follow`, `ai_driven_mean`, `ai_driveline`, `physics.c` `engine_output`,
 `ai_mark` (`ai_idle_w`, `ai_top_w`, `ai_boost_w`). Not yet: the launch and the pedal's cut (the port's in rpm). The
 pedal's cut in rad/s since 23 November 2026 (§37), the launch since 27 November 2026 (§38).
 
@@ -826,7 +826,7 @@ the calls of `sub_583D50`).
   wheels' spin difference (§25) changes from one line of 1/40 s to the next on 75 % of the lines at full throttle in 7th
   and 84 % in 5th in 024 (N = 3, odd: the lock's swap at each pass shows at each line).
 
-Port (rfvita, 21 November 2026): `physics.c` `ai_tyre_rate`; `ai.c` `ai_call_passes_of` (the PC's evaluation in double
+Port (rfvita, 21 November 2026): `physics.c` `ai_tyre_rate`; `ai_tick.c` `ai_call_passes_of` (the PC's evaluation in double
 had made ceil(0.025 × 40 × 3) = 4 from 21 November 2026). Not taken up: the player's placement (the port's multibody
 placement reads the cold pressure).
 
@@ -856,7 +856,7 @@ Copy `p2_mtl11` (outputs `m12_a1.txt` to `m12_a9.txt`, `m12_b1.txt` to `m12_b3.t
 
 ### 35.4 Port (rfvita, 23 November 2026)
 
-`ai.c`: `tab_read` (the segment by the conversion to the nearest of s − 0.5, `lrintf` in the default mode, the same on both machines); `e_vc_margin` (table B for a demand below 0 in the game's sign, above 0 in the port's). Measures and what is left open: manual, "Player's car under the AI compared with the real game: the tables' read segment and the lateral tables' side (the game's rule)".
+`ai_perf.c`: `tab_read` (the segment by the conversion to the nearest of s − 0.5, `lrintf` in the default mode, the same on both machines); `e_vc_margin` (table B for a demand below 0 in the game's sign, above 0 in the port's). Measures and what is left open: manual, "Player's car under the AI compared with the real game: the tables' read segment and the lateral tables' side (the game's rule)".
 
 ## 36. The closed car at Brianza_JR: the AI's anti-roll bars, the AI tyre's curve, the launch from neutral (complement of 23 November 2026) [H]
 
@@ -891,7 +891,7 @@ When it fits an AI tyre (`sub_5A0870`), the game reads the wheel's three slip cu
 
 ### 36.4 Port (rfvita, 23 November 2026)
 
-`physics.c`: the bars' value (`arb`, which `ai_bars` and the front share of the tables' roll stiffness take), `ai_shape_set` (each tyre's curve of each compound, when the TBC is read) and `ai_tyre`; `launch_prepare`, `phys_player_launch` and `phys_player_to_ai` (the launch of the player's car's object); `request_gear` (the launch reset at each request); `ai_driveline` (the free engine's torque × the fraction, the engine's inertia on the driven wheels in the launch). `ai.c`: the draws of the player's vehicle at the session's load, before the field's; `wait_pedals` (the player's car waiting in its garage, the grid). Measures and checks: manual, "Player's car under the AI compared with the real game at Brianza_JR: the AI's anti-roll bars, the AI tyre's curve and the launch from neutral (the game's rule)".
+`physics_ai.c`: the bars' value (`arb`, which `ai_bars` and the front share of the tables' roll stiffness take), `ai_shape_set` (each tyre's curve of each compound, when the TBC is read) and `ai_tyre`; `launch_prepare`, `phys_player_launch` and `phys_player_to_ai` (the launch of the player's car's object); `request_gear` (the launch reset at each request); `ai_driveline` (the free engine's torque × the fraction, the engine's inertia on the driven wheels in the launch). `ai.c`: the draws of the player's vehicle at the session's load, before the field's; `wait_pedals` (the player's car waiting in its garage, the grid). Measures and checks: manual, "Player's car under the AI compared with the real game at Brianza_JR: the AI's anti-roll bars, the AI tyre's curve and the launch from neutral (the game's rule)".
 ## 37. The player's car under the AI at Brianza_JR: the object's pose at the switch, the AI's engine at idle (complement of 23 November 2026) [H]
 
 Copy `p2_pit` (read: `sub_5A1290`, `sub_597890`, `sub_598880`, `sub_597FB0`, `sub_59F670`, `sub_595520`, `sub_595200`, `sub_59C540`, `sub_593310`, `sub_5780E0`, `sub_597450`, `sub_5974F0`, the stretch of `sub_5A1630` from 0x5A1D80 to 0x5A1E8D). Searched from the real game's recordings 039 (the BMW Sauber #09, `OWChallenge06`) and 037 (the Hammer #20, `SRGrandPrix05`) at Brianza_JR, the player's car handed to the AI in its garage.
@@ -925,7 +925,7 @@ Left: the Hammer still starts 5 mm above the game's pose (0.0794 / 0.0864 agains
 
 ### 37.3 Port (rfvita, 23 November 2026)
 
-`physics.c`: `phys_player_to_ai` (the object posed by its CG at the whole car's CG, `pl_shift`), `phys_player_from_ai` (the way back), `phys_player_shift` and `phys_wheels` (the model drawn in the full model's frame); `engine_output` (the table at the pass's pedal), `ai_call_passes` (the pass's pedal held under the limiter's band in rad/s, `ai_lo_w`), `ai_driveline` (the free engine held at the idle and the top). `ai.c`: `pose_model` (the drawn poses of the player's car under the AI). Measures: manual, "Player's car under the AI at Brianza_JR: the object's pose at the switch (the game's rule)" and "The AI's engine at idle (the game's rule)".
+`physics_ai_control.c`: `phys_player_to_ai` (the object posed by its CG at the whole car's CG, `pl_shift`), `phys_player_from_ai` (the way back), `phys_player_shift` and `phys_wheels` (the model drawn in the full model's frame); `engine_output` (the table at the pass's pedal), `ai_call_passes` (the pass's pedal held under the limiter's band in rad/s, `ai_lo_w`), `ai_driveline` (the free engine held at the idle and the top). `ai.c`: `pose_model` (the drawn poses of the player's car under the AI). Measures: manual, "Player's car under the AI at Brianza_JR: the object's pose at the switch (the game's rule)" and "The AI's engine at idle (the game's rule)".
 
 ## 38. The AI's launch in rad/s (complement of 27 November 2026) [H]
 
@@ -952,7 +952,7 @@ target, the grid's wait, `phys_ai_rev_speeds`); the ceiling 0.975 x the limit in
 torque x factor x pass over the inertias' sum. In rpm the two speeds part by the last bit of the float in about 29 % of
 the draws (the rF3's 300 to 400 rad/s).
 
-**Port** (27 November 2026, both machines): `physics.c` `launch_prepare` (`launch_w` in rad/s, the game's holds),
+**Port** (27 November 2026, both machines): `physics_ai_control.c` `launch_prepare` (`launch_w` in rad/s, the game's holds),
 `ai_mark` (`ai_lim_w` +0x317C, `ai_up_w` from it, `ai_inv_i` +0x3170), `ai_engine_follow`, `ai_driveline`'s regulator,
 `request_gear`, `phys_ai_rev_speeds`.
 
@@ -1009,5 +1009,5 @@ safety car's flag: at Montreal or Brianza_JR a car of the field keeps the line 8
   points on asphalt (no `Sink`), on triangles that overlap no other (no flag); the curvature of the three heights
   0.00071 to 0.00075 1/m with the three points moved from −20 to +20 cm across the line. No reading halves it.
 
-**Port** (rfvita, 27 November 2026): `ai.c` `plan_walk` (the next points' corner speed on the dry line's geometry with
+**Port** (rfvita, 27 November 2026): `ai_walk.c` `plan_walk` (the next points' corner speed on the dry line's geometry with
 the line's lateral curvature, `line_side_next`), `walk_in` (`WalkIn.gline`, the walk's line during a fade).

@@ -199,6 +199,7 @@ function dialog.download()
     local bw = math.max(st.px(160), gfx.measure(F.head, st.fs(18), label) + st.px(40))
     bx = bx - bw
     W.own_button(a[2] and "dl.yes" or "dl.no", bx, by, bw, bh, label, function() ui.download_answer(a[2]) end, { primary = a[2], big = true, size = 18 })
+    ui.region(a[2] and "dl:yes" or "dl:no", bx, by, bw, bh)
     bx = bx - st.px(12)
   end
   W.focus_first("dl.yes")

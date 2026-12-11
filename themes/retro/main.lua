@@ -817,6 +817,8 @@ end
 
 -- ---- the port's box of the files a server asks for (ui.download) ----
 
+local dl_first = 1 -- the box's first button among the theme's own (own) while it is open
+
 local function download_box()
   local d = ui.download()
   if not d then return false end
@@ -843,13 +845,19 @@ local function download_box()
   local bh = px(48)
   local by = y + h - bh - px(20)
   local bw = px(200)
+  -- an answer's pill, declared by its name ("dl:yes", "dl:no")
+  local function answer(bx, label, yes)
+    kit.pill(bx, by, bw, bh, lang.tr(label), yes and "primary" or "chrome", function() ui.download_answer(yes) end)
+    ui.region(yes and "dl:yes" or "dl:no", bx, by, bw, bh)
+  end
+  dl_first = #own + 1
   if d.yes ~= "" and d.no ~= "" then
-    kit.pill(x + w / 2 - bw - px(12), by, bw, bh, lang.tr(d.yes), "primary", function() ui.download_answer(true) end)
-    kit.pill(x + w / 2 + px(12), by, bw, bh, lang.tr(d.no), "chrome", function() ui.download_answer(false) end)
+    answer(x + w / 2 - bw - px(12), d.yes, true)
+    answer(x + w / 2 + px(12), d.no, false)
   elseif d.yes ~= "" then
-    kit.pill(x + (w - bw) / 2, by, bw, bh, lang.tr(d.yes), "primary", function() ui.download_answer(true) end)
+    answer(x + (w - bw) / 2, d.yes, true)
   elseif d.no ~= "" then
-    kit.pill(x + (w - bw) / 2, by, bw, bh, lang.tr(d.no), "chrome", function() ui.download_answer(false) end)
+    answer(x + (w - bw) / 2, d.no, false)
   end
   return true
 end
@@ -907,11 +915,12 @@ function on_frame(dt)
   dl_open = download_box()
 end
 
--- The theme's own buttons first (the last drawn on top), then the layout's input, then the generic one.
+-- The theme's own buttons first (the last drawn on top; the download box's alone while it is open), then the layout's
+-- input, then the generic one.
 function on_input(ev)
   if ev.type == "move" then own_hot = { x = ev.x, y = ev.y } end
   if ev.type == "down" and ev.button == "left" then
-    for i = #own, 1, -1 do
+    for i = #own, dl_open and dl_first or 1, -1 do
       local b = own[i]
       if ev.x >= b.x and ev.y >= b.y and ev.x < b.x + b.w and ev.y < b.y + b.h then
         b.act()
@@ -922,6 +931,10 @@ function on_input(ev)
   if dl_open then
     if ev.type == "pad" and (ev.button == "circle" or ev.button == "start") then
       ui.download_answer(ev.button == "start")
+      return true
+    end
+    if ev.type == "key" and (ev.key == "enter" or ev.key == "escape") then
+      ui.download_answer(ev.key == "enter")
       return true
     end
     return ev.type ~= "move"

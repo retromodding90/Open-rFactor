@@ -1,4 +1,7 @@
-/* SPDX-License-Identifier: GPL-3.0-or-later */
+/* SPDX-License-Identifier: MPL-2.0 */
+/* Copyright (c) 2026 retromodding90 and the Open-rFactor contributors */
+/* The menus' options (settings.h): every option widget kept under its player file's key, loaded and saved, and read by
+   the rest of the game. */
 #include "settings.h"
 
 #include "common.h"
@@ -46,8 +49,8 @@ static const char k_flags[] = "None|Black Only|Full";
 static const char k_failures[] = "Off|Normal|Time Scaled";
 static const char k_finish[] = "% Track Default|Laps|Time|Laps and Time";
 static const char k_start[] = "Standing|Formation/Standing|Rolling|Use Track Default|Fast Rolling";
-/* The rules page's allowed aids (sub_4DD640: 0 "Disallowed"; 1 "Low Allowed" for traction control, ABS, stability, steering
-   and braking help, "Up Allowed" for the shifting, else "Allowed"; 2 "Medium Allowed" for traction control and steering
+/* The rules page's allowed aids (0 "Disallowed"; 1 "Low Allowed" for traction control, ABS, stability, steering and
+   braking help, "Up Allowed" for the shifting, else "Allowed"; 2 "Medium Allowed" for traction control and steering
    help, "Up or Down Only" for the shifting, else "Allowed"; 3 "Allowed") and the forced view (case 2: "Nose", ", " and
    "Cockpit", each translated: settings_text). Their values live in Multiplayer.ini (k_mp_file marks them). */
 static const char k_mp_aid_lmh[] = "Disallowed|Low Allowed|Medium Allowed|Allowed";
@@ -60,12 +63,12 @@ static const char k_mp_file[] = "<Multiplayer.ini>";
    two controllers' names (settings_basic_labels). */
 #define BASIC_VITA "Custom|PS Vita"
 static char g_basic_labels[200] = BASIC_VITA;
-/* The drivers' spinners (sub_4DBF60, spec_menus_seance_options 13): AI Controls Driver's bit field 0..15 as the game
-   names it for the player car's drivers ("None", "Driver 1", then with two drivers "Driver 2", "Drivers 1, 2"...), and
-   Starting Driver's "Driver %d: <name>" per named driver; no page of the installed UI.OSC holds them (a mod's may). */
+/* The drivers' spinners (spec_menus_seance_options 13): AI Controls Driver's bit field 0..15 as the game names it for
+   the player car's drivers ("None", "Driver 1", then with two drivers "Driver 2", "Drivers 1, 2"...), and Starting
+   Driver's "Driver %d: <name>" per named driver; no page of the installed UI.OSC holds them (a mod's may). */
 static char g_aicd_labels[256] = "None|Driver 1", g_sd_labels[300] = "";
-/* The weather's spinner (sub_4E6DF0: Sunny, Overcast, Raining, Monsoon), with the port's fifth entry "Variable" when
-   ~Variable Weather is on (settings_load): its value 4 is saved as the game's 4, "Changing weather" (race.c
+/* The weather's spinner (Sunny, Overcast, Raining, Monsoon), with the port's fifth entry "Variable" when ~Variable
+   Weather is on (settings_load): its value 4 is saved as the game's 4, "Changing weather" (race_weather.c
    weather_option). */
 #define WEATHER_GAME "Sunny|Overcast|Raining|Monsoon"
 static char g_weather_labels[48] = WEATHER_GAME;
@@ -108,6 +111,11 @@ static const SettingDef k_defs[] = {
     {"APP_SPINBOX_GAMEOPT_RACETIME", "QUICK Race Time", SET_RANGE, 0, 1, 1440, 1, 120, "%.0f minutes", 0},
     {"APP_SPINBOX_RACECOND_WEATHER", "QUICK Weather", SET_LIST, g_weather_labels, 0, 0, 0, 0, 0, 0},
     {"APP_CHECKBOX_RUNPRACTICE1", "Run Practice1", SET_CHECK, 0, 0, 1, 1, 1, 0, 0},
+    /* The other practices' boxes, the same class as the first's (no gizmo of the installed UI.OSC: a mod's menus;
+       spec_pages_osc 1.6). */
+    {"APP_CHECKBOX_RUNPRACTICE2", "Run Practice2", SET_CHECK, 0, 0, 1, 1, 0, 0, 0},
+    {"APP_CHECKBOX_RUNPRACTICE3", "Run Practice3", SET_CHECK, 0, 0, 1, 1, 0, 0, 0},
+    {"APP_CHECKBOX_RUNPRACTICE4", "Run Practice4", SET_CHECK, 0, 0, 1, 1, 0, 0, 0},
     {"APP_CHECKBOX_RUNQUALIFY", "Run Qualify", SET_CHECK, 0, 0, 1, 1, 1, 0, 0},
     {"APP_CHECKBOX_RUNWARMUP", "Run Warmup", SET_CHECK, 0, 0, 1, 1, 1, 0, 0},
 
@@ -120,6 +128,9 @@ static const SettingDef k_defs[] = {
     {"APP_SPINBOX_GAMEOPT_CH_RACETIME", "GAMEOPT_race_time", SET_RANGE, 0, 1, 1440, 1, 120, "%.0f minutes", 0},
     {"APP_SPINBOX_GAMEOPT_CH_STARTINGTIME", "RACECOND_race_starting_time", SET_TIME, 0, -2, 1410, 30, 840, 0, 0},
     {"APP_SPINBOX_GAMEOPT_CH_TIMESCALE", "RACECOND_race_timescale", SET_RANGE, 0, -1, 60, 1, 1, "X%.0f", 0},
+    /* The formation lap's spinner of the championship, the class of the QUICK one (a mod's menus;
+       spec_pages_osc 1.6). */
+    {"APP_SPINBOX_GAMEOPT_CH_FORMATION", "RACECOND_formation", SET_LIST, k_start, 0, 0, 0, 3, 0, 0},
     {"APP_SPINBOX_CH_MECHFAIL_MECHFAILURE", "MECHFAIL_rate", SET_LIST, k_failures, 0, 0, 0, 2, 0, 0},
     {"APP_SPINBOX_RACECOND_CH_FLAGRULES", "RACECOND_flag_rules", SET_LIST, k_flags, 0, 0, 0, 2, 0, 0},
     {"APP_SLIDER_GAMEOPT_CH_AIDRIVERSTRENGTH", "GAMEOPT_ai_driverstrength", SET_SLIDER, 0, 70, 120, 1, 95, "%.0f%%", 0, 0, 0, SLIDER_INT | SLIDER_KEEP},
@@ -142,8 +153,8 @@ static const SettingDef k_defs[] = {
     {"APP_SPINBOX_GAMEOPT_FIXEDUPGRADES", "Fixed Upgrades", SET_LIST, k_noyes, 0, 0, 0, 0, 0, 0},
     /* The rules page's server options (MPRULESSETTINGS, "MULTIPLAYER DIFFICULTY"): Multiplayer.ini's Allowed ... and
        Forced Driving View (spec_multijoueur 2), not the player file's: read and written there (k_mp_file, net.c), each
-       step by one with a wrap at its bounds (sub_4DD520), its text by the aid and the level (sub_4DD640). Auto Lift and
-       Auto Blip have no gizmo. Their defaults are the keys'. */
+       step by one with a wrap at its bounds, its text by the aid and the level. Auto Lift and Auto Blip have no gizmo.
+       Their defaults are the keys'. */
     {"APP_SPINBOX_MULTIALLOWEDAID_THROTTLE", "Allowed Traction Control", SET_LIST, k_mp_aid_lmh, 0, 0, 0, 3, 0, k_mp_file},
     {"APP_SPINBOX_MULTIALLOWEDAID_ANTILOCK", "Allowed Antilock Brakes", SET_LIST, k_mp_aid_lh, 0, 0, 0, 2, 0, k_mp_file},
     {"APP_SPINBOX_MULTIALLOWEDAID_STABILITY", "Allowed Stability Control", SET_LIST, k_mp_aid_lh, 0, 0, 0, 2, 0, k_mp_file},
@@ -156,9 +167,20 @@ static const SettingDef k_defs[] = {
     {"APP_SPINBOX_MULTIALLOWEDAID_SPINRECOVERY", "Allowed Spin Recovery", SET_LIST, k_mp_aid_on, 0, 0, 0, 1, 0, k_mp_file},
     {"APP_SPINBOX_MULTIALLOWEDAID_AUTOPIT", "Allowed Auto Pit", SET_LIST, k_mp_aid_on, 0, 0, 0, 1, 0, k_mp_file},
     {"APP_SPINBOX_MULTIFORCEDRIVINGVIEW", "Forced Driving View", SET_LIST, k_mp_view, 0, 0, 0, 0, 0, k_mp_file},
+    /* The rules page's first three rows (MPRULESSETTINGS): Multiplayer.ini's RC Rank Type, Minimum and Maximum, the
+       RaceCast ranking a joiner needs (net.c). The type steps by one with a wrap at its bounds; a bound by 0.01 (the
+       game's 0.01 over the RaceCast plugin's scale, 1 without the plugin) held to the key's bounds, its text "%.2f" or
+       "None" at its open end (settings_text). */
+    {"APP_SPINBOX_GAMEOPT_MP_RCRANKTYPE", "RC Rank Type", SET_LIST, "None|Overall|Series|Vehicle", 0, 0, 0, 0, 0,
+     k_mp_file},
+    {"APP_SPINBOX_GAMEOPT_MP_RCRANKMIN", "RC Rank Minimum", SET_RANGE, 0, 0, 0.99f, 0.01f, 0, "%.2f", k_mp_file},
+    {"APP_SPINBOX_GAMEOPT_MP_RCRANKMAX", "RC Rank Maximum", SET_RANGE, 0, 0.01f, 1, 0.01f, 1, "%.2f", k_mp_file},
     /* The network settings' REFRESH LIST TYPE (MPSETTINGS): Multiplayer.ini's Multiplayer Enum Type, 0 the LAN, 1 the
        Internet (the port's: the DHT's list with the LAN and the favourites, step 4). */
     {"APP_SPINBOX_MULTIGAMEENUMERATIONTYPE", "Multiplayer Enum Type", SET_LIST, "LAN|Internet", 0, 0, 0, 1, 0, k_mp_file},
+    /* Its SPECTATE: Multiplayer.ini's Spectator Mode, a join as a spectator rather than with a car (spec_multijoueur
+       6.1), "Off" or "On", each arrow turning it. */
+    {"APP_SPINBOX_MULTIGAMESPECTATE", "Spectator Mode", SET_LIST, k_onoff, 0, 0, 0, 0, 0, k_mp_file},
 
     /* ADVDISPLAYWORLDPAGE (PLR [ Graphic Options ], units in [ Game Options ]) */
     {"APP_SPINBOX_VIDEO_TRACKDETAIL", "Track Detail", SET_LIST, k_detail, 0, 0, 0, 1, 0, 0},
@@ -195,10 +217,37 @@ static const SettingDef k_defs[] = {
     /* FORCEFEEDBACK (controller file [ Force Feedback ]) */
     {"APP_SPINBOX_FORCEFB_CONTROLTYPE", "FFB Device Type", SET_LIST, "Off|Wheel|Joystick|Game Pad", 0, 0, 0, 0, 0, 0},
     {"APP_SPINBOX_FORCEFB_DETAILLEVEL", "FFB Effects Level", SET_LIST, "No Effects|Low|Medium|High|Full|Custom", 0, 0, 0, 0, 0, 0},
-    /* The strength slider goes from -100 % to 100 % (sub_4C7700): its own value, which the page reads from FFB Gain and
-       the sign of FFB steer force input max, and writes back to them and to the sign of FFB rumble strip pull factor
+    /* The strength slider goes from -100 % to 100 %: its own value, which the page reads from FFB Gain and the sign of
+       FFB steer force input max, and writes back to them and to the sign of FFB rumble strip pull factor
        (settings_ffb_strength_load, settings_ffb_strength_apply; spec_pc_entrees 18). */
     {"APP_SLIDER_FORCEFEEDBACKSTRENGTH", SETTINGS_FFB_STRENGTH, SET_SLIDER, 0, -1, 1, 0.01f, 0, 0, 0, 0, 0, SLIDER_CUT},
+    /* The effects' own sliders, one class of the game for all (no gizmo of the installed UI.OSC: a mod's menus): each
+       moves its controller file key between the class's bounds; its text is the value over the bounds' width
+       (spec_pages_osc 1.6). The defaults are the keys' when the file lacks them (ffbmodel.c). */
+    {"APP_SLIDER_FORCEFEEDBACKBRAKEVIBEMAG", "FFB brake vibe zero magnitude",
+     SET_SLIDER, 0, 0, 0.2f, 0.01f, 0.175f, 0, 0, 0, 0, SLIDER_WIDTH},
+    {"APP_SLIDER_FORCEFEEDBACKBRAKEVIBRATION", "FFB brake vibe freq mult",
+     SET_SLIDER, 0, 0.5f, 1, 0.01f, 0, 0, 0, 0, 0, SLIDER_WIDTH},
+    {"APP_SLIDER_FORCEFEEDBACKJOLTMAGNITUDE", "FFB jolt magnitude",
+     SET_SLIDER, 0, -1, 1, 0.01f, 1.5f, 0, 0, 0, 0, SLIDER_WIDTH},
+    {"APP_SLIDER_FORCEFEEDBACKRUMBLESTRIPVIBE", "FFB rumble strip freq mult",
+     SET_SLIDER, 0, 0.5f, 1, 0.01f, 0.65f, 0, 0, 0, 0, SLIDER_WIDTH},
+    {"APP_SLIDER_FORCEFEEDBACKRUMBLESTRIPMAG", "FFB rumble strip magnitude",
+     SET_SLIDER, 0, 0, 0.35f, 0.01f, 0.35f, 0, 0, 0, 0, SLIDER_WIDTH},
+    {"APP_SLIDER_FORCEFEEDBACKRUMBLESTRIPPULLFACTOR", "FFB rumble strip pull factor",
+     SET_SLIDER, 0, -2, 2, 0.01f, 1.5f, 0, 0, 0, 0, SLIDER_WIDTH},
+    {"APP_SLIDER_FORCEFEEDBACKSTEERINGDAMPER", "FFB steer damper coefficient",
+     SET_SLIDER, 0, 0, 0.5f, 0.01f, 0.1f, 0, 0, 0, 0, SLIDER_WIDTH},
+    {"APP_SLIDER_FORCEFEEDBACKSTEERINGFORCE", "FFB steer force exponent",
+     SET_SLIDER, 0, 0.5f, 2, 0.01f, 1, 0, 0, 0, 0, SLIDER_WIDTH},
+    {"APP_SLIDER_FORCEFEEDBACKSTEERINGVIBEMAG", "FFB steer vibe zero magnitude",
+     SET_SLIDER, 0, 0, 0.3f, 0.01f, 0.12f, 0, 0, 0, 0, SLIDER_WIDTH},
+    {"APP_SLIDER_FORCEFEEDBACKSTEERINGVIBRATION", "FFB steer vibe freq mult",
+     SET_SLIDER, 0, 0.5f, 1, 0.01f, 0, 0, 0, 0, 0, SLIDER_WIDTH},
+    {"APP_SLIDER_FORCEFEEDBACKTHROTTLEVIBEMAG", "FFB throttle vibe zero magnitude",
+     SET_SLIDER, 0, 0, 0.25f, 0.01f, 0.175f, 0, 0, 0, 0, SLIDER_WIDTH},
+    {"APP_SLIDER_FORCEFEEDBACKTHROTTLEVIBRATION", "FFB throttle vibe freq mult",
+     SET_SLIDER, 0, 0.05f, 0.25f, 0.01f, 0.1f, 0, 0, 0, 0, SLIDER_WIDTH},
 
     /* ADVANCED KEYBOARD / RATES (controller file [ General Controls ], view sliders in PLR [ Graphic Options ]) */
     {"APP_SLIDER_GAMEOPT_KEYBOARDSTEERING", "Keyboard Steering", SET_SLIDER, 0, 0, 1, 0.01f, 0.2f, 0, 0, 0.1f, 1, SLIDER_NO_ARROWS},
@@ -349,9 +398,9 @@ static const PresetValue k_rules[] = {
     {"Private Test Day", {1, 1}},
 };
 
-/* DISPLAY (sub_458600, spec_affichage_restes 3.1; it corrects spec_effets 14.1, whose Ultra gave Special FX 3): Basic,
-   Normal, High, Ultra write these keys in this order (NAN: not written); Auto (5) is worked out from Config.ini's
-   ObjDetail and TexDetail (display_preset_values). Each covered key changed by hand sets the preset back to Custom. */
+/* DISPLAY (spec_affichage_restes 3.1; it corrects spec_effets 14.1, whose Ultra gave Special FX 3): Basic, Normal,
+   High, Ultra write these keys in this order (NAN: not written); Auto (5) is worked out from Config.ini's ObjDetail and
+   TexDetail (display_preset_values). Each covered key changed by hand sets the preset back to Custom. */
 static const PresetValue k_display[] = {
     {"Texture Detail", {0, 1, 2, 3, NAN}},
     {"Texture Filter", {NAN, NAN, NAN, 3, NAN}},
@@ -374,8 +423,8 @@ static const PresetValue k_display[] = {
 };
 #define DISPLAY_KEYS ((int)(sizeof(k_display) / sizeof(k_display[0])))
 
-/* AUDIO (sub_458C20, spec_son 6): Low, Medium, High set Maximum Effects to 12, 14, 16 and Sound Detail to 0, 1, 2
-   (a key the game writes and never reads). */
+/* AUDIO (spec_son 6): Low, Medium, High set Maximum Effects to 12, 14, 16 and Sound Detail to 0, 1, 2 (a key the game
+   writes and never reads). */
 static const PresetValue k_audio[] = {
     {"Maximum Effects", {12, 14, 16, NAN, NAN}},
     {"Sound Detail", {0, 1, 2, NAN, NAN}},
@@ -430,6 +479,16 @@ static char g_joy_kinds[JOY_DEFS][48];
 static char g_joy_keys[JOY_DEFS][32];
 static int g_joy_ready;
 static char g_path[PATH_CAP];
+/* Changes after each write of the values (settings_serial): port.c's choices read again only then. */
+static unsigned g_serial = 1;
+
+unsigned settings_serial(void) {
+    return __atomic_load_n(&g_serial, __ATOMIC_ACQUIRE);
+}
+
+void settings_touch(void) {
+    __atomic_add_fetch(&g_serial, 1u, __ATOMIC_RELEASE);
+}
 
 static unsigned key_hash(const char *key) {
     unsigned h = 2166136261u;
@@ -542,6 +601,7 @@ static void parse_values(const char *text, int keep_text, int own) {
                     if (own && port_choice_key(key)) slot->port = 1;
                     slot->legacy = (unsigned char)legacy;
                     slot->ctrl = (unsigned char)(slot->ctrl || g_parsing_ctrl);
+                    settings_touch();
                 }
             } else if (key[0] && quoted && keep_text) {
                 Text *t = text_slot(key, 1);
@@ -629,6 +689,7 @@ static int migrate_to_plr(void) {
                rounding keeps the player file's. */
             if (fabsf(plr - v->kept) <= 1.0e-5f * (fabsf(plr) > 1.0f ? fabsf(plr) : 1.0f)) v->value = v->kept = plr;
             else profile_set_number(0, v->key, v->kept);
+            settings_touch();
             v->own = 0;
             moved++;
         }
@@ -653,6 +714,7 @@ void settings_load(const char *root, const char *player) {
     g_text_count = 0;
     g_path[0] = 0;
     memset(g_hash, 0, sizeof(g_hash));
+    settings_touch();
     str_copy(g_player, sizeof(g_player), player ? player : "");
     if (!player || !player[0]) {
         /* No profile yet (first start): the game's defaults, nothing saved until one is created. */
@@ -691,9 +753,9 @@ void settings_load(const char *root, const char *player) {
     }
 }
 
-/* The player file's keys go to the profile's PLR (profile_set_*: the line's value replaced, nothing else touched);
-   the controller file's go to the path's controller file, as the game writes them there (sub_45C3B0 saves it with the
-   player file): controls.c's hook (settings_on_controller_save) writes them, or, when it cannot now, they stay in
+/* The player file's keys go to the profile's PLR (profile_set_*: the line's value replaced, nothing else touched); the
+   controller file's go to the path's controller file, as the game writes them there (the game saves it with the player
+   file): controls.c's hook (settings_on_controller_save) writes them, or, when it cannot now, they stay in
    rfvita_options.ini. rfvita_options.ini keeps the port's own keys, and is removed when it has none: the port's choices
    read from it (a player's own lines, "~Occlusion Culling" on the Vita) as they were read, the menus' own '~' values
    (~lock, ~max, ~min) never. Every value written is the one read or set in the menus, never a test word's
@@ -922,6 +984,7 @@ void settings_season_fill(const float *values, const unsigned char *have) {
         if (slot) {
             slot->value = slot->kept = values && have && have[i] ? values[i] : k_season[i].def;
             slot->own = 0;
+            settings_touch();
         }
     }
 }
@@ -937,6 +1000,7 @@ void settings_limit(const char *key, float max) {
     slot = value_slot(name, 1);
     if (slot) {
         slot->value = max;
+        settings_touch();
     }
 }
 
@@ -947,6 +1011,7 @@ void settings_floor(const char *key, float min) {
     slot = value_slot(name, 1);
     if (slot) {
         slot->value = min;
+        settings_touch();
     }
 }
 
@@ -976,7 +1041,7 @@ float settings_get(const SettingDef *def) {
         v = def->def;
     }
     {
-        /* A lower bound of the game's (settings_floor) is tried first, then the upper one, as sub_4D9BA0 does. */
+        /* A lower bound of the game's (settings_floor) is tried first, then the upper one, as the game does. */
         float lo = floor_of(def);
         if (!isnan(lo) && v < lo) return lo;
     }
@@ -990,6 +1055,7 @@ static void store(const char *key, float value) {
     if (slot) {
         slot->value = slot->kept = value;
         slot->own = 1;
+        settings_touch();
     }
 }
 
@@ -1027,11 +1093,11 @@ void settings_set(const SettingDef *def, float value) {
     char lock[48];
     int c, p;
     if (def->fallback == k_mp_file) {
-        /* A server option of the rules page: Multiplayer.ini's value (written with the profile, sub_45C600). */
+        /* A server option of the rules page: Multiplayer.ini's value (written with the profile). */
         float hi = def->type == SET_LIST ? (float)(label_count(def->labels) - 1) : limit_of(def);
         if (value < def->min) value = def->min;
         if (value > hi) value = hi;
-        if (g_mp_set) g_mp_set(def->key, (float)(int)value);
+        if (g_mp_set) g_mp_set(def->key, def->type == SET_LIST ? (float)(int)value : value);
         return;
     }
     store(def->key, value);
@@ -1073,8 +1139,8 @@ void settings_set(const SettingDef *def, float value) {
 }
 
 /* The force feedback strength slider (spec_pc_entrees 18). Its value is the page's, never a key of a file: read at the
-   page's entry (sub_4DF0C0) as FFB Gain with the sign of FFB steer force input max (0 when input max is 0), FFB Gain
-   within its bounds 0..1 as the reading of the controller file leaves it. */
+   page's entry as FFB Gain with the sign of FFB steer force input max (0 when input max is 0), FFB Gain within its
+   bounds 0..1 as the reading of the controller file leaves it. */
 void settings_ffb_strength_load(void) {
     float gain = settings_value("FFB Gain", 1.0f), in = settings_value("FFB steer force input max", 11500.0f);
     if (!(gain >= 0)) gain = 0;
@@ -1088,11 +1154,11 @@ static int store_if(const char *key, float now, float want) {
     return 1;
 }
 
-/* Every frame the slider is shown, and when it moves (sub_4DF100): FFB Gain = |value| within its bounds 0..1; FFB steer
-   force input max made negative under 0 and positive over 0 (left alone at 0, and when it is 0); FFB rumble strip pull
-   factor -|pull| under 0, +|pull| otherwise (0 included). A key the file lacks counts as the exe's default (sub_4A0310:
-   1.0, 11,500, 1.5). Only the keys that change are written (the game sets all three each frame, mostly to the values
-   they already have). */
+/* Every frame the slider is shown, and when it moves: FFB Gain = |value| within its bounds 0..1; FFB steer force input
+   max made negative under 0 and positive over 0 (left alone at 0, and when it is 0); FFB rumble strip pull factor
+   -|pull| under 0, +|pull| otherwise (0 included). A key the file lacks counts as the exe's default (1.0, 11,500, 1.5).
+   Only the keys that change are written (the game sets all three each frame, mostly to the values they already
+   have). */
 void settings_ffb_strength_apply(void) {
     float v = raw_value(SETTINGS_FFB_STRENGTH);
     float gain, in, pull, gain0, in0, pull0;
@@ -1123,6 +1189,7 @@ float settings_raw(const char *key) {
 void settings_test_value(const char *key, float value) {
     Value *slot = value_slot(key, 1);
     if (slot) slot->value = value;
+    settings_touch();
 }
 
 void settings_driver_labels(const char (*names)[64], int n) {
@@ -1160,6 +1227,7 @@ void settings_put_port(const char *key, float value) {
     slot->value = slot->kept = value;
     slot->own = 1;
     slot->port = 1;
+    settings_touch();
     settings_save();
 }
 
@@ -1189,11 +1257,11 @@ void settings_controller_flush(void) {
     }
 }
 
-/* The DISPLAY preset's values for level v (1..5), the keys of k_display in order (NAN: not written). Auto (5, sub_458600
+/* The DISPLAY preset's values for level v (1..5), the keys of k_display in order (NAN: not written). Auto (5, applied
    with the kept value only): the level max(min(ObjDetail + 1, TexDetail + 1), 3) (5 and more write nothing: Auto is
-   applied only with the kept value, and no level past 5 exists), then Texture Detail = TexDetail, Track
-   Detail = Player Detail = ObjDetail, Opponent Detail = Pitcrew Detail = max(ObjDetail - 1, 0), each within its key's
-   bounds (0..4, 0..3, 0..3, 0..3, 0..2: the game writes through them). */
+   applied only with the kept value, and no level past 5 exists), then Texture Detail = TexDetail, Track Detail = Player
+   Detail = ObjDetail, Opponent Detail = Pitcrew Detail = max(ObjDetail - 1, 0), each within its key's bounds (0..4,
+   0..3, 0..3, 0..3, 0..2: the game writes through them). */
 static float bounded(int x, int hi) {
     return (float)(x < 0 ? 0 : x > hi ? hi : x);
 }
@@ -1217,7 +1285,7 @@ static void display_preset_values(int v, int obj_detail, int tex_detail, float *
     }
 }
 
-/* The kept DISPLAY preset written again (sub_458600 called with the kept value); 1 when a key changed. */
+/* The kept DISPLAY preset written again (applied with the kept value); 1 when a key changed. */
 static int display_preset_apply(int obj_detail, int tex_detail) {
     float values[DISPLAY_KEYS];
     int v = (int)settings_value("Basic Display", 2.0f), i, changed = 0;
@@ -1256,8 +1324,8 @@ void settings_display_preset_test(void (*log)(const char *line)) {
 
 void settings_new_profile_presets(int obj_detail, int tex_detail) {
     int p, i;
-    /* A preset of DISPLAY other than Custom becomes Ultra, then each preset is written again with its kept value, in the
-       game's order: Difficulty, Basic Rules, DISPLAY (Auto by its rule), Basic Audio (sub_459800). */
+    /* A preset of DISPLAY other than Custom becomes Ultra, then each preset is written again with its kept value, in
+       the game's order: Difficulty, Basic Rules, DISPLAY (Auto by its rule), Basic Audio. */
     if (settings_value("Basic Display", 2.0f) > 0.0f) store("Basic Display", 4.0f);
     for (p = 0; p < PRESET_COUNT; p++) {
         int v;
@@ -1350,26 +1418,24 @@ static void slider_text(const SettingDef *def, float v, char *out, size_t cap) {
     float lo, hi;
     settings_slider_range(def, &lo, &hi);
     if (def->slider & SLIDER_INT) {
-        /* sub_4C7780, sub_4DF340: "%d%%" of the integer. */
+        /* "%d%%" of the integer. */
         snprintf(out, cap, "%d%%", (int)v);
     } else if (def->slider & SLIDER_NOTCH) {
-        /* sub_4C73E0: the notch q of 41 over the range less 20, "%d%%" of 5 q. */
+        /* The notch q of 41 over the range less 20, "%d%%" of 5 q. */
         snprintf(out, cap, "%d%%", 5 * ((int)((v - lo) * 40.0f / (hi - lo)) - 20));
     } else if (def->slider & SLIDER_SHARE) {
-        /* sub_4C7360: the share of the range x 100, cut. */
+        /* The share of the range x 100, cut. */
         snprintf(out, cap, "%d%%", (int)((v - lo) * 100.0f / (hi - lo)));
+    } else if (def->slider & SLIDER_WIDTH) {
+        /* The value over the range's width, x 100, cut. */
+        snprintf(out, cap, "%d%%", (int)(v / (hi - lo) * 100.0f));
     } else if (def->slider & SLIDER_CUT) {
-        /* sub_4C8810, sub_4DF100: the value x 100, cut. */
+        /* The value x 100, cut. */
         snprintf(out, cap, "%d%%", (int)(v * 100.0f));
     } else {
-        /* sub_4BFDF0: the value x 100 + 0.5, cut. */
+        /* The value x 100 + 0.5, cut. */
         snprintf(out, cap, "%d%%", (int)(v * 100.0f + 0.5f));
     }
-}
-
-float settings_fraction(const SettingDef *def) {
-    float hi = limit_of(def);
-    return hi > def->min ? (settings_get(def) - def->min) / (hi - def->min) : 0.0f;
 }
 
 void settings_set_fraction(const SettingDef *def, float t) {
@@ -1392,11 +1458,19 @@ void settings_set_fraction(const SettingDef *def, float t) {
     settings_set(def, v);
 }
 
+/* An RC rank bound at its open end (RC Rank Minimum under 0.0001, RC Rank Maximum over 0.9999): no bound, "None". */
+static int rc_rank_open(const SettingDef *def, float v) {
+    if (def->fallback != k_mp_file) return 0;
+    if (strcmp(def->key, "RC Rank Minimum") == 0) return v < 0.0001f;
+    if (strcmp(def->key, "RC Rank Maximum") == 0) return v > 0.9999f;
+    return 0;
+}
+
 void settings_text(const SettingDef *def, char *out, size_t cap) {
     float v = settings_get(def);
     out[0] = 0;
     if (def->fallback == k_mp_file && strcmp(def->key, "Forced Driving View") == 0 && (int)v == 2) {
-        /* sub_4DD640: "Nose", ", " and "Cockpit", each through the dictionary. */
+        /* "Nose", ", " and "Cockpit", each through the dictionary. */
         snprintf(out, cap, "%s, %s", lang_tr("Nose"), lang_tr("Cockpit"));
         return;
     }
@@ -1421,7 +1495,7 @@ void settings_text(const SettingDef *def, char *out, size_t cap) {
         } else if (minutes < 0) {
             str_copy(out, cap, "Track Default");
         } else {
-            /* "AM" / "PM" through the dictionary (sub_4DAFD0); the whole value again at the spinner's draw. */
+            /* "AM" / "PM" through the dictionary; the whole value again at the spinner's draw. */
             snprintf(out, cap, "%d:%02d %s", (minutes / 60) % 12 == 0 ? 12 : (minutes / 60) % 12, minutes % 60, lang_tr(minutes < 720 ? "AM" : "PM"));
         }
     } else if (def->type == SET_CHECK) {
@@ -1430,6 +1504,8 @@ void settings_text(const SettingDef *def, char *out, size_t cap) {
         str_copy(out, cap, v < 0 ? "Use Race %" : "Off");
     } else if (strstr(def->key, "RaceTimeScale") && v < 1.5f) {
         str_copy(out, cap, "Normal");
+    } else if (rc_rank_open(def, v)) {
+        str_copy(out, cap, "None");
     } else if (strcmp(def->key, "Vertical FOV Angle") == 0 && (int)v == 34) {
         str_copy(out, cap, "Default");
     } else if (strcmp(def->key, "Auto Detail Framerate") == 0 && v < 0.5f) {
@@ -1437,7 +1513,7 @@ void settings_text(const SettingDef *def, char *out, size_t cap) {
     } else if (strcmp(def->key, "Starting Pos") == 0 && v < 0.5f) {
         str_copy(out, cap, "Random");
     } else if (def->type == SET_SLIDER) {
-        /* The slider's class's text (the strength slider's "%d%%" of the value x 100 cut towards zero: sub_4DF100). */
+        /* The slider's class's text (the strength slider's "%d%%" of the value x 100 cut towards zero). */
         slider_text(def, v, out, cap);
     } else if (def->format) {
         snprintf(out, cap, def->format, v);

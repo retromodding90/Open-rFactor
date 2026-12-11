@@ -1,4 +1,5 @@
-/* SPDX-License-Identifier: GPL-3.0-or-later */
+/* SPDX-License-Identifier: MPL-2.0 */
+/* Copyright (c) 2026 retromodding90 and the Open-rFactor contributors */
 /* A menu theme's own small store (themestore.h). No file access here: theme_api.c reads and writes the file (write_file:
    beside it, then in its place), this module only reads and writes its bytes. */
 #include "themestore.h"

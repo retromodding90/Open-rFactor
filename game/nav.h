@@ -1,13 +1,13 @@
-/* SPDX-License-Identifier: GPL-3.0-or-later */
+/* SPDX-License-Identifier: MPL-2.0 */
+/* Copyright (c) 2026 retromodding90 and the Open-rFactor contributors */
+/* Navigation core of the menus (docs/PORTING.md, "Menus: navigation"; spec_menus_avant_piste 1,
+   spec_menus_seance_options 1): the current page and the pages it was opened from, the game mode, the state of the
+   widgets. Page handlers (apps.c, garage.c...) may call these functions from a button's action. */
 #pragma once
 
 #include "menu.h"
 
-/* Navigation core of the menus (docs/PORTING.md, "Menus: navigation"; spec_menus_avant_piste 1,
-   spec_menus_seance_options 1): the current page and the pages it was opened from, the game mode, the state of the
-   widgets. Page handlers (apps.c, garage.c...) may call these functions from a button's action. */
-
-/* Game modes, numbered as the exe (dword_755B88). */
+/* Game modes, numbered as the exe. */
 enum {
     GAME_MODE_NONE = 0,
     GAME_MODE_PRACTICE = 1,     /* "TESTING": a test day */
@@ -29,8 +29,6 @@ void nav_set_game_mode(int mode);
      session starts or ends, so Circle never goes back across a session change). */
 void nav_init(Menu *menu, const char *start_page);
 Menu *nav_menu(void);
-int nav_layer_index(void);
-int nav_page_index(void);
 Layer *nav_layer(void);
 Page *nav_page(void);
 /* 1 when the page exists (it is then current); a missing page changes nothing and is logged by main.c. */
@@ -45,12 +43,22 @@ int nav_is(const char *name);
 const Page *nav_under(Layer **layer);
 /* Called by nav_open / nav_back / nav_root when a page could not be found (main.c logs it). */
 void nav_set_log(void (*log)(const char *line));
+/* The menus read again (main.c menus_reload, port choice ~Mod Menus): nav_path_save keeps the names of the history's
+   pages, then the current page's, before the old menus go; nav_path_restore, after nav_init on the new menus, opens
+   them again in that order. A page the new menus lack is left out; the first page kept is the root when it was. */
+#define NAV_HISTORY 32
+typedef struct NavPath {
+    char names[NAV_HISTORY + 1][MENU_NAME];
+    int count;
+} NavPath;
+void nav_path_save(NavPath *path);
+void nav_path_restore(const NavPath *path);
 
 /* ---- widget states ----
    The game asks every button each frame whether it is shown (the classes' update method, spec_menus_seance_options
    1.1): a hidden widget is neither drawn nor pressed, a disabled one is drawn with its attribute's fifth frame (the
    dark "...0400" image of UIbttn.mas) and swallows presses. nav_widget_state combines the port's own rule (network and
-   video export gizmos are hidden: Gizmo.port_hidden) with the page handlers' (apps_widget_state in apps.c, which
+   video export gizmos are hidden: Gizmo.port_hidden) with the page handlers' (apps_widget_state in apps_input.c, which
    dispatches to garage.c and the others). */
 enum { WIDGET_SHOWN, WIDGET_DISABLED, WIDGET_HIDDEN };
 int nav_widget_state(const Gizmo *g);

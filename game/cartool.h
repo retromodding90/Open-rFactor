@@ -1,4 +1,18 @@
-/* SPDX-License-Identifier: GPL-3.0-or-later */
+/* SPDX-License-Identifier: MPL-2.0 */
+/* Copyright (c) 2026 retromodding90 and the Open-rFactor contributors */
+/* Car Tool (port tool; PORTING "Car Tool (the port's own)", docs/CAR_TOOL.md): cartool.exe +cartool, from the
+   launcher's Tools page; a closed program of Open-rFactor's releases (the author's decision), built of the engine and
+   its own files (cartool.c, cartool_modules.c, wipertool.c). rfpc.exe links cartool_public.c instead: this interface,
+   Car Tool absent (+cartool and +wipertool say so once in the log, and the game goes on). The house of the port's tools
+   that set a car, all with the mouse: the car alone in a studio (a floor, a grid, its shadow, a soft light; no track,
+   no session, no weather) and pages over it: the home (create a car, to come; edit a car), the list of the cars of the
+   copy (carlist.h: the launcher's list, each series with its cars, the search, each car's state), the car's page (its
+   modifications, one card a module with the car's state for it), then the module's own editor. A bar at the top on
+   every page: the way there (Car Tool > the car > the module), Back, Quit. The shell (cartool.c) loads the car, draws
+   the studio, moves its camera, reads the pointer (the machine's, or the test script's), keeps the rain of the studio
+   and asks before work not saved is left (save, leave without saving, cancel); a module (CarToolModule) is the editor
+   of one thing of the car. The wipers are the first (wipertool.c). +wipertool "<rFm>" "<VEH>" ["<track>"] opens Car
+   Tool on that car's wipers, as the wiper tool opened. */
 #pragma once
 
 #include "carlist.h"
@@ -6,20 +20,6 @@
 #include "uikeys.h"
 
 #include <stddef.h>
-
-/* Car Tool (port tool; PORTING "Car Tool (the port's own)", docs/CAR_TOOL.md): cartool.exe +cartool, from the launcher's
-   Tools page; a closed program of Open-rFactor's releases (the author's decision of 5 December 2026), built of the
-   engine and its own files (cartool.c, cartool_modules.c, wipertool.c). rfpc.exe links cartool_public.c instead: this
-   interface, Car Tool absent (+cartool and +wipertool say so once in the log, and the game goes on). The house of the
-   port's tools that set a car, all with the mouse: the car alone in a studio (a floor, a grid, its shadow, a soft light;
-   no track, no session, no weather) and pages over it: the home (create a car, to come; edit a car), the list of the
-   cars of the copy (carlist.h: the launcher's list, each series with its cars, the search, each car's state), the car's
-   page (its modifications, one card a module with the car's state for it), then the module's own editor. A bar at the
-   top on every page: the way there (Car Tool > the car > the module), Back, Quit.
-   The shell (cartool.c) loads the car, draws the studio, moves its camera, reads the pointer (the machine's, or the test
-   script's), keeps the rain of the studio and asks before work not saved is left (save, leave without saving, cancel);
-   a module (CarToolModule) is the editor of one thing of the car. The wipers are the first (wipertool.c).
-   +wipertool "<rFm>" "<VEH>" ["<track>"] opens Car Tool on that car's wipers, as the wiper tool opened. */
 
 /* ---- main.c ---- */
 
@@ -83,6 +83,9 @@ typedef struct CarToolModule {
 enum { CARTOOL_VIEW_FREE, CARTOOL_VIEW_FRONT, CARTOOL_VIEW_SIDE, CARTOOL_VIEW_TOP, CARTOOL_VIEW_REAR, CARTOOL_VIEW_COCKPIT, CARTOOL_VIEWS };
 typedef struct CarToolView {
     int view; /* CARTOOL_VIEW_*: a preset, FREE once moved */
+    /* the cockpit's own model drawn (the Cockpit view chosen, as the driver's view draws the car), the camera at the
+       driver's eye (view COCKPIT) or moved from it (FREE); another preset draws the outside's */
+    int inside;
     float yaw, pitch, dist, aim[3], look_yaw, look_pitch;
     float eye[3], target[3], fw[3], rt[3], up[3], fov; /* the camera of the frame (cartool_camera) */
     float vx, vy, vw, vh;                               /* the view on the screen */
@@ -91,6 +94,9 @@ typedef struct CarToolView {
 extern CarToolView g_car_view;
 
 void cartool_view_preset(int v);
+/* From the driver's eye (the Cockpit view) to a camera that turns, moves and comes nearer, looking the same way at a
+   point dist metres ahead; the cockpit's model still drawn */
+void cartool_leave_eye(float dist);
 void cartool_camera(void);
 /* the ray through a point of the screen (car space, unit way); a point of the car on the screen: 1 done */
 int cartool_view_ray(float px, float py, float o[3], float d[3]);
@@ -118,6 +124,30 @@ float cartool_bar(void);
 int cartool_keys(const unsigned short **codes);
 /* the character a key's code types in Car Tool's boxes (number 1: a box of a number), 0 none */
 int cartool_key_char(unsigned code, int number);
+
+/* The screen a part of Car Tool (the shell, a module) draws its frame on, read at the start of that frame: its size and
+   its scale u (its height / 720, 0.7 at least: the parts' lengths are given at 720 lines); px: v such pixels. */
+typedef struct CarToolScreen {
+    int sw, sh;
+    float u;
+} CarToolScreen;
+void cartool_screen_read(CarToolScreen *s);
+float cartool_screen_px(const CarToolScreen *s, float v);
+/* The studio's text on s (its font at 1.1 u): its width; drawn at (x, y); in a column of width w, its words wrapped (16
+   px a line; draw 0: measured only), its height. */
+float cartool_text_width(const CarToolScreen *s, const char *text);
+void cartool_text(const CarToolScreen *s, float x, float y, unsigned color, const char *text);
+float cartool_text_wrap(const CarToolScreen *s, float x, float y, float w, unsigned color, const char *text, int draw);
+/* A part's last message: the port's sentence fmt with arg (none: ""), for six seconds; drawn on s, its words wrapped
+   in a box at the foot of the area of width area_w from area_x down to area_bottom: margin px narrower than the area
+   (700 px at most), centred, gap px above its bottom. */
+typedef struct CarToolMessage {
+    char text[320];
+    float time_left;
+} CarToolMessage;
+void cartool_message_set(CarToolMessage *m, const char *fmt, const char *arg);
+void cartool_message_draw(const CarToolScreen *s, const CarToolMessage *m, float area_x, float area_w,
+                          float area_bottom, float margin, float gap);
 
 /* A label drawn this frame where the test script may click it; the script's pointer put on a point, its buttons held
    or let go; a line of its log. */

@@ -1,8 +1,5 @@
-/* SPDX-License-Identifier: GPL-3.0-or-later */
-#pragma once
-
-#include <stddef.h>
-
+/* SPDX-License-Identifier: MPL-2.0 */
+/* Copyright (c) 2026 retromodding90 and the Open-rFactor contributors */
 /* Text boxes of the menus (TEXTINPUT_* gizmos: setup, replay, controller and profile names...). The game types into
    them with the PC keyboard (spec_pc_video 9.8.8): a press on a box (or the SimulateClick of the button that opened its
    page) gives it the keyboard, the game's queue of keys (uikeys.h) types into it, Backspace deletes, Tab gives the
@@ -14,6 +11,9 @@
 
    Each box keeps its text under its gizmo kind; the page handlers read it (textinput_text) and may propose one
    (textinput_set) when their page is shown. */
+#pragma once
+
+#include <stddef.h>
 
 #define TEXTINPUT_LEN 256
 
@@ -39,7 +39,7 @@ int textinput_keys_mode(void);
 enum { TEXTINPUT_TAB = 1 };
 struct UiKeys;
 int textinput_keys(const struct UiKeys *keys);
-/* The box gives the keyboard back, its text kept as typed (a left press elsewhere, the game's sub_510FE0). */
+/* The box gives the keyboard back, its text kept as typed (a left press elsewhere, as in the game). */
 void textinput_blur(void);
 /* Whatever keyboard is open closes, as the player's cancel: the port's keyboard and the system's (its text not taken;
    the system's closes over the next frames, textinput_frame), the game's keyboard gives the box back (textinput_blur).
@@ -56,7 +56,7 @@ void textinput_draw(void);
    TEXTINPUT_DONE_CANCEL, or 0. Reading clears it. */
 enum { TEXTINPUT_DONE_ENTER = 1, TEXTINPUT_DONE_CANCEL };
 int textinput_take_done(void);
-/* A box's own action at Enter (hook(kind, text) returns 1 when it took the text: the box is emptied and, with the game's
-   keyboard, keeps it): the session's chat (sub_4C3BB0). textinput_press_enter: that Enter on a box's text (test words). */
+/* A box's own action at Enter (hook(kind, text) returns 1 when it took the text: the box is emptied and, with the
+   game's keyboard, keeps it): the session's chat. textinput_press_enter: that Enter on a box's text (test words). */
 void textinput_set_enter_hook(int (*hook)(const char *kind, const char *text));
 int textinput_press_enter(const char *kind);

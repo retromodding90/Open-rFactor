@@ -116,7 +116,12 @@ Scan `sub_47E8E0`: all the `*.veh` under `VehiclesDir`, subfolders included, in 
 1. file name (with `.veh`) of more than **23 characters**: ruled out ("exceeds the maximum length");
 2. file name equal, without case, to that of a vehicle **already accepted**: ruled out ("matches an existing
    vehicle"); a VEH ruled out earlier does not count;
-3. reading of the VEH (`sub_47D9D0`): class filter of the rFm (`Vehicle Filter`), then the references:
+3. reading of the VEH (`sub_47D9D0`): class filter, then the references. The filter is the rFm's `Vehicle Filter`
+   **with `|PACECAR` added at its end** (one more alternative: the mod's pace cars, class `PaceCar` without case, enter
+   the list whatever the filter says, unless one of its `NOT` terms leaves them out); `*` when the rFm has no
+   `Vehicle Filter` (corrected on 10 December 2026: before, the filter alone). The key is the rFm root's: a
+   `Vehicle Filter` inside a `Season` block is that season's own (GTPC: `OR: PTC` at the root, `PTC` in its season
+   `VLM_GTPC`, the same cars). The references:
 
 | Must be found (otherwise VEH ruled out) | Optional |
 |---|---|
@@ -127,6 +132,17 @@ Scan `sub_47E8E0`: all the `*.veh` under `VehiclesDir`, subfolders included, in 
 | `Graphics`, and each `MASFile` of this GEN, searched for by going up from the GEN's folder (`.MAS`); once per GEN | |
 
 4. a VEH ruled out enters **no** list (cars, opponents, showroom, career). (H)
+5. **order of the list** (10 December 2026): once the scan is done, the list (kept in the scan's order until then) is
+   sorted by a selection sort (`sub_478AD0`): for each place from the first, the VEH with the smallest key among the
+   rest, compared without case (`sub_4756D0`: `_stricmp` < 0), the first of them in the current order when several
+   share it, is swapped into that place. The key is written by the VEH's reader (`sub_47D9D0`): the VEH's `Category`
+   (`Misc` when no line gives one: a line `Category=""` or `Category=` keeps `Misc`), a comma, then its `Team` as
+   written (empty without the key). The reader takes a key only from a line `KEY=` (no blank before the `=`), and the
+   last such line wins. The first place of this order is the safety car's fallback (`spec_safetycar.md` §3.3.1). A
+   second copy of the list, sorted by path (`qsort` with `sub_475670`), serves other lookups. (H)
+6. the table of classes the game makes from that list at the scan's end (`sub_47C090`) skips the VEHs whose classes
+   pass the filter `PaceCar`, and the filter of every class it writes names neither `NO_AI`, `AI_ONLY` nor `PACECAR`:
+   the pace cars the scan takes in add no class. (H for the skip; M for the menus that show that table)
 
 A VEH without `HDVehicle` (empty file, or only comments) has an empty HDV name: the search fails at
 once, the VEH is ruled out (these VEHs have no `HeadPhysics`, `Sounds` or `Graphics` either). A VEH whose HDV is
@@ -178,17 +194,20 @@ register) to `GameData\Vehicles` (`VehiclesDir` by default, no rFm moves it):
 
 ### 1.1.9 Differences of the port (reading of the code of 13 November 2026)
 
-- `physics.c` `find_from_hdv`: `walk_find` from the HDV's folder (8 levels, without the `VehiclesDir` bound, then the
+- `physics_files.c` `find_from_hdv`: `walk_find` from the HDV's folder (8 levels, without the `VehiclesDir` bound, then the
   base name alone), then from the VEH's folder. The game: `veh_ref_find` from the HDV's folder only.
 - `physics.c` `name_with_ext`: adds the extension when the name does not end with it. The game: when it has no
   dot (same result for all the installed files).
 - `physics.c`: the TBC is searched for by going up; the game takes it in the register (§1.1.3). An upgrade line
   that names a missing gearbox, engine, PM or damage makes the port lose the file; the game keeps the last one
   found.
-- `physics.c` `veh_hdv_merged` (`HDVehicle`, `Upgrades`) and `load_head` (`HeadPhysics`) go through `walk_find`, without
+- `physics_load.c` `veh_hdv_merged` (`HDVehicle`, `Upgrades`) and `load_head` (`HeadPhysics`) go through `walk_find`, without
   a default extension; the game: `veh_ref_find` from the VEH's folder (`.HDV`, `.INI`).
 - `content.c`: the catalogue shows all the readable VEHs; neither references, nor length of the name, nor duplicate name; its
   walk handles a subfolder where it meets it, the game handles them before the files of the folder.
+- Until 10 December 2026: `content.c` filtered the scan without `|PACECAR`, and `apps_field.c` `apps_safety_car` looked for
+  the rFm's `SafetyCar` among every VEH of the catalogue (any mod, any folder), else took the catalogue's first VEH:
+  F1 (2000) v1.1 by RVR got an F1 instead of its Mercedes (points 3 and 5 of §1.1.6 now followed).
 
 ## 2. Scene file: SearchPath, MASFile, search of a file
 
@@ -222,16 +241,29 @@ declared before it (in the installed GENs and SCNs, these lines are all at the t
 ### 2.2 MASFile (`sub_5CFB00`)
 
 The name is opened relative to the game's folder, otherwise relative to each SearchPath of the list, in order. The first
-that exists wins. Otherwise: "Could not locate MAS file", the line is ignored.
+that exists wins. Otherwise: "Could not locate MAS file", then "Error opening MAS file": the scene reader stops at
+that line (read on 7 December 2026: `sub_5D0470` returns −1 and `sub_5E0AF0` returns −1 at once); nothing after it in
+the file is read, and the scene file's load fails (`sub_5E0FF0` returns −1). Until 7 December 2026 this spec said the
+line was ignored.
+
+The window's two lists are linked lists (`sub_5CA540` adds a folder at the tail, `sub_5D0410` an archive): **no bound**
+on their number, neither for the `SearchPath` lines nor for the `MASFile` lines (7 December 2026).
 
 Reading of the value (14 November 2026, `sub_5E0AF0` → `sub_5DDD60`, `sub_5DD9F0`, `sub_5DDA60`, `sub_5DDB10`):
 - a line that carries only one `=` takes the whole rest of the line, blanks included: `MASFile=Hillclimb\Ferrari 575\575.MAS`
   (RallyWorld 4.0 has about twenty of them);
 - a line of several keys takes the word that follows the key, up to the first blank;
 - the value is then cut at the `(` and `,` (first value) and at the first `)`, and put in capitals.
+- **The key** (7 December 2026, the same functions): on a line of a single `=`, the key is the whole text before that
+  `=` (`_stricmp` with `MASFILE`); on any other line, `KEY=value` pairs read in order, the value up to the next blank,
+  the next key from there up to its `=`. A key is taken only whole. An unknown GEN token written before the key
+  (`unknown_token_<name>`, `sub_58C300`) makes it another key: `unknown_token_IF_AR2MASFile=...` opens no archive.
+  `MeshFile=` and an instance's other keys are read the same way (`sub_5DFD30` asks `sub_5DDD60` for them). Virtua_LM's
+  GTPC writes each car's archives and meshes so, in a single GEN.
 - These rules are the scene reader's: they hold for a track's SCN as for a car's GEN (folders with blanks:
   `SearchPath=Era Del Cardon\LasVallas` of RallyWorld, `World Circuits - Endurance 24H\LagunaSeca`).
-- `SearchPath=` always takes the rest of the line up to a quotation mark (`sub_5DDB60`). A `..` segment goes up one
+- `SearchPath=` is the line's first key, whatever its number of `=`, and always takes the rest of the line up to a
+  quotation mark (`sub_5DDB60`). A `..` segment goes up one
   folder, like any Windows path: `SearchPath=<TEAMDIR>..\` (Subaru Impreza '03 of RallyWorld) designates the folder
   of the car, above that of the team.
 

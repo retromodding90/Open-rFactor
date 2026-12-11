@@ -1,7 +1,12 @@
-/* SPDX-License-Identifier: GPL-3.0-or-later */
+/* SPDX-License-Identifier: MPL-2.0 */
+/* Copyright (c) 2026 retromodding90 and the Open-rFactor contributors */
+/* The game's MAS archives (mas.h): their directory read, their members extracted and inflated on demand, the time spent
+   reading them. */
 #include "mas.h"
 
+#include "byteorder.h"
 #include "fsutil.h"
+#include "hash.h"
 #include "modfs.h"
 #include "plat.h"
 #include "port.h"
@@ -19,17 +24,8 @@ void mas_stats(uint64_t *io_us, uint64_t *zlib_us, unsigned *opens) {
     *opens = g_opens;
 }
 
-static unsigned bucket_hash(const char *name) {
-    unsigned hash = 2166136261u;
-    for (const unsigned char *p = (const unsigned char *)name; *p; p++) {
-        hash ^= *p;
-        hash *= 16777619u;
-    }
-    return hash;
-}
-
 static unsigned bucket_for(const char *name) {
-    return bucket_hash(name) % 1024;
+    return fnv1a32_text(name) % 1024;
 }
 
 static void store(MasLibrary *lib, const char *name, const uint8_t *packed, uint32_t packed_size) {
@@ -194,10 +190,6 @@ int mas_extract(const uint8_t *archive, size_t archive_size, const char *name, u
     return 0;
 }
 
-static uint32_t rd32le(const uint8_t *p) {
-    return (uint32_t)p[0] | ((uint32_t)p[1] << 8) | ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24);
-}
-
 /* The base name of a wanted member, lower-cased: members are matched without their folder (spec_shared.md 2.3). */
 static void member_key(const char *name, char *out, size_t cap) {
     const char *base = name;
@@ -240,7 +232,7 @@ int mas_index_open(MasIndex *index, const char *path) {
         plat_close(fd);
         return 0;
     }
-    count = rd32le(header + 20);
+    count = read_le32(header + 20);
     data_start = 0x1C + (uint64_t)count * 0x100;
     if (count == 0 || count > 65536 || data_start > file_size) {
         plat_close(fd);
@@ -260,10 +252,10 @@ int mas_index_open(MasIndex *index, const char *path) {
     for (i = 0; i < count; i++) {
         const uint8_t *record = dir + i * 0x100;
         MasEntry *e = &index->entries[index->count];
-        uint32_t flags = rd32le(record);
-        uint32_t offset = rd32le(record + 0xF0);
-        uint32_t unpacked = rd32le(record + 0xF4);
-        uint32_t stored = rd32le(record + 0xF8);
+        uint32_t flags = read_le32(record);
+        uint32_t offset = read_le32(record + 0xF0);
+        uint32_t unpacked = read_le32(record + 0xF4);
+        uint32_t stored = read_le32(record + 0xF8);
         size_t n = mas_member_name(record + 4, e->name, sizeof(e->name), 1);
         e->raw = (flags & 0x10u) == 0;
         e->size = e->raw ? unpacked : stored;
@@ -288,7 +280,7 @@ int mas_index_open(MasIndex *index, const char *path) {
         while (index->slot_cap < (uint32_t)index->count * 2) index->slot_cap *= 2;
         index->slots = calloc(index->slot_cap, sizeof(uint32_t));
         for (i = 0; index->slots && i < (uint32_t)index->count; i++) {
-            uint32_t h = bucket_hash(index->entries[i].name) & (index->slot_cap - 1);
+            uint32_t h = fnv1a32_text(index->entries[i].name) & (index->slot_cap - 1);
             while (index->slots[h]) h = (h + 1) & (index->slot_cap - 1);
             index->slots[h] = i + 1;
         }
@@ -320,7 +312,7 @@ static const MasEntry *index_entry(const MasIndex *index, const char *name) {
     }
     member_key(name, key, sizeof(key));
     if (index->slots) {
-        uint32_t h = bucket_hash(key) & (index->slot_cap - 1);
+        uint32_t h = fnv1a32_text(key) & (index->slot_cap - 1);
         while (index->slots[h]) {
             const MasEntry *e = &index->entries[index->slots[h] - 1];
             if (str_eq(e->name, key)) return e;
@@ -360,10 +352,6 @@ void mas_index_close(MasIndex *index) {
         plat_close(index->fd1 - 1);
         index->fd1 = 0;
     }
-}
-
-int mas_index_has(const MasIndex *index, const char *name) {
-    return index_entry(index, name) != 0;
 }
 
 /* A zlib member inflated straight into its destination: the stored bytes are read from the archive a slice at a time
@@ -638,12 +626,17 @@ void mas_free(MasLibrary *lib) {
     }
     lib->blob_count = 0;
     lib->count = 0;
+    lib->archives = 0;
 }
 
 /* ---- scene file window (spec_shared.md 2) ---- */
 
 void mas_search_init(MasSearch *s, const char *root, const char *base) {
     memset(s, 0, sizeof(*s));
+    /* [0] the game folder, always there: the readers take it as the window's root. */
+    s->dir_cap = 4;
+    s->dirs = xmalloc((size_t)s->dir_cap * sizeof(*s->dirs));
+    memset(s->dirs, 0, (size_t)s->dir_cap * sizeof(*s->dirs));
     str_copy(s->dirs[0].path, sizeof(s->dirs[0].path), root ? root : "");
     s->dirs[0].count = -1;
     s->dir_count = 1;
@@ -682,9 +675,6 @@ int mas_search_path(MasSearch *s, const char *value) {
     while (n > 0 && (rel[n - 1] == '\\' || rel[n - 1] == '/')) {
         rel[--n] = 0;
     }
-    if (s->dir_count >= 1 + MAS_SEARCH_PATHS) {
-        return 0;
-    }
     /* "." is the base folder; anything else is tried against the game folder first. */
     if (!strcmp(rel, ".") || !rel[0]) {
         ok = resolve_dir(s->base, rel, path, sizeof(path));
@@ -696,8 +686,11 @@ int mas_search_path(MasSearch *s, const char *value) {
     }
     for (i = 1; i < s->dir_count; i++) {
         if (strcasecmp(s->dirs[i].path, path) == 0) {
-            return 0;
+            return -1;
         }
+    }
+    if (!LIST_ROOM(s->dirs, s->dir_cap, s->dir_count + 1)) {
+        return 0;
     }
     str_copy(s->dirs[s->dir_count].path, sizeof(s->dirs[0].path), path);
     s->dirs[s->dir_count].names = 0;
@@ -715,19 +708,23 @@ static int file_at(const char *from, const char *rel, char *out, size_t cap) {
     return plat_stat(out, &st) >= 0 && !st.is_dir;
 }
 
+int mas_search_archive(MasSearch *s, const char *path) {
+    if (!LIST_ROOM(s->mas, s->mas_cap, s->mas_count + 1) || !mas_index_open(&s->mas[s->mas_count], path)) {
+        return 0;
+    }
+    s->mas_count++;
+    return 1;
+}
+
 int mas_search_mas(MasSearch *s, const char *name) {
     char path[PATH_CAP];
     int i;
-    if (!name || !name[0] || s->mas_count >= MAS_SEARCH_MAS) {
+    if (!name || !name[0]) {
         return 0;
     }
     for (i = 0; i < s->dir_count; i++) {
         if (file_at(s->dirs[i].path, name, path, sizeof(path))) {
-            if (mas_index_open(&s->mas[s->mas_count], path)) {
-                s->mas_count++;
-                return 1;
-            }
-            return 0;
+            return mas_search_archive(s, path);
         }
     }
     return 0;
@@ -930,10 +927,11 @@ void mas_search_free(MasSearch *s) {
     int i;
     for (i = 0; i < s->dir_count; i++) {
         free(s->dirs[i].names);
-        s->dirs[i].names = 0;
     }
     for (i = 0; i < s->mas_count; i++) {
         mas_index_free(&s->mas[i]);
     }
+    free(s->dirs);
+    free(s->mas);
     memset(s, 0, sizeof(*s));
 }

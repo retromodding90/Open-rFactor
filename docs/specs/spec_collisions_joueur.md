@@ -484,7 +484,7 @@ The harness `sim.exe wall` (flat wall, flat ground, without an edge) sees **none
    - then the translation by δ·n (§10), on the pose of the body, without touching the velocities.
 8. **Damage**: call `apply_impact` **per record**, with the normalised J and the local point of C. Remove the accumulation `d->j` / `end_of_call` for the contacts. Keep `TireCutDull` for the track.
 9. **Remove** for the player: the spring branch of `body_contacts` (`BODY_COLL_SPRING`, `BODY_COLL_DAMPING`, budgets), the "feeler under the ground" rule, the two-sided walls.
-10. **`CrashRecovery` for the player**: connect the rule of `ai.c` (`crash_recovery`) to the player's car.
+10. **`CrashRecovery` for the player**: connect the rule of `ai_traffic.c` (`crash_recovery`) to the player's car.
     - S = wheels without a ground triangle (the port: `track_surface` failed under the hub).
     - Sound pose, 25 checks, 4 s turned over.
     - Stop of the car then `phys_place`.
@@ -679,7 +679,7 @@ Read: `sub_4848E0`, `sub_5E1840`, `sub_5E1660`, `sub_5E1830`, `sub_5E15B0`, `sub
 - **Left**: the port tests both sides of the face (its cut `seg_tri`); for a car driving forward the first crossing is the same (the nose), only the repeated cuts of the rear segments differ (they move only the last event to the controller, by 0.1 s at most).
 - **The crossing's time** (27 November 2026, copy `p2_cross`; `spec_multicorps` §30): each cut sends its response at once, the instance's triangles in their order, each against the 13 segments in theirs (`sub_5DC880`, `sub_5E1410`); the record carries the segment, the triangle's normal and the cut point. The scoring times the line at the vehicle's step instant less the part of the tick before it (`sub_595580`): the larger of the times since the segment's end and since the point R crossed the plane, each its distance beyond it over its speed towards it at this pass, held to [0, 0.025 s]. The port: `track_trigger_cuts`, `trig_part_of`.
 
-Port (rfvita, 23 November 2026): `physics.c` `coll_pass` (the segments against the triggers, `Car.trig`, `trig_edge`, `trig_seen`), `phys_trigger_bits`, `phys_trigger_take`; `ai.c` (the tick: `Bot.trig`, `trig_met`; `cross`, `bot_line`, the lane, `player_line`, `ai_player_trig_take`); `race.c` `timing`.
+Port (rfvita, 23 November 2026): `physics_collision.c` `coll_pass` (the segments against the triggers, `Car.trig`, `trig_edge`, `trig_seen`), `phys_trigger_bits`, `phys_trigger_take`; `ai.c` (the tick: `Bot.trig`, `trig_met`; `cross`, `bot_line`, the lane, `player_line`, `ai_player_trig_take`); `race_results.c` `timing`.
 
 ## 27. The triggers by name, and the session's VisGroups (1 December 2026, copy `tr_1`) [H]
 
@@ -698,6 +698,6 @@ Read: `sub_48BD00` (its window 0x48BEC0 to 0x48C0A0), `sub_444640`, `sub_440C50`
   walks the fixed list made at the load with no mask; `sub_5DD440` skips only an instance with the flag 0x20000; the run
   mask `dword_B24D20` is read by the drawing's test `sub_5D28C0` alone. An instance hidden in practice by
   `VisGroups=(100)`, or by day by `VisGroups=(1024)`, is a wall all the same.
-- Port (1 December 2026): `track.c` `trigger_close`: every mesh of an instance of a trigger's name, `CollTarget` ones
+- Port (1 December 2026): `track_scn.c` `trigger_close`: every mesh of an instance of a trigger's name, `CollTarget` ones
   answering, none a wall; until then the port made only the instance's last mesh a trigger, and the first plane of
   RallyWorld's two-plane triggers was an invisible wall across the road (`spec_circuits` §14.2).

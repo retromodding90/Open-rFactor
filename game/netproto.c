@@ -1,15 +1,16 @@
-/* SPDX-License-Identifier: GPL-3.0-or-later */
+/* SPDX-License-Identifier: MPL-2.0 */
+/* Copyright (c) 2026 retromodding90 and the Open-rFactor contributors */
+/* The port's protocol (netproto.h; docs/MULTIPLAYER.md, "The protocol's shape"): bounded readers and writers. A reader
+   goes through the payload with a cursor that never reads past n; any field out of its bounds, any byte left over or
+   missing marks the message bad and nothing of it is used. */
 #include "netproto.h"
+#include "byteorder.h"
 
 #include <math.h>
 #include <stddef.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-
-/* The port's protocol (netproto.h; docs/MULTIPLAYER.md, "The protocol's shape"): bounded readers and writers. A reader
-   goes through the payload with a cursor that never reads past n; any field out of its bounds, any byte left over or
-   missing marks the message bad and nothing of it is used. */
 
 typedef struct Rd {
     const uint8_t *p;
@@ -209,30 +210,20 @@ int net_header_read(const uint8_t *d, int n, NetHeader *h) {
     return NET_HEADER;
 }
 
-static void put16(uint8_t *d, unsigned v) {
-    d[0] = (uint8_t)v;
-    d[1] = (uint8_t)(v >> 8);
-}
-
-static void put32(uint8_t *d, uint32_t v) {
-    put16(d, v & 0xFFFFu);
-    put16(d + 2, v >> 16);
-}
-
 void net_header_write(uint8_t *d, const NetHeader *h) {
     d[0] = NET_MAGIC0;
     d[1] = NET_MAGIC1;
     d[2] = NET_MAGIC2;
     d[3] = NET_MAGIC3;
-    put16(d + 4, h->version);
+    write_le16(d + 4, h->version);
     d[6] = h->type;
     d[7] = h->flags;
-    put32(d + 8, h->token);
-    put16(d + 12, h->seq);
-    put16(d + 14, h->ack);
-    put32(d + 16, h->ack_bits);
-    put16(d + 20, h->rseq);
-    put16(d + 22, h->len);
+    write_le32(d + 8, h->token);
+    write_le16(d + 12, h->seq);
+    write_le16(d + 14, h->ack);
+    write_le32(d + 16, h->ack_bits);
+    write_le16(d + 20, h->rseq);
+    write_le16(d + 22, h->len);
 }
 
 /* ---- the server's information ---- */
@@ -1067,22 +1058,15 @@ WRITER(vehicle, NetVehicle)
     }
 WRITER_END
 
-static float le_f32(const uint8_t *p) {
-    uint32_t u = (uint32_t)p[0] | (uint32_t)p[1] << 8 | (uint32_t)p[2] << 16 | (uint32_t)p[3] << 24;
-    float v;
-    memcpy(&v, &u, 4);
-    return v;
-}
-
 /* The compact state's floats: the position (3 floats at 26) within the replay's bounds of a track (x, z within
    32 768 m, y within 4 096 m: the replay's packing of a position) and the orientation's three angles (at 38) finite and
    within 10 rad. */
 int net_car_bytes_ok(const uint8_t *d) {
     int k;
     for (k = 0; k < 3; k++) {
-        float v = le_f32(d + 26 + 4 * k), lim = k == 1 ? 4096.0f : 32768.0f;
+        float v = read_le_float(d + 26 + 4 * k), lim = k == 1 ? 4096.0f : 32768.0f;
         if (!isfinite(v) || v < -lim || v > lim) return 0;
-        v = le_f32(d + 38 + 4 * k);
+        v = read_le_float(d + 38 + 4 * k);
         if (!isfinite(v) || v < -10.0f || v > 10.0f) return 0;
     }
     return 1;
@@ -1093,7 +1077,7 @@ int net_car_bytes_ok(const uint8_t *d) {
 static int short_ok(const uint8_t *d) {
     int k;
     for (k = 0; k < 3; k++) {
-        float v = le_f32(d + 4 * k), lim = k == 1 ? 4096.0f : 32768.0f;
+        float v = read_le_float(d + 4 * k), lim = k == 1 ? 4096.0f : 32768.0f;
         if (!isfinite(v) || v < -lim || v > lim) return 0;
     }
     return 1;
@@ -1503,31 +1487,14 @@ void net_make_swap(NetEvent *e, const NetSwap *x) {
     e->size = (uint8_t)wr_end(&w);
 }
 
-/* The game's 120 bytes of a swap (sub_56B270, sub_572CE0): 21 per wheel, then nine floats. sub_433340's rounding of
-   (v - lo) k; below the range 0, above it 0xFFFF. */
+/* The game's 120 bytes of a swap: 21 per wheel, then nine floats. The game's rounding of (v - lo) k; below the range 0,
+   above it 0xFFFF. */
 static unsigned inner_q(float v, float lo, float hi, float k) {
     float q;
     if (!(v >= lo)) return 0;
     if (v > hi) return 0xFFFFu;
     q = (v - lo) * k;
     return q >= 65535.0f ? 0xFFFFu : (unsigned)(q + 0.5f);
-}
-
-static unsigned get16(const uint8_t *d) {
-    return (unsigned)d[0] | (unsigned)d[1] << 8;
-}
-
-static void put_f32(uint8_t *d, float v) {
-    uint32_t u;
-    memcpy(&u, &v, 4);
-    d[0] = (uint8_t)u, d[1] = (uint8_t)(u >> 8), d[2] = (uint8_t)(u >> 16), d[3] = (uint8_t)(u >> 24);
-}
-
-static float get_f32(const uint8_t *d) {
-    uint32_t u = (uint32_t)d[0] | (uint32_t)d[1] << 8 | (uint32_t)d[2] << 16 | (uint32_t)d[3] << 24;
-    float v;
-    memcpy(&v, &u, 4);
-    return v;
 }
 
 void net_inner_pack(const NetInner *in, uint8_t out[NET_INNER_BYTES]) {
@@ -1539,17 +1506,17 @@ void net_inner_pack(const NetInner *in, uint8_t out[NET_INNER_BYTES]) {
         d[1] = in->corner[i] ? 1 : 0;
         d[2] = in->flat[i] ? 1 : 0;
         /* The bends' sum in the game's unit: 0 and below -0.1 are 0 (none), above 1 the top. */
-        put16(d + 3, in->bend[i] == 0.0f ? 0u : inner_q(in->bend[i], -0.1f, 1.0f, 59577.273f));
-        for (k = 0; k < 3; k++) put16(d + 5 + 2 * k, inner_q(in->tread[i][k], -100.0f, 1000.0f, 59.577274f));
-        put16(d + 11, inner_q(in->carcass[i], -100.0f, 1000.0f, 59.577274f));
-        put16(d + 13, inner_q(in->wear[i], 0.0f, 1.0f, 65535.0f));
-        put16(d + 15, inner_q(in->brake_temp[i], -100.0f, 5000.0f, 12.85f));
-        put16(d + 17, inner_q(in->disc[i], 0.0f, 0.1f, 655350.0f));
-        put16(d + 19, inner_q(in->disc_fail[i], 0.0f, 0.1f, 655350.0f));
+        write_le16(d + 3, in->bend[i] == 0.0f ? 0u : inner_q(in->bend[i], -0.1f, 1.0f, 59577.273f));
+        for (k = 0; k < 3; k++) write_le16(d + 5 + 2 * k, inner_q(in->tread[i][k], -100.0f, 1000.0f, 59.577274f));
+        write_le16(d + 11, inner_q(in->carcass[i], -100.0f, 1000.0f, 59.577274f));
+        write_le16(d + 13, inner_q(in->wear[i], 0.0f, 1.0f, 65535.0f));
+        write_le16(d + 15, inner_q(in->brake_temp[i], -100.0f, 5000.0f, 12.85f));
+        write_le16(d + 17, inner_q(in->disc[i], 0.0f, 0.1f, 655350.0f));
+        write_le16(d + 19, inner_q(in->disc_fail[i], 0.0f, 0.1f, 655350.0f));
     }
-    put_f32(out + 84, in->fuel);
-    for (k = 0; k < 7; k++) put_f32(out + 88 + 4 * k, in->aero[k]);
-    put_f32(out + 116, in->life > 3.4028235e38f ? 3.4028235e38f : in->life);
+    write_le_float(out + 84, in->fuel);
+    for (k = 0; k < 7; k++) write_le_float(out + 88 + 4 * k, in->aero[k]);
+    write_le_float(out + 116, in->life > 3.4028235e38f ? 3.4028235e38f : in->life);
 }
 
 int net_inner_unpack(const uint8_t *d, NetInner *o) {
@@ -1562,23 +1529,23 @@ int net_inner_unpack(const uint8_t *d, NetInner *o) {
         o->off[i] = w[0];
         o->corner[i] = w[1];
         o->flat[i] = w[2];
-        /* The bends back (sub_572CE0): below 0 none. */
-        b = (float)get16(w + 3) * 0.000016784925f - 0.1f;
+        /* The bends back: below 0 none. */
+        b = (float)read_le16(w + 3) * 0.000016784925f - 0.1f;
         o->bend[i] = b < 0 ? -1.0f : b;
-        for (k = 0; k < 3; k++) o->tread[i][k] = (float)get16(w + 5 + 2 * k) * 0.016784925f - 100.0f;
-        o->carcass[i] = (float)get16(w + 11) * 0.016784925f - 100.0f;
-        o->wear[i] = (float)get16(w + 13) * 0.000015259022f;
-        o->brake_temp[i] = (float)get16(w + 15) * 0.077821009f - 100.0f;
-        o->disc[i] = (float)get16(w + 17) * 0.0000015259022f;
-        o->disc_fail[i] = (float)get16(w + 19) * 0.0000015259022f;
+        for (k = 0; k < 3; k++) o->tread[i][k] = (float)read_le16(w + 5 + 2 * k) * 0.016784925f - 100.0f;
+        o->carcass[i] = (float)read_le16(w + 11) * 0.016784925f - 100.0f;
+        o->wear[i] = (float)read_le16(w + 13) * 0.000015259022f;
+        o->brake_temp[i] = (float)read_le16(w + 15) * 0.077821009f - 100.0f;
+        o->disc[i] = (float)read_le16(w + 17) * 0.0000015259022f;
+        o->disc_fail[i] = (float)read_le16(w + 19) * 0.0000015259022f;
     }
-    o->fuel = get_f32(d + 84);
+    o->fuel = read_le_float(d + 84);
     if (!isfinite(o->fuel) || o->fuel < 0 || o->fuel > 10000.0f) return 0;
     for (k = 0; k < 7; k++) {
-        o->aero[k] = get_f32(d + 88 + 4 * k);
+        o->aero[k] = read_le_float(d + 88 + 4 * k);
         if (!isfinite(o->aero[k]) || o->aero[k] < -1.0e6f || o->aero[k] > 1.0e6f) return 0;
     }
-    o->life = get_f32(d + 116);
+    o->life = read_le_float(d + 116);
     if (!isfinite(o->life) || o->life < 0) return 0;
     return 1;
 }
@@ -1766,6 +1733,85 @@ void net_make_damage(NetEvent *e, const NetDamage *d) {
         wr_u32(&w, d->semi);
         wr_u32(&w, d->cut);
     }
+    e->size = (uint8_t)wr_end(&w);
+}
+
+/* Protocol 23 (~MP Ready Start): a driver's Ready, the serial of its race session then 0 or 1. */
+int net_read_ready_ev(const NetEvent *e, NetReadyEv *o) {
+    Rd r = {e->data, e->size, 0, 0};
+    memset(o, 0, sizeof(*o));
+    if (e->kind != NET_EV_READY) return 0;
+    o->serial = (uint16_t)rd_u16(&r);
+    o->ready = (uint8_t)rd_range(&r, rd_u8(&r), 0, 1);
+    return rd_end(&r);
+}
+
+void net_make_ready_ev(NetEvent *e, const NetReadyEv *x) {
+    Wr w = {e->data, NET_EVENT_MAX, 0, 0};
+    e->kind = NET_EV_READY;
+    wr_u16(&w, x->serial);
+    wr_u8(&w, x->ready ? 1u : 0u);
+    e->size = (uint8_t)wr_end(&w);
+}
+
+/* The start's wait: the serial, the outcome, the countdown, its end, then the drivers counted and those ready, a bit per
+   slot (none past the last slot; the ready ones a part of the counted ones). */
+int net_read_start(const NetEvent *e, NetStart *o) {
+    Rd r = {e->data, e->size, 0, 0};
+    int k;
+    memset(o, 0, sizeof(*o));
+    if (e->kind != NET_EV_START) return 0;
+    o->serial = (uint16_t)rd_u16(&r);
+    o->state = (uint8_t)rd_range(&r, rd_u8(&r), NET_START_WAIT, NET_START_TIME_UP);
+    o->countdown = (uint16_t)rd_range(&r, rd_u16(&r), NET_READY_MIN, NET_READY_MAX);
+    o->until = rd_f32(&r, 0.0f, 1.0e7f);
+    rd_bytes(&r, o->counted, NET_SLOT_BYTES);
+    rd_bytes(&r, o->ready, NET_SLOT_BYTES);
+    for (k = 0; k < NET_SLOT_BYTES && !r.bad; k++) {
+        if (o->ready[k] & ~o->counted[k]) r.bad = 1;
+    }
+    if (!r.bad && (o->counted[NET_SLOT_BYTES - 1] >> (NET_SLOTS - 8 * (NET_SLOT_BYTES - 1)))) r.bad = 1;
+    return rd_end(&r);
+}
+
+void net_make_start(NetEvent *e, const NetStart *s) {
+    Wr w = {e->data, NET_EVENT_MAX, 0, 0};
+    int k;
+    uint8_t ready[NET_SLOT_BYTES];
+    e->kind = NET_EV_START;
+    wr_u16(&w, s->serial);
+    wr_u8(&w, s->state > NET_START_TIME_UP ? NET_START_WAIT : s->state);
+    wr_u16(&w, s->countdown < NET_READY_MIN ? NET_READY_MIN : s->countdown > NET_READY_MAX ? NET_READY_MAX : s->countdown);
+    wr_f32(&w, s->until > 0 && s->until < 1.0e7f ? s->until : 0);
+    wr_bytes(&w, s->counted, NET_SLOT_BYTES);
+    for (k = 0; k < NET_SLOT_BYTES; k++) ready[k] = s->ready[k] & s->counted[k];
+    wr_bytes(&w, ready, NET_SLOT_BYTES);
+    e->size = (uint8_t)wr_end(&w);
+}
+
+/* Protocol 24: the car a driver follows (the event's slot, a driver's: never the safety car's): the serial, the car's
+   slot (NET_FOLLOW_NONE none; never the driver's own), his file and whether the first file is in use. */
+int net_read_follow(const NetEvent *e, NetFollow *o) {
+    Rd r = {e->data, e->size, 0, 0};
+    unsigned f;
+    memset(o, 0, sizeof(*o));
+    if (e->kind != NET_EV_FOLLOW || e->slot >= NET_SC_SLOT) return 0;
+    o->serial = (uint16_t)rd_u16(&r);
+    f = rd_u8(&r);
+    if (f != NET_FOLLOW_NONE && (f >= NET_SLOTS || f == e->slot)) r.bad = 1;
+    o->follow = (uint8_t)f;
+    o->file = (uint8_t)rd_range(&r, rd_u8(&r), 0, 1);
+    o->file0 = (uint8_t)rd_range(&r, rd_u8(&r), 0, 1);
+    return rd_end(&r);
+}
+
+void net_make_follow(NetEvent *e, const NetFollow *f) {
+    Wr w = {e->data, NET_EVENT_MAX, 0, 0};
+    e->kind = NET_EV_FOLLOW;
+    wr_u16(&w, f->serial);
+    wr_u8(&w, f->follow < NET_SLOTS && f->follow != e->slot ? f->follow : NET_FOLLOW_NONE);
+    wr_u8(&w, f->file ? 1u : 0u);
+    wr_u8(&w, f->file0 ? 1u : 0u);
     e->size = (uint8_t)wr_end(&w);
 }
 
@@ -2109,7 +2155,7 @@ int net_write_mrec(uint8_t *p, int cap, const NetMRec *m) {
     return wr_end(&w);
 }
 
-/* ---- the favourites' file (bookmarks.xml, sub_535520): a reader of a local file, bounded and fuzzed as the messages ---- */
+/* ---- the favourites' file (bookmarks.xml): a reader of a local file, bounded and fuzzed as the messages ---- */
 
 /* The first place of needle (k bytes) in [p, e), 0 none. */
 static const char *find_in(const char *p, const char *e, const char *needle, size_t k) {

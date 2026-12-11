@@ -1,4 +1,7 @@
-/* SPDX-License-Identifier: GPL-3.0-or-later */
+/* SPDX-License-Identifier: MPL-2.0 */
+/* Copyright (c) 2026 retromodding90 and the Open-rFactor contributors */
+/* Force feedback (ffb.h): the game's ten DirectInput effects computed from the car at each frame, their settings, the
+   Real Feel's pause and the log of the force. */
 #include "ffb.h"
 
 #include "apps.h"
@@ -13,6 +16,7 @@
 #include "plat.h"
 #include "port.h"
 #include "race.h"
+#include "scalar.h"
 #include "settings.h"
 #include "steering.h"
 #include "stepin.h"
@@ -35,15 +39,6 @@
 #define PI_F 3.14159265f
 
 /* ---- the keys (5.8) ---- */
-
-static float clampf(float v, float lo, float hi) {
-    return v < lo ? lo : v > hi ? hi : v;
-}
-
-static int clampi(float v, int lo, int hi) {
-    int i = (int)v;
-    return i < lo ? lo : i > hi ? hi : i;
-}
 
 /* The keys' reading, the steering force of the game and its neutral zone are pure functions shared with the physics
    harness: ffbmodel.c. */
@@ -73,7 +68,7 @@ static signed char g_dev_ok[PLAT_JOY_SLOTS_MAX];
 static FfbSteerState g_st;
 static int g_paused_sent, g_rumble_was, g_focus = 1, g_in_session, g_touched, g_virtual;
 /* The rumble strip effect's other flag (dirt or gravel under a wheel, the rumble pad's) at its last update, and the
-   surfaces' signature the rumble pad's jolt compares (sub_4AA060). */
+   surfaces' signature the rumble pad's jolt compares. */
 static int g_dirt_was, g_surface_sig;
 /* Test word "nopad" (port tool): the effects computed and logged, nothing sent to a device (none prepared). */
 static int g_mute;
@@ -94,14 +89,14 @@ static float log_get(const char *key, float def) {
     return ffb_file_value(g_log_text, key, def);
 }
 
-/* ---- the port's model (port choice ~Force Feedback Model; ffbmodel.h, PORTING "Force feedback: the port's model") ----
-   Each frame (ffb_frame, after its steps) the steps of the player's car (phys_ffb_steps) become torques (ffbm_step),
-   queued with their steps' clocks in the player (FfbPlayer); a thread plays them on effect 0, a constant force, every
-   2.5 ms (ffbp_tick): it walks the steps' clock with the real time, one frame's interval behind the newest step, and
-   closes the loop there with the wheel's angle read at the tick (controls_sample_steer): the car behind the steering's
-   compliance, what the wheel can hold without a swing of its own (ffbp_wheel), the column's damping on the wheel's rate
-   (ffbp_damping: the controller file's FFB steer damper coefficient times ~FFB Damping). The level fades in and out
-   over 0.1 s (the game's jolt fades over that time, sub_4A84F0): at a pause, in the menus, at the monitor, when the car
+/* ---- the port's model (port choice ~Force Feedback Model; ffbmodel.h, PORTING "Force feedback: the port's model")
+   ---- Each frame (ffb_frame, after its steps) the steps of the player's car (phys_ffb_steps) become torques
+   (ffbm_step), queued with their steps' clocks in the player (FfbPlayer); a thread plays them on effect 0, a constant
+   force, every 2.5 ms (ffbp_tick): it walks the steps' clock with the real time, one frame's interval behind the newest
+   step, and closes the loop there with the wheel's angle read at the tick (controls_sample_steer): the car behind the
+   steering's compliance, what the wheel can hold without a swing of its own (ffbp_wheel), the column's damping on the
+   wheel's rate (ffbp_damping: the controller file's FFB steer damper coefficient times ~FFB Damping). The level fades
+   in and out over 0.1 s (the game's jolt fades over that time): at a pause, in the menus, at the monitor, when the car
    is not the player's. Two locks: the player's (the queue, its settings: the frame's model_frame never waits for a
    device) and the devices' (one effect's call at a time: the thread's constant force, the frame's other effects). */
 static int g_model;             /* the port's model at the last reset */
@@ -488,10 +483,10 @@ static FfbAxis bound_axis(int cmd) {
     return a;
 }
 
-/* The device's gain: 10,000 x FFB Gain cut towards zero (sub_4A84F0 converts it under the truncating rounding mode).
-   The port's model: 10,000, the game's gain carried by every effect's own values (fx_carried; the player's level
-   carries it, ffbp_wheel): the game's force slider then acts alike whatever a wheel's firmware does with DirectInput's
-   gains (PORTING "Force feedback: the game's slider carried by the levels"). */
+/* The device's gain: 10,000 x FFB Gain cut towards zero (the game converts it under the truncating rounding mode). The
+   port's model: 10,000, the game's gain carried by every effect's own values (fx_carried; the player's level carries
+   it, ffbp_wheel): the game's force slider then acts alike whatever a wheel's firmware does with DirectInput's gains
+   (PORTING "Force feedback: the game's slider carried by the levels"). */
 static int device_ok(int slot) {
     if (g_virtual || g_mute) return 1;
     if (g_dev_ok[slot] < 0) g_dev_ok[slot] = (signed char)(plat_ffb_device(slot, g_carry ? 10000 : (int)(10000.0f * g_p.gain)) ? 1 : 0);
@@ -593,10 +588,10 @@ static int wave_of(int w) {
     return w >= 0 && w < 5 ? waves[w] : PLAT_WAVE_SINE;
 }
 
-/* The ten effects as the game makes them (sub_4A84F0; 5.1 to 5.3): those the level and the keys allow, on the axes of
-   5.2, at zero offset and magnitude, friction, damper and springs already with their values. The port's model (PORTING
-   "Force feedback: the port's model", what it leaves out): no damper effect (the column's damping is the thread's, from
-   the same key) and no spring on the steering's actuator (the car's own centring is in its torque). */
+/* The ten effects as the game makes them (5.1 to 5.3): those the level and the keys allow, on the axes of 5.2, at zero
+   offset and magnitude, friction, damper and springs already with their values. The port's model (PORTING "Force
+   feedback: the port's model", what it leaves out): no damper effect (the column's damping is the thread's, from the
+   same key) and no spring on the steering's actuator (the car's own centring is in its torque). */
 static void create_effects(void) {
     PlatFfbEffect e;
     int level = g_p.level >= 5 ? 4 : g_p.level, s, k;
@@ -767,8 +762,8 @@ void ffb_reset(void) {
     g_strength = clampf(port_value(PORT_FFB_WHEEL_STRENGTH), 0.1f, 1.0f);
     g_update_us = (unsigned)(1000.0f * clampf(port_value(PORT_FFB_WHEEL_UPDATE), 0, 20));
     g_detail = (g_model || g_rf) && g_log;
-    /* No effect at level 0, nor with FFB Gain 0 (sub_4A84F0 skips each of the eleven slots when either is 0; the
-       strength slider at 0 %): the driver's gain and centring are left as they are. */
+    /* No effect at level 0, nor with FFB Gain 0 (the game skips each of the eleven slots when either is 0; the strength
+       slider at 0 %): the driver's gain and centring are left as they are. */
     if (g_p.level == 0 || g_p.gain == 0) return;
     if (g_log && g_log_text) {
         /* The test's file with no force feedback device, or with "nopad" (nothing sent to a device): the virtual wheel. */
@@ -982,7 +977,7 @@ void ffb_session_start(void) {
 void ffb_session_drive(void) {
     if (!g_touched) return;
     /* The options of force feedback changed during the session: DirectInput made again, the devices enumerated, the
-       bindings and the effects made again (sub_4BC3B0). */
+       bindings and the effects made again. */
     g_touched = 0;
     ffb_enumerate();
     ffb_reset();
@@ -1000,7 +995,7 @@ void ffb_start_button(void) {
         g27 = plat_joy_info(s, &ji) && strstr(ji.name, "Logitech G27") != 0;
     }
     if (!g27) return;
-    /* sub_4E3B50: with a G27's lights object, the inputs are made again (HWInput::Setup) before the session loads. */
+    /* With a G27's lights object, the inputs are made again (HWInput::Setup) before the session loads. */
     ffb_enumerate();
     ffb_reset();
 }
@@ -1023,35 +1018,26 @@ void ffb_settings_mark(int in_session) {
 
 /* ---- once a frame (5.4) ---- */
 
-/* The distance n of the wheel from its neutral position, over the axis's travel (sub_57EB80): the steering position
-   whose wheel angle (the axis's curve x the binding's direction x L(v) phi(v), spec_reglages B.5) equals the mean of the
-   front hubs' slip angles atan2(-u_T, -u_L) weighted by their Fmax (u_T scaled by |u_L u_T| / MinSpeed under
-   MinSpeed), found by halving down to 0.02 and a last secant step, from the axis's position now. 0 unless Steer Left
-   is a half of a controller's axis. The test's virtual wheel: a linear centred axis at the steering command. */
+/* The distance n of the wheel from its neutral position, over the axis's travel: the steering position whose wheel
+   angle (the axis's curve x the binding's direction x L(v) phi(v), spec_reglages B.5) equals the mean of the front
+   hubs' slip angles atan2(-u_T, -u_L) weighted by their Fmax (u_T scaled by |u_L u_T| / MinSpeed under MinSpeed), found
+   by halving down to 0.02 and a last secant step, from the axis's position now. 0 unless Steer Left is a half of a
+   controller's axis. The test's virtual wheel: a linear centred axis at the steering command. */
 static float curve_axis(void *ctx, float p) {
     const int *sa = ctx;
     return controls_axis_curve_at(sa[0], sa[1], p);
 }
 
-static float curve_linear(void *ctx, float p) {
-    (void)ctx;
-    return 2.0f * p - 1.0f;
-}
-
 static float neutral_core(const PhysFfb *ph, int virt, int s, int a, int h) {
     int sa[2] = {s, a};
     return ffb_neutral_distance(ph, settings_value("Steer Ratio Speed", 20.0f), settings_value("Speed Sensitive Steering", 0.6f), h == 0 ? -1.0f : 1.0f,
-                                virt ? curve_linear : curve_axis, sa, virt ? 0.5f * (1.0f + ph->steer) : controls_axis_position(s, a));
+                                virt ? ffb_curve_linear : curve_axis, sa, virt ? 0.5f * (1.0f + ph->steer) : controls_axis_position(s, a));
 }
 
 static float neutral_distance(const PhysFfb *ph) {
     int s = 0, a = 0, h = 1;
     if (controls_axis_binding(CTL_STEER_LEFT, &s, &a, &h)) return neutral_core(ph, 0, s, a, h);
     return g_virtual ? neutral_core(ph, 1, 0, 0, 1) : 0;
-}
-
-float ffb_neutral_linear(const PhysFfb *ph) {
-    return neutral_core(ph, 1, 0, 0, 1);
 }
 
 /* Sends an effect's parameters (no restart) when its offset changed by more than 10000 x the threshold truncated to
@@ -1414,105 +1400,73 @@ int ffb_clip_shown(void) {
     return (g_model || g_rf) && g_clip_us && thread_now_us() - g_clip_us < 500000u;
 }
 
-void ffb_frame(void) {
-    uint64_t t0 = thread_now_us();
+/* One frame of the effects: the session watched, the car's quantities (ph), the steering's output (so), the frame's
+   time, the wheels' and the engine's speeds, the brake, the surfaces under the wheels (rumble strip and its pull, dirt,
+   their signature, the road under the front wheels), and each effect's offset, magnitude and period this frame. */
+typedef struct FfbFrame {
     RaceFfbWatch w;
     PhysFfb ph;
     FfbSteerOut so;
-    float dt, wf, wr = 0, wm, b, pull = 0;
-    int focus = plat_focus(), level, N, rumble = 0, dirt = 0, sig = 0, road = 0, i, steer_off = 0, steer_mag = 0, jolt_level = 0;
-    unsigned steer_per = 1000000, thr_per = 1000000, brk_per = 1000000, rum_per = 1000000;
-    int thr_mag = 0, thr_off = 0, brk_mag = 0, rum_mag = 0, rum_off = 0;
-    dt = g_prev_us ? (float)(t0 - g_prev_us) / 1e6f : 1.0f / 60.0f;
-    g_prev_us = t0;
-    /* The focus back in a session: a reset (4.4). */
-    if (focus && !g_focus && g_in_session) ffb_reset();
-    g_focus = focus;
-    /* the recorder's marks, pause and focus (whatever the effects) */
-    if (ffbrec_on()) {
-        RaceFfbWatch rw;
-        race_ffb_watch(&rw);
-        if (rw.session) rec_frame(&rw, focus);
-    }
-    /* Nothing to drive: no effect, no lights, no log (the Vita, the PC at level 0 without a G27). */
-    if (!g_have && g_led_slot < 0 && !g_log) {
-        g_prof_frames++;
-        g_prof_us += (unsigned)(thread_now_us() - t0);
-        return;
-    }
-    race_ffb_watch(&w);
-    if (!w.session) return;
-    /* The pad's column taken or left (its choice, the force feedback's type, the steering's binding): the effects again. */
-    if (g_have && g_pad != (port_value(PORT_FFB_MODEL) >= 0.5f && g_p.device_type == 3 && stepin_pad_gate())) ffb_reset();
-    /* The G27's lights, every frame of a session (5.10): from 80 % to 98 % of the maximum rpm; a last call under it. */
-    if (g_led_slot >= 0 && w.rpm_max > 0) {
-        dev_lock();
-        if ((w.rpm >= 0.8f * w.rpm_max || g_led_lit) && !g_mute) plat_ffb_leds(g_led_slot, w.rpm, 0.8f * w.rpm_max, 0.98f * w.rpm_max);
-        dev_unlock();
-        g_led_lit = w.rpm >= 0.8f * w.rpm_max;
-    }
-    /* Reset FFB Time (5.3): counted down by the frame, a reset when it passes 0. */
-    if (g_p.reset_time > 0) {
-        g_reset_timer -= dt;
-        if (g_reset_timer < 0) {
-            ffb_reset();
-            g_reset_timer = g_p.reset_time;
-        }
-    }
-    if (!g_have) return;
-    level = g_p.level >= 5 ? 4 : g_p.level;
-    if (g_mult_gen != phys_generation()) {
-        g_mult = phys_hdv("CONTROLS", "SteeringFFBMult", 0, 1.0f);
-        g_mult_gen = phys_generation();
-    }
-    /* The frame's quantities of the car the views follow; the jolt's sum is taken every frame. */
-    phys_ffb(&ph);
-    N = !w.own;
-    if (!w.own || w.parked) {
+    float dt, wf, wr, wm, b, pull;
+    int level, N, rumble, dirt, sig, road, steer_off, steer_mag, jolt_level;
+    unsigned steer_per, thr_per, brk_per, rum_per;
+    int thr_mag, thr_off, brk_mag, rum_mag, rum_off;
+} FfbFrame;
+
+/* The frame's quantities of the car the views follow (the jolt's sum is taken every frame), the wheels' and the
+   engine's speeds, the brake, and the surfaces under the wheels. */
+static void ffb_frame_quantities(FfbFrame *fr) {
+    int i;
+    phys_ffb(&fr->ph);
+    fr->N = !fr->w.own;
+    if (!fr->w.own || fr->w.parked) {
         double jolt[3];
-        memcpy(jolt, ph.jolt, sizeof(jolt));
-        memset(&ph, 0, sizeof(ph));
-        for (i = 0; i < 4; i++) ph.surface[i] = -1;
-        if (!w.parked) {
-            ph.engine = w.engine;
-            ph.brake = w.brake;
-            for (i = 0; i < 4; i++) ph.omega[i] = w.wheel[i];
-            if (w.wheels) {
+        memcpy(jolt, fr->ph.jolt, sizeof(jolt));
+        memset(&fr->ph, 0, sizeof(fr->ph));
+        for (i = 0; i < 4; i++) fr->ph.surface[i] = -1;
+        if (!fr->w.parked) {
+            fr->ph.engine = fr->w.engine;
+            fr->ph.brake = fr->w.brake;
+            for (i = 0; i < 4; i++) fr->ph.omega[i] = fr->w.wheel[i];
+            if (fr->w.wheels) {
                 /* an AI car watched: its wheels' contact and ground, as the effects read them on any vehicle */
-                for (i = 0; i < 2; i++) ph.contact[i] = w.contact[i];
-                for (i = 0; i < 4; i++) ph.surface[i] = w.surface[i];
+                for (i = 0; i < 2; i++) fr->ph.contact[i] = fr->w.contact[i];
+                for (i = 0; i < 4; i++) fr->ph.surface[i] = fr->w.surface[i];
             }
         }
-        if (w.own) memcpy(ph.jolt, jolt, sizeof(jolt));
+        if (fr->w.own) memcpy(fr->ph.jolt, jolt, sizeof(jolt));
     }
-    wf = ph.contact[1] ? fabsf(ph.omega[1]) : ph.contact[0] ? fabsf(ph.omega[0]) : 0;
+    fr->wf = fr->ph.contact[1] ? fabsf(fr->ph.omega[1]) : fr->ph.contact[0] ? fabsf(fr->ph.omega[0]) : 0;
     /* a replay's car: no contact kept, the front right wheel (the replay holds its rotations only) */
-    if (N && !w.parked && !w.wheels) wf = fabsf(ph.omega[1]);
-    wr = sim_fmaxf(fabsf(ph.omega[2]), fabsf(ph.omega[3]));
-    wm = ph.engine;
-    b = ph.brake;
+    if (fr->N && !fr->w.parked && !fr->w.wheels) fr->wf = fabsf(fr->ph.omega[1]);
+    fr->wr = sim_fmaxf(fabsf(fr->ph.omega[2]), fabsf(fr->ph.omega[3]));
+    fr->wm = fr->ph.engine;
+    fr->b = fr->ph.brake;
     for (i = 0; i < 4; i++) {
-        if (ph.surface[i] == TERRAIN_SOUND_RUMBLE) {
+        if (fr->ph.surface[i] == TERRAIN_SOUND_RUMBLE) {
             static const float side[4] = {1.0f, -1.0f, 0.25f, -0.25f};
-            rumble = 1;
-            pull += side[i];
+            fr->rumble = 1;
+            fr->pull += side[i];
         }
         /* Dirt or gravel (the game's classes 20, 21) under a wheel: the rumble pad's vibration (effect 9). */
-        if (ph.surface[i] == TERRAIN_SOUND_DIRT || ph.surface[i] == TERRAIN_SOUND_GRAVEL) dirt = 1;
+        if (fr->ph.surface[i] == TERRAIN_SOUND_DIRT || fr->ph.surface[i] == TERRAIN_SOUND_GRAVEL) fr->dirt = 1;
         /* The surfaces' signature: the sum of the game's sound classes under the wheels (dry 17 ... rumble 22). */
-        if (ph.surface[i] >= 0) sig += 17 + ph.surface[i];
-        if (i < 2 && (ph.surface[i] == TERRAIN_SOUND_DRY || ph.surface[i] == TERRAIN_SOUND_WET)) road++;
+        if (fr->ph.surface[i] >= 0) fr->sig += 17 + fr->ph.surface[i];
+        if (i < 2 && (fr->ph.surface[i] == TERRAIN_SOUND_DRY || fr->ph.surface[i] == TERRAIN_SOUND_WET)) fr->road++;
     }
-    /* Not driving: no pull; without Mimic Steering, neither flag either (sub_4AA060). */
-    if (N) pull = 0;
-    if (N && !g_p.mimic) rumble = dirt = 0;
-    /* The pause (5.4): the actuators off once, every effect at zero; on again at the end. The port's model: its force
-       let go over the fade first. */
+    /* Not driving: no pull; without Mimic Steering, neither flag either. */
+    if (fr->N) fr->pull = 0;
+    if (fr->N && !g_p.mimic) fr->rumble = fr->dirt = 0;
+}
+
+/* The pause (5.4): the actuators off once, every effect at zero; on again at the end. The port's model: its force
+   let go over the fade first. Then Real Feel's steps. */
+static void ffb_frame_pause(FfbFrame *fr) {
     dev_lock();
-    if (w.paused && !g_paused_sent && (!g_model || !g_o.running || g_o.pl.gain <= 0)) {
+    if (fr->w.paused && !g_paused_sent && (!g_model || !g_o.running || g_o.pl.gain <= 0)) {
         actuators(0);
         g_paused_sent = 1;
-    } else if (!w.paused && g_paused_sent) {
+    } else if (!fr->w.paused && g_paused_sent) {
         actuators(1);
         g_paused_sent = 0;
     }
@@ -1521,62 +1475,70 @@ void ffb_frame(void) {
        after them); its settings read when the player gets into the car, again after he left it (the plugin's) */
     if (g_rf) {
         static int in_car_was;
-        int in_car = !N && !w.parked;
+        int in_car = !fr->N && !fr->w.parked;
         if (!in_car && in_car_was) g_rf_conf = 0;
         in_car_was = in_car;
-        model_frame(in_car && !w.paused, 0.0f, g_rfst.f_game / (g_p.input_max != 0 ? g_p.input_max : 1.0f));
+        model_frame(in_car && !fr->w.paused, 0.0f, g_rfst.f_game / (g_p.input_max != 0 ? g_p.input_max : 1.0f));
         if (in_car && !g_rf_conf) rf_config();
     }
-    memset(&so, 0, sizeof(so));
-    /* Effect 0: the steering force in the offset, the steering's vibration in the magnitude. */
-    if (g_fx[FFB_STEER].handle != -1 && !w.paused) {
-        if (!N) {
+}
+
+/* Effect 0: the steering force in the offset, the steering's vibration in the magnitude. */
+static void ffb_frame_steering(FfbFrame *fr) {
+    if (g_fx[FFB_STEER].handle != -1 && !fr->w.paused) {
+        if (!fr->N) {
             FfbSteerIn in;
-            in.lat_mean = ph.lat_mean;
+            in.lat_mean = fr->ph.lat_mean;
             in.mult = g_mult;
-            in.g[0] = ph.g[0];
-            in.g[1] = ph.g[1];
-            in.contact[0] = ph.contact[0];
-            in.contact[1] = ph.contact[1];
-            in.road_front = road;
-            in.neutral = neutral_distance(&ph);
-            in.dt = dt;
-            steer_off = (int)(10000.0f * ffb_steer_force(&g_p, &in, &g_st, &so));
-            if (g_rf && w.hw_plugins) {
-                /* Real Feel, the game's plugin (sub_4AA060, spec_pc_entrees 5.4 point 9), while the hardware plugins are on
-                   (Toggle use of hardware plugins): its keys, then its value in place of the game's, input max x a in,
-                   over input max out, held to [-1, 1] */
+            in.g[0] = fr->ph.g[0];
+            in.g[1] = fr->ph.g[1];
+            in.contact[0] = fr->ph.contact[0];
+            in.contact[1] = fr->ph.contact[1];
+            in.road_front = fr->road;
+            in.neutral = neutral_distance(&fr->ph);
+            in.dt = fr->dt;
+            fr->steer_off = (int)(10000.0f * ffb_steer_force(&g_p, &in, &g_st, &fr->so));
+            if (g_rf && fr->w.hw_plugins) {
+                /* Real Feel, the game's plugin (spec_pc_entrees 5.4 point 9), while the hardware plugins are on (Toggle
+                   use of hardware plugins): its keys, then its value in place of the game's, input max x a in, over
+                   input max out, held to [-1, 1] */
                 float v, a;
-                rf_keys(dt);
-                v = ffbm_rf_force(&g_rfst, &g_rfs, g_p.input_max * so.out);
+                rf_keys(fr->dt);
+                v = ffbm_rf_force(&g_rfst, &g_rfs, g_p.input_max * fr->so.out);
                 a = v / g_p.input_max;
                 if (a > 1.0f || a < -1.0f) g_clip_us = thread_now_us();
-                steer_off = (int)(10000.0f * clampf(a, -1.0f, 1.0f));
-                if (ffbrec_on()) rf_record(dt, g_p.input_max * so.out, steer_off, 1);
+                fr->steer_off = (int)(10000.0f * clampf(a, -1.0f, 1.0f));
+                if (ffbrec_on()) rf_record(fr->dt, g_p.input_max * fr->so.out, fr->steer_off, 1);
             }
         } else if (g_p.mimic) {
             /* Mimic Steering: the wheel led towards the car's own steering, +-5000 at most. */
             const ControlState *cs = controls_last();
-            float s = w.steer, t = 0.5f * (1.0f + (s < 0 ? -sqrtf(-s) : sqrtf(s)));
+            float s = fr->w.steer, t = 0.5f * (1.0f + (s < 0 ? -sqrtf(-s) : sqrtf(s)));
             float sl = cs->value[CTL_STEER_LEFT], sr = cs->value[CTL_STEER_RIGHT];
             float p = sl == 0 ? 0.5f * (1.0f + sr) : 0.5f * (1.0f - sl);
-            steer_off = clampi(20000.0f * (p - t), -5000, 5000);
-            if (g_p.input_max < 0) steer_off = -steer_off;
+            fr->steer_off = clamp_truncated(20000.0f * (p - t), -5000, 5000);
+            if (g_p.input_max < 0) fr->steer_off = -fr->steer_off;
         }
-        if (wf != 0 && g_p.steer_vibe_freq != 0 && level >= 4 && (!N || g_p.mimic)) {
-            unsigned t = period_of(g_p.steer_vibe_freq, wf);
+        if (fr->wf != 0 && g_p.steer_vibe_freq != 0 && fr->level >= 4 && (!fr->N || g_p.mimic)) {
+            unsigned t = period_of(g_p.steer_vibe_freq, fr->wf);
             if (t > 0 && t <= 2000000u) {
-                steer_per = t;
-                steer_mag = clampi(10000.0f * g_p.steer_vibe_zero + g_p.steer_vibe_slope * wf, 0, 10000);
+                fr->steer_per = t;
+                fr->steer_mag =
+                    clamp_truncated(10000.0f * g_p.steer_vibe_zero + g_p.steer_vibe_slope * fr->wf, 0, 10000);
             }
         }
     }
+}
+
+/* The port's model: the frame's steps to its thread, the vibration on effect 10, the pad's column; else effect 0
+   sent. The model leaves the devices' lock taken (ffb_frame lets it go after the other effects). */
+static void ffb_frame_model(FfbFrame *fr) {
     if (g_model) {
         /* the port's model: the frame's steps to its thread; the vibration on effect 10 */
-        int own = !N && !w.parked && !w.paused;
-        model_frame(own, N && g_p.mimic ? (float)steer_off / 10000.0f : 0.0f, so.out);
+        int own = !fr->N && !fr->w.parked && !fr->w.paused;
+        model_frame(own, fr->N && g_p.mimic ? (float)fr->steer_off / 10000.0f : 0.0f, fr->so.out);
         dev_lock();
-        fx_send(FFB_VIBE, 0, steer_mag, steer_per, g_p.steer_thresh);
+        fx_send(FFB_VIBE, 0, fr->steer_mag, fr->steer_per, g_p.steer_thresh);
         if (g_pad) {
             /* the pad's column: the steering's motor at the frame's peak of the torque's quick part (in the column's levels,
                through the soft clip and the steering force's output max), nothing when the player does not drive */
@@ -1599,58 +1561,64 @@ void ffb_frame(void) {
             g_pad_peak = 0;
         }
     } else {
-        fx_send(FFB_STEER, steer_off, steer_mag, steer_per, g_p.steer_thresh);
+        fx_send(FFB_STEER, fr->steer_off, fr->steer_mag, fr->steer_per, g_p.steer_thresh);
     }
-    /* Effect 6: the engine. */
+}
+
+/* Effect 6: the engine; effect 7: the brakes. */
+static void ffb_frame_engine_brakes(FfbFrame *fr) {
     if (g_fx[FFB_THROTTLE].handle != -1) {
-        int braking = b != 0 && wr != 0 && g_fx[FFB_BRAKE].handle != -1 && g_brake.slot == g_throttle.slot && g_brake.axis == g_throttle.axis;
-        if (!(wm <= 0 || w.paused || (N && !g_p.mimic) || braking)) {
+        int braking = fr->b != 0 && fr->wr != 0 && g_fx[FFB_BRAKE].handle != -1 && g_brake.slot == g_throttle.slot && g_brake.axis == g_throttle.axis;
+        if (!(fr->wm <= 0 || fr->w.paused || (fr->N && !g_p.mimic) || braking)) {
             if (g_p.device_type == 3) {
-                thr_off = clampi(g_p.throttle_zero * sim_fmaxf(0.0f, (wm - 400.0f) * 10000.0f / 1450.0f), -10000, 10000);
+                fr->thr_off = clamp_truncated(g_p.throttle_zero * sim_fmaxf(0.0f, (fr->wm - 400.0f) * 10000.0f / 1450.0f), -10000, 10000);
             } else {
-                unsigned t = period_of(g_p.throttle_freq, wm);
+                unsigned t = period_of(g_p.throttle_freq, fr->wm);
                 if (t > 0 && t <= 1000000u) {
-                    thr_per = t;
-                    thr_mag = clampi(10000.0f * g_p.throttle_zero + g_p.throttle_slope * wm, 0, 10000);
+                    fr->thr_per = t;
+                    fr->thr_mag = clamp_truncated(10000.0f * g_p.throttle_zero + g_p.throttle_slope * fr->wm, 0, 10000);
                 }
             }
         }
-        fx_send(FFB_THROTTLE, thr_off, thr_mag, thr_per, g_p.throttle_thresh);
+        fx_send(FFB_THROTTLE, fr->thr_off, fr->thr_mag, fr->thr_per, g_p.throttle_thresh);
     }
     /* Effect 7: the brakes. */
     if (g_fx[FFB_BRAKE].handle != -1) {
-        if (b > 0 && wr != 0 && !w.paused && (!N || g_p.mimic)) {
-            unsigned t = period_of(g_p.brake_freq, wr);
-            brk_per = t > 2000000u || t == 0 ? 2000000u : t;
-            brk_mag = clampi(10000.0f * (g_p.brake_zero + g_p.brake_slope * b), 0, 10000);
+        if (fr->b > 0 && fr->wr != 0 && !fr->w.paused && (!fr->N || g_p.mimic)) {
+            unsigned t = period_of(g_p.brake_freq, fr->wr);
+            fr->brk_per = t > 2000000u || t == 0 ? 2000000u : t;
+            fr->brk_mag = clamp_truncated(10000.0f * (g_p.brake_zero + g_p.brake_slope * fr->b), 0, 10000);
         }
-        fx_send(FFB_BRAKE, 0, brk_mag, brk_per, g_p.brake_thresh);
+        fx_send(FFB_BRAKE, 0, fr->brk_mag, fr->brk_per, g_p.brake_thresh);
     }
-    /* Effect 8: the jolt of the frame's collisions. */
-    if (g_fx[FFB_JOLT].handle != -1 && !w.paused && !N) {
+}
+
+/* Effect 8: the jolt of the frame's collisions. */
+static void ffb_frame_jolt(FfbFrame *fr) {
+    if (g_fx[FFB_JOLT].handle != -1 && !fr->w.paused && !fr->N) {
         double jn;
-        if (g_p.device_type == 3 && sig != g_surface_sig) {
+        if (g_p.device_type == 3 && fr->sig != g_surface_sig) {
             /* The rumble pad: the surfaces under the wheels changed (their signature, after a first one) add a knock of
-               (w_front / 300) x 40 000 to the sum's first axis (sub_4AA060, spec_pc_entrees 14.3). */
+               (w_front / 300) x 40 000 to the sum's first axis (spec_pc_entrees 14.3). */
             int prev = g_surface_sig;
-            g_surface_sig = sig;
-            if (prev != 0) ph.jolt[0] += (double)(1.0f / 300.0f) * (double)wf * 40000.0;
+            g_surface_sig = fr->sig;
+            if (prev != 0) fr->ph.jolt[0] += (double)(1.0f / 300.0f) * (double)fr->wf * 40000.0;
         }
-        jn = sqrt(ph.jolt[0] * ph.jolt[0] + ph.jolt[1] * ph.jolt[1] + ph.jolt[2] * ph.jolt[2]);
+        jn = sqrt(fr->ph.jolt[0] * fr->ph.jolt[0] + fr->ph.jolt[1] * fr->ph.jolt[1] + fr->ph.jolt[2] * fr->ph.jolt[2]);
         if (jn != 0) {
             Fx *f = &g_fx[FFB_JOLT];
-            /* The size in double, truncated, then held to +-10 000 (sub_4AA060). */
+            /* The size in double, truncated, then held to +-10 000. */
             double lv = jn * ((double)g_p.jolt * 0.1);
-            jolt_level = lv >= 2147483647.0 ? 10000 : lv <= -2147483648.0 ? -10000 : (int)lv;
-            if (jolt_level > 10000) jolt_level = 10000;
-            if (jolt_level < -10000) jolt_level = -10000;
-            f->e.level = jolt_level;
-            f->e.attack_level = jolt_level;
+            fr->jolt_level = lv >= 2147483647.0 ? 10000 : lv <= -2147483648.0 ? -10000 : (int)lv;
+            if (fr->jolt_level > 10000) fr->jolt_level = 10000;
+            if (fr->jolt_level < -10000) fr->jolt_level = -10000;
+            f->e.level = fr->jolt_level;
+            f->e.attack_level = fr->jolt_level;
             f->e.fade_level = 0;
             if (g_jolt_two) {
                 /* Steering and brake axes: the direction (x, -z) of the sum in the car's axes. */
-                f->e.dir[0] = (int)ph.jolt[0];
-                f->e.dir[1] = (int)-ph.jolt[2];
+                f->e.dir[0] = (int)fr->ph.jolt[0];
+                f->e.dir[1] = (int)-fr->ph.jolt[2];
             }
             g_prof_sent++;
             if (f->handle >= 0) {
@@ -1659,11 +1627,14 @@ void ffb_frame(void) {
             }
         }
     }
-    /* Effect 9 (sub_4AA060): the rumble strip, pulling to its side; on a rumble pad also dirt and gravel. */
+}
+
+/* Effect 9: the rumble strip, pulling to its side; on a rumble pad also dirt and gravel. */
+static void ffb_frame_rumble(FfbFrame *fr) {
     if (g_fx[FFB_RUMBLE].handle != -1) {
         Fx *f = &g_fx[FFB_RUMBLE];
-        int pad = g_p.device_type == 3, live = rumble || (pad && dirt);
-        if (wf != 0 && live) {
+        int pad = g_p.device_type == 3, live = fr->rumble || (pad && fr->dirt);
+        if (fr->wf != 0 && live) {
             /* The rumble strip's period constant 2 pi 10^6 / freq mult, over the front wheel's spin. */
             float k = g_p.rumble_freq != 0 ? 2.0f * PI_F * 1.0e6f / g_p.rumble_freq : 0;
             float off = 0;
@@ -1671,58 +1642,119 @@ void ffb_frame(void) {
                 /* The rumble pad: on a rumble strip, the force in the offset, (w / 300) x magnitude x 10 000, nothing
                    periodic; on dirt or gravel, (w / 300) x magnitude x 8 000 with 3/4 of it as the wave's magnitude, at
                    half the strip's frequency. The period sent on the strip is (w / 300) x 10 000, as the game sends it. */
-                float u = wf / 300.0f;
-                rum_per = (unsigned)(int)(u * 10000.0f);
-                if (rumble) {
-                    rum_mag = 0;
+                float u = fr->wf / 300.0f;
+                fr->rum_per = (unsigned)(int)(u * 10000.0f);
+                if (fr->rumble) {
+                    fr->rum_mag = 0;
                     off = u * g_p.rumble_mag * 10000.0f;
                 } else {
                     off = u * g_p.rumble_mag * 8000.0f;
-                    rum_mag = (int)(0.75f * off);
-                    rum_per = (unsigned)(int)(2.0f * k / wf);
+                    fr->rum_mag = (int)(0.75f * off);
+                    fr->rum_per = (unsigned)(int)(2.0f * k / fr->wf);
                 }
-                rum_off = clampi(off, -10000, 10000);
+                fr->rum_off = clamp_truncated(off, -10000, 10000);
             } else {
-                int t = (int)(k / wf);
+                int t = (int)(k / fr->wf);
                 if (t <= 2000000) {
-                    rum_per = (unsigned)t;
-                    rum_mag = clampi(10000.0f * g_p.rumble_mag, 0, 10000);
-                    rum_off = clampi(pull * (float)f->sent_mag * g_p.rumble_pull, -10000, 10000);
+                    fr->rum_per = (unsigned)t;
+                    fr->rum_mag = clamp_truncated(10000.0f * g_p.rumble_mag, 0, 10000);
+                    fr->rum_off = clamp_truncated(fr->pull * (float)f->sent_mag * g_p.rumble_pull, -10000, 10000);
                 } else {
-                    rum_per = 1000000;
-                    rum_off = rum_mag = 0;
+                    fr->rum_per = 1000000;
+                    fr->rum_off = fr->rum_mag = 0;
                 }
             }
             if (!g_rumble_was && !g_dirt_was) {
                 /* Arriving on it: the effect started again with the parameters it had (the new ones next frame). */
                 f->running = 0;
                 fx_run(FFB_RUMBLE, 1);
-            } else if (w.paused) {
+            } else if (fr->w.paused) {
                 fx_send_rumble(0, 0, 1000000);
             } else {
-                int t = 10000 * (int)g_p.rumble_thresh, dp = (int)f->sent_period - (int)rum_per;
+                int t = 10000 * (int)g_p.rumble_thresh, dp = (int)f->sent_period - (int)fr->rum_per;
                 /* Sent when the period moved past the threshold (the offset is not compared), or the magnitude fell
                    to 0. */
-                if (g_p.rumble_thresh == 0 || dp > t || dp < -t || (rum_mag == 0 && f->sent_mag != 0)) fx_send_rumble(rum_off, rum_mag, rum_per);
+                if (g_p.rumble_thresh == 0 || dp > t || dp < -t || (fr->rum_mag == 0 && f->sent_mag != 0)) fx_send_rumble(fr->rum_off, fr->rum_mag, fr->rum_per);
             }
-            g_rumble_was = rumble;
-            g_dirt_was = dirt;
-        } else if ((!pad && !rumble && g_rumble_was) || (pad && !live && (g_rumble_was || g_dirt_was))) {
+            g_rumble_was = fr->rumble;
+            g_dirt_was = fr->dirt;
+        } else if ((!pad && !fr->rumble && g_rumble_was) || (pad && !live && (g_rumble_was || g_dirt_was))) {
             /* Off it: stopped. */
             fx_run(FFB_RUMBLE, 0);
             g_rumble_was = g_dirt_was = 0;
         }
     }
-    if (g_model) dev_unlock();
-    if (g_log) {
-        char line[400];
-        snprintf(line, sizeof(line),
-                 "ffb: t %.3f N %d paused %d F %.1f g %.3f m %.4f x %.4f y %.4f f %.4f fp %.4f a %.4f k %.3f offset %d | vibe %u us %d | "
-                 "engine %u us %d off %d | brake %u us %d | jolt %d | rumble %d dirt %d %u us %d off %d | road %d w %.1f %.1f %.1f",
-                 race_clock(), N, w.paused, ph.lat_mean, so.gbar, so.m, so.x, so.y, so.f, so.fp, so.a, so.factor, steer_off, steer_per,
-                 steer_mag, thr_per, thr_mag, thr_off, brk_per, brk_mag, jolt_level, rumble, dirt, rum_per, rum_mag, rum_off, road, wf, wr, wm);
-        g_log(line);
+}
+
+/* The frame's line in the log (test word ffblog). */
+static void ffb_frame_log(const FfbFrame *fr) {
+    char line[400];
+    snprintf(line, sizeof(line),
+             "ffb: t %.3f N %d paused %d F %.1f g %.3f m %.4f x %.4f y %.4f f %.4f fp %.4f a %.4f k %.3f offset %d | vibe %u us %d | "
+             "engine %u us %d off %d | brake %u us %d | jolt %d | rumble %d dirt %d %u us %d off %d | road %d w %.1f %.1f %.1f",
+             race_clock(), fr->N, fr->w.paused, fr->ph.lat_mean, fr->so.gbar, fr->so.m, fr->so.x, fr->so.y, fr->so.f, fr->so.fp, fr->so.a, fr->so.factor, fr->steer_off, fr->steer_per,
+             fr->steer_mag, fr->thr_per, fr->thr_mag, fr->thr_off, fr->brk_per, fr->brk_mag, fr->jolt_level, fr->rumble, fr->dirt, fr->rum_per, fr->rum_mag, fr->rum_off, fr->road, fr->wf, fr->wr, fr->wm);
+    g_log(line);
+}
+
+void ffb_frame(void) {
+    uint64_t t0 = thread_now_us();
+    FfbFrame fr;
+    int focus = plat_focus();
+    memset(&fr, 0, sizeof(fr));
+    fr.steer_per = fr.thr_per = fr.brk_per = fr.rum_per = 1000000;
+    fr.dt = g_prev_us ? (float)(t0 - g_prev_us) / 1e6f : 1.0f / 60.0f;
+    g_prev_us = t0;
+    /* The focus back in a session: a reset (4.4). */
+    if (focus && !g_focus && g_in_session) ffb_reset();
+    g_focus = focus;
+    /* the recorder's marks, pause and focus (whatever the effects) */
+    if (ffbrec_on()) {
+        RaceFfbWatch rw;
+        race_ffb_watch(&rw);
+        if (rw.session) rec_frame(&rw, focus);
     }
+    /* Nothing to drive: no effect, no lights, no log (the Vita, the PC at level 0 without a G27). */
+    if (!g_have && g_led_slot < 0 && !g_log) {
+        g_prof_frames++;
+        g_prof_us += (unsigned)(thread_now_us() - t0);
+        return;
+    }
+    race_ffb_watch(&fr.w);
+    if (!fr.w.session) return;
+    /* The pad's column taken or left (its choice, the force feedback's type, the steering's binding): the effects again. */
+    if (g_have && g_pad != (port_value(PORT_FFB_MODEL) >= 0.5f && g_p.device_type == 3 && stepin_pad_gate())) ffb_reset();
+    /* The G27's lights, every frame of a session (5.10): from 80 % to 98 % of the maximum rpm; a last call under it. */
+    if (g_led_slot >= 0 && fr.w.rpm_max > 0) {
+        dev_lock();
+        if ((fr.w.rpm >= 0.8f * fr.w.rpm_max || g_led_lit) && !g_mute) plat_ffb_leds(g_led_slot, fr.w.rpm, 0.8f * fr.w.rpm_max, 0.98f * fr.w.rpm_max);
+        dev_unlock();
+        g_led_lit = fr.w.rpm >= 0.8f * fr.w.rpm_max;
+    }
+    /* Reset FFB Time (5.3): counted down by the frame, a reset when it passes 0. */
+    if (g_p.reset_time > 0) {
+        g_reset_timer -= fr.dt;
+        if (g_reset_timer < 0) {
+            ffb_reset();
+            g_reset_timer = g_p.reset_time;
+        }
+    }
+    if (!g_have) return;
+    fr.level = g_p.level >= 5 ? 4 : g_p.level;
+    if (g_mult_gen != phys_generation()) {
+        g_mult = phys_hdv("CONTROLS", "SteeringFFBMult", 0, 1.0f);
+        g_mult_gen = phys_generation();
+    }
+    ffb_frame_quantities(&fr);
+    ffb_frame_pause(&fr);
+    memset(&fr.so, 0, sizeof(fr.so));
+    ffb_frame_steering(&fr);
+    ffb_frame_model(&fr);
+    ffb_frame_engine_brakes(&fr);
+    ffb_frame_jolt(&fr);
+    ffb_frame_rumble(&fr);
+    if (g_model) dev_unlock();
+    if (g_log) ffb_frame_log(&fr);
     g_prof_frames++;
     g_prof_us += (unsigned)(thread_now_us() - t0);
 }

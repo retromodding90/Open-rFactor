@@ -286,9 +286,9 @@ Continuation of 16 November 2026 (branch `gfx3`): the receiver lists follow the 
 
 ## 12. Differences of the port found on 16 November 2026 (copy `p2_3b`)
 
-(Corrected on 22 November 2026: the four points below are in the port today, the line numbers are those of 16 November 2026: `race.c` `dark_tick` takes the lateral gap to the road of the car's waypoint with the reach of its feelers + 0.1 m, and shows the headlights of a car without `HLIGHTDS` and `HLIGHTPS` by themselves, without a warning; the AIs' rain light is forced by `SpeedLimiter` in the lane (`ai.c` `ai_rain_forced`, `race.c`); an AI's headlights go off with its engine stopped within 2 m of its place or without its driver (`race.c` `car_ai_head`, `ai_in_garage`, `ai_driver_out`). Kept as history.)
+(Corrected on 22 November 2026: the four points below are in the port today, the line numbers are those of 16 November 2026: `race_stewards.c` `dark_tick` takes the lateral gap to the road of the car's waypoint with the reach of its feelers + 0.1 m, and shows the headlights of a car without `HLIGHTDS` and `HLIGHTPS` by themselves, without a warning; the AIs' rain light is forced by `SpeedLimiter` in the lane (`ai.c` `ai_rain_forced`, `race.c`); an AI's headlights go off with its engine stopped within 2 m of its place or without its driver (`race_capture.c` `car_ai_head`, `ai_in_garage`, `ai_driver_out`). Kept as history.)
 
-- **Steward, point 4**: `race.c:2331–2332` (`dark_tick`) does not have the lateral test: the port also warns a car that left the road. To add: the lateral gap to the current racing line point, compared to the road width on that side plus the radius of its contact points plus 0.1 m.
+- **Steward, point 4**: `race_stewards.c:2331–2332` (`dark_tick`) does not have the lateral test: the port also warns a car that left the road. To add: the lateral gap to the current racing line point, compared to the road width on that side plus the radius of its contact points plus 0.1 m.
 - **Steward, automatic switching on**: `race.c:2333` takes it on Autopit in the lane. The game takes it on the absence of both instances `HLIGHTDS` and `HLIGHTPS`, everywhere. A car that has its headlights modelled must be warned then disqualified at night, Autopit or not; a car without these two instances must have the shown byte at 1, without a warning, wherever it is.
 - **Forced rain light of the AI**: `race.c:5203` passes 0 for all the AIs. To set: key `SpeedLimiter` of the car, car between the entry and the exit of the lane, except stopped less than 2 m from its garage place (§3.4).
 - **Headlights of an AI whose driver has got out**: `race.c:5125` switches them off with the engine stopped only in the garage; the game also switches them off when the driver is absent (`spec_replacements.md` §8.3).
@@ -343,7 +343,7 @@ Continuation of 16 November 2026 (branch `gfx3`): the receiver lists follow the 
   these pictures (every GMT of every MAS read): the registry shares them between the cars' projectors only. In a DXT block
   a brightness of 0 to 0.3 has 10 levels of red and blue and 19 of green (the end points' 5 and 6 bits), and each block
   of 4 x 4 texels its own two end points.
-- Port (27 November 2026, `spin.c` `upload_projector`, `projector_texture`): the search, the registry (one texture per
+- Port (27 November 2026, `spin_projectors.c` `upload_projector`, `projector_texture`): the search, the registry (one texture per
   base name for the scene's car models, the first made serving the later ones: their pictures' size with it) and the
   creation as above (one level, keyed, `Compressed Textures`' DXT through the port's encoder of D3DX, no reduction).
   Until then the port read the name as written first, then `.dds`, `.tga` and `.bmp`, the file as stored and

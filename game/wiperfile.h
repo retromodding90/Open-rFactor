@@ -1,9 +1,5 @@
-/* SPDX-License-Identifier: GPL-3.0-or-later */
-#pragma once
-
-#include <stddef.h>
-#include <stdint.h>
-
+/* SPDX-License-Identifier: MPL-2.0 */
+/* Copyright (c) 2026 retromodding90 and the Open-rFactor contributors */
 /* The wipers of one car model, a port's file (docs/MODDING_WIPERS.md; PORTING "The wiper tool (the port's own)"). A
    model is one GEN (every VEH that draws it). Written by the wiper tool (cartool +wipertool, wipertool.c) in the port's
    folder (plat_wipers_dir: <the GEN's path under GameData/Vehicles, '\' and '/' as '_'>.ini, wiper_file_name), or by a
@@ -22,6 +18,10 @@
    A blade may wait Delay= seconds behind the others. A [Glass] section chooses the glass the rain falls on (~Rain
    Windscreen), a part at a time (WiperGlass): a file without it leaves the port's own finding as it is. Pure text
    functions: no file is opened here. */
+#pragma once
+
+#include <stddef.h>
+#include <stdint.h>
 
 #define WIPER_BLADES 8      /* blades a file holds */
 #define WIPER_GAME_BLADES 2 /* of them, those the export makes the game's (WIPERLEFT, WIPERFIGHT) */
@@ -30,6 +30,12 @@
 #define WIPER_MODE_NONE 0
 #define WIPER_MODE_MESH 1
 #define WIPER_MODE_SHADER 2
+/* The views a blade is drawn in (WiperBlade.view): both (the cockpit draws the outside's blade too), the outside's
+   only, the cockpit's only (the cockpit's own model of a wiper: a car drawing one wiper outside and another in its
+   cockpit has a blade of each, each hidden from the other's view) */
+#define WIPER_VIEW_BOTH 0
+#define WIPER_VIEW_OUTSIDE 1
+#define WIPER_VIEW_COCKPIT 2
 
 /* A face of a mesh: its primitive (the rank of the mesh's primitives as gmt.c keeps them) and its triangle there. */
 #define WIPER_FACE(prim, tri) (((uint32_t)(prim) << 20) | ((uint32_t)(tri) & 0xFFFFFu))
@@ -56,11 +62,14 @@ typedef struct WiperBlade {
     float move[3];      /* mesh: the piece moved (m, car space) */
     float turn[3];      /* mesh: the piece turned about its centre (degrees about x, then y, then z) */
     float centre[3];    /* mesh: the piece's centre as the model holds it (the turn's centre) */
+    int view;           /* WIPER_VIEW_*: the views that draw it (a blade of the cockpit's only is never the game's) */
+    int outside;        /* a blade of the cockpit's: 1 + the outside blade it is the cockpit version of (0 none; the
+                           tool's link, OutsideBlade=, which the drawing does not need) */
 } WiperBlade;
 
 /* A part of the car's glass chosen by hand ([Glass], the wiper tool's Glass step): a primitive of a mesh, its faces of one
-   material, the unit the rain's glass is found by (spin.c rain_glass_prepare: a part is taken or left whole), given the
-   rain (on 1: On=) or left dry (0: Off=) whatever that finding says. The same numbers as a blade's Faces=. */
+   material, the unit the rain's glass is found by (spin_rain.c rain_glass_prepare: a part is taken or left whole),
+   given the rain (on 1: On=) or left dry (0: Off=) whatever that finding says. The same numbers as a blade's Faces=. */
 typedef struct WiperGlass {
     char mesh[64]; /* the MeshFile (every instance drawing it) */
     int prim;      /* its primitive's rank among the mesh's (WIPER_FACE_PRIM) */
@@ -114,8 +123,8 @@ int wiper_glass_set(WiperFile *f, const char *mesh, int prim, int on);
 /* The game's instances of the two blades (the second as the executable spells it, spec_retros_cockpit 5). */
 extern const char *const k_wiper_game_names[WIPER_GAME_BLADES];
 /* The cockpit info with the game's keys of the blades (WiperAngles and WiperRates, radians and radians a second, a pair
-   per blade in the order left, "fight", rear: sub_5641F0): the lines that held them replaced, else added at the end; the
-   rest of the text kept byte for byte. Returns a malloc'd text (its length in *len), 0 out of memory. */
+   per blade in the order left, "fight", rear): the lines that held them replaced, else added at the end; the rest of
+   the text kept byte for byte. Returns a malloc'd text (its length in *len), 0 out of memory. */
 char *wiper_cockpit_edit(const char *text, size_t n, const float angles[WIPER_GAME_BLADES][2], const float rates[WIPER_GAME_BLADES], int count,
                          size_t *len);
 /* The GEN's instance `from` renamed `to` (its "Instance=" line: the first of that name, any case). Each of these edits

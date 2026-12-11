@@ -193,7 +193,7 @@ The blended particle systems are drawn in **bucket 5** (`spec_effets.md` §2.3),
 ## 6. The port before this work (`track.c`, `weather.c`)
 
 - Sky centred on the eye of **each** view in x and z (P ignored), at its height; clouds and `CLOUDS` without following in height.
-- Sky drawn **without fog** (`shader_fog(0)`), far = the range of the sky (at least the view's far plane), near = that of the view.
+- Sky drawn **without fog**, far = the range of the sky (at least the view's far plane), near = that of the view.
 - Only the bucket decided the following: a mesh of `SKYBOXI` with an ordinary material stayed fixed in the world; a mesh of a sky bucket outside `SKYBOXI` followed the eye.
 - No factor J; alpha of the clouds through a tint of the material (n̄ for the rain, without 254/255), visibility by alpha > 0, front of `Cloud Blend`, scrolling and `WCCLOUD…` not ported; `CLOUDY` looked up in the whole scene.
 - Fog colour not rounded; without `Latitude`, colours of the SCN kept; `SkyBlendSunAngles` taken without checking the order.

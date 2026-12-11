@@ -33,7 +33,7 @@ Everything is described in my own words. The `sub_XXXXXX`, addresses and offsets
 6. **Wheels.** The wheel body is integrated in translation, but its orientation and angular velocity are **set back** at each stage on those of the carrier, plus the scalar own rotation. The tyre's torque on the wheel's axis is removed from the body and goes to the drivetrain.
 7. **Placement (`sub_578840`).** Static pose without fuel: corner loads, deflection of the tyre, wheel centres at R − δp − RH − `CGHeight` from the body's CG, base roll, toe and camber, axle oriented by its two wheels, Panhard placed above the ground, inner points, caster, bar lengths, free lengths. The PM is read **in the frame of the body's CG**.
 8. **Residual inertia of the body**: I_HDV − Σ(I_PM + m·d), with **d and not d²** (disassembly 0x57A79F–0x57A7ED). Uncertainty §7.1 point 2 of the inventory resolved.
-9. **Differences of the port of 12 November 2026** (Corrected on 22 November 2026: this said "of the current port"; the multibody was ported on 13 November 2026, manual "Phase 3: multibody (13 November 2026, `spec_multicorps.md` §2–§10, §14, §15; `spec_placement.md` §3.4, §3.5)", and the player's car runs it today, `physics.c` `mb_step`; §19 to §21 speak of the port's multibody) (§15): real motion ratios of 0.82 to 1.04 times c; roll stiffness of the port too high by 14 % (NSC front) to **121 %** (NSC axle); the starting car is not quite in equilibrium in the game (the NSC sinks by about 3 mm at the front in the first steps).
+9. **Differences of the port of 12 November 2026** (Corrected on 22 November 2026: this said "of the current port"; the multibody was ported on 13 November 2026, manual "Phase 3: multibody (13 November 2026, `spec_multicorps.md` §2–§10, §14, §15; `spec_placement.md` §3.4, §3.5)", and the player's car runs it today, `physics_multibody.c` `mb_step`; §19 to §21 speak of the port's multibody) (§15): real motion ratios of 0.82 to 1.04 times c; roll stiffness of the port too high by 14 % (NSC front) to **121 %** (NSC axle); the starting car is not quite in equilibrium in the game (the NSC sinks by about 3 mm at the front in the first steps).
 10. **The AI does not change.** The multibody is for the player alone.
 
 ---
@@ -482,7 +482,7 @@ Do not compile the multibody with `-ffast-math`: the reassociation changes the o
 
 ## 13. The port today and the move to the multibody
 
-(Corrected on 22 November 2026: "today" is 12 November 2026, before the porting of the next day, manual "Phase 3: multibody (13 November 2026, `spec_multicorps.md` §2–§10, §14, §15; `spec_placement.md` §3.4, §3.5)"; the vertical model of §13.1 is gone, the player's car runs the multibody, `physics.c` `mb_step`. Kept as the history of the plan.)
+(Corrected on 22 November 2026: "today" is 12 November 2026, before the porting of the next day, manual "Phase 3: multibody (13 November 2026, `spec_multicorps.md` §2–§10, §14, §15; `spec_placement.md` §3.4, §3.5)"; the vertical model of §13.1 is gone, the player's car runs the multibody, `physics_multibody.c` `mb_step`. Kept as the history of the plan.)
 
 ### 13.1 What `physics.c` does (read on 12 November 2026)
 
@@ -1231,7 +1231,7 @@ branch); strong for the line point's two widths (both paths read to their join).
 
 **In the port** (27 November 2026, the PC's `PHYS_DOUBLE`): all of the above but what is said not ported (and the
 jacks' rotation order, the port's `PTO_WORLD` everywhere), behind PORT_PLAYER_FLOAT: `simreal.h` `PR_F32` (a float of
-the game in the player's double code, its float in float), `physics.c` `line_pt`, `g_near_new`; the Vita's float code
+the game in the player's double code, its float in float), `physics_line_aids.c` `line_pt`, `g_near_new`; the Vita's float code
 unchanged to the bit. Manual "Multibody in double precision on the PC", sixteenth part.
 ## 30. Additions of 27 November 2026: a crossing's time within its tick, the frame's readers of the formation and the caution, the AI's reset's grace (copy `p2_cross`) [H]
 
@@ -1284,8 +1284,8 @@ and readers (every reference in the controller's range), and for 0 at `sub_4304B
 scoring takes when several segments cut in one pass (the order of the cuts and the sending at each are read, the
 sending's queue was not followed).
 
-**In the port** (27 November 2026, both machines): `track.c` `track_trigger_cuts` finds a line's first cut in that
-order; `physics.c` `coll_pass` takes the part of the tick before each line at the pass that meets it (`trig_part_of`),
+**In the port** (27 November 2026, both machines): `track_ground.c` `track_trigger_cuts` finds a line's first cut in that
+order; `physics_collision.c` `coll_pass` takes the part of the tick before each line at the pass that meets it (`trig_part_of`),
 with the port's R (`ref_q`), the pass's velocity and spin (world), and the player's pass's time into its call; `ai.c`
 times an AI car's line at its tick's clock less the part (the vehicle's step instant: the port's tick's clock, the
 session's, which the game's steps follow), `race.c` the human's at his call's start plus the pass's time less it;

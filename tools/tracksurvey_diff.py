@@ -1,6 +1,7 @@
-# SPDX-License-Identifier: GPL-3.0-or-later
+# SPDX-License-Identifier: MPL-2.0
+# Copyright (c) 2026 retromodding90 and the Open-rFactor contributors
 """The table of a track survey's anomalies, and what changed between two runs of the port tool "tracksurvey"
-(game/apps.c apps_track_survey, game/track.c track_survey_write).
+(game/apps_surveys.c apps_track_survey, game/track_survey.c track_survey_write).
 
     python -I tools/tracksurvey_diff.py <run>                      the anomalies of one run
     python -I tools/tracksurvey_diff.py <before run> <after run>   both, side by side, and the tracks that changed

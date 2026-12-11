@@ -1,4 +1,7 @@
-/* SPDX-License-Identifier: GPL-3.0-or-later */
+/* SPDX-License-Identifier: MPL-2.0 */
+/* Copyright (c) 2026 retromodding90 and the Open-rFactor contributors */
+/* The game's language dictionary (spec_langue). One table: entries kept in the file's order, then sorted by the C
+   library's quicksort of the game (Visual C++ 2005, spec_langue 1.6), looked up by the game's binary search. */
 #include "lang.h"
 
 #include "common.h"
@@ -7,10 +10,6 @@
 #include "rfm.h"
 
 #include <strings.h>
-
-/* The game's language dictionary (spec_langue ; landmarks sub_51EB00 the load, sub_51E830 a line, sub_51E640 an entry,
-   sub_51EA10 the lookup, sub_41A5E0 its neighbour). One table: entries kept in the file's order, then sorted by the C
-   library's quicksort of the game (Visual C++ 2005, spec_langue 1.6), looked up by the game's binary search. */
 
 typedef struct LangEntry {
     const char *key, *text;
@@ -134,7 +133,7 @@ static void crt_qsort(LangEntry *base, int n) {
     }
 }
 
-/* ---- lookup (sub_51EA10) ---- */
+/* ---- lookup ---- */
 
 static const LangEntry *find(const char *key) {
     int lo = 0, hi = g_count;
@@ -161,7 +160,7 @@ long lang_lookups_take(void) {
     return n;
 }
 
-/* ---- reading (sub_51EB00, sub_60FD90, sub_51E830, sub_51E640) ---- */
+/* ---- reading ---- */
 
 typedef struct LineReader {
     const unsigned char *data;
@@ -287,7 +286,7 @@ static int load_bytes(const unsigned char *data, size_t size, void (*log)(const 
     while (read_line(&r, buf)) {
         size_t kl, tl;
         if (!parse_line(buf, key, text)) continue;
-        /* An empty key or text, or a text equal to its key: no entry (sub_51E640). Else appended, doubles kept. */
+        /* An empty key or text, or a text equal to its key: no entry. Else appended, doubles kept. */
         if (!key[0] || !text[0] || strcmp(key, text) == 0) continue;
         kl = strlen(key) + 1;
         tl = strlen(text) + 1;
@@ -368,17 +367,7 @@ int lang_load_file(const char *path) {
     return ok;
 }
 
-/* A folder key as the game keeps it: given by a file and not empty, it ends with a backslash (sub_493A10). */
-static void folder_key(const char *root, const char *key, const char *fallback, char *out, size_t cap) {
-    size_t n;
-    if (!rfm_config_value(root, key, fallback, out, cap)) return;
-    n = strlen(out);
-    if (n > 0 && out[n - 1] != '\\' && out[n - 1] != '/' && n + 1 < cap) {
-        out[n] = '\\';
-        out[n + 1] = 0;
-    }
-}
-
+/* A folder key as the game keeps it: given by a file and not empty, it ends with a backslash. */
 /* A path of the game (relative to its folder, backslashes, any case) as a file of the machine; 0 when it is none. */
 static int game_file(const char *root, const char *rel, char *out, size_t cap) {
     return root && rel[0] && resolve_from(root, rel, out, cap);
@@ -389,7 +378,7 @@ void lang_load(const char *root, void (*log)(const char *line)) {
     const char *used = "";
     uint64_t t0 = thread_now_us(), t1;
     int ok = 0;
-    folder_key(root, "LanguagesDir", "Support\\Languages", dir, sizeof(dir));
+    rfm_config_folder(root, "LanguagesDir", "Support\\Languages", dir, sizeof(dir));
     rfm_config_value(root, "LanguagesFile", "GAME.DIC", file, sizeof(file));
     if (g_test_file[0]) {
         /* The test word's file stands for LanguagesDir + LanguagesFile (lang_test_words). */
@@ -405,7 +394,7 @@ void lang_load(const char *root, void (*log)(const char *line)) {
         if (game_file(root, rel, path, sizeof(path))) ok = load_path(path, log);
     }
     if (!ok) {
-        folder_key(root, "OptionsDir", "UIData\\", opt, sizeof(opt));
+        rfm_config_folder(root, "OptionsDir", "UIData\\", opt, sizeof(opt));
         snprintf(rel, sizeof(rel), "%sGAME.DIC", opt);
         if (game_file(root, rel, path, sizeof(path))) ok = load_path(path, log);
     }
@@ -450,10 +439,6 @@ void lang_test_words(const char *autotest_text, const char *root, void (*log)(co
     memcpy(g_test_file, t + 8, n);
     g_test_file[n] = 0;
     lang_load(root, log);
-}
-
-const char *lang_locale(void) {
-    return g_locale;
 }
 
 int lang_locale_american(void) {

@@ -595,7 +595,7 @@ Common defaults of the body (`sub_557700`):
 
 ### 5.1 What `track.c` reads
 
-| Domain | Port (`track.c`, function) | Game |
+| Domain | Port (`track_scn.c`, function) | Game |
 |---|---|---|
 | SCN reading | `parse_scn`: `Instance=`, `View=`, `Light=` without case; `MeshFile=`, `CollTarget=True`, `HATTarget=True`, `Render=False`, `VisGroups=(`, `ShadowObject=` **with** case | everything without case |
 | Window of files | `SearchPath`, `MASFile` (`MasSearch`) | same (`spec_shared.md`) |
@@ -728,7 +728,7 @@ Twelve installed AIW (Essington_Long, Joesville_Speedway, Mills_Long, Mills_Long
 ## 9. Uncertainty resolved (16 November 2026, third pass)
 
 - **§8 No. 10, pieces of the cars from one session to the next** [H]: the reset of a car (`sub_480D90`, at the restart of the session and at the return to the monitor) calls `sub_590210`, which puts the wheels and the wings back on the model (+3301, +3302, then `sub_58D060` which applies the display again; made precise on 25 November 2026: +3301 and +3302 are the flags "wheels present" and "driver present", the pieces, wings, wheels and `DEBRIS`, are put back by `sub_5900A0`, `spec_deformation` §5); only at the restart (first argument 1), `sub_58FAF0` ~~removes from the world the free pieces of this car (its list +1066, `sub_58A830`)~~ brings the body's deformation back to rest and empties its list of operations (its list +1066 is the deformable instances', `sub_58A830`: reading corrected on 23 November 2026, `spec_deformation` §5) and empties its eight slots (the HUD's places). At the return to the monitor, the fallen pieces stay where they are. The port puts the pieces back on the car in both cases (`to_start`: `spin_car_repair`, `phys_take_detached`; the AI is remade at each session); the free pieces of the cars are the work item "Detached parts" (INVENTAIRE §6), which must remove them at the restart of the session only.
-- **§8 No. 12, several `Weather` blocks of the same name** [H]: the block is looked up by `sub_60D3A0`, which returns the **first** child of the name (without case); the following ones are ignored (`Weather` = 5, the block of the GDB, `sub_5C6860`; `Weather` = 4, the file `weather.txt`, `sub_5C2B60`). The step at a quarter of the time scale (σ × 4 truncated, bounded to 0..60) is that of the hour, not a choice of block. Ported (`track.c` `gdb_load`, `weather.c` `weather_text_block`: the first `Weather` block and, inside it, the first block of each session); no installed GDB has two.
+- **§8 No. 12, several `Weather` blocks of the same name** [H]: the block is looked up by `sub_60D3A0`, which returns the **first** child of the name (without case); the following ones are ignored (`Weather` = 5, the block of the GDB, `sub_5C6860`; `Weather` = 4, the file `weather.txt`, `sub_5C2B60`). The step at a quarter of the time scale (σ × 4 truncated, bounded to 0..60) is that of the hour, not a choice of block. Ported (`track_gdb.c` `gdb_load`, `weather.c` `weather_text_block`: the first `Weather` block and, inside it, the first block of each session); no installed GDB has two.
 
 ## 10. Free objects and pieces of the cars: new reading of 16 November 2026 (copy `p1_susp`)
 
@@ -939,7 +939,7 @@ confidence; **B**: assumed. The `sub_…` are only landmarks.
   `STARTLIGHT` / `PITLIGHTOUT` keep the port's model (`apply_signals`), which gives the same image after the start of the
   session.
 - Roof of the safety car: `spin_set_ghost_warning` (its "leads" from `ai.c`, `AiYellowInfo.sc_on`).
-- Suspensions: `spin.c` (`susp_prepare` at the loading of a race model, `susp_begin` / `susp_vbo` at the drawing); the
+- Suspensions: `spin_body.c` (`susp_prepare` at the loading of a race model, `susp_begin` / `susp_vbo` at the drawing); the
   pulled vertices of a car are written into a block of the graphics card per car and per frame (ring of 12 per
   piece), kept for its other views of the frame; the camber is not pulled (the port's wheels draw none); outside
   the conditions, the rest shape (the game: the last shape); in a replay, 4 cars at most per frame.
@@ -1044,8 +1044,8 @@ Completes §11.0, §11.4 and §11.5. **H** unless stated.
 
 ### 13.4 Port (rfvita, 16 November 2026, evening)
 
-`physics.c` `phys_wheel_axes` (axis of the wheel and vertical of the upright, frame of the body, full physics only);
-`spin.c`: wheel and upright in these axes (`wheel_transform`), suspension turned by the camber of the upright,
+`physics_multibody.c` `phys_wheel_axes` (axis of the wheel and vertical of the upright, frame of the body, full physics only);
+`spin_car.c`: wheel and upright in these axes (`wheel_transform`), suspension turned by the camber of the upright,
 dynamic ring of blocks (no more limit of 4 cars in a replay), last pull of each wheel kept per car outside the conditions (the last shape of §11.4, `SuspCar`), animations per car (`CarAnim`: a copy of the state
 of each animated piece per car drawn with the model, made at its first drawing; the clock stays that of the
 material). Check word: `log` writes "wheels drawn: axle tilt …" (camber seen from the four wheels of the player).

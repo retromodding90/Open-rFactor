@@ -1,4 +1,7 @@
-/* SPDX-License-Identifier: GPL-3.0-or-later */
+/* SPDX-License-Identifier: MPL-2.0 */
+/* Copyright (c) 2026 retromodding90 and the Open-rFactor contributors */
+/* The player's car's physics (physics*.c): the vehicle's files loaded, its upgrades, the track it drives on, the
+   commands of a step and the state the rest of the game reads. */
 #pragma once
 
 #include <stddef.h>
@@ -12,12 +15,12 @@ typedef struct PhysInput {
     float handbrake; /* 0..1 */
     int shift;      /* +1 up, -1 down: a request of the port's test words, on the call's first step */
     int select_gear; /* 0 neutral, -1 reverse, PHYS_NO_GEAR to keep: likewise */
-    /* The rest of the player's commands of a step as the game's input layer gives its step (sub_4AD200 -> sub_57BE30,
-       spec_commandes 4.1); 0 for none (the AI cars and the harness clear the whole structure):
-       clutch: the Clutch In pedal 0..1; shift_up, shift_down, neutral: Shift Up, Shift Down and Neutral held (the step
-       makes its own requests from them, spec_commandes 4.2, 4.4); tc_override, launch: TC Override and Launch Control
-       held; direct_on and direct: a direct gear asked for (-1 reverse, 0 neutral, 1..7; spec_commandes 4.3);
-       neutral_bound: a control is assigned to Neutral; alt_neutral: Alternate Neutral Activation. */
+    /* The rest of the player's commands of a step as the game's input layer gives its step (spec_commandes 4.1); 0 for
+       none (the AI cars and the harness clear the whole structure): clutch: the Clutch In pedal 0..1; shift_up,
+       shift_down, neutral: Shift Up, Shift Down and Neutral held (the step makes its own requests from them,
+       spec_commandes 4.2, 4.4); tc_override, launch: TC Override and Launch Control held; direct_on and direct: a
+       direct gear asked for (-1 reverse, 0 neutral, 1..7; spec_commandes 4.3); neutral_bound: a control is assigned to
+       Neutral; alt_neutral: Alternate Neutral Activation. */
     float clutch;
     unsigned char shift_up, shift_down, neutral, tc_override, launch;
     unsigned char direct_on, neutral_bound, alt_neutral;
@@ -30,12 +33,12 @@ typedef struct PhysInput {
        own (it fills the fields above from a copy of this structure), as the game's step asks its input layer. */
     void (*pass)(void *ctx, float h, struct PhysInput *out);
     void *pass_ctx;
-    /* An AI car's engine cut before the call (sub_595500: a retiring car at its 5 s checks in a race): its engine speed
-       goes to 0, where the AI engine stays (spec_ai_physics 12). */
+    /* An AI car's engine cut before the call (a retiring car at its 5 s checks in a race): its engine speed goes to 0,
+       where the AI engine stays (spec_ai_physics 12). */
     unsigned char ai_engine_cut;
-    /* An AI car's first gear from neutral asked in a race in the second after the green (sub_5952D0): the change's timer
-       0.22 + 0.03 nu instead of the upshift time, nu drawn by the controller on the steps' thread at the request, as the
-       game draws it (ai.c; the passes draw nothing). 0: none. */
+    /* An AI car's first gear from neutral asked in a race in the second after the green: the change's timer 0.22 + 0.03
+       nu instead of the upshift time, nu drawn by the controller on the steps' thread at the request, as the game draws
+       it (ai.c; the passes draw nothing). 0: none. */
     float ai_first_timer;
 } PhysInput;
 
@@ -82,14 +85,15 @@ void phys_ai_code_end(void);
 /* The level of each upgrade type of a vehicle as a session's load takes them (the list its HDV is merged with): the
    types' names (valid until the next call) and levels; returns their count. Main thread. */
 int phys_veh_levels(const char *veh_path, int ai, const char **types, int *levels, int cap);
-/* A vehicle definition's levels as the upgrade code (8 bytes; def 0 the player's, else phys_state_def's): what a replay's
-   entry records (sub_47FB50 -> sub_585CE0). 0 (and a code of zeros) for no definition. */
+/* A vehicle definition's levels as the upgrade code (8 bytes; def 0 the player's, else phys_state_def's): what a
+   replay's entry records. 0 (and a code of zeros) for no definition. */
 int phys_def_upgrade_code(int def, unsigned char *code);
-/* The car's inner state a driver swap hands over (spec_multijoueur 6.2: the game's 120 bytes, sub_56B270 on the driver's
-   machine, sub_572CE0 on the co-driver's): each wheel's detached and burst flags, its bends' sum in the game's unit
-   (rad x 18 / pi; -1 none on the way in), its tread zones and carcass (K), its tread left, its disc's temperature (K),
+/* The car's inner state a driver swap hands over (spec_multijoueur 6.2: the game's 120 bytes, packed on the driver's
+   machine, put back on the co-driver's): each wheel's detached and burst flags, its bends' sum in the game's unit (rad
+   x 18 / pi; -1 none on the way in), its tread zones and carcass (K), its tread left, its disc's temperature (K),
    thickness and breaking thickness (m); the fuel (l), the aero damage's additions (the front wing's lift and drag, the
-   body's, the diffuser's, the rear wing's lift and drag) and the engine's life (s). The player's car (its full model). */
+   body's, the diffuser's, the rear wing's lift and drag) and the engine's life (s). The player's car (its full
+   model). */
 typedef struct PhysInner {
     int off[4], flat[4];
     float bend[4];
@@ -101,10 +105,9 @@ typedef struct PhysInner {
 int phys_inner_get(PhysInner *out);
 /* The same of the loaded AI body (step 5: the server's field cars for its backup); 0 not an AI body. */
 int phys_ai_inner_get(PhysInner *out);
-/* The co-driver takes the car in motion (spec_multijoueur 6.2, sub_52D580: sub_581220, sub_59F670(0, 1), sub_572CE0):
-   the full model posed where his machine shows the car (the remote car's origin, axes and velocity), every body given
-   that velocity and no spin, each wheel at its rolling speed, the gear by the rule of sub_5780E0 (pose_moving); then the
-   inner state put back (in may be 0). 1 done. */
+/* The co-driver takes the car in motion (spec_multijoueur 6.2): the full model posed where his machine shows the car
+   (the remote car's origin, axes and velocity), every body given that velocity and no spin, each wheel at its rolling
+   speed, the gear by the game's rule (pose_moving); then the inner state put back (in may be 0). 1 done. */
 int phys_take_moving(const float pos[3], const float rot[9], const float vel[3], const PhysInner *in);
 /* A car shown from another machine and driven here from now (step 5, the port's: the server's migration, a departed
    driver's car the AI holds): the loaded AI body keeps the pose and velocities its states gave it, its wheels roll at its
@@ -112,8 +115,8 @@ int phys_take_moving(const float pos[3], const float rot[9], const float vel[3],
    then the inner state put back (in may be 0). 1 done, 0 not an AI body. */
 int phys_ai_resume_moving(int gear, const PhysInner *in);
 /* The multiplayer's penalty mass (/setmass, spec_multijoueur 4.3), kg 0..255, on the car in use (the player's, player
-   1, or the AI state phys_state_use gave): the player's in its tank with the aids' weight penalties (sub_572E80), an AI
-   object's in its mass (sub_526630); its contacts' mass with it. 0 off line. Main thread, between the frames' steps. */
+   1, or the AI state phys_state_use gave): the player's in its tank with the aids' weight penalties, an AI object's in
+   its mass; its contacts' mass with it. 0 off line. Main thread, between the frames' steps. */
 void phys_set_ballast(float kg, int player);
 float phys_ballast(void);
 const char *phys_status(void);
@@ -219,8 +222,8 @@ int phys_state_def(const void *buf);
 /* Another vehicle for an AI car: its own files and the wheels of its model (spin body), default setup. Writes the
    settled car to car_out (phys_state_bytes); the current car stays. 0 when the vehicle cannot be read. */
 int phys_def_load(const char *veh_path, int body, void *car_out);
-/* The same with an AI car's setup file (sub_5B91C0), read over the HDV's setup; 0 or "" keeps the HDV's. One definition
-   per HDV, upgrade levels and setup file. */
+/* The same with an AI car's setup file, read over the HDV's setup; 0 or "" keeps the HDV's. One definition per HDV,
+   upgrade levels and setup file. */
 int phys_def_load_setup(const char *veh_path, const char *setup, int body, void *car_out);
 /* 1 when the .veh uses the same HDV as the player's car, with the same upgrade levels for an AI car of it. */
 int phys_same_vehicle(const char *veh_path);
@@ -233,15 +236,15 @@ void phys_halt(void);
 /* rot is column-major: car axes (+x left, +y up, +z rear) in world space. */
 void phys_pose(float pos[3], float rot[9]);
 /* The player's car under the AI: its model drawn that far (car space) behind the frame of phys_pose (the full model's
-   whole-car CG less the AI object's CG, sub_5A1630 at 0x5A1E07); 0 for any other car. */
+   whole-car CG less the AI object's CG); 0 for any other car. */
 void phys_player_shift(float d[3]);
 /* The trigger instances (track.h TRIGGER_* bits) the loaded car's last collision pass cut with its segments, S to each
-   feeler's end (spec_collisions_joueur 26); *met: those of them the pass before did not cut (the line met). And the lines
-   met by its passes since the last call of phys_trigger_take (then cleared), with, for each line's first meeting (by
-   TRIGGER_* bit k, arrays of TRIGGER_N), the time into its call of that pass (tin[k]) and the part of the pass's tick before the line
-   (part[k]: the scoring's crossing is the step instant less it, sub_595580). phys_trigger_part: that part for a line of
-   the last pass's *met. phys_set_pass_front: the body's front (the model's front_z) of the car whose passes follow, its
-   point R in that part. */
+   feeler's end (spec_collisions_joueur 26); *met: those of them the pass before did not cut (the line met). And the
+   lines met by its passes since the last call of phys_trigger_take (then cleared), with, for each line's first meeting
+   (by TRIGGER_* bit k, arrays of TRIGGER_N), the time into its call of that pass (tin[k]) and the part of the pass's
+   tick before the line (part[k]: the scoring's crossing is the step instant less it). phys_trigger_part: that part for
+   a line of the last pass's *met. phys_set_pass_front: the body's front (the model's front_z) of the car whose passes
+   follow, its point R in that part. */
 int phys_trigger_bits(int *met);
 int phys_trigger_take(double *tin, double *part);
 double phys_trigger_part(int bit);
@@ -293,7 +296,7 @@ void phys_state_rival(const void *buf, PhysRival *r);
 void phys_set_pass_self(int id, int fixed);
 /* Called for each AI car (id: phys_set_pass_self's for the car of the pass, PhysRival.id for the other) that takes an
    impulse from a car record (spec_contact 16.9), before that record's damage: the contact point's z in its axes (> 0
-   behind) and its mechanical state (0 sound, 1 must pit, 2 out): the caller's reaction (sub_4243C0 as a landmark). */
+   behind) and its mechanical state (0 sound, 1 must pit, 2 out): the caller's reaction. */
 void phys_set_contact_hook(void (*hook)(int id, float z_local, int mech));
 /* The game's general collision pass at the player's 9th step (spec_contact 16.1): when set, the player's step calls it
    (with the time into the call, s) instead of running its own pass; it returns 0 to let the step run its own pass.
@@ -335,8 +338,8 @@ void phys_ai_pass(const PhysInput *in, float dt, const PhysAiAhead *ahead);
    (buf 0) or a saved state (the passes run ahead, phys_ai_ahead). In the general pass, at each car's turn of the loop of
    the passes; phys_ai_pass draws any left. */
 void phys_ai_bottom_sides(void *buf);
-/* The loaded AI copy would take a first gear now as a change from neutral (box free, no change running, neutral engaged,
-   first not already asked): the case where sub_5952D0 may draw the green's timer (PhysInput.ai_first_timer). */
+/* The loaded AI copy would take a first gear now as a change from neutral (box free, no change running, neutral
+   engaged, first not already asked): the case where the game may draw the green's timer (PhysInput.ai_first_timer). */
 int phys_ai_first_gear_ready(void);
 /* The AI cars' passes since the last call: passes, those that tested the track, contact records, time (us; 0 in the
    harness). */
@@ -361,11 +364,11 @@ int phys_take_reactions(PhysReaction *out, int cap);
    player's aero turns them into car axes at each evaluation); phys_set_ai_wake gives an AI car their mean, which its
    aero takes off its speed (drag and downforce) in the next phys_step_ai. phys_accel: the loaded car's acceleration
    (world) at its last evaluation (the player's multibody body: its efforts with the links' reactions over its mass; an
-   AI car: its last pass), as the game's sub_593310 / sub_598880 keep it for the wakes. phys_draft_point: the loaded
-   car's point for the wakes (world): the player's multibody car at its whole CG aimed at by the placement (body CG +
-   R o, sub_593310), another car at its CG. It is also the car's place, the 40 Hz object's position (+0x2898) that
-   every reader of a vehicle's place takes (the AI's pack, the lap distances, the flags, the steward;
-   spec_controle_ia 10.1). phys_place_offset: that point in the loaded car's axes from its origin (pos + R l). */
+   AI car: its last pass), as the game keeps it for the wakes. phys_draft_point: the loaded car's point for the wakes
+   (world): the player's multibody car at its whole CG aimed at by the placement (body CG + R o), another car at its CG.
+   It is also the car's place, the 40 Hz object's position (+0x2898) that every reader of a vehicle's place takes (the
+   AI's pack, the lap distances, the flags, the steward; spec_controle_ia 10.1). phys_place_offset: that point in the
+   loaded car's axes from its origin (pos + R l). */
 void phys_draft_point(float x[3]);
 void phys_place_offset(float l[3]);
 /* One car of phys_wake (every car of the session that leaves or meets a wake: the player's, the safety car, the field). */
@@ -400,7 +403,7 @@ typedef struct PhysFeelerHit {
     const struct TrackTerrain *terrain;
 } PhysFeelerHit;
 int track_feelers(const float s[3], const float (*ends)[3], int n, PhysFeelerHit *hits);
-/* The same query in the game's order (spec_collisions_joueur 25; track.c track_feelers_game): the cut kept for a
+/* The same query in the game's order (spec_collisions_joueur 25; track_ground.c track_feelers_game): the cut kept for a
    segment is the last one the game meets (its search grid's cells, the scene's instances, their meshes and triangles),
    with the query's centre p (the CG) and radius rq (max(|S - p|, R_max)). Set by the session; the harness keeps
    track_feelers. */
@@ -452,10 +455,10 @@ typedef struct PhysObjects {
     unsigned (*cut)(const PhysObjCar *car, int obj, float (*hp)[3], float (*hn)[3]);
     int (*vertex)(const PhysObjCar *car, int obj, PhysObjContact *out);
     void (*react)(const PhysObjContact *c, float j, float delta);
-    /* A piece knocked off a car by the damage of a record (sub_5A5250 -> sub_445A50): the car's grid key, the piece
-       (objects.h OBJ_WHEEL with the wheel, OBJ_WING 0 front 1 rear, OBJ_PART n), its damage file values (mass,
-       inertia, spring, damper, friction) and its launch (origin, axes column-major, velocity, spin; world). The object
-       joins the awake list at once: the passes still to come meet it. */
+    /* A piece knocked off a car by the damage of a record: the car's grid key, the piece (objects.h OBJ_WHEEL with the
+       wheel, OBJ_WING 0 front 1 rear, OBJ_PART n), its damage file values (mass, inertia, spring, damper, friction) and
+       its launch (origin, axes column-major, velocity, spin; world). The object joins the awake list at once: the
+       passes still to come meet it. */
     void (*launch)(int car, int type, int index, const float coll[7], const float pos[3], const float rot[9], const float vel[3],
                    const float spin[3]);
 } PhysObjects;
@@ -486,8 +489,8 @@ void phys_ref_point(float front_z, float out[3]);
 void phys_origin_for(float front_z, const float p[3], const float ang[3], float origin[3]);
 /* The loaded car's CG in the world (the player's: its body's). */
 void phys_cg_world(float out[3]);
-/* What the drawing carries the loaded car's pose by between its states (the game's sub_5A6500): the velocity of its
-   origin (the player's: its body's, as the game takes it) and its spin, world. Reads only. */
+/* What the drawing carries the loaded car's pose by between its states: the velocity of its origin (the player's: its
+   body's, as the game takes it) and its spin, world. Reads only. */
 void phys_shown_motion(float v[3], float w[3]);
 /* A remote car's shown motion set on the loaded car (multiplayer; nothing stepped): origin, axes, CG velocity, world
    angular velocity. */
@@ -503,7 +506,7 @@ void phys_prof_copies(unsigned *copies, unsigned *aic_passes, unsigned *aic_us);
 /* Per wheel (LF, RF, LR, RR): steer angle, roll angle and hub offset from the modelled position, in car space. */
 void phys_wheels(float steer[4], float roll[4], float offset[4][3]);
 /* On the full physics (the multibody): each wheel's axle (its body's x axis) and its carrier's up axis (spindle, or the
-   axle), car space, as the game draws the wheels and pulls the suspensions (sub_56BBE0, sub_588E20); 0 otherwise. */
+   axle), car space, as the game draws the wheels and pulls the suspensions; 0 otherwise. */
 int phys_wheel_axes(float axle[4][3], float up[4][3]);
 float phys_speed(void);
 float phys_rpm(void);
@@ -523,8 +526,9 @@ typedef struct PhysWeather {
 } PhysWeather;
 void phys_set_weather(const PhysWeather *weather);
 int phys_gear(void);
-/* The gear the rest of the game reads (HUD, cockpit display, reverse lights, the replay's car): the engaged one, neutral
-   through a change's delay (sub_593310 publishes the engaged gear +0x2B98; the gear asked for never leaves the physics). */
+/* The gear the rest of the game reads (HUD, cockpit display, reverse lights, the replay's car): the engaged one,
+   neutral through a change's delay (the game publishes the engaged gear +0x2B98; the gear asked for never leaves the
+   physics). */
 int phys_gear_shown(void);
 int phys_gear_count(void);
 /* Next gear for an AI car, or PHYS_NO_GEAR. The shift and the clutch ease have to finish first.
@@ -543,13 +547,13 @@ void phys_ai_caps_bc(float load, float *brake_f, float *lat_b, float *lat_c, flo
 void phys_wheel_contact(int *attached, int *loose);
 int phys_ai_drive(void);          /* 0 rear, 1 all, 2 front wheel drive */
 float phys_ai_mass(void);
-/* The loaded car's maximum power over its mass (W/kg), the vehicle's value +14332 (sub_598D90 as a landmark): the
-   championship's minimum of laps and the career's strengths compare it between cars. */
+/* The loaded car's maximum power over its mass (W/kg), the vehicle's value +14332: the championship's minimum of laps
+   and the career's strengths compare it between cars. */
 float phys_power_weight(void);
-/* The vehicle sheet's figures (sub_4EAA70), read from the VEH's files with the upgrade levels given (types[i] at
-   levels[i]; none: every type at its level 0): the largest full-throttle power (W) and its engine speed, the largest
-   torque (Nm) and its speed (rad/s, steps of 100 rpm under the last RPMTorque point), the HDV's Mass (kg). 0 when the
-   HDV cannot be read. Main thread only. */
+/* The vehicle sheet's figures, read from the VEH's files with the upgrade levels given (types[i] at levels[i]; none:
+   every type at its level 0): the largest full-throttle power (W) and its engine speed, the largest torque (Nm) and its
+   speed (rad/s, steps of 100 rpm under the last RPMTorque point), the HDV's Mass (kg). 0 when the HDV cannot be read.
+   Main thread only. */
 #define PHYS_SHEET_POINTS 64
 typedef struct PhysSheet {
     int ok;
@@ -575,23 +579,23 @@ typedef struct PhysUpSurvey {
     unsigned hash;
 } PhysUpSurvey;
 int phys_up_survey(const char *veh_path, int ai, PhysUpSurvey *out);
-/* A vehicle's cockpit info as the game reads it (sub_5662B0): the file cockpit ("" or 0: the VEH's own text), then the
-   CPIT= lines of the vehicle's upgrade levels (the HDV's; ai: an AI car's), each type's after an empty line. malloc'd;
-   0 when nothing can be read; *merged (when given) the count of CPIT= lines added. Main thread. */
+/* A vehicle's cockpit info as the game reads it: the file cockpit ("" or 0: the VEH's own text), then the CPIT= lines
+   of the vehicle's upgrade levels (the HDV's; ai: an AI car's), each type's after an empty line. malloc'd; 0 when
+   nothing can be read; *merged (when given) the count of CPIT= lines added. Main thread. */
 char *phys_cockpit_text(const char *veh_path, int ai, const char *cockpit, int *merged);
-/* A vehicle's sounds as the game reads them (sub_5B2460): the file sfx (the car's .sfx; "" or 0 none), then the SFX=
-   lines of the vehicle's upgrade levels (the HDV's; ai: an AI car's), each type's after an empty line. malloc'd; 0 when
-   there is neither a file nor a line; *sfx_len the file's part, *lines the SFX= lines added, note the types whose level
-   added some. Main thread. */
+/* A vehicle's sounds as the game reads them: the file sfx (the car's .sfx; "" or 0 none), then the SFX= lines of the
+   vehicle's upgrade levels (the HDV's; ai: an AI car's), each type's after an empty line. malloc'd; 0 when there is
+   neither a file nor a line; *sfx_len the file's part, *lines the SFX= lines added, note the types whose level added
+   some. Main thread. */
 char *phys_sfx_text(const char *veh_path, int ai, const char *sfx, size_t *sfx_len, int *lines, char *note, size_t ncap);
 float phys_ai_lift(void);         /* downforce per (m/s)^2 */
 /* C_L' of the loaded car's last AI pass: its downforce per (m/s)^2 less what a wake took (the live corner speed's). */
 float phys_ai_lift_now(void);
 float phys_ai_drag(void);         /* drag per (m/s)^2 */
-/* The AI tables' drag per (m/s)^2: the drag plus the tyres' rolling at 64 m/s (sub_598D90's +0x37F4), kept on the car. */
+/* The AI tables' drag per (m/s)^2: the drag plus the tyres' rolling at 64 m/s, kept on the car. */
 float phys_ai_table_drag(void);
-/* The rolling of the AI's acceleration estimate (sub_59A920): the tyres' RollingResistance over their vertical rates
-   (summed, m), the four wheels' drag torques (N m) and the mean effective radius of the driven wheels (m). */
+/* The rolling of the AI's acceleration estimate: the tyres' RollingResistance over their vertical rates (summed, m),
+   the four wheels' drag torques (N m) and the mean effective radius of the driven wheels (m). */
 void phys_ai_roll_parts(float *rc, float *fr, float *rbar);
 float phys_ai_se(void);           /* mean SpeedEffects[0], 1e9 when a tyre has none */
 /* AI brakes + closed throttle at v, m/s^2, no tyre limit: in the gear the AI box holds while braking, over
@@ -626,7 +630,7 @@ float phys_compound_radius(int index, int wheel);
 /* An AI car at its session's preparation (spec_meteo 6.1, spec_stands 3.3): the category wanted is rain (Wet Compound)
    at w_on 0.25 or more, else dry (Dry); the last compound of the TBC with that name, else compound 0, on both axles,
    four new tyres. Returns the compound. Nothing else of the game's AI looks at the weather for its tyres (the port's
-   choice ~AI Weather Tyre Stops does, ai.c weather_tyres). */
+   choice ~AI Weather Tyre Stops does, ai_pits.c weather_tyres). */
 int phys_ai_session_tyres(float wet_on);
 /* The compound the session's preparation would take at that wetness (phys_ai_session_tyres' choice, nothing mounted). */
 int phys_ai_compound_for(float wet_on);
@@ -693,9 +697,9 @@ void phys_pace_skill(float skill);
 void phys_gear_skill(float skill);
 /* Full-throttle torque times skill^0.45 for an AI copy (1 restores it). */
 void phys_power_skill(float skill);
-/* AI launch from neutral (sub_5A1630): u (0..1) picks the launch rpm in LaunchRPMLogic, nu (-1..1) the clutch rate
-   ClutchEngageRate x ClutchTorque / peak torque x (1 + nu / 3); the game's are the shared table's next u, then its next
-   nu. Also marks the loaded car as an AI copy: phys_step_ai then runs the AI physics on it. */
+/* AI launch from neutral: u (0..1) picks the launch rpm in LaunchRPMLogic, nu (-1..1) the clutch rate ClutchEngageRate
+   x ClutchTorque / peak torque x (1 + nu / 3); the game's are the shared table's next u, then its next nu. Also marks
+   the loaded car as an AI copy: phys_step_ai then runs the AI physics on it. */
 void phys_ai_launch(float u, float nu);
 /* The player's vehicle's preparation for a session: its 40 Hz object's launch draws (u, nu as phys_ai_launch), which the
    object takes when it is made (phys_player_to_ai). */
@@ -719,20 +723,20 @@ typedef struct PhysImpact {
     float deform;    /* m of body deformation ([PHYSICAL] AeroDiv * VertMult) */
     float radius;    /* m, RadiusAdd + RadiusMult * impulse, up to RadiusMax */
     int surface;     /* TERRAIN_SOUND_* of what was hit */
-    /* A record of the player's own collision pass (the results' Incident stream, sub_5A7BD0): what it met (PHYS_REC_*,
-       NONE for any other damage, the other car's side of a contact included) and the other car's rival id (PhysRival.id,
-       -2 the safety car) or the object's id (objects.c). */
+    /* A record of the player's own collision pass (the results' Incident stream): what it met (PHYS_REC_*, NONE for any
+       other damage, the other car's side of a contact included) and the other car's rival id (PhysRival.id, -2 the
+       safety car) or the object's id (objects.c). */
     int rec_kind, rec_id;
 } PhysImpact;
 enum { PHYS_REC_NONE, PHYS_REC_CAR, PHYS_REC_OBJECT, PHYS_REC_TRACK, PHYS_REC_IMMOVABLE };
 int phys_take_impact(PhysImpact *out);
 
 /* The deformation of the bodies (spec_deformation; deform.h). The game dents every car's body at each damage past
-   AeroMin (sub_5A5250 -> sub_58FB40), the player's and the AI's, and its collision hull is a mesh of that body: the other
-   cars' feelers meet it dented. The physics keeps each car's hull (by its grid key: 0 the player's car, 1 the safety
-   car, 2 + i the AI car i), with the game's list of operations, and hands every operation to the caller in the order
-   of the steps (phys_take_dent): a dent (the point and the vector, car space as the model is drawn), the trim of a pit
-   stop's repair, the full repair of a car reset in its garage. A car without a grid key (the harness) is not dented. */
+   AeroMin, the player's and the AI's, and its collision hull is a mesh of that body: the other cars' feelers meet it
+   dented. The physics keeps each car's hull (by its grid key: 0 the player's car, 1 the safety car, 2 + i the AI car
+   i), with the game's list of operations, and hands every operation to the caller in the order of the steps
+   (phys_take_dent): a dent (the point and the vector, car space as the model is drawn), the trim of a pit stop's
+   repair, the full repair of a car reset in its garage. A car without a grid key (the harness) is not dented. */
 typedef struct PhysDent {
     int grid;   /* whose body: its key in the search grid */
     int type;   /* DEFORM_DENT, DEFORM_TRIM, DEFORM_REPAIR (deform.h) */
@@ -744,18 +748,17 @@ typedef struct PhysDent {
 void phys_dent_clock(float t);
 /* The next operation of the steps since the last call, 0 when none. */
 int phys_take_dent(PhysDent *out);
-/* Every car's hull back at rest, its list emptied (sub_590210 with its first argument 1: the restart of a session). */
+/* Every car's hull back at rest, its list emptied (the restart of a session). */
 void phys_dent_clear(void);
-/* The hulls brought to the time t (sub_58C270: a replay's time set; going back before an operation done, a hull is made
-   again from its rest with the operations it kept up to t). */
+/* The hulls brought to the time t (a replay's time set; going back before an operation done, a hull is made again from
+   its rest with the operations it kept up to t). */
 void phys_dent_time(float t);
 /* Port tool (log): the cars whose hull is dented, their operations and the memory of their copies. */
 void phys_dent_stats(int *cars, int *ops, unsigned *bytes);
-/* The loaded car reset with the first argument 0 (sub_480D90 -> sub_590210: the return to the monitor, the getting in):
-   its message class 1, sub-type 8, which the frame's pass over the messages handles at once (sub_463F90 -> sub_492E30
-   -> sub_491C60 -> sub_58FEB0), puts the full repair (type 2: every vertex at its rest place) in its body's list, at the
-   clock phys_dent_clock gave; the operation goes to the caller's queue as any other (phys_take_dent). A list without an
-   operation takes none (sub_58D010). */
+/* The loaded car reset with the first argument 0 (the return to the monitor, the getting in): its message class 1,
+   sub-type 8, which the frame's pass over the messages handles at once, puts the full repair (type 2: every vertex at
+   its rest place) in its body's list, at the clock phys_dent_clock gave; the operation goes to the caller's queue as
+   any other (phys_take_dent). A list without an operation takes none. */
 void phys_body_reset(void);
 /* Port tool (log): the vertices of the loaded car's hull away from their rest places (0 at rest). */
 int phys_dent_off(void);
@@ -798,9 +801,9 @@ void phys_set_part_pos(int part, const float pos[3]);
 /* The pieces of a car that can come off, as the replay's present-parts word numbers them: bits 0..3 the tyres LFTIRE,
    RFTIRE, LRTIRE, RRTIRE (with their spindles), 4 FWING, 5 RWING, 6 + n DEBRISn. */
 #define PHYS_GONE_N 18
-/* The loaded car's race model (sub_590CB0, sub_5A1630): the pieces whose instance it has (only those can come off),
-   each one's pivot in car space (a wing's or DEBRIS's damage position when the file gives (0, 0, 0)), and for each
-   wheel the DEBRIS (bit n) whose instance its SuspIns names (they come off with it). */
+/* The loaded car's race model: the pieces whose instance it has (only those can come off), each one's pivot in car
+   space (a wing's or DEBRIS's damage position when the file gives (0, 0, 0)), and for each wheel the DEBRIS (bit n)
+   whose instance its SuspIns names (they come off with it). */
 typedef struct PhysPartModel {
     unsigned present;
     float pivot[PHYS_GONE_N][3];
@@ -833,8 +836,8 @@ unsigned phys_state_parts_gone(const void *buf);
 void phys_set_pit_lane(int in_pit_lane);
 /* Body sliding along a wall or the ground: friction force (N) and sliding speed (m/s) this frame. */
 void phys_scrape(float *force, float *speed);
-/* The body scraping of the car's last collision pass (sound 39, sub_59DD00, spec_son 13): volume (0 none), pitch and the
-   point in car space. */
+/* The body scraping of the car's last collision pass (sound 39, spec_son 13): volume (0 none), pitch and the point in
+   car space. */
 int phys_scrape_sound(float *vol, float *pitch, float pt[3]);
 void phys_repair(void);
 /* The engine broke cleanly (its life ran out after any partial failure, spec_annexes_physique 2.5): it only brakes now,
@@ -858,13 +861,13 @@ float phys_fuel(void);
    (phys_set_starter_bound). */
 void phys_starter(void);
 void phys_engine_start(int immediate);
-/* The starter of the loaded AI car armed (sub_595480 with 0: the getting in of a car the AI drives), its timer run down
-   by its passes while its engine is stopped and it stands. */
+/* The starter of the loaded AI car armed (the getting in of a car the AI drives), its timer run down by its passes
+   while its engine is stopped and it stands. */
 void phys_ai_starter_arm(void);
-/* The loaded AI car's engine started at once (sub_595480 with 1: the race's placings of the formation and the lights):
-   an engine under its idle is at its idle. */
+/* The loaded AI car's engine started at once (the race's placings of the formation and the lights): an engine under its
+   idle is at its idle. */
 void phys_ai_engine_now(void);
-/* The loaded AI car in neutral at once (sub_5952D0 with 0): no change running, no launch, the clutch fraction 1. */
+/* The loaded AI car in neutral at once: no change running, no launch, the clutch fraction 1. */
 void phys_ai_neutral(void);
 /* The loaded AI car's launch speed, stored rev limit and engine speed (the object's +0x3174, +0x317C, +0x3178), rad/s. */
 void phys_ai_rev_speeds(float *launch, float *limit, float *engine);
@@ -877,10 +880,10 @@ void phys_ignition_toggle(void);
    above the ground under each; all 0 lets it down. phys_set_jacks: one lift for the left points, one for the right. */
 void phys_set_jacks4(const float lift[4]);
 void phys_set_jacks(float left, float right);
-/* The pit crew's work on the player's car (sub_560670, spec_stands 8.10): a setting's option set on the car itself (the
-   garage's setup unchanged) until phys_pit_clear; the option the car runs with; the car recomputed with them (its fuel
-   kept); a compound mounted on one wheel (phys_pit_apply, then phys_new_tyres, mount it); the compound a wheel runs on;
-   a tyre the crew sees as damaged (sub_596070: wear grip under 0.05, or the wheel gone). */
+/* The pit crew's work on the player's car (spec_stands 8.10): a setting's option set on the car itself (the garage's
+   setup unchanged) until phys_pit_clear; the option the car runs with; the car recomputed with them (its fuel kept); a
+   compound mounted on one wheel (phys_pit_apply, then phys_new_tyres, mount it); the compound a wheel runs on; a tyre
+   the crew sees as damaged (wear grip under 0.05, or the wheel gone). */
 void phys_pit_value(const PhysSetting *s, int option);
 int phys_pit_option(const PhysSetting *s);
 void phys_pit_apply(void);
@@ -974,7 +977,7 @@ typedef struct PhysAidCtx {
     float garage_depth;
     int finished;
     int start_hold;
-    /* ArcadeSupport (PLR, sub_57BE30's mode 3, spec_petits_systemes 1): brake and clutch held fully now (a race with a
+    /* ArcadeSupport (PLR, the aids' mode 3, spec_petits_systemes 1): brake and clutch held fully now (a race with a
        standing start, before the formation, at the lights and the 0.33 s after the green); it takes the place of the
        pedal held at load. */
     int arcade_hold;
@@ -998,7 +1001,7 @@ float phys_top_speed(void);
 void phys_ai_grip(float *lat, float *lon);
 /* ~Slicks In The Wet (port.h; PORTING "Slicks in the wet (port choice)"). phys_slick_share: the share of its dry grip a
    slick keeps on wet asphalt at v m/s (a pure function: the walks' threads call it too). phys_ai_slick_tables: for the
-   AI's tables of the loaded AI car (ai.c perf_build), the wetness its grip factor holds (*w) and, per wheel, its
+   AI's tables of the loaded AI car (ai_perf.c perf_build), the wetness its grip factor holds (*w) and, per wheel, its
    AIGripMult times DryLatLong and WetLatLong (g[i] = lat, long, wet lat, wet long) and whether it is a slick (s[i]); 0
    when the choice is off, the car is not an AI body, its track is dry or none of its tyres is a slick. Then
    phys_slick_table_ratio gives the factor of the tables' capacities at v: the four wheels' AI blends with the slicks'
@@ -1068,16 +1071,16 @@ typedef struct {
 void phys_ai_mech_why(PhysMechWhy *out);
 void phys_ai_repair(int level);
 /* The loaded car's tables are to be built again (an aero hit, a lost wing or a repair changed its drag or its
-   downforce: the game builds them at once, sub_598D90 from sub_59B4F0, sub_59B670, sub_59B3C0), taken once. */
+   downforce: the game builds them at once), taken once. */
 int phys_ai_take_redo(void);
-/* The pit jacks under an AI car's wheels (sub_596180 and sub_592930 as landmarks, spec_ia_pneus 3.8): each wheel's
-   lift, m, raises the ground its suspension reads; 0 lowers it. On the loaded car. */
+/* The pit jacks under an AI car's wheels (spec_ia_pneus 3.8): each wheel's lift, m, raises the ground its suspension
+   reads; 0 lowers it. On the loaded car. */
 void phys_ai_jacks(const float lift[4]);
-/* An AI car's gearbox failed, stuck in its gear (spec_annexes_physique 2.12): its race ends at its next pit stop
-   (sub_4278F0 as a landmark). On the loaded car. */
+/* An AI car's gearbox failed, stuck in its gear (spec_annexes_physique 2.12): its race ends at its next pit stop. On
+   the loaded car. */
 int phys_ai_box_stuck(void);
-/* The engine's failure effects (smoke) put out, as the game does for an AI car that finished and has stood still 15 s
-   (sub_5A0DA0 as a landmark). On the loaded car. */
+/* The engine's failure effects (smoke) put out, as the game does for an AI car that finished and has stood still 15 s.
+   On the loaded car. */
 void phys_ai_effects_off(void);
 void phys_test_ai_hit(float a); /* emulator test only: an aerodynamic hit of size a (0..1) on an AI car */
 void phys_test_damage(float j, const float local[3], const float dir[3]); /* test only: a record's damage, no push */
@@ -1115,13 +1118,13 @@ void phys_harness_aids(PhysAidProbe *out);
 #endif
 
 /* Internal state in the telemetry's terms, for comparing against recordings of the PC game (test word "telem", PORTING
-   "The port's telemetry"). What the game's TelemInfoV2 holds for a car on the AI's physics (type 1; sub_596F10,
-   sub_596BA0, sub_596B60 as landmarks), read on the loaded car after its call: the object's point, its CG (world), its velocity
-   and its last pass's acceleration (forces / mass, gravity included), its spin, all in the car's axes; the orientation
-   matrix by rows; engine speed (rpm), gear, fuel (L); per wheel its spin (rad/s, negative rolling forward), the probe's
-   compression (radius - distance to the ground, below 0 in the air), the load (N, after the bars, bump stops and the
-   AISpringRate compensation), the tyre's force along the car's x (N, the coupling included), the grip fraction g and the
-   tread left. 0 when the loaded car is not an AI body. */
+   "The port's telemetry"). What the game's TelemInfoV2 holds for a car on the AI's physics (type 1), read on the loaded
+   car after its call: the object's point, its CG (world), its velocity and its last pass's acceleration (forces / mass,
+   gravity included), its spin, all in the car's axes; the orientation matrix by rows; engine speed (rpm), gear, fuel
+   (L); per wheel its spin (rad/s, negative rolling forward), the probe's compression (radius - distance to the ground,
+   below 0 in the air), the load (N, after the bars, bump stops and the AISpringRate compensation), the tyre's force
+   along the car's x (N, the coupling included), the grip fraction g and the tread left. 0 when the loaded car is not an
+   AI body. */
 typedef struct PhysTelem {
     float pos[3], lvel[3], lacc[3], lrot[3], ori[9];
     float rpm, fuel;
@@ -1358,8 +1361,8 @@ int phys_pad_step(PhysPadStep *out);
    (rad/s), the front wheels' contact, the ground class under each (TERRAIN_SOUND_*, -1 none; kept off the ground). */
 void phys_ffb_wheels(float omega[4], int contact[2], int surface[4]);
 /* The drawing's reading of the car being stepped (spec_objets_etat 2, 3): each wheel's spin (rad/s, the value the game
-   gives sub_588A70), and the image of its TREAD materials from the compound last mounted (sub_588B50 with sub_55DC40:
-   Intermediate Compound 1, Wet Compound 2, Monsoon Compound 3, any other 0). */
+   draws with), and the image of its TREAD materials from the compound last mounted (Intermediate Compound 1, Wet
+   Compound 2, Monsoon Compound 3, any other 0). */
 void phys_wheel_spin(float omega[4]);
 /* The AI's discs (spec_objets_etat 7): advanced by dt (the game: 0.125 s, 8 times a second, for a car of the AI's
    physics), and their temperatures for each wheel (its axle's, deg C), for their glow. */
@@ -1384,7 +1387,7 @@ int phys_rp_bytes(void);
 unsigned long long phys_rp_sig(void);
 int phys_rp_take(void *out, int cap);
 int phys_rp_give(const void *in, int bytes);
-/* The physics.c source line of the walk's field at byte offset (a divergence named in a test word's log), 0 none. */
+/* The physics_resim.c line of the walk's field at byte offset (a divergence named in a test word's log), 0 none. */
 int phys_rp_field_line(int offset);
 /* The source line of the field the last phys_rp_give refused (its bounds), 0 none. */
 int phys_rp_give_line(void);

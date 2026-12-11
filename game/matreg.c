@@ -1,4 +1,7 @@
-/* SPDX-License-Identifier: GPL-3.0-or-later */
+/* SPDX-License-Identifier: MPL-2.0 */
+/* Copyright (c) 2026 retromodding90 and the Open-rFactor contributors */
+/* The game's registry of materials by name (matreg.h): the materials of a car's load, its generic materials renamed
+   after it. */
 #include "matreg.h"
 #include "port.h"
 
@@ -7,7 +10,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-/* The game's generic materials (the table at 0x742990, spec_modeles_voiture 6.1), renamed after a car's load. */
+/* The game's generic materials (spec_modeles_voiture 6.1), renamed after a car's load. */
 static const char *const k_generic[] = {"WCCARBODY", "WCSPINNER", "WCWINDOW", "WCRIMS", "WCDRIVER", "WCARMS", "WCWING",
                                         "WCHELMET", "WCPITBODY", "WCPITHELMET", "WCLOLLIPOP", "WCREFUELER", "WCEXTRA0",
                                         "WCEXTRA1", "WCEXTRA2", "WCEXTRA3", "WCEXTRA4", "WCEXTRA5", "WCEXTRA6", "WCEXTRA7",
@@ -116,7 +119,7 @@ int matreg_mesh(GmtMesh *mesh, MatRegHold *hold) {
             continue;
         }
         {
-            /* Known already: the first definition replaces this one (sub_5D92A0 drops the one just read). */
+            /* Known already: the first definition replaces this one (the game drops the one just read). */
             const Entry *e = &g_e[i];
             int stages = e->stage_count < 0 ? 0 : e->stage_count > GMT_MAX_STAGES ? GMT_MAX_STAGES : e->stage_count;
             if (memcmp(m, e->def, def_bytes(stages)) != 0 || m->stage_count != e->stage_count || m->base != e->base ||
@@ -137,14 +140,14 @@ int matreg_mesh(GmtMesh *mesh, MatRegHold *hold) {
     return taken;
 }
 
-/* The materials whose image follows the compound (spec_objets_etat 3; sub_590CB0 looks them up by these names). */
+/* The materials whose image follows the compound (spec_objets_etat 3; the game looks them up by these names). */
 static const char *const k_tread[] = {"TREAD", "TREADMED", "TREADLOW"};
 
 void matreg_car_end(int tag) {
     size_t g;
     for (g = 0; g < sizeof(k_generic) / sizeof(k_generic[0]); g++) {
         int i = find(k_generic[g]);
-        /* Renamed whoever registered it (sub_589120 looks the name up): no later load finds it again. */
+        /* Renamed whoever registered it (the game looks the name up): no later load finds it again. */
         if (i >= 0) snprintf(g_e[i].name, sizeof(g_e[i].name), "%s#%03d", k_generic[g], tag);
     }
     /* ~Tread Per Car (port.h): the tread materials renamed the same way, so that the next car's own definition is

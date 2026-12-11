@@ -1,4 +1,6 @@
-/* SPDX-License-Identifier: GPL-3.0-or-later */
+/* SPDX-License-Identifier: MPL-2.0 */
+/* Copyright (c) 2026 retromodding90 and the Open-rFactor contributors */
+/* The game's menu files (menu.c): the pages of an OSC file, their gizmos with their actions, attributes and fonts. */
 #pragma once
 
 #include "osc.h"
@@ -54,8 +56,8 @@ enum { GIZMO_DO_PAGE = 1, GIZMO_RUN_CODE, GIZMO_LAST_PAGE, GIZMO_SIMULATE_CLICK 
    every block at the press. */
 enum { GIZMO_ON_OTHER, GIZMO_ON_CLICK, GIZMO_ON_RELEASE, GIZMO_ON_FOCUS, GIZMO_ON_LOSTFOCUS };
 
-/* A widget's tooltip keys beyond TOOLTIP (spec_interface_restante 4.1; read without case, sub_50E980): lines 2 and 3 and
-   the floating bubble's style. Kept apart, only for a widget that gives one of them (none in the installed OSCs). */
+/* A widget's tooltip keys beyond TOOLTIP (spec_interface_restante 4.1; read without case): lines 2 and 3 and the
+   floating bubble's style. Kept apart, only for a widget that gives one of them (none in the installed OSCs). */
 typedef struct TipStyle {
     char line2[96], line3[96]; /* TOOLTIP2, TOOLTIP3 */
     unsigned bg;               /* ToolTipBGColorARGB (a, r, g, b), RGBA8; default black */
@@ -94,8 +96,8 @@ typedef struct Gizmo {
     int tip;
     /* The gizmo's own keys, else those of its AttributeSet (filled in by menu_load). */
     char sounds[GIZMO_SOUNDS][GIZMO_SOUND_NAME];
-    /* With its own Offset keys (read without case, in order; sub_50E980): 1 + the index in Menu.attributes of its
-       AttributeSet with them over the set's first pairs (menu_gizmo_attribute), 0 without. */
+    /* With its own Offset keys (read without case, in order): 1 + the index in Menu.attributes of its AttributeSet with
+       them over the set's first pairs (menu_gizmo_attribute), 0 without. */
     int attr_own;
 } Gizmo;
 
@@ -111,9 +113,9 @@ typedef struct Navbar {
     int w, h; /* the widget's own rectangle (Width_Height), where it takes a press before the page's widgets */
     int tab_w, tab_h, tab_gap;
     char texture[MENU_NAME];
-    /* The tabs' text (sub_504850): the first font of the widget's AttributeSet at TabFontScale, in TabFontColorSelected
-       (the page shown), TabFontColorRollover (under the pointer), TabFontColorNotSelected, TabFontColorDisable;
-       RolloverPulseTime the period of the pointer's pulse (RGBA8). */
+    /* The tabs' text: the first font of the widget's AttributeSet at TabFontScale, in TabFontColorSelected (the page
+       shown), TabFontColorRollover (under the pointer), TabFontColorNotSelected, TabFontColorDisable; RolloverPulseTime
+       the period of the pointer's pulse (RGBA8). */
     char attribute[MENU_NAME];
     float tab_font_scale;
     unsigned tab_font_color[4]; /* not selected, selected, rollover, disabled */
@@ -137,8 +139,8 @@ typedef struct Page {
     char esc_target[MENU_NAME];
     /* Page of a Layer="Modal" (POPUPS): drawn over the page it was opened from. */
     int modal;
-    /* PAGE_POINTER: the page whose widgets this one shows, finds and updates (sub_5122F0; none in the installed OSC
-       files), "" without. */
+    /* PAGE_POINTER: the page whose widgets this one shows, finds and updates (none in the installed OSC files), ""
+       without. */
     char pointer[MENU_NAME];
     Gizmo *gizmos;
     int gizmo_count;
@@ -163,13 +165,17 @@ typedef struct Menu {
     Attribute *attributes;
     int attribute_count;
     int attribute_cap;
-    Layer layers[16];
+    /* The file's top-level layers, as many as it holds (a mod's menus: 36), in its order. */
+    Layer *layers;
     int layer_count;
+    int layer_cap;
     char start_page[MENU_NAME];
     char source_mas[8][64];
     int source_count;
-    FontDef fonts[48];
+    /* Its OptionsFont lines, as many as it holds (a mod's menus: 50). */
+    FontDef *fonts;
     int font_count;
+    int font_cap;
     /* SystemFont: the menus' own font (the frame counter of Ctrl+F), "" without. */
     char system_font[48];
     /* The widgets' own tooltip styles (Gizmo.tip). */
@@ -184,7 +190,7 @@ int menu_load(Menu *menu, const char *text);
 void menu_free(Menu *menu);
 const Attribute *menu_attribute(const Menu *menu, const char *name);
 /* A widget's AttributeSet as the widget reads it: its pair k is the widget's own k-th Offset when it has more than k,
-   else the set's k-th Offset_Pair (sub_4FD0C0, sub_4FD130, sub_4FD1A0); everything else is the set's. */
+   else the set's k-th Offset_Pair; everything else is the set's. */
 const Attribute *menu_gizmo_attribute(const Menu *menu, const Gizmo *gizmo);
 const FontDef *menu_font(const Menu *menu, const char *name);
 int menu_find_page(const Menu *menu, const char *page_name, int *layer_index, int *page_index);

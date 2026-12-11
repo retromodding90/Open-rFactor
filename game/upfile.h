@@ -1,15 +1,15 @@
-/* SPDX-License-Identifier: GPL-3.0-or-later */
+/* SPDX-License-Identifier: MPL-2.0 */
+/* Copyright (c) 2026 retromodding90 and the Open-rFactor contributors */
+/* A vehicle's upgrade file (its VEH's Upgrades=) as the game's reader takes it (spec_son 19.1, spec_physique_inventaire
+   3.3): one reading for the physics (HDV= lines), the cockpit info (CPIT=), the sounds (SFX=), the models' tokens
+   (GEN=) and the menus (names, prices, classes). No brace is counted. */
 #pragma once
 
 #include <stddef.h>
 
-/* A vehicle's upgrade file (its VEH's Upgrades=) as the game's reader takes it (sub_586E20; spec_son 19.1,
-   spec_physique_inventaire 3.3): one reading for the physics (HDV= lines), the cockpit info (CPIT=), the sounds (SFX=),
-   the models' tokens (GEN=) and the menus (names, prices, classes). No brace is counted. */
-
 #define UP_TYPES 32      /* types of a file (the installation's largest: 32) */
 #define UP_LEVELS 512    /* levels of all its types (the largest: 236) */
-#define UP_TYPE_LEVELS 64 /* levels of a type the upgrade code can hold (sub_585640: "Only 64 levels allowed") */
+#define UP_TYPE_LEVELS 64 /* levels of a type the upgrade code can hold ("Only 64 levels allowed") */
 #define UP_CLASSES 32
 #define UP_PICKS 512
 #define UP_CODE_BYTES 8  /* a vehicle's upgrade code: a replay's entry, the results' UpgradeCode, the setup's UpgradeSetting */
@@ -53,8 +53,9 @@ typedef struct UpFile {
 void upfile_load(UpFile *u, const char *path);
 /* Frees u's buffers (u itself is the caller's). */
 void upfile_free(UpFile *u);
-/* The type of that name (case ignored), -1 none. */
-int upfile_type(const UpFile *u, const char *name);
+/* A name as an upgrade file, a TrackConfig or a GDB line writes it (a type, a class, a track's name): trimmed, then
+   within its quotes when it opens with one, trimmed again; up to 127 bytes of src are read. */
+void upfile_name(char *dst, size_t cap, const char *src);
 /* A level's name, description and minimum class (""); lv: its index in the table (type_first + level). */
 const char *upfile_level_name(const UpFile *u, int lv);
 const char *upfile_level_desc(const UpFile *u, int lv);
@@ -62,9 +63,9 @@ const char *upfile_level_min_class(const UpFile *u, int lv);
 /* The next GEN= token of a level's list from p (start: gtext + gn_off[lv]) up to end: its name and value; 0 at the end. */
 const char *upfile_gen_next(const char *p, const char *end, char *token, size_t tcap, char *value, size_t vcap);
 
-/* The upgrade code (sub_585CE0 packs it, sub_5866F0 unpacks it): for each type in the file's order, its level in as many
-   bits as its levels need (sub_585640: 1 bit under 3 levels, 2 under 5, 3 under 9, 4 under 17, 5 under 33, else 6), from
-   bit 0 of the first byte up, each level from its lowest bit. A type whose bits would pass the code's end ends it. */
+/* The upgrade code: for each type in the file's order, its level in as many bits as its levels need (1 bit under 3
+   levels, 2 under 5, 3 under 9, 4 under 17, 5 under 33, else 6), from bit 0 of the first byte up, each level from its
+   lowest bit. A type whose bits would pass the code's end ends it. */
 int upfile_code_bits(int levels);
 void upfile_code_pack(const UpFile *u, const int *levels, unsigned char *code, int bytes);
 /* The levels the code gives to the types it holds (held under each type's last level, at least 0); returns how many

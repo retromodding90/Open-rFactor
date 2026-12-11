@@ -1,24 +1,29 @@
 # Mods as archives: a player's guide
 
-Open-rFactor reads a mod from its archive, without unpacking it into the game's folders: one `.zip` or `.7z` file per
-mod in a folder called `Mods`, at the root of your game's folder. Your `GameData` stays as it is, and removing a mod is
+Open-rFactor reads a mod from its archive, without unpacking it into the game's folders: one `.zip` file per mod in a
+folder called `Mods`, at the root of your game's folder (a `.7z` is converted to a zip by the launcher: below, "The Mods
+folder repaired at the start"). Your `GameData` stays as it is, and removing a mod is
 taking its archive out. This is a feature of Open-rFactor, not of rFactor itself: the original game does not see these
 archives. How it works, for developers: [PORTING.md](PORTING.md), "Mod archives (port choice)".
 
-**Only the `Mods` folder counts** (since 3 December 2026; the setting *Mods folder only*, on by default). rFactor's own
+**Only the `Mods` folder counts** (since 3 December 2026; always since 8 December 2026: no setting turns it off). rFactor's own
 content stays as it is: its six series (OWChallenge06, NSCRS06, SRGrandPrix05, Panoz, Lienz2006, ANY_DEV_ONLY), their
 cars and their tracks. A mod unpacked into the game's folders ("installed loose": its folder in `GameData\Vehicles`
 or `GameData\Locations`, its file in `rFm`, a car or a track added to one of the game's folders, talents added to
 `GameData\Talent`) is ignored: its series, cars and tracks do not appear, offline, online and on a dedicated server.
-`log.txt` names each one (`mods: GameData/Vehicles/MyCar/: not in Mods: ignored (a folder installed loose; ~Mods
-Folder Only)`). To play it, put it in `Mods` as an archive (the launcher's **Pack a mod from a folder** makes one from
-its folder). For developers: PORTING.md, "Mods folder only (port choice)".
+`log.txt` names each one (`mods: GameData/Vehicles/MyCar/: not in Mods: ignored (a folder installed loose; Mods
+folder only)`), and the launcher's Mods page lists them under **Mods installed loose**. To play it, put it in `Mods` as
+an archive (the launcher's **Pack a mod from a folder** makes one from its folder). In an Open-rFactor copy, a track
+installed loose becomes a zip of `Mods\Locations` by itself when the launcher starts (below, "The categories of the
+Mods folder"). For developers: PORTING.md, "Mods folder only (port choice)".
 
 ## Adding a mod
 
 1. Find the `Mods` folder at the root of your game's folder (beside `GameData`, `UIData`, `rFm`). An Open-rFactor copy
    made by the installer has one already; in your own rFactor installation, make it yourself.
-2. Put the mod's archive there as you downloaded it: `Mods\MyMod.zip`. Nothing to unpack.
+2. Put the mod's archive there as you downloaded it: `Mods\MyMod.zip`. Nothing to unpack. You may also put it in one
+   of the two categories, `Mods\Series` or `Mods\Locations` (below, "The categories of the Mods folder"); in an
+   Open-rFactor copy the launcher puts it there itself at its next start.
 3. Start Open-rFactor. Its cars, tracks and series appear in the menus as if the mod were installed.
 
 The archive may start where mods usually start: `GameData\…` (with `rFm\…` beside it), `rFactor\GameData\…`,
@@ -30,22 +35,72 @@ was read, for example:
 mods: MyMod.zip: zip, 412.0 MiB, 1830 files mounted (...), "rFactor/" as the game's folder; brings 24 VEH, 1 GDB, 1 rFm
 ```
 
+## The categories of the Mods folder
+
+`Mods` has two folders to sort the mods in, **`Mods\Series`** and **`Mods\Locations`** (since 10 December 2026): an
+Open-rFactor copy has them, and you may make them in your own installation. Open-rFactor reads the archives and the
+mods' folders in them exactly as those at the top of `Mods`:
+
+- **`Mods\Series`**: the mods that bring a series (an rFm) or cars;
+- **`Mods\Locations`**: the mods that bring tracks only.
+
+Where a mod lies changes nothing in the game:
+
+- **A name is one mod, wherever it is in `Mods`.** The order of the archives (which one wins a conflict: below) is the
+  alphabetical order of their names, whatever their folder: `zz_MyMod_patch.zip` in `Mods\Series` still comes after
+  `MyMod.zip` at the top. An archive turned off stays off when it moves (`DisabledMods=` keeps names), and its cache is
+  kept.
+- **Two mods of the same name in two places**: only the first of the top of `Mods`, then `Mods\Series`, then
+  `Mods\Locations` is read; the other is not (`log.txt`: `mods: Series/MyMod.zip: not read: MyMod.zip of the same name
+  is ...`, and the Mods page says so under it). Rename one of them.
+- A category holds archives and mods' folders as the top does: a folder in it is a mod's folder (below, "A mod as a
+  folder (for modders)"), and nothing deeper is a mod of its own (`Mods\Series\Old\MyMod.zip` is ignored).
+  `Mods\Showrooms` and `Mods\Servers` keep their own roles; `Series` and `Locations` are never a mod's name.
+- **Online** a server's archives are found in any of the three places, and the protocol is the same: a player whose
+  mods lie in the categories plays with a server of an earlier version, and the other way round.
+
+**In an Open-rFactor copy, the launcher sorts `Mods` at each start** (the author's decision of 10 December 2026), after
+the conversions (below, "The Mods folder repaired at the start"), without a question:
+
+- every **track installed loose** in the copy's `GameData\Locations` (a folder there that is not one of rFactor's own
+  tracks and holds a GDB) becomes `Mods\Locations\<its folder>.zip`: its files packed at their game paths (the MAS files
+  stored), the zip read back whole and every file compared with its loose file (its size and CRC-32), then its loose
+  files are deleted, track by track. rFactor's own tracks are never zipped nor touched, nor a mod's file added inside
+  one of them (the Mods page lists it under **Mods installed loose**). A track is left as it is, with the reason said at
+  the end, when `Mods` already has its name, when one of its files is in use or cannot be read, when it holds a link to
+  a file elsewhere, when the disc lacks room, or when the check fails: then nothing is written and nothing deleted.
+  Each track zipped is written, dated, in the copy's `rfpc\mods.log`, with its files' count;
+- every zip and mod's folder at the top of `Mods` that brings an rFm or a car moves into `Mods\Series`, one that
+  brings tracks only into `Mods\Locations`. A mod in which nothing tells (textures or sounds alone, a patch of menus)
+  stays at the top, and the Mods page says why under it; Open-rFactor's own archives (`~Open-rFactor rain tyres.zip`,
+  Car Tool's zips of wipers, any name starting with `~`), a showroom, an archive the port does not read as it is, and
+  a mod whose name is already in a category stay at the top too. Nothing moves while the copy's game, Car Tool or
+  dedicated server runs.
+
+**The cars and series installed loose are not zipped by themselves**: a series' rFm is joined to its cars by a guess
+(its name, its Vehicle Filter), its cars often lie in several folders of `GameData\Vehicles` or inside rFactor's own,
+and a deletion cannot be undone. Put their archive in `Mods` as you downloaded it, or make one with **Pack a mod from a
+folder**.
+
+In your own rFactor installation the launcher moves nothing and zips nothing: put each mod where you like.
+
 ## What works and what does not
 
 | Archive | Read? |
 |---|---|
 | `.zip`, stored or compressed (deflate, the usual zip), larger than 4 GB too | yes, on the PC and the PS Vita |
-| `.7z` (LZMA, LZMA2, with or without 7-Zip's filters) | yes on the PC; not on the PS Vita, which reads zips only (a 7z needs 16 to 64 MB of memory to unpack, much of the console's) |
-| `.zip` with another compression (bzip2, LZMA, zstd...) or a password, `.7z` with PPMd or a password | no: the log names the files; pack the mod again |
-| `.rar` | **no**: the licence of the RAR decoder does not allow it in Open-rFactor. Unpack it with any archiver, then pack its folder again as `.zip` (the launcher's Mods page does it for you) |
+| `.7z` | **no** (since 8 December 2026): its blocks are unpacked whole before any of its files can be read, minutes at a first start on a laptop. In an Open-rFactor copy the launcher converts it to a zip by itself when it starts (below, "The Mods folder repaired at the start"); in your own rFactor installation it says so: pack the mod again as a zip |
+| `.zip` with another compression (bzip2, LZMA, zstd...) or a password | no: the log names the files, and the launcher says so when it starts; unpack the mod with your archiver, then pack its folder again (the Mods page's **Pack a mod from a folder**) |
+| `.rar` | **no**: the licence of the RAR decoder does not allow it in Open-rFactor. In an Open-rFactor copy the launcher converts it to a zip by itself when it starts, with an unpacker of your PC (below, "The Mods folder repaired at the start"); in your own rFactor installation, unpack it with any archiver, then pack its folder again as `.zip` |
 
 - **The mod of the series you chose wins.** The archive that holds the rFm of the series in use (the one picked in
   the game's series list, or your profile's when the game starts) is read first: its files replace the game's own and
   those of the other archives, as if it were unpacked over the game. Choose another series and its own archive (or the
   game's files) wins instead.
 - **The menus stay the game's** unless you turn on *Mod menus* (the launcher's Mods page, or `~Mod Menus=1` in
-  `rfpc.ini`): a mod that brings its own menus (its files under `UIData`, such as a different `UI.OSC`) then shows them
-  when its series is your profile's at the start. Off (the default), the game's menus whatever the series.
+  `rfpc.ini`): a mod that brings its own menus (its files under `UIData`, such as a different `UI.OSC`, or a menus'
+  folder of its own that its rFm names, as GTPC's `UIData\PTC`) then shows them while its series is chosen, from the start or as soon as you choose the series in the menus (no restart: you stay on
+  the same page when its menus have it). Off (the default), the game's menus whatever the series.
 - **For the other archives, a file of rFactor's own in the game's folders wins.** If `GameData` already holds one of
   rFactor's own files an archive also has, the game's file is read, except while that archive's series is chosen (the
   log and the launcher's Mods page list such conflicts). A loose mod's file never wins: it is ignored (above).
@@ -58,8 +113,8 @@ mods: MyMod.zip: zip, 412.0 MiB, 1830 files mounted (...), "rFactor/" as the gam
   for hundreds of MB); the next ones do not. A changed archive is unpacked again, a removed one has its cache removed.
   The files stored without compression (as `.mas` files usually are in a packed mod) are read where they are, with no
   cache at all.
-- A folder at the top of `Mods` is read as a mod, as its zip would be (below, "A mod as a folder (for modders)");
-  nothing deeper is a mod of its own: `Mods\Old\MyMod.zip` is ignored.
+- A folder at the top of `Mods` (or of one of its categories: above) is read as a mod, as its zip would be (below, "A
+  mod as a folder (for modders)"); nothing deeper is a mod of its own: `Mods\Old\MyMod.zip` is ignored.
 - **In a multiplayer session, the server's archives win.** While you are on a server, its archives (the ones that hold
   its series, its track and its cars) are read before every other archive of yours, even the series' one, so that you
   drive exactly the server's track and cars when you have another mod of the same name (below, "A server's archive of
@@ -108,32 +163,37 @@ server (the download box, as for any download). Only the copies with their note 
 
 ## The best archive: a zip with its MAS files stored
 
-Open-rFactor reads all the archives above, but not all as quickly:
+Open-rFactor reads the zips above, but not all as quickly:
 
 - a **zip whose MAS files are stored** (not compressed again: a MAS is already the game's own archive, and it holds
   nearly all of a mod's bytes) is read where it is: its MAS files never go into the cache, only its small compressed
   files (a car's VEH, HDV and INI files, a track's GDB) do, the first time the game opens them. The PS Vita reads it
   too. The launcher's **Pack a mod from a folder** writes such zips;
-- a zip whose MAS files are compressed has each of them unpacked into the cache the first time the game opens it;
-- a **7z** is unpacked block by block: the first file the game opens in a block brings the whole block into the cache,
-  and 7-Zip usually puts a whole mod in one block. rTrainer and Brianza packed by 7-Zip at its level 9: 1.2 s of
-  unpacking and 88 MB of cache at the first start, against 0.01 s and 2 MB for the same two as zips with their MAS
-  files stored. And the PS Vita does not read 7z at all.
+- a zip whose MAS files are compressed has each of them unpacked into the cache the first time the game opens it.
 
-The launcher's Mods page converts a 7z, or a zip whose MAS files are compressed, into a zip with its MAS files stored
-(below).
+A 7z was worse (read until 8 December 2026): the first file the game opened in a block brought the whole block into
+the cache, and 7-Zip usually puts a whole mod in one block. rTrainer and Brianza packed by 7-Zip at its level 9: 1.2 s
+of unpacking and 88 MB of cache at the first start, against 0.01 s and 2 MB for the same two as zips with their MAS
+files stored; a large car mod took minutes on a laptop before its first frame. It is no longer read.
+
+The launcher converts a 7z, or a zip whose MAS files are compressed, into a zip with its MAS files stored: by itself
+when it starts (below, "The Mods folder repaired at the start"), or on the Mods page.
 
 ## The launcher's Mods page (PC)
 
 `Open-rFactor.exe` has a **Mods** page:
 
-- it lists the archives of `Mods`, their size, what each brings (cars, tracks, rFm files) and its conflicts;
+- it lists the archives of `Mods`, their size, what each brings (cars, tracks, rFm files) and its conflicts, grouped by
+  where they are when a category holds one (the top of `Mods`, `Mods\Series`, `Mods\Locations`: above, "The categories
+  of the Mods folder"); a mod that stays at the top, or that is not read because another place has its name, says so
+  under its name;
 - a switch turns an archive off without moving it (saved in `rfpc.ini` as `DisabledMods=`);
 - **Pack a mod from a folder** (in an Open-rFactor copy): choose an unpacked mod's folder, and the launcher writes
   `Mods\<name>.zip` with everything where the game expects it, then checks that the game sees the mod. The folder you
   chose is not changed;
-- **Mods folder only**: the switch of the setting above (on by default; off, the mods installed loose are read again,
-  as rFactor reads them);
+- **Mods installed loose** (when mods lie unpacked in `GameData` or `rFm`): the card names each one with its files and
+  its size, says that Open-rFactor does not read them, and how to play one: put it in `Mods` as the archive it came in,
+  or as a folder that holds its `GameData` and `rFm` folders (offline only: below, "A mod as a folder (for modders)");
 - **Servers' copies** (in an Open-rFactor copy): the archives servers sent that are kept apart in `Mods\Servers` (above,
   "A server's archive of the same name"), how many and how much, and **Empty…** to delete them after a question;
 - **Showrooms**: the showroom shown in the menus of every series (below, "Showrooms");
@@ -141,53 +201,87 @@ The launcher's Mods page converts a 7z, or a zip whose MAS files are compressed,
   the mods unpacked into `GameData` or `rFm` that Open-rFactor ignores,
   one row each (a car's or a track's folder with its rFm files, an rFm alone with its pictures, files added to a
   folder of the game), with **Tidy** (in an Open-rFactor copy): the mod is packed into `Mods\<name>.zip` and checked;
-  then, if you agree, its loose files are moved to `Mods\Set aside\<name>\`. Nothing is deleted: remove that folder
-  yourself once the archive works for you;
-- **Convert to zip** (in an Open-rFactor copy): a 7z, or a zip whose MAS files are compressed, has a **Convert…**
-  button under its name (and the card **Convert all…** when there are several). First a question says what becomes what, the size now and about the
+  then, if you agree, its loose files are deleted;
+- **Convert to zip** (in an Open-rFactor copy): a 7z, a RAR, or a zip whose MAS files are compressed, has a
+  **Convert…** button under its name (and the card **Convert all…** when there are several). First a question says what becomes what, the size now and about the
   size after; nothing is written before you answer it. Then the launcher writes the zip beside the archive (its MAS
   files stored, the rest compressed, the same paths, folders and dates), reads it back whole and checks every file
-  against the archive's (its size and SHA-256); only then the zip takes its name and the archive is moved to
-  `Mods\Set aside\`. Nothing is deleted: remove the set-aside archive yourself once the zip works for you.
+  against the archive's (its size and SHA-256); only then the zip takes its name and the archive is deleted.
   - The zip keeps the archive's place in alphabetical order, so that the same archive wins a conflict as before:
     `MyMod.7z` becomes `MyMod.zip`, or `MyMod.7z.zip` when `MyMod.zip` is taken or would come elsewhere among your
     archives (a `MyMod.patch.zip`, for one). A zip whose MAS files are compressed keeps its own name.
   - An archive you turned off stays off under its new name.
   - The launcher's own `~Open-rFactor rain tyres.zip` is never converted, and its rain tyres still apply to the
     converted archive's tyre files (they are the same files).
-- **Unpack to edit** (in an Open-rFactor copy): a zip or a 7z has this button under its name. The launcher unpacks it
+  - A **RAR** (since 8 December 2026) is unpacked by a program of your PC, none carried by Open-rFactor nor
+    downloaded: Windows' own `tar` first (every RAR5, and a RAR4 not packed as one solid block), then 7-Zip or WinRAR
+    when one is installed (they unpack the old solid RAR4 too). It is unpacked into a hidden folder beside it
+    (`.<its name>.part`), which is then packed as **Repack** does and checked file by file; `MyMod.rar` becomes
+    `MyMod.zip` (a RAR was never read, so it has no place in the order of the archives). It is left as it is, with the
+    reason, when no unpacker can open it (a damaged RAR, a password), when it holds a link to a file elsewhere or
+    nothing of the game, and when it is one part of a RAR in several parts (`MyMod.part1.rar`...): unpack those with
+    your archiver. A RAR left as it is is tried again at each start, and its reason said again, until you take it out
+    of `Mods`.
+- **Unpack to edit** (in an Open-rFactor copy): a zip has this button under its name. The launcher unpacks it
   into `Mods\<its name without the extension>\`, reads every file back and checks it against the archive's (its size and
   SHA-256) and that the game finds the same content where it found the archive's; only then the folder takes its name
-  and the archive is moved to `Mods\Set aside\`. The folder is then read in the archive's place, offline (below). Not
+  and the archive is deleted. The folder is then read in the archive's place, offline (below). Not
   offered for Open-rFactor's own archives (`~Open-rFactor …`, and Car Tool's zips of wipers whatever their names: an
   archive whose files are made over another archive's, which a folder cannot hold), nor when `Mods` already holds a
   folder of that name.
 - **Repack** (in an Open-rFactor copy): a folder of `Mods` has this button. The launcher writes `Mods\<name>.zip`, its
   MAS files stored and the rest compressed (the same paths, folders and dates), reads it back whole, checks every file
   against the folder's and that the game finds the same content; only then the zip takes its name and the folder is
-  moved to `Mods\Set aside\`. The zip plays online too.
+  deleted. The zip plays online too.
 - Both first ask a question that says what becomes what, the size and the free space on the disc (nothing starts
   without room for it), show their progress with a **Stop** button (stopped, nothing is left in `Mods`), and delete
-  nothing: remove what was set aside yourself once the result works for you.
+  the old archive or folder only once the new one is checked.
+- What an action replaces waits in `Mods\Set aside` until the new archive or folder is checked; the launcher then
+  deletes that folder, after each action and at each start (the author's decision of 8 December 2026).
 
 In your own rFactor installation the launcher writes nothing, its `Mods` folder included: there it only lists the
-archives and turns them on and off (Convert is greyed). Convert your archives in an Open-rFactor copy, or with any
-archiver: a zip whose MAS files are stored ("Store", no compression for them) is the best archive.
+archives and turns them on and off (Convert is greyed), and says at its start which archives are not read (a 7z, a
+RAR, a zip it cannot read). Convert your archives in an Open-rFactor copy, or with any archiver: a zip whose MAS files are stored
+("Store", no compression for them) is the best archive.
+
+### The Mods folder repaired at the start
+
+When the launcher opens an Open-rFactor copy (and again when you switch to another copy), it reads the copy's `Mods`
+folder on its own, as the Mods page does, and repairs it without a question (the author's decision of 8 December 2026):
+
+- every **7z**, every **RAR**, and every **zip whose MAS files are compressed**, is converted as **Convert all…**
+  does: written again as a zip with its MAS files stored, read back whole and checked file by file, then the old
+  archive is deleted. The 7z and RAR showrooms of `Mods\Showrooms` too (below, "Showrooms"). The
+  window says what it converts and shows the progress, with **Stop**; at the end it says what was done. It waits while
+  the game runs, so that no archive the game has open is replaced;
+- what it cannot repair is said in a window that leads to the Mods page: a zip holding files Open-rFactor cannot read
+  (a compression it does not know, or a password: unpack it with your archiver, then **Pack a mod from a folder**), a
+  RAR no unpacker of the PC could open (an old solid RAR4 while neither 7-Zip nor WinRAR is installed, a password), a
+  RAR with nothing of the game in it (a showroom's: no `Vview.scn`), a RAR in several parts, an archive whose zip name
+  is taken;
+- the tracks installed loose become zips of `Mods\Locations`, and the mods of the top of `Mods` move into their
+  categories (above, "The categories of the Mods folder"); a track left as it is is said in the same window, with its
+  reason;
+- `Mods\Set aside`, where earlier versions moved what Convert, Unpack, Repack and Tidy replaced, is deleted.
+
+In your own rFactor installation nothing is written: the launcher only says which archives are not read.
 
 ## A mod as a folder (for modders)
 
-A mod can also be a folder at the top of `Mods`, `Mods\<name>\`, holding what its zip would hold (`GameData\…`,
+A mod can also be a folder at the top of `Mods`, `Mods\<name>\` (or in a category, `Mods\Series\<name>\`), holding what
+its zip would hold (`GameData\…`,
 `rFm\…`, `UIData\…`, or a car's or a track's own folder, as above). Open-rFactor reads it exactly as it reads that zip,
 so that a mod is made or changed without packing it after each change (the setting `~Mod Folders`, below).
 
 - **Only at the top of `Mods`.** Its subfolders are its content: a folder or an archive inside it is never a mod of its
-  own. `Set aside` (the launcher's), `Downloading` and `Servers` (the multiplayer's) and `Showrooms` (below,
+  own. `Set aside` (the launcher's, deleted once an action's result is checked), `Downloading` and `Servers` (the
+  multiplayer's) and `Showrooms` (below,
   "Showrooms") are never mods, nor is a folder whose name starts with a dot; inside a mod, a folder whose name starts with a dot (`.git`, `.svn`) is left out. An empty folder,
   or one with nothing of the game in it, is not mounted. `log.txt` says why for each (`mods: <name>/: …`).
 - **Its place among the archives.** A folder stands where the zip it would be packed into stands (`MyMod\` as
   `MyMod.zip`), with the same rules: its series' files read first while its series is chosen, the conflicts, the last
   name winning. The launcher's Mods page lists it with the mark *folder*, and its switch turns it off as an archive's.
-- **A folder and an archive of the same name** (`Mods\MyMod\` beside `Mods\MyMod.zip` or `MyMod.7z`): the folder is
+- **A folder and an archive of the same name** (`Mods\MyMod\` beside `Mods\MyMod.zip`): the folder is
   read, since it is the one being edited, and the archive is not mounted. The log says so, the Mods page shows the
   archive greyed ("Not read: the folder MyMod of the same name is read in its place, offline"), and a car is never
   listed twice.
@@ -225,25 +319,30 @@ every series instead (since 4 December 2026). This is not rFactor's: by default 
 own showroom. For developers: [PORTING.md](PORTING.md), "The showroom picked (port choice)".
 
 - **The folder `Mods\Showrooms`.** The launcher makes it in each Open-rFactor copy when it starts, and Open-rFactor does
-  when it starts in a copy (or in the PS Vita's folder). Put a showroom there as you downloaded it: a zip, a 7z or a
-  folder, nothing to unpack. In your own rFactor installation nothing is written: make the folder yourself.
-- **A showroom pack** is a zip, a 7z or a folder of `Mods\Showrooms` that holds a `Vview.scn` somewhere inside (at any
+  when it starts in a copy (or in the PS Vita's folder). Put a showroom there as a zip or a folder, nothing to unpack.
+  A 7z or a RAR is not read: in an Open-rFactor copy the launcher converts it to `Showrooms\<its name>.zip` by itself
+  when it starts (above, "The Mods folder repaired at the start"), or with its **Convert…** button on the card; the
+  name stays, so a showroom you ticked stays ticked. In your own rFactor installation nothing is written: make the
+  folder yourself, and pack a 7z or a RAR again as a zip (or unpack it there).
+- **A showroom pack** is a zip or a folder of `Mods\Showrooms` that holds a `Vview.scn` somewhere inside (at any
   depth, whatever its case). The folder of that `Vview.scn` (the shallowest one) is the showroom's folder: its files are
   read from there and below, nothing else of the pack. Its name is its file's without the extension
-  (`Wind_Turbine_Showroom.7z`: `Wind_Turbine_Showroom`), or the folder's. A folder and an archive of the same name: the
-  folder is read. A RAR is not read (its licence does not allow it in Open-rFactor): unpack it into a folder there.
+  (`Wind_Turbine_Showroom.zip`: `Wind_Turbine_Showroom`), or the folder's. A folder and an archive of the same name: the
+  folder is read; of two archives of one name, the zip.
 - **Never a mod.** What `Mods\Showrooms` holds is never mounted as a mod, offline, online or on a dedicated server: none
   of its cars, tracks or series is read, and the multiplayer never lists, offers or sends it. It is read only as the
   showroom you pick. `log.txt` has one line per pack at the start (`mods: Showrooms/<name>: a showroom: its Vview.scn
   in …`).
-- **A showroom left at the top of `Mods`** (`Mods\Wind_Turbine_Showroom.7z`) is read as a mod, as before. When it holds a
+- **A showroom left at the top of `Mods`** (`Mods\Wind_Turbine_Showroom.zip`) is read as a mod, as before. When it holds a
   `Vview.scn` and no car, track or series (no VEH, GDB or rFm file), the launcher's Mods page says under it: "This mod
   seems to be a showroom: put it in Mods\Showrooms to choose it." Nothing is moved for you.
 - **Choosing it.** The launcher's Mods page, card **Showrooms**: "The mod's showroom (default)", then each pack by its
   name with its picture when it brings one (the first PNG, JPEG or BMP beside its `Vview.scn`, by name); tick one. It is
-  saved in the copy's `rfpc.ini` (`Showroom=<its name>`; no line: each series' own). **Open the folder** opens
-  `Mods\Showrooms`. A pack ticked that is no longer there: the menus show each series' own showroom until it comes back
-  (the card and `log.txt` say so).
+  saved in the copy's `rfpc.ini` (`Showroom=<its name>`; no line: each series' own). One is ticked at a time, as a
+  choice among options: "The mod's showroom (default)" is greyed while it is ticked: tick a pack to replace it, and
+  tick "The mod's showroom (default)" again to come back to each series' own. **Open the folder** opens `Mods\Showrooms`. A pack ticked that
+  is no longer there, or that is there but not read (a 7z or a RAR not yet converted): the menus show each series' own
+  showroom until it can be read (the card says so right under "The mod's showroom (default)", and `log.txt` too).
 - **What it changes.** The pack's `Vview.scn` is staged in place of the series' one, whatever the series: change series
   and the same showroom stays, your car in it.
 
@@ -305,9 +404,11 @@ writes, never into the mod's archive (an Open-rFactor copy only):
 
 ## On the PS Vita
 
-The same rules: put the archives in `ux0:data/rfvita/Mods` (zips only), or a mod's folder (above, "A mod as a
-folder"). There is no launcher there: to turn an archive off, move it into a subfolder of `Mods` (a folder that holds
-only archives is no mod: nothing of the game in it). A mod unpacked into the console's `GameData` or `rFm` is ignored, as on the PC,
+The same rules: put the archives in `ux0:data/rfvita/Mods` (zips only), or in its categories `Mods/Series` and
+`Mods/Locations` (above, "The categories of the Mods folder": the port makes them there), or a mod's folder (above, "A
+mod as a folder"). There is no launcher there: to turn an archive off, move it into a subfolder of `Mods` other than
+the categories, `Mods/Off` for one (a folder that holds only archives is no mod: nothing of the game in it). A mod
+unpacked into the console's `GameData` or `rFm` is ignored, as on the PC,
 and the launcher's PS Vita page never copies one there: put the mod's zip in the console's `Mods` folder yourself (the
 page does not copy `Mods` yet). A showroom goes into `ux0:data/rfvita/Mods/Showrooms` (a zip or a folder); there is
 no launcher to pick it: a `~Showroom=<its name>` line in your profile's `rfvita_options.ini` does.
@@ -317,10 +418,17 @@ no launcher to pick it: a `~Showroom=<its name>` line in your profile's `rfvita_
 - *The mod does not appear*: look for its `mods:` lines in `log.txt`. "not in Mods: ignored" means it is installed
   loose: put its archive in `Mods` (or pack its folder with the launcher's Mods page). "no game content found" means the
   archive holds no `GameData`, `rFm`, `Vehicles` or `Locations` folder and no car or track: check what is inside it.
+- *A mod says "Not read: Mods\… has the same name"*: two mods of one name lie in two places of `Mods` (its top,
+  `Mods\Series`, `Mods\Locations`); only the first is read. Rename one, or take it out.
+- *A track installed loose was not zipped* (an Open-rFactor copy): the window at the launcher's start said why: free
+  its name in `Mods`, close the program that holds one of its files, and start the launcher again. What the start did
+  (each track zipped and its loose files deleted, each mod moved into a category) is written, dated, in the copy's
+  `rfpc\mods.log`.
 - *A car looks wrong after adding a patch*: check the conflict lines (`mods: conflict: ...`): the archive of the
   series chosen wins over all; for the others, a loose file of the game wins, then the archive last in alphabetical
   order. The line `mods: the series' archive ...` says which archive is read first.
 - *The setting* (PC): `~Mod Archives` (the launcher's Mods page, or a `~Mod Archives=...` line in `rfpc.ini`, read when
-  the game starts): `2` zip and 7z (the default), `1` zip only, `0` none, the game's folders only, as rFactor.
-  `~Mods Folder Only` (the same page's switch, or a `~Mods Folder Only=...` line): `1` only rFactor's own content and
-  the archives of `Mods` (the default), `0` the mods installed loose read too, as rFactor.
+  the game starts): `1` the zips (the default), `0` none, the game's folders only, as rFactor. A 7z is never read
+  (since 8 December 2026; a `2` of earlier versions reads the zips alone).
+  The mods installed loose are always left out (since 8 December 2026): the `~Mods Folder Only=...` line of earlier
+  versions is no longer read, and `log.txt` says so.

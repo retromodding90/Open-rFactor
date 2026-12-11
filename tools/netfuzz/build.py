@@ -1,4 +1,5 @@
-# SPDX-License-Identifier: GPL-3.0-or-later
+# SPDX-License-Identifier: MPL-2.0
+# Copyright (c) 2026 retromodding90 and the Open-rFactor contributors
 """Builds and runs the multiplayer's fuzz targets (tools/netfuzz/netfuzz.c), without any file of the game.
 
     python -I tools/netfuzz/build.py [--out DIR] [--run SECONDS] [--seed N] [--libfuzzer]

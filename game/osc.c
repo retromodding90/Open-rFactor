@@ -1,4 +1,7 @@
-/* SPDX-License-Identifier: GPL-3.0-or-later */
+/* SPDX-License-Identifier: MPL-2.0 */
+/* Copyright (c) 2026 retromodding90 and the Open-rFactor contributors */
+/* The game's tree text files (osc.h): an OSC file parsed into nodes of keys, values and children, and read back by key.
+   */
 #include "osc.h"
 
 typedef struct Cursor {
@@ -6,6 +9,11 @@ typedef struct Cursor {
     size_t n;
     size_t i;
 } Cursor;
+
+/* A line ends at its CR or its LF. */
+static int at_line_end(char ch) {
+    return ch == '\n' || ch == '\r';
+}
 
 static void skip(Cursor *cur) {
     const char *text = cur->text;
@@ -19,7 +27,7 @@ static void skip(Cursor *cur) {
         }
         if (ch == '/' && i + 1 < n && text[i + 1] == '/') {
             i += 2;
-            while (i < n && text[i] != '\n' && text[i] != '\r') {
+            while (i < n && !at_line_end(text[i])) {
                 i++;
             }
             continue;
@@ -35,7 +43,7 @@ static char *read_key(Cursor *cur) {
     const char *text = cur->text;
     while (i < cur->n) {
         char ch = text[i];
-        if (ch == '=' || ch == '{' || ch == '}' || ch == '\r' || ch == '\n') {
+        if (ch == '=' || ch == '{' || ch == '}' || at_line_end(ch)) {
             break;
         }
         if (ch == '/' && i + 1 < cur->n && text[i + 1] == '/') {
@@ -62,13 +70,16 @@ static char *read_key(Cursor *cur) {
     }
 }
 
+/* A value: the text between its quotes, or the rest of its line without its comment. A quote left open ends with its
+   line, as in the game: some mods' menus have one and show all their pages there (PORTING, "Mod menus: a quote left
+   open, more layers and fonts"). */
 static char *read_value(Cursor *cur) {
     skip(cur);
     if (cur->i < cur->n && cur->text[cur->i] == '"') {
         size_t start;
         cur->i++;
         start = cur->i;
-        while (cur->i < cur->n && cur->text[cur->i] != '"') {
+        while (cur->i < cur->n && cur->text[cur->i] != '"' && !at_line_end(cur->text[cur->i])) {
             cur->i++;
         }
         {
@@ -84,7 +95,7 @@ static char *read_value(Cursor *cur) {
     }
     {
         size_t start = cur->i;
-        while (cur->i < cur->n && cur->text[cur->i] != '\n' && cur->text[cur->i] != '\r') {
+        while (cur->i < cur->n && !at_line_end(cur->text[cur->i])) {
             if (cur->text[cur->i] == '/' && cur->i + 1 < cur->n && cur->text[cur->i + 1] == '/') {
                 break;
             }

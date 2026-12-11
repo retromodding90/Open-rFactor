@@ -1,4 +1,5 @@
-/* SPDX-License-Identifier: GPL-3.0-or-later */
+/* SPDX-License-Identifier: MPL-2.0 */
+/* Copyright (c) 2026 retromodding90 and the Open-rFactor contributors */
 #pragma once
 
 /*
@@ -95,15 +96,14 @@ void display_menu_from_screen(const MenuMap *m, float px, float py, int *x, int 
    the bands, nothing can be clicked. */
 int display_mouse_to_menu(int px, int py, int *x, int *y);
 
-/* The cursor (§4.6, §9.2, §9.3). display_cursor_files hands the platform the four shapes the game loads (sub_4A7A40):
-   cursor0.cur .. cursor3.cur of OptionsDir (the interface's folder) where they exist, else the cursor resources 105 to
-   108 of the player's rFactor.exe (in the game folder given to display_load: read where it lies when the program
-   starts, never copied), else, in a copy made by Open-rFactor (which holds no rFactor.exe), the same resources its
-   installation kept as cursor files (plat_kept_cursors_dir), else the system's own (the port: no exe, or a machine that
-   cannot read it). display_cursor_show
-   sets it shown or hidden (visible in the menus and at the monitor, and in the car's Escape box; hidden in the car, on
-   the way to a session's load and during videos); display_cursor_wait gives shape 1 (waiting) during a blocking load
-   (an rFm's) and shape 0 again after it. Only a change reaches the platform. */
+/* The cursor (§4.6, §9.2, §9.3). display_cursor_files hands the platform the four shapes the game loads: cursor0.cur ..
+   cursor3.cur of OptionsDir (the interface's folder) where they exist, else the cursor resources 105 to 108 of the
+   player's rFactor.exe (in the game folder given to display_load: read where it lies when the program starts, never
+   copied), else, in a copy made by Open-rFactor (which holds no rFactor.exe), the same resources its installation kept
+   as cursor files (plat_kept_cursors_dir), else the system's own (the port: no exe, or a machine that cannot read it).
+   display_cursor_show sets it shown or hidden (visible in the menus and at the monitor, and in the car's Escape box;
+   hidden in the car, on the way to a session's load and during videos); display_cursor_wait gives shape 1 (waiting)
+   during a blocking load (an rFm's) and shape 0 again after it. Only a change reaches the platform. */
 void display_cursor_files(const char *ui_dir);
 void display_cursor_show(int visible);
 void display_cursor_wait(int on);
@@ -133,13 +133,13 @@ void display_loop_sleep(int focus);
 /* The "perf" lines (main.c): the loop's sleeps since the last call (us) and the frames it slept without the focus. */
 uint64_t display_sleep_take(unsigned *unfocused);
 /* The limiter Max Framerate (§6.2, §9.7), just before the frame is presented: F > 0 sleeps (1/F - elapsed) in whole
-   milliseconds (truncated, 1 s at most) when less than 1/F s went by since the limiter's last exit; F < 0 waits
-   (sleeps of 0) until 1/|F| s after it, 1 s at most. Nothing on the Vita (port choice ~No Frame Limiter).
-   display_limit before the main loop's frames (menus, driving, the Escape box): their presentation may drop the frame
-   with Delay Video Swap; display_limit_screen before any other presentation (loading screens, "Saving Replay", the
-   port's messages and its texture conversion, the start's still pictures): the same limiter on the same clock, the
-   presentation waits (the game presents every picture through its limiter, sub_48F070, and passes Delay Video Swap only
-   from the end of the main loop's frame, sub_48F620; spec 9.9). */
+   milliseconds (truncated, 1 s at most) when less than 1/F s went by since the limiter's last exit; F < 0 waits (sleeps
+   of 0) until 1/|F| s after it, 1 s at most. Nothing on the Vita (port choice ~No Frame Limiter). display_limit before
+   the main loop's frames (menus, driving, the Escape box): their presentation may drop the frame with Delay Video Swap;
+   display_limit_screen before any other presentation (loading screens, "Saving Replay", the port's messages and its
+   texture conversion, the start's still pictures): the same limiter on the same clock, the presentation waits (the game
+   presents every picture through its limiter, and passes Delay Video Swap only from the end of the main loop's frame;
+   spec 9.9). */
 void display_limit(void);
 void display_limit_screen(void);
 /* Step 5: the dedicated server paces its own loop (Dedicated Target Rate, main.c; spec_multijoueur 7.1): Max Framerate
@@ -171,18 +171,18 @@ int display_static_shadow_budget(void);
 /* SubViews = 2 (§3.2): while the zone is narrower than the surface, the main view takes the central third and two views
    LEFTVIEW and RIGHTVIEW the side thirds. rect[k] = x, y, w, h of view k (0 centre, 1 left, 2 right). Returns 3 then, 1
    otherwise (rect[0] the whole surface). The port draws the main view whole: the side views' projections the exe makes
-   (sub_4379A0) are not what the spec supposed (§9.10: as written they show nothing, and the engine may put a centred
-   projection in their place); what the game shows there is to be seen in the game itself before it is drawn. */
+   are not what the spec supposed (§9.10: as written they show nothing, and the engine may put a centred projection in
+   their place); what the game shows there is to be seen in the game itself before it is drawn. */
 int display_subviews(const UiZone *z, int sub_views, int rect[3][4]);
 /* Horizontal angle of a view of w x h pixels with vertical angle v (degrees): 2 atan(tan(v / 2) w / h) (§3.1). */
 float display_hfov(float v, float w, float h);
 
 /* Low Detail UI (§1.4, §9.11): the player file's key read now (bounded 0..1). With it, the game makes the menus' images
-   compressed textures (DXT5 for an image with alpha, DXT1 otherwise, sub_516600) and its bitmap fonts (menus, tooltip,
-   HUD, the cockpit's digital displays) 16-bit textures of 4 bits a channel (A4R4G4B4, sub_5E39C0). These change the
-   texels as the GPU would read them from those formats (the same picture on every machine): display_ui_image on an
-   image of the menus, display_ui_font on a font's sheet, each returning 1 when it changed the texels. The port choice
-   ~Full Color UI (the PC's option FullColorUI, off) leaves them at full colour. */
+   compressed textures (DXT5 for an image with alpha, DXT1 otherwise) and its bitmap fonts (menus, tooltip, HUD, the
+   cockpit's digital displays) 16-bit textures of 4 bits a channel (A4R4G4B4). These change the texels as the GPU would
+   read them from those formats (the same picture on every machine): display_ui_image on an image of the menus,
+   display_ui_font on a font's sheet, each returning 1 when it changed the texels. The port choice ~Full Color UI (the
+   PC's option FullColorUI, off) leaves them at full colour. */
 int display_low_detail_ui(void);
 int display_ui_image(uint8_t *rgba, int w, int h);
 int display_ui_font(uint8_t *rgba, int w, int h);

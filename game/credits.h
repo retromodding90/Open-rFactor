@@ -1,14 +1,14 @@
-/* SPDX-License-Identifier: GPL-3.0-or-later */
+/* SPDX-License-Identifier: MPL-2.0 */
+/* Copyright (c) 2026 retromodding90 and the Open-rFactor contributors */
+/* EXIT GAME's credits (APP_ANIMATION_CREDITS, spec_menus_avant_piste 2.2): the lines of OptionsDir\credits.txt scroll
+   up the gizmo's box; "More Credits" (Toggle Credits) shows the mod's, OptionsDir\<rFm file name without
+   extension>CREDITS.txt. <GRAPHIK> takes the next line as a picture of the menu's MAS files (uilogo.mas), <TITEL> and
+   <UNTERTITEL> the next line as a title and a subtitle (the attribute's second and third fonts, M), any other line is
+   text (first font); a line "<your name here>" becomes the name of a profile drawn at random. */
 #pragma once
 
 #include "menu.h"
 
-/* EXIT GAME's credits (APP_ANIMATION_CREDITS, spec_menus_avant_piste 2.2; sub_4E2830, sub_4E2320 as landmarks): the
-   lines of OptionsDir\credits.txt scroll up the gizmo's box; "More Credits" (Toggle Credits) shows the mod's,
-   OptionsDir\<rFm file name without extension>CREDITS.txt. <GRAPHIK> takes the next line as a picture of the menu's MAS
-   files (uilogo.mas), <TITEL> and <UNTERTITEL> the next line as a title and a subtitle (the attribute's second and
-   third fonts, M), any other line is text (first font); a line "<your name here>" becomes the name of a profile drawn
-   at random. */
 void credits_draw(const Gizmo *g, const Attribute *a, int w, int h);
 /* The page was opened: the credits start again from the bottom of the box. */
 void credits_reset(void);

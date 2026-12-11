@@ -1,22 +1,18 @@
-/* SPDX-License-Identifier: GPL-3.0-or-later */
-#pragma once
-
-#include <stddef.h>
-#include <stdint.h>
-
+/* SPDX-License-Identifier: MPL-2.0 */
+/* Copyright (c) 2026 retromodding90 and the Open-rFactor contributors */
 /*
  * The animated pit crew (a function of the port, not of the game: docs/PORTING.md "Animated pit crew").
  *
- * The game's own crew is one still instance of STARTBOX.GMT (spec_stands 8.2, 8.3; track.c actors_load, race.c
- * capture_crew). When a crew set is installed (a folder of the port's own, never the game's files: crew.ini and glTF 2.0
- * binary models, read with cgltf), the port's choice ~Animated Pit Crew (port.h) draws it in place of that instance:
- * for the same car (the local player's), at the same moments (shown from the stop's request or the lane's entry until
- * the stop's state is 0 again), placed on the stall and then on the car where the game re-poses its crew at the
- * service's start (sub_562CA0 -> sub_55C170), each man's clips timed on the service's own times (spec_stands 11). The
- * simulation is never read for anything but what race.c gives in CrewView, and nothing is written back: the service,
- * its durations and the jacks stay the game's, except with ~Pit Crew Sets The Minimum Stop (port.h, crew_min_stop
- * below): then the service waits for the men's gestures, the one place where the set's clips reach the simulation,
- * through the times race.c and ai.c give their stops. Without a set, or with the choice at 0, nothing changes.
+ * The game's own crew is one still instance of STARTBOX.GMT (spec_stands 8.2, 8.3; track_pits.c actors_load,
+ * race_capture.c capture_crew). When a crew set is installed (a folder of the port's own, never the game's files:
+ * crew.ini and glTF 2.0 binary models, read with cgltf), the port's choice ~Animated Pit Crew (port.h) draws it in
+ * place of that instance: for the same car (the local player's), at the same moments (shown from the stop's request or
+ * the lane's entry until the stop's state is 0 again), placed on the stall and then on the car where the game re-poses
+ * its crew at the service's start, each man's clips timed on the service's own times (spec_stands 11). The simulation
+ * is never read for anything but what race.c gives in CrewView, and nothing is written back: the service, its durations
+ * and the jacks stay the game's, except with ~Pit Crew Sets The Minimum Stop (port.h, crew_min_stop below): then the
+ * service waits for the men's gestures, the one place where the set's clips reach the simulation, through the times
+ * race.c and ai.c give their stops. Without a set, or with the choice at 0, nothing changes.
  *
  * Content: the installed sets (the first by name, and the first of each car kind, crew.ini [Set] Kind: Open, Closed,
  * Stock), each loaded once at the track's load and shared by every instance (skeleton, meshes, materials, clips);
@@ -24,6 +20,10 @@
  * set (its car's kind). Slot 0 is the local player's car (as the game); with ~AI Pit Crews (port.h) slot
  * CREW_SLOT_AI(i) is AI car i's own crew at its own stall.
  */
+#pragma once
+
+#include <stddef.h>
+#include <stdint.h>
 
 #define CREW_SLOT_AI(i) (1 + (i))
 /* CrewView.ended's reasons. */
@@ -33,7 +33,7 @@
    generic slots 8 to 11 (spec_modeles_voiture 6.1). */
 #define CREW_LIVERY_SLOTS 4
 #define CREW_LIVERY_FIRST 8
-/* The garage's front along a stall (CrewView.front, race.c crew_front_fill): ray k at CREW_FRONT_FROM - k x
+/* The garage's front along a stall (CrewView.front, race_capture.c crew_front_fill): ray k at CREW_FRONT_FROM - k x
    CREW_FRONT_STEP m ahead of the stall's mark (behind it once negative), CREW_FRONT_HIGH m above the mark, looking
    across towards the stall's garage as far as CREW_FRONT_REACH m. The port's own measures: rays a quarter of a metre
    apart from 8 m ahead of the mark to 8 m behind it (a car and its crew, a lollipop man turned ahead of the nose), at a
@@ -44,7 +44,13 @@
 #define CREW_FRONT_HIGH 1.0f
 #define CREW_FRONT_REACH 10.0f
 
-/* What the race gives an instance at each frame (race.c capture_crew), the session's clock and the stall's frame. */
+/* The windscreen's heights the crew is given (CrewView.scr_h): a grid this many points each way. */
+#define CREW_SCR_N 8
+/* m: an end of a car whose dents add up to this depth is one its damage crew mends (CrewView.dent_ends) */
+#define CREW_DENT_MEND_M 0.01f
+
+/* What the race gives an instance at each frame (race_capture.c capture_crew), the session's clock and the stall's
+   frame. */
 typedef struct CrewView {
     int shown;          /* the game's crew is shown (the stop asked or the car in the lane for the stall, until state 0) */
     int drawn;          /* it is in this frame's views: every view draws the game's crew while it is shown (at the wheel,
@@ -82,6 +88,43 @@ typedef struct CrewView {
     float filler_w[2][3];
     int filler_ok;
     int plan_mask, plan_ok; /* the tyres the stop will change, known from the request (bit per wheel, LF RF LR RR) */
+    /* The GT set's own men (crew_jobs.c). The stop's repair: the pit menu's DAMAGE line (repair_level: 0 none, 1 the
+       body, 2 with the suspension; known from the request), the game's time for it once the service has started
+       (repair_t), the suspension's share of it (susp > 0: the corner men come). The car's pieces knocked off and those
+       hanging now (physics.h PHYS_GONE_* bits), its body (spin.h: 0 the player's), its model's frame in the world now
+       (model_m, column-major) and the middle of its front wheels on its model (front_mid). Its pieces the damage crew
+       may replace (piece[]: a wing or DEBRIS across the car's middle at one end, end 0 the front, 1 the rear, and the
+       others by the half of the car they are in, side; its pivot on the model and its middle from front_mid, model
+       axes, z back). Its back (back_rel: its rearmost point, back
+       from front_mid) and its windscreen (~Rain Windscreen's measure, scr_ok 0 none: its plane's point from front_mid,
+       then across it level towards the car's left, up its slope and outward, model axes; the glass's span on it, across
+       from and to, up from and to; its height over the plane at CREW_SCR_N x CREW_SCR_N points of that span, up by
+       rows). */
+    int repair_level;
+    float repair_t, susp;
+    unsigned gone, semi;
+    unsigned cut; /* the halves the air tore off its pieces (physics.h PhysHub.cut: 2 bits a piece; in semi too) */
+    int body;
+    float model_m[16], front_mid[3];
+    int npiece;
+    struct {
+        int bit, end;
+        int side; /* a piece off the car's middle or between its ends (a skirt, a fender): its half's end crew takes
+                     it only hanging (race_capture.c crew_view_jobs, the drawn view's alone) */
+        float pivot[3], mid[3];
+        float lo_z, hi_z; /* its front and back along the car (from front_mid, model axes, z back) */
+    } piece[14];
+    float back_rel;
+    int back_ok;
+    /* The body's dents since its last repair (the drawing's deformation of the car, spin_body_dents): the ends whose
+       dents are CREW_DENT_MEND_M deep or more in all (bit 0 the front half of the car, 1 the rear one: split at the
+       middle of its wheelbase), and their middle (weighted by depth, from front_mid, model axes, z back). */
+    int dent_ends;
+    float dent_mid[2][3];
+    float mid_z; /* the middle of its wheelbase on its model (z back): the ends' split */
+    float scr[12], scr_span[4], scr_h[CREW_SCR_N * CREW_SCR_N];
+    float scr_side; /* the body's half width by the glass's low edge (model frame), m; < 0 unknown */
+    int scr_ok;
     /* The car where it is now, as it is drawn (its model's placement in the world, column-major) and its model's box:
        the men never stand inside it (a car parked in its garage, where their garage idles are); box_ok 0 unknown. */
     float car_m[16], box_lo[3], box_hi[3];
@@ -107,20 +150,31 @@ typedef struct CrewView {
     /* The stall's garage front (the port's measure, made once a call): for each ray (CREW_FRONT_N), the distance from the
        stall's centre line across to the first face of the track's walls towards its garage (track_collide: the faces the
        cars collide with), < 0 none within CREW_FRONT_REACH; front_ok 0 not measured. A lollipop man's post inside it is
-       turned about the stall's mark (crew.c front_turns). */
+       turned about the stall's mark (crew_frame.c front_turns). */
     float front[CREW_FRONT_N];
     int front_ok;
+    /* The pit lane's fast lane beside the stall (the port's measure from the AIW, made once a call: race_capture.c
+       crew_lane_edge): its edge as a distance across from the stall's centre line, away from the garage; no man nor
+       anything he lays down goes past it. lane_ok 0 unknown. */
+    float lane_edge;
+    int lane_ok;
+    /* The stall's box along the pit lane (the port's measure from the track's pit spots, race_capture.c crew_box_ends):
+       half the distance from the stall's mark to the next stall's of its row ahead and behind, m; <= 0 none within
+       reach. No man nor anything he lays down goes past them from his car's middle (the neighbours' boxes). */
+    float box_ahead, box_behind;
 } CrewView;
 
 /* ~Pit Crew Sets The Minimum Stop (port.h): the stop never shorter than the crew's gestures. The simulation gives the
-   service as the game times it (its start, release, each wheel's lifted window, the fuel's flow) and the crew's call; the
-   set of the car's kind gives the times its men's work needs at the speed the set plays it (an open-wheel set's: ~Pit
-   Crew Open-Wheel Pace): each changed wheel's man from the service's start (or his arrival from the garage) through his
-   close and his work, within his wheel's lifted window; the fuel man plugged before the flow and out after it; the
-   lollipop up once the work is done. Out: each wheel's jacks held up until (never before the game's drop), the flow's
-   start (never before the game's) and the release (never before the game's). Reads only the sets' clip lengths, fixed
-   from the track's load: callable from the simulation's step. 0 when no set is loaded or the choice is off (the times
-   left as they are). */
+   service as the game times it (its start, release, each wheel's lifted window, the fuel's flow) and the crew's call;
+   the set of the car's kind gives the times its men's work needs at the speed the set plays it (an open-wheel set's:
+   ~Pit Crew Open-Wheel Pace): each changed wheel's man from the service's start (or his arrival from the garage)
+   through his close and his work, within his wheel's lifted window; the fuel man plugged before the flow and out after
+   it; the lollipop up once the work is done; a set with TyresAfterFuel (the GT stop) has the jacks' law itself wait
+   until the fuel man's nozzle is out, the air-jack man's lance is in and, for a repair of the suspension, the corner
+   men are clear of the front wheels (crew_jobs.c jobs_lift_ready). Out: each wheel's jacks held up until (never before
+   the game's drop), the jacks' law's delay, the flow's start (never before the game's) and the release (never before
+   the game's). Reads only the sets' clip lengths, fixed from the track's load: callable from the simulation's step. 0
+   when no set is loaded or the choice is off (the times left as they are). */
 typedef struct CrewStop {
     int kind;             /* the car's kind (~Pit Crew Car Kind: 1 open, 0 closed, 2 a stock car, -1 unknown): its set */
     int stopgo;           /* a stop/go served alone (the lollipop man) */
@@ -128,13 +182,24 @@ typedef struct CrewStop {
     float call;           /* the crew's call (< 0 unknown: the men taken as ready) */
     float app;            /* the car's approach (CrewView.app), < 0 unknown */
     float t0, release;    /* the game's service */
-    float up[4], down[4]; /* each wheel's lifted window (LF RF LR RR); down <= up: its tyre is not changed */
+    float up[4], down[4]; /* each wheel's lifted window (LF RF LR RR); down <= up: its tyre is not changed. In, and out
+                             moved later by lift_delay */
     float fuel0, fuel1;   /* the fuel's flow; fuel1 <= fuel0: none */
     /* out */
     float hold[4];        /* each wheel's jacks up until (its down when the game's window is enough; 0 not changed) */
+    float lift_delay;     /* the jacks' law started that much later (TyresAfterFuel: the tyres once the fuel is in) */
+    int one_lift;         /* a set whose air-jack man plugs a lance in (the GT set's): the whole car up as one, from the
+                             first wheel's lift to the last one's drop (ai.h jacks_one_lift, jacks_one_window) */
     float fuel_t0;        /* the flow's start */
     float until;          /* the release */
     float pace;           /* the speed the set plays the gestures at */
+    /* the game's repair (CrewView.repair_t, from the service's start) and the ends of the car its damage crew replaces
+       pieces of (bit 0 the front, bit 1 the rear: crew_job_ends), bits 2 and 3 those of them with a piece still
+       hanging to take off, bits 4 to 7 the front's rounds and 8 to 11 the rear's (crew_job_rounds: race_capture.c
+       crew_car_ends) */
+    float repair_t;
+    int repair_ends;
+    int susp_job;         /* the repair mends the suspension: the corner men work (crew_jobs.c) */
     char set[64];         /* the set's name (journal) */
 } CrewStop;
 int crew_min_stop(CrewStop *s);
@@ -164,7 +229,8 @@ void crew_set(int slot, const CrewView *v);
 void crew_hold(int slot, int near);
 /* ~Pit Crew Team Colours (port.h): the colours of a slot's car (0 the local player's, CREW_SLOT_AI(i) AI car i's) from its
    livery's body map (the generic slot wccarbody's file, its name and bytes, as the car finds it), and the maps of its
-   crew's set (its car's kind: CrewView.kind) coloured with them on the materials crew.ini TeamSuit= and TeamHelmet= name.
+   crew's set (its car's kind: CrewView.kind) coloured with them on the materials crew.ini TeamSuit=, TeamHelmet= and
+   TeamTool= name.
    Once per car at its load (the caller keeps what it gave); no colours (no map, the choice at 0, no set loaded, a set
    without those keys): the set's own maps. */
 void crew_team_livery(int slot, int kind, const char *file, const uint8_t *data, size_t size);
@@ -189,13 +255,61 @@ void crew_draw(const CrewDrawCtx *ctx);
    the caller sets the wheel's centre at that weight to the track's height there + the real wheel's own extent down
    (its radius and half width along its axle) + the lift; 1 for a wheel resting on the ground. */
 int crew_wheel_carry(int slot, int corner, float places[2][16], float ground[2][2], int *hidden);
+int crew_wheel_place(int slot, int corner, const float w[3], const float axle[3], float at[3], float hub[3],
+                     float *yaw);
+/* The damage crew's pieces (crew_jobs.c): the car's own pieces its men carry, lay down or have fitted, each as its
+   object is drawn (spin_draw_piece: the PHYS_GONE_* bit, the place of its pivot and its axes, column-major), the
+   instance's slot with it. At most cap; their number. Valid after the frame's crew_set calls. */
+typedef struct CrewPiece {
+    int slot, bit;
+    int half;      /* the half of it left (1 low, 2 high: the air tore the other off), 0 the whole piece */
+    unsigned gone; /* the car's pieces not drawn with it (those drawn apart, those still off the car) */
+    float pos[3], rot[9];
+} CrewPiece;
+int crew_pieces(CrewPiece *out, int cap);
+/* The pieces of a slot's car the drawing leaves out this frame (PHYS_GONE_* bits): those its damage crew is replacing,
+   until the new one is fitted (the car's own, an AI's put back at its service's start, waits for it). */
+unsigned crew_hidden_parts(int slot);
+/* The ends of a slot's car its damage crew has mended in the drawing by now (bit 0 the front, bit 1 the rear: its new
+   pieces fitted, its dents beaten out), and the split between them (mid_z: the middle of its wheelbase, model axes, z
+   back); 0 none. The car's soft panels at those ends are drawn at rest from then (spin_car_soft_mend). */
+unsigned crew_mended_ends(int slot, float *mid_z);
+/* The ends of a car whose pieces its damage crew replaces (bit 0 the front, bit 1 the rear): of a CrewView's pieces
+   (crew_view_jobs), those knocked off or hanging (PHYS_GONE_* bits). */
+int crew_job_ends(const CrewView *v, unsigned parts);
+/* The rounds of an end's damage crew (end 0 the front, 1 the rear) for a CrewView's pieces knocked off or hanging
+   (parts): one piece a round, one after the other, the last of CREW_BODY_ROUNDS taking the rest; bits[t] (none: NULL)
+   the pieces of round t. Returns the rounds (0: none). */
+#define CREW_BODY_ROUNDS 4
+int crew_job_rounds(const CrewView *v, unsigned parts, int end, unsigned *bits);
 /* The tail of the "prof pitcrew:" line (port tool): instances and men drawn, bones, triangles, the time of the steps
    and poses and of the draws, per frame; resets the counts. */
 void crew_prof_tail(char *out, size_t cap, int frames);
 /* Test word "crewmirror" (autotest.txt): the crew mirrored whatever the garage's side (a test of the mirrored crew). */
 void crew_test_mirror(int on);
-/* Test word "crewlogall" (autotest.txt): the AI cars' crews' detailed journal too (their wheels, tools, props). */
+/* Test word "crewlogall" (autotest.txt): the AI cars' crews' detailed journal too (their wheels, tools, props), all 1;
+   "crewposeall" (all 2): with every crew posed and checked even out of the views (the census of every stop). */
 void crew_test_journal(int all);
+/* Test word "crewground" (autotest.txt): each frame, each wheel lying on the ground in the journal (its place in the
+   world, where the clips would put it, the car's hub's height). */
+void crew_test_ground(int on);
+/* Test word "crewlift" (autotest.txt): every 0.1 s of a service the car's four hubs' heights in the journal (the jacks'
+   lift as the crew sees it: an air-jack set lifts the whole car as one). */
+void crew_test_lift(int on);
+/* Test word "crewposes" (port tool): the player's crew's bones written each frame of the service to
+   <port dir>/crew_poses.bin, for the anatomy's figures of what the game draws (tools/pitcrew/check.py --poses). */
+void crew_test_poses(int on);
+/* Port tool (test word "crewcam=", main_cmdtest.c): a view of the man of the role named of the crew of slot ("stall":
+   its mark, facing the stall's front), cam: from az degrees round from his front (towards his left, or his right when
+   the car's middle is on his left), dist metres from his hips, h metres over the ground, the view's point moved ahead
+   metres along his front (eye and target in the world); solo: he is drawn alone from then on (every crew's other men
+   hidden); 0 when he is not drawn. */
+int crew_test_view(int slot, const char *role, const float cam[4], int solo, float eye[3], float target[3]);
+/* Port tool (the men's sheets, main_cmdtest.c): whether the line from eye to at (world) of a view of the crew of slot
+   is clear of its car (its model's box, but for the line's last 0.45 m) and of the fuel trolley drawn, and the eye out
+   of its garage (on the lane's side of the garage's front) or inside it within its ends and no deeper than at or 1 m
+   past its front (its walls inside are not the track's collision faces); 1 without that crew. */
+int crew_test_view_clear(int slot, const float eye[3], const float at[3]);
 /* Port tool (test word "crewpics=", main.c): an instance's moments on the session's clock: t[0] the clock it last saw,
    t[1] its service's start, t[2] its release, t[3] when it went away (its men no longer shown), t[4] when it was called.
    Bit k of the result: t[k] is known. */

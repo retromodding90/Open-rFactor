@@ -1,4 +1,12 @@
-/* SPDX-License-Identifier: GPL-3.0-or-later */
+/* SPDX-License-Identifier: MPL-2.0 */
+/* Copyright (c) 2026 retromodding90 and the Open-rFactor contributors */
+/* The Internet list (netfind.h). Everything runs on the main thread (net_frame), but the names of the public bootstrap
+   nodes, resolved once on a thread of their own (a name server may take seconds: the frame never waits for it).
+
+   IPv6 (docs/MULTIPLAYER.md, "Step 4: IPv6"; BEP 32): the DHT's socket carries both families when the machine has
+   IPv6 (plat.h's PLAT_UDP_BOTH), and the port runs one node per family on it (one routing table and one identifier
+   each, siblings: each asks for and gives the other's nodes with BEP 32's "want"); the announces, the lookups and the
+   rendezvous run on both; the caches hold both families' addresses. */
 #include "netfind.h"
 
 #include "common.h"
@@ -15,14 +23,6 @@
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
-
-/* The Internet list (netfind.h). Everything runs on the main thread (net_frame), but the names of the public bootstrap
-   nodes, resolved once on a thread of their own (a name server may take seconds: the frame never waits for it).
-
-   IPv6 (docs/MULTIPLAYER.md, "Step 4: IPv6"; BEP 32): the DHT's socket carries both families when the machine has
-   IPv6 (plat.h's PLAT_UDP_BOTH), and the port runs one node per family on it (one routing table and one identifier
-   each, siblings: each asks for and gives the other's nodes with BEP 32's "want"); the announces, the lookups and the
-   rendezvous run on both; the caches hold both families' addresses. */
 
 #define CACHE_NODES 500      /* the DHT's nodes kept in dht_nodes.txt (the good ones: BEP 5's practice, a few hundred) */
 #define SAVE_EVERY 30.0      /* the caches written again (the first time 15 s after the start) */
@@ -120,17 +120,10 @@ static int probe_item(int f, int s, long long seq, const uint8_t *v, int v_len);
 static void srec_frame(double now);
 
 static void say(const char *fmt, ...) {
-    char line[320];
     va_list ap;
-    if (!g_io.log) return;
     va_start(ap, fmt);
-    vsnprintf(line, sizeof(line), fmt, ap);
+    log_vline(g_io.log, 320, fmt, ap);
     va_end(ap);
-    g_io.log(line);
-}
-
-static int addr_eq(const PlatAddr *a, const PlatAddr *b) {
-    return na_eq(a, b);
 }
 
 /* An address usable here: the loopback in a test, else the Internet's. */
@@ -167,17 +160,13 @@ static Dht *dht_of(const PlatAddr *a) {
 
 /* ---- the files of the port's folder ---- */
 
-static void path_of(const char *name, char *out, size_t cap) {
-    snprintf(out, cap, "%s/%s", plat_port_dir(), name);
-}
-
 /* Each line of a small text file of the port's (at most 64 KiB, lines of LINE_MAX bytes, longer ones skipped). */
 static int lines_read(const char *name, void (*fn)(const char *line)) {
     char path[PATH_CAP], line[LINE_MAX + 1];
     uint8_t *d = 0;
     size_t n = 0, i, k = 0;
     int skip = 0;
-    path_of(name, path, sizeof(path));
+    port_dir_path(path, sizeof(path), name);
     if (!read_file(path, &d, &n) || !d) return 0;
     if (n > 65536) n = 65536;
     for (i = 0; i <= n; i++) {
@@ -219,7 +208,7 @@ static void seen_line(const char *l) {
     if (strncmp(l, "server ", 7) != 0 || g_seen_n >= SEEN_MAX) return;
     if (sscanf(l + 7, "%63s %d", addr, &misses) < 1 || !addr_parse(addr, &a)) return;
     if (misses < 0 || misses > SEEN_MISSES) return;
-    for (k = 0; k < g_seen_n && !addr_eq(&g_seen[k].a, &a); k++) {
+    for (k = 0; k < g_seen_n && !na_eq(&g_seen[k].a, &a); k++) {
     }
     if (k < g_seen_n) return;
     g_seen[g_seen_n].a = a;
@@ -252,7 +241,7 @@ void netfind_save(void) {
         }
         c += m;
     }
-    path_of("dht_nodes.txt", path, sizeof(path));
+    port_dir_path(path, sizeof(path), "dht_nodes.txt");
     /* a node cache without any node is not written over one that has some (a run with no network) */
     if (c > 0 && n < cap) write_file(path, out, n);
     n = 0;
@@ -261,7 +250,7 @@ void netfind_save(void) {
         na_text(&g_seen[k].a, a, sizeof(a));
         n += (size_t)snprintf(out + n, cap - n, "server %s %d\n", a, g_seen[k].misses);
     }
-    path_of("servers_seen.txt", path, sizeof(path));
+    port_dir_path(path, sizeof(path), "servers_seen.txt");
     if (n < cap) write_file(path, out, n);
     free(out);
     g_seen_dirty = 0;
@@ -284,7 +273,7 @@ static void io_found(void *ctx, int s, const uint8_t key[DHT_ID], const PlatAddr
             int j;
             /* (this server's own address, its proof, is no client) */
             for (j = 0; j < g_rdv_own_n; j++) {
-                if (addr_eq(peer, &g_rdv_own[j])) return;
+                if (na_eq(peer, &g_rdv_own[j])) return;
             }
             g_rdv_found++;
             if (g_io.rendezvous) g_io.rendezvous(peer);
@@ -779,7 +768,7 @@ void netfind_announce(int on, int port, int implied, int introducer, double now)
 void netfind_seen(const PlatAddr *query, double now) {
     int k;
     if (!g_on) return;
-    for (k = 0; k < g_seen_n && !addr_eq(&g_seen[k].a, query); k++) {
+    for (k = 0; k < g_seen_n && !na_eq(&g_seen[k].a, query); k++) {
     }
     if (k == g_seen_n) {
         if (g_seen_n >= SEEN_MAX) {
@@ -825,18 +814,6 @@ int netfind_has_v6(void) {
     return g_on && F[1].d != 0;
 }
 
-int netfind_stats(char *out, int cap) {
-    DhtStats a, b;
-    if (!g_on || cap <= 0) return 0;
-    dht_stats(F[0].d, &a);
-    memset(&b, 0, sizeof(b));
-    if (F[1].d) dht_stats(F[1].d, &b);
-    return snprintf(out, (size_t)cap,
-                    "dht: %d good node(s) of %d (IPv6 %d of %d), datagrams in %u out %u, refused %u, answered %u (limited %u), lookups %d, stored %d key(s)",
-                    a.good, a.known, b.good, b.known, a.in + b.in, a.out + b.out, a.refused + b.refused, a.answered + b.answered, a.limited + b.limited,
-                    a.searches + b.searches, a.stored_keys + b.stored_keys);
-}
-
 /* ---- the rendezvous (netfind.h) ---- */
 
 void netfind_rdv_key(const PlatAddr *server_query, uint8_t key[DHT_ID]) {
@@ -851,7 +828,7 @@ void netfind_rdv_key(const PlatAddr *server_query, uint8_t key[DHT_ID]) {
 int netfind_rdv_proven(const PlatAddr *server_query) {
     int k;
     for (k = 0; k < RDV_ASKS; k++) {
-        if (g_rdv_ask[k].on && addr_eq(&g_rdv_ask[k].server, server_query)) return !g_rdv_ask[k].need || g_rdv_ask[k].proven;
+        if (g_rdv_ask[k].on && na_eq(&g_rdv_ask[k].server, server_query)) return !g_rdv_ask[k].need || g_rdv_ask[k].proven;
     }
     return -1;
 }
@@ -860,7 +837,7 @@ int netfind_rdv_ask(const PlatAddr *server_query, int port, int need_proof, doub
     int k, free_k = -1;
     if (!g_on || !dht_of(server_query)) return 0;
     for (k = 0; k < RDV_ASKS; k++) {
-        if (g_rdv_ask[k].on && addr_eq(&g_rdv_ask[k].server, server_query)) {
+        if (g_rdv_ask[k].on && na_eq(&g_rdv_ask[k].server, server_query)) {
             /* (an ask begun before its proof, proven since: no proof needed any more) */
             if (!need_proof) g_rdv_ask[k].need = 0;
             return 1;
@@ -897,7 +874,7 @@ int netfind_rdv_ask(const PlatAddr *server_query, int port, int need_proof, doub
 void netfind_rdv_stop(const PlatAddr *server_query) {
     int k;
     for (k = 0; k < RDV_ASKS; k++) {
-        if (g_rdv_ask[k].on && addr_eq(&g_rdv_ask[k].server, server_query)) {
+        if (g_rdv_ask[k].on && na_eq(&g_rdv_ask[k].server, server_query)) {
             g_rdv_ask[k].on = 0;
             dht_search_stop(dht_of(server_query), g_rdv_ask[k].search);
         }
@@ -910,7 +887,7 @@ void netfind_rdv_serve(const PlatAddr *own, int n, double now) {
     if (!g_on) return;
     if (n > RDV_OWN) n = RDV_OWN;
     same = n == g_rdv_own_n;
-    for (k = 0; k < n && same; k++) same = addr_eq(&own[k], &g_rdv_own[k]);
+    for (k = 0; k < n && same; k++) same = na_eq(&own[k], &g_rdv_own[k]);
     if (same) return;
     for (k = 0; k < g_rdv_own_n; k++) {
         if (dht_of(&g_rdv_own[k])) dht_search_stop(dht_of(&g_rdv_own[k]), g_rdv_poll[k]);
@@ -969,10 +946,6 @@ void netfind_moved(double now) {
     say("dht: the node's datagrams leave from another socket now: what the nodes saw of its address forgotten, its lookups begun again");
 }
 
-int netfind_usable(const PlatAddr *a) {
-    return addr_usable(a);
-}
-
 /* ---- the players who met (docs/MULTIPLAYER.md, "The DHT made reliable"; netfind.h) ----
    This machine's key (ed25519, made once, kept in the port's folder: player_key.txt), its signed record in the DHT
    (BEP 44: where its DHT socket is as the nodes see it, whether it hosts), and the players it met (players_met.txt:
@@ -1013,7 +986,7 @@ static void key_load(void) {
     size_t n = 0;
     int ok = 0;
     if (g_key_ok) return;
-    path_of("player_key.txt", path, sizeof(path));
+    port_dir_path(path, sizeof(path), "player_key.txt");
     if (read_file(path, &d, &n) && d && n >= 69 && n < sizeof(line)) {
         memcpy(line, d, n);
         line[n] = 0;
@@ -1047,14 +1020,6 @@ int netfind_player_sign(const uint8_t *msg, size_t n, uint8_t sig[64]) {
     return 1;
 }
 
-static int key_zero(const uint8_t k[32]) {
-    int i;
-    for (i = 0; i < 32; i++) {
-        if (k[i]) return 0;
-    }
-    return 1;
-}
-
 static int met_find(const uint8_t key[32]) {
     int k;
     for (k = 0; k < g_met_n; k++) {
@@ -1073,7 +1038,7 @@ static void met_line(const char *l) {
         g_met_cur = -1;
         name[0] = 0;
         if (g_met_n >= MET_MAX || sscanf(l + 7, "%64s %lld %d %23s", hex, &t, &host, name) < 3 || strlen(hex) != 64 || !hex_get(hex, key, 32) ||
-            key_zero(key) || met_find(key) >= 0)
+            bytes_all_zero(key, 32) || met_find(key) >= 0)
             return;
         k = g_met_n++;
         memset(&g_met[k], 0, sizeof(g_met[k]));
@@ -1121,7 +1086,7 @@ static void met_save(void) {
             n += (size_t)snprintf(out + n, cap - n, "at %s\n", a);
         }
     }
-    path_of("players_met.txt", path, sizeof(path));
+    port_dir_path(path, sizeof(path), "players_met.txt");
     if (n < cap) write_file(path, out, n);
     free(out);
     g_met_dirty = 0;
@@ -1129,7 +1094,7 @@ static void met_save(void) {
 
 void netfind_met(const uint8_t key[32], const char *name, int host, const PlatAddr *addr, int n) {
     int k, j, i;
-    if (!key || key_zero(key)) return;
+    if (!key || bytes_all_zero(key, 32)) return;
     key_load();
     if (g_key_ok && memcmp(key, g_pk, 32) == 0) return;
     met_load();
@@ -1158,7 +1123,7 @@ void netfind_met(const uint8_t key[32], const char *name, int host, const PlatAd
             if (addr[j].port && addr_usable(&addr[j])) all[m++] = addr[j];
         }
         for (j = 0; j < g_met[k].an && m < 4; j++) {
-            for (i = 0; i < m && !addr_eq(&all[i], &g_met[k].a[j]); i++) {
+            for (i = 0; i < m && !na_eq(&all[i], &g_met[k].a[j]); i++) {
             }
             if (i == m) all[m++] = g_met[k].a[j];
         }
@@ -1459,7 +1424,7 @@ static void srec_frame(double now) {
         uint8_t v[DHT_ITEM_V];
         int n;
         if (!d) continue;
-        if (!addr_eq(&g_srec_at[k], &g_rdv_own[k])) {
+        if (!na_eq(&g_srec_at[k], &g_rdv_own[k])) {
             /* a new address: put at once, its tie stored at once */
             g_srec_at[k] = g_rdv_own[k];
             g_srec_next[k] = g_srec_bind_next[k] = g_srec_last[k] = 0;
@@ -1526,7 +1491,7 @@ int netfind_server_probe(const PlatAddr *a, double now) {
     uint8_t sk[64], pk[32];
     if (!g_on || !(d = dht_of(a))) return 0;
     for (k = 0; k < PROBES; k++) {
-        if (g_probe[k].on && addr_eq(&g_probe[k].a, a)) {
+        if (g_probe[k].on && na_eq(&g_probe[k].a, a)) {
             /* (a probe over without a record tried again after 8 s: the server may put it since) */
             if (g_probe[k].state != 4 || now - g_probe[k].end_t < 8.0) return 1;
             free_k = k;

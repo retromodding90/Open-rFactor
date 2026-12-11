@@ -1,4 +1,5 @@
-/* SPDX-License-Identifier: GPL-3.0-or-later */
+/* SPDX-License-Identifier: MPL-2.0 */
+/* Copyright (c) 2026 retromodding90 and the Open-rFactor contributors */
 /* The multiplayer's fuzz targets (docs/MULTIPLAYER.md, "Security for this step"): every reader of the port's protocol
    (game/netproto.c: the messages, the events' payloads, the favourites' file), the reliable layer (game/netrel.c), the
    hashes' published vectors (game/nethash.c), and step 4's: the DHT's messages (game/netdht.c, a node fed as it is on
@@ -1060,6 +1061,37 @@ static int fuzz_target(int t, const uint8_t *p, size_t n) {
                     }
                 }
             }
+            /* Protocol 23: a driver's Ready, the start's wait. */
+            {
+                NetReadyEv re;
+                NetStart sa;
+                if (net_read_ready_ev(&e, &re)) {
+                    ok = 1;
+                    must(re.ready <= 1, "ready");
+                }
+                if (net_read_start(&e, &sa)) {
+                    int q;
+                    ok = 1;
+                    must(sa.state <= NET_START_TIME_UP && sa.countdown >= NET_READY_MIN && sa.countdown <= NET_READY_MAX, "start");
+                    must(sa.until >= 0 && sa.until <= 1.0e7f, "start's end");
+                    for (q = 0; q < NET_SLOT_BYTES; q++) must(!(sa.ready[q] & ~sa.counted[q]), "start's ready drivers");
+                    for (q = NET_SLOTS; q < 8 * NET_SLOT_BYTES; q++) must(!(sa.counted[q / 8] >> (q % 8) & 1), "start's slots");
+                }
+            }
+            /* Protocol 24: the car a driver follows (the event's slot a driver's, from every slot's). */
+            {
+                NetFollow fo;
+                int q;
+                for (q = 0; q < 256; q += 13) {
+                    e.slot = (uint8_t)q;
+                    if (!net_read_follow(&e, &fo)) continue;
+                    ok = 1;
+                    must(q < NET_SC_SLOT, "follow's driver");
+                    must(fo.follow == NET_FOLLOW_NONE || (fo.follow < NET_SLOTS && fo.follow != q), "follow's car");
+                    must(fo.file <= 1 && fo.file0 <= 1, "follow's file");
+                }
+                e.slot = 0;
+            }
             /* Protocol 15: the cars' effects and pit stops. */
             {
                 NetFx fx;
@@ -1153,35 +1185,9 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
 
 /* ---- the standalone driver ---- */
 
-static uint64_t g_rng;
-static uint32_t rnd(void) {
-    g_rng = g_rng * 6364136223846793005ull + 1442695040888963407ull;
-    return (uint32_t)(g_rng >> 33);
-}
-
-/* The guarded buffer: an input ends at the end of a readable page; the next page is not readable. */
-static uint8_t *g_page;
-static size_t g_page_size;
-static void guard_init(void) {
-#ifdef _WIN32
-    SYSTEM_INFO si;
-    DWORD old;
-    GetSystemInfo(&si);
-    g_page_size = si.dwPageSize;
-    g_page = VirtualAlloc(0, 2 * g_page_size, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);
-    VirtualProtect(g_page + g_page_size, g_page_size, PAGE_NOACCESS, &old);
-#else
-    g_page_size = (size_t)sysconf(_SC_PAGESIZE);
-    g_page = mmap(0, 2 * g_page_size, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
-    mprotect(g_page + g_page_size, g_page_size, PROT_NONE);
-#endif
-}
-
-static const uint8_t *guarded(const uint8_t *d, size_t n) {
-    uint8_t *p = g_page + g_page_size - n;
-    memcpy(p, d, n);
-    return p;
-}
+/* The random sequence and the guarded area (an input ends at the end of a readable page; the next page is not
+   readable). */
+#include "../fuzz_driver.h"
 
 /* The corpus: one valid message per type, made with the writers. */
 typedef struct Seed {
@@ -2353,6 +2359,58 @@ static int selftest(void) {
                     e.data[0] = 2; /* a kind the protocol has not */
                     if (net_read_damage(&e, &d1)) printf("selftest: a damage of kind 2 accepted\n"), g_fail++;
                 }
+                {
+                    /* Protocol 23: a driver's Ready, the start's wait (slots 0, 3 and 104 counted, 3 ready). */
+                    NetReadyEv r0, r1;
+                    NetStart s0, s1;
+                    r0.serial = 9, r0.ready = 1;
+                    net_make_ready_ev(&e, &r0);
+                    if (!net_read_ready_ev(&e, &r1) || r1.serial != 9 || r1.ready != 1) printf("selftest: ready\n"), g_fail++;
+                    seed_add(T_EVENTS, e.data, e.size);
+                    e.data[2] = 2;
+                    if (net_read_ready_ev(&e, &r1)) printf("selftest: a ready of 2 accepted\n"), g_fail++;
+                    memset(&s0, 0, sizeof(s0));
+                    s0.serial = 9, s0.state = NET_START_TIME_UP, s0.countdown = 90, s0.until = 92.5f;
+                    s0.counted[0] = 0x09, s0.counted[13] = 0x01, s0.ready[0] = 0x08;
+                    net_make_start(&e, &s0);
+                    if (!net_read_start(&e, &s1) || memcmp(&s0, &s1, sizeof(s0)) != 0) printf("selftest: start\n"), g_fail++;
+                    seed_add(T_EVENTS, e.data, e.size);
+                    e.data[9 + NET_SLOT_BYTES] = 0x10; /* a driver ready but not counted */
+                    if (net_read_start(&e, &s1)) printf("selftest: a ready driver not counted accepted\n"), g_fail++;
+                    net_make_start(&e, &s0);
+                    e.data[9 + NET_SLOT_BYTES - 1] = 0x03; /* a slot past the last */
+                    if (net_read_start(&e, &s1)) printf("selftest: a start's slot past the last accepted\n"), g_fail++;
+                    net_make_start(&e, &s0);
+                    e.data[3] = 5; /* a countdown under its bound */
+                    e.data[4] = 0;
+                    if (net_read_start(&e, &s1)) printf("selftest: a countdown of 5 s accepted\n"), g_fail++;
+                }
+                {
+                    /* Protocol 24: the car a driver follows (slot 3 follows slot 7, then the safety car). */
+                    NetFollow f0, f1;
+                    memset(&f0, 0, sizeof(f0));
+                    f0.serial = 9, f0.follow = 7, f0.file = 1, f0.file0 = 1;
+                    e.slot = 3;
+                    net_make_follow(&e, &f0);
+                    if (!net_read_follow(&e, &f1) || memcmp(&f0, &f1, sizeof(f0)) != 0)
+                        printf("selftest: follow\n"), g_fail++;
+                    seed_add(T_EVENTS, e.data, e.size);
+                    f0.follow = NET_SC_SLOT, f0.file0 = 0;
+                    net_make_follow(&e, &f0);
+                    if (!net_read_follow(&e, &f1) || f1.follow != NET_SC_SLOT)
+                        printf("selftest: follow of the safety car\n"), g_fail++;
+                    e.data[2] = 3; /* the driver's own car */
+                    if (net_read_follow(&e, &f1))
+                        printf("selftest: a driver following his own car accepted\n"), g_fail++;
+                    e.data[2] = NET_SLOTS; /* a slot past the last */
+                    if (net_read_follow(&e, &f1)) printf("selftest: a follow past the last slot accepted\n"), g_fail++;
+                    e.data[2] = 7, e.data[3] = 2; /* a third file */
+                    if (net_read_follow(&e, &f1)) printf("selftest: a follow's file 2 accepted\n"), g_fail++;
+                    e.data[3] = 1, e.slot = NET_SC_SLOT; /* the safety car's slot as a driver */
+                    if (net_read_follow(&e, &f1))
+                        printf("selftest: a follow for the safety car's slot accepted\n"), g_fail++;
+                    e.slot = 1;
+                }
                 /* Protocol 3: the safety car's state in the race control, the weather's setup and state. */
                 c0.sc = NET_SC_SHOWN | NET_SC_ON | NET_SC_WAIT;
                 net_make_control(&e, &c0);
@@ -2545,7 +2603,7 @@ int main(int argc, char **argv) {
     unsigned long iters = 0;
     clock_t t0;
     int k;
-    guard_init();
+    guard_init(system_page_size());
     if (argc >= 2 && strcmp(argv[1], "selftest") == 0) return selftest() ? 0 : 1;
     if (argc < 2 || strcmp(argv[1], "run") != 0) {
         fprintf(stderr, "usage: netfuzz selftest | netfuzz run SECONDS [SEED]\n");

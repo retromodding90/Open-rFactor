@@ -1,6 +1,13 @@
-/* SPDX-License-Identifier: GPL-3.0-or-later */
+/* SPDX-License-Identifier: MPL-2.0 */
+/* Copyright (c) 2026 retromodding90 and the Open-rFactor contributors */
+/* The platform layer on the PC (plat.h), everything but the files (plat_pc_fs.c) and the inputs (plat_pc_input.c):
+   the machine and its settings, the log, the memory, the threads and the clock (with the word of the game's random
+   generator kept per thread), the sound output (SDL3) and the system's keyboard (SDL3 text input).
+   docs/PORTING_PC.md, "The PC platform layer (`src/platform`)". */
 #include "plat.h"
+#include "ascii.h"
 #include "dedicated.h"
+#include "exitlist.h"
 #include "lang.h"
 #include "pc.h"
 #include "port.h"
@@ -11,6 +18,8 @@
 #include <shellapi.h>
 #include <mmsystem.h>
 #include <xmmintrin.h>
+/* after windows.h, which it includes: WIN32_LEAN_AND_MEAN first */
+#include "orf_console.h"
 
 #include <SDL3/SDL.h>
 /* The program's main is the game's (main.c): SDL only declares SDL_SetMainReady here. */
@@ -23,11 +32,6 @@
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
-
-/* The platform layer on the PC (plat.h), everything but the files (plat_pc_fs.c) and the inputs (plat_pc_input.c):
-   the machine and its settings, the log, the memory, the threads and the clock (with the word of the game's random
-   generator kept per thread), the sound output (SDL3) and the system's keyboard (SDL3 text input).
-   docs/PORTING_PC.md, "The PC platform layer (`src/platform`)". */
 
 /* ---- settings: rfpc.ini, then the command line ---- */
 
@@ -76,14 +80,6 @@ const char *pc_exe_dir(void) {
     return g_exe_dir;
 }
 
-static char *trim(char *s) {
-    char *e;
-    while (*s == ' ' || *s == '\t') s++;
-    e = s + strlen(s);
-    while (e > s && (e[-1] == ' ' || e[-1] == '\t' || e[-1] == '\r' || e[-1] == '\n')) *--e = 0;
-    return s;
-}
-
 static void settings_read_ini(void) {
     char path[sizeof(g_exe_dir) + 16];
     wchar_t *wpath;
@@ -95,13 +91,13 @@ static void settings_read_ini(void) {
     free(wpath);
     if (!f) return;
     while (fgets(line, sizeof(line), f)) {
-        char *s = trim(line), *eq;
+        char *s = trim_blanks(line), *eq;
         if (!s[0] || s[0] == ';' || s[0] == '#' || s[0] == '[') continue;
         eq = strchr(s, '=');
         if (!eq) continue;
         *eq = 0;
-        s = trim(s);
-        eq = trim(eq + 1);
+        s = trim_blanks(s);
+        eq = trim_blanks(eq + 1);
         if (eq[0] == '"' && eq[1] && eq[strlen(eq) - 1] == '"') {
             eq[strlen(eq) - 1] = 0;
             eq++;
@@ -166,7 +162,7 @@ static size_t g_log_early_len;
 static int g_log_quiet; /* the early lines, already shown, going to log.txt */
 
 void plat_log_echo(const char *line) {
-    /* The console when there is one (console_attach: rfpc.exe is a window program), and the debugger's output. */
+    /* The console when there is one (orf_console: rfpc.exe is a window program), and the debugger's output. */
     if (g_log_quiet) return;
     fputs(line, stdout);
     fputc('\n', stdout);
@@ -214,6 +210,19 @@ void pc_log_attach(void (*fn)(const char *line)) {
 void pc_fatal(const char *title, const char *text) {
     pc_log("rfpc: %s: %s", title, text);
     SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, title, text, pc_window());
+}
+
+static char g_gfx_refusal[320];
+
+void pc_gfx_refusal(const char *fmt, ...) {
+    va_list ap;
+    va_start(ap, fmt);
+    vsnprintf(g_gfx_refusal, sizeof(g_gfx_refusal), fmt, ap);
+    va_end(ap);
+}
+
+const char *pc_gfx_refusal_text(void) {
+    return g_gfx_refusal;
 }
 
 void plat_message_box(const char *title, const char *text) {
@@ -371,10 +380,22 @@ int pc_test_run(void) {
     return plat_stat(path, &st) == 0;
 }
 
-/* One rFactor at a time, as the game (OSMan::Enter, sub_4668D0; spec_finitions_pc 2.1): the named mutex of the game
-   taken at the start; already there (the game, or this program, running): the game's message box over the desktop,
-   and the end. The game also turns the system's screen saver off for its run (and back on at its end); SDL keeps the
-   screen saver and the screen's sleep away while its video runs, without touching the system's setting. */
+int pc_test_word(const char *word) {
+    char path[1024], text[8192];
+    int fd, n;
+    snprintf(path, sizeof(path), "%s/autotest.txt", plat_port_dir());
+    fd = plat_open(path, PLAT_O_READ);
+    if (fd < 0) return 0;
+    n = plat_read(fd, text, sizeof(text) - 1);
+    plat_close(fd);
+    text[n > 0 ? n : 0] = 0;
+    return strstr(text, word) != 0;
+}
+
+/* One rFactor at a time, as the game (OSMan::Enter; spec_finitions_pc 2.1): the named mutex of the game taken at the
+   start; already there (the game, or this program, running): the game's message box over the desktop, and the end. The
+   game also turns the system's screen saver off for its run (and back on at its end); SDL keeps the screen saver and
+   the screen's sleep away while its video runs, without touching the system's setting. */
 static HANDLE g_instance;
 
 /* "+dedicated" as a whole word of the command line (dedicated_public.c reads it the same way). */
@@ -395,10 +416,10 @@ int pc_dedicated(void) {
 }
 
 static void single_instance(void) {
-    /* The dedicated server is the program of rFactor Dedicated.exe, which takes no named mutex at all (its start,
-       sub_4EFDE0's program, opens no rFactor_APP_MUTEX_; its CreateMutexA calls are the unnamed locks of its threads):
-       the game starts while the dedicated server runs, beside it, and joins it; several dedicated servers run at once,
-       each in its own folder (spec_multijoueur 7.3). The game keeps its one instance. */
+    /* The dedicated server is the program of rFactor Dedicated.exe, which takes no named mutex at all (its start opens
+       no rFactor_APP_MUTEX_; its CreateMutexA calls are the unnamed locks of its threads): the game starts while the
+       dedicated server runs, beside it, and joins it; several dedicated servers run at once, each in its own folder
+       (spec_multijoueur 7.3). The game keeps its one instance. */
     if (pc_dedicated()) {
         pc_log(ded_program() ? "rfpc: the dedicated program: no single instance's mutex (rFactor Dedicated.exe takes none)"
                              : "rfpc: +dedicated: no single instance's mutex (the dedicated server is dedicated.exe: this program ends)");
@@ -419,9 +440,9 @@ static void single_instance(void) {
     }
 }
 
-/* The game's words for the process (WinMain, sub_4661E0): "+highprio" puts it in the high priority class. Without
-   "+fullproc" the game holds itself to the first processor of its mask; the PC always runs on all of them (step E:
-   a limit of 2006 lifted, docs/PORTING_PC.md 1), as with "+fullproc". */
+/* The game's words for the process (WinMain): "+highprio" puts it in the high priority class. Without "+fullproc" the
+   game holds itself to the first processor of its mask; the PC always runs on all of them (step E: a limit of 2006
+   lifted, docs/PORTING_PC.md 1), as with "+fullproc". */
 static void process_words(void) {
     if (strstr(g_cmdline, "+highprio")) {
         SetPriorityClass(GetCurrentProcess(), HIGH_PRIORITY_CLASS);
@@ -430,26 +451,17 @@ static void process_words(void) {
     if (strstr(g_cmdline, "+fullproc")) pc_log("rfpc: +fullproc: every processor (the PC's way in any case)");
 }
 
-/* rfpc.exe is a window program (platforms/pc/CMakeLists.txt): no console of its own. Its output goes to the file or the
-   pipe it was given (the tests'), else to the console it was started from, when there is one. */
-static void console_attach(void) {
-    HANDLE h = GetStdHandle(STD_OUTPUT_HANDLE);
-    if (h && h != INVALID_HANDLE_VALUE && GetFileType(h) != FILE_TYPE_UNKNOWN) return;
-    if (AttachConsole(ATTACH_PARENT_PROCESS)) {
-        freopen("CONOUT$", "w", stdout);
-        freopen("CONOUT$", "w", stderr);
-    }
-}
-
 void plat_start(void) {
     wchar_t wexe[MAX_PATH * 2];
     DWORD n;
-    console_attach();
+    orf_console();
     SetConsoleOutputCP(CP_UTF8);
     QueryPerformanceFrequency(&g_qpc_freq);
     QueryPerformanceCounter(&g_qpc_start);
     /* Sleeps of a millisecond (thread_sleep_us falls back on Sleep where high-resolution timers are missing). */
     timeBeginPeriod(1);
+    /* A crash said in log.txt from now on (plat_pc_crash.c). */
+    pc_crash_install();
 
     n = GetModuleFileNameW(0, wexe, (DWORD)(sizeof(wexe) / sizeof(wexe[0])));
     if (n > 0 && n < sizeof(wexe) / sizeof(wexe[0])) {
@@ -467,6 +479,8 @@ void plat_start(void) {
     settings_read_args();
     settings_port_choices();
     command_line_read();
+    /* The processor's time by function, when SampleEvery asks it (plat_pc_sample.c, a test tool). */
+    pc_sample_init();
     /* The version first (VERSION and the revision, platforms/pc/cmake/version.cmake); the project's mention follows,
        every machine's (main.c, game/project.h). */
     pc_log("rfpc %s", ORF_VERSION_TEXT);
@@ -527,27 +541,16 @@ void pc_on_exit(void (*fn)(void)) {
 static void audio_stop_writers(void);
 
 /* The common code's functions run first at plat_exit (plat.h). */
-static void (*g_at_exit[4])(void);
+static ExitFn g_at_exit[EXIT_LIST_MAX];
 
 void plat_at_exit(void (*fn)(void)) {
-    int i;
-    for (i = 0; i < 4; i++) {
-        if (g_at_exit[i] == fn) return;
-        if (!g_at_exit[i]) {
-            g_at_exit[i] = fn;
-            return;
-        }
-    }
+    exit_list_add(g_at_exit, fn);
 }
 
 void plat_exit(void) {
     void (*fn)(void) = g_exit_fn;
-    int i;
-    for (i = 0; i < 4; i++) {
-        void (*at)(void) = g_at_exit[i];
-        g_at_exit[i] = 0;
-        if (at) at();
-    }
+    pc_sample_report();
+    exit_list_run(g_at_exit);
     g_exit_fn = 0;
     /* The mixer's thread out of the sound output before SDL_Quit frees it (it would read a freed stream: the end of
        a run stopped by an access violation, now and then). */
@@ -652,6 +655,9 @@ void plat_local_date(PlatDate *out) {
     out->second = st.wSecond;
 }
 
+/* The microseconds since the first call. At the counter's usual 10 MHz the two divisions by its frequency come to one
+   by 10, the same figure (d = q f + r: q 10^6 + r / 10), which the compiler makes a multiplication: the clock is read
+   thousands of times a frame (the parts' costs of the "prof" lines). */
 uint64_t thread_now_us(void) {
     LARGE_INTEGER now;
     uint64_t d, f = (uint64_t)g_qpc_freq.QuadPart;
@@ -662,6 +668,7 @@ uint64_t thread_now_us(void) {
     }
     QueryPerformanceCounter(&now);
     d = (uint64_t)(now.QuadPart - g_qpc_start.QuadPart);
+    if (f == 10000000u) return d / 10u;
     return d / f * 1000000u + d % f * 1000000u / f;
 }
 
@@ -706,16 +713,27 @@ typedef struct PcThread {
     DWORD tid;
     void (*fn)(void *arg);
     void *arg;
+    char name[32];
 } PcThread;
 
+/* The machine's logical cores, held to those the process may run on when whoever started it limited its affinity (a
+   measure on a few cores: tools/perf_bench.py --affinity; one group of 64 at most, the affinity's reach). */
 int thread_core_count(void) {
     DWORD n = GetActiveProcessorCount(ALL_PROCESSOR_GROUPS);
+    DWORD_PTR mine = 0, all = 0;
+    if (n <= 64 && GetProcessAffinityMask(GetCurrentProcess(), &mine, &all) && mine) {
+        DWORD bits = 0;
+        for (; mine; mine &= mine - 1) bits++;
+        if (bits < n) n = bits;
+    }
     return n > 0 ? (int)n : 1;
 }
 
 static DWORD WINAPI thread_entry(LPVOID p) {
     PcThread *t = (PcThread *)p;
+    pc_sample_thread_self(t->name);
     t->fn(t->arg);
+    pc_sample_thread_end();
     return 0;
 }
 
@@ -747,6 +765,7 @@ int thread_create_prio(Thread *t, const char *name, void (*fn)(void *arg), void 
     if (!p) return -1;
     p->fn = fn;
     p->arg = arg;
+    snprintf(p->name, sizeof(p->name), "%s", name ? name : "thread");
     /* The stack sizes are the Vita's (32 KiB for the sound's mixer): on x64 the frames are larger and the system's
        calls (SDL, the C library) deeper, so the PC reserves at least 1 MiB, the system's default (address space; the
        pages are taken as they are used). */

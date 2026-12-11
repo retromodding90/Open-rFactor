@@ -26,9 +26,11 @@ tyres' view): its layouts, its own functions and its limits in [THEME_TELEMETRY.
 
 ## Choosing a theme
 
-- **PC.** The launcher's Mods page, under "Mod menus": "Menu theme", the game's menus (the default) or one of the themes
-  found in the `themes` folder beside `rfpc.exe`. It writes `~Menu Theme=1` and `MenuTheme=<folder>` in `rfpc.ini`
-  (`ThemesDir` names another folder of themes). "Screens for the menu theme" is `~Theme Screens` (below).
+- **PC.** The launcher's Themes page: "Mod menus" (a series' own menus come first: no theme while it is on), then
+  "Menu theme", the game's menus (the default) or one of the themes found in the `themes` folder beside `rfpc.exe`,
+  each with its name, author, version and description and the picture its `Preview` names (at most 320 x 180 pixels
+  there: draw it at 16:9). It writes `~Menu Theme=1` and `MenuTheme=<folder>` in `rfpc.ini` (`ThemesDir` names another
+  folder of themes). "Screens for the menu theme" is `~Theme Screens` (below).
 - **PS Vita.** `~Menu Theme=1` and `~Menu Theme Name=<folder>` in `rfvita_options.ini`; the themes are the VPK's
   (`app0:themes`), or `ux0:data/rfvita/themes` when that folder is there.
 - `~Mod Menus=1` comes first: a mod's menus are the mod's, no theme is used.
@@ -104,6 +106,9 @@ leaves (it returns `false` or nothing) has the game's meaning, as the game's men
 - The pad's Circle goes back a page, Start is the EXIT button; up and down move the selection of the list under the
   pointer, left and right step the spinner or slider under it; L1 and R1 open the page's tab before or after (the
   navbar's tabs of the open branch); L2 and R2 scroll the list under the pointer by six rows, the right stick by rows.
+- While the port's download box asks its answer (`ui.download()` is not nil): Enter and the pad's Start answer
+  Download (or Close), Escape and the pad's Circle Refuse (or Close), as the box does without a theme (Enter and Escape
+  with the port choice `~MP Box Keys`); never the page under the box or the EXIT button.
 - The pad's Cross is the left button at the pointer while it is held (the stick moves the pointer, as the game's
   cursor): `"down"` then `"up"`, so a theme's buttons need nothing more. A theme that moves a focus of its own with the
   d-pad or the arrows (it takes their `"pad"` or `"key"` events) gets the Cross as `"pad"`, `"cross"` first, until the
@@ -224,7 +229,7 @@ Two widgets give more than their drawing: the controls pages' input test (`APP_P
 | `ui.typing()` | the kind of the text box that has the keyboard ("" none) |
 | `ui.typing(false)` | its keyboard closed as the player's cancel (the port's or the system's keyboard; with the PC's keyboard the box gives it back, its text kept) |
 | `ui.region(id, x, y, w, h)`, `ui.at(x, y)` | where the theme drew a widget this frame; the widget there (with the point's fractions) in the last frame drawn: `local id, fx, fy = ui.at(ev.x, ev.y)` |
-| `ui.region(name, x, y, w, h)` | a button of the theme's own named (`"go"`: the theme's launch, which `themeflow` presses); `ui.at` gives that name |
+| `ui.region(name, x, y, w, h)` | a button of the theme's own named (`"go"`: the theme's launch, which `themeflow` presses; `"dl:yes"` and `"dl:no"`: the download box's two answers, which the test word `mpdlprobe` presses); `ui.at` gives that name |
 | `ui.sound(id, click)` | the widget's focus sound (its click sound with `true`) |
 | `ui.pages()` | every page of the menus `{name, layer, modal}` |
 | `ui.download()`, `ui.download_answer(yes)` | the port's box of the files a multiplayer server asks for: `{text, yes, no}` (its two answers' captions; "" none), nil while closed |

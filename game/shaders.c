@@ -1,6 +1,10 @@
-/* SPDX-License-Identifier: GPL-3.0-or-later */
+/* SPDX-License-Identifier: MPL-2.0 */
+/* Copyright (c) 2026 retromodding90 and the Open-rFactor contributors */
+/* The game's materials as drawn (shaders.h): each material's shaders resolved to a program the renderer builds, its
+   stages bound and its parameters given. */
 #include "shaders.h"
 
+#include "common.h"
 #include "display.h"
 #include "fsutil.h"
 #include "glview.h"
@@ -11,6 +15,7 @@
 #include "port.h"
 #include "rfm.h"
 #include "sky.h"
+#include "splash.h"
 
 
 #include <ctype.h>
@@ -44,10 +49,10 @@ void shaders_log(const char *text) {
 
 /* ---- the shaders the GFX files define (spec_shaders 1.4, 1.5) ---- */
 
-/* Every block the GFX files define, in the order the game reads them: the game keeps them in a list without a
-   bound (the engine's shader list, sub_5F9610, sub_5F8820); a big mod's ShadersDir holds more than the core MAS's 120
-   (rFactor Shift Street Ultimate Renewed: 468 in 18 GFX). The table grows only while the files are read
-   (shaders_init): the pointers handed out afterwards stay valid. */
+/* Every block the GFX files define, in the order the game reads them: the game keeps them in a list without a bound
+   (the engine's shader list); a big mod's ShadersDir holds more than the core MAS's 120 (rFactor Shift Street Ultimate
+   Renewed: 468 in 18 GFX). The table grows only while the files are read (shaders_init): the pointers handed out
+   afterwards stay valid. */
 static ShDef *g_defs;
 static int g_def_count, g_def_cap;
 static int g_level = 3;     /* the level kept: 1 DX7, 2 DX8, 3 DX9 (from Config.ini's ShaderLevel, display.h) */
@@ -95,8 +100,8 @@ static int internal_name(const char *name) {
 }
 
 /* A shader the game creates (spec_shaders_restes 2): an internal one, or a GFX block with a ShaderLevel within the cap
-   ShaderLevel gives (1 DX7: blocks of level 0; 2 DX8: 0 and 1; 3: all, sub_5F97C0; a block without ShaderLevel is not
-   created). A name the game does not create is unknown to the materials, which then fall to their lower level. */
+   ShaderLevel gives (1 DX7: blocks of level 0; 2 DX8: 0 and 1; 3: all; a block without ShaderLevel is not created). A
+   name the game does not create is unknown to the materials, which then fall to their lower level. */
 static int created(const ShDef *d) {
     return d && d->level >= 0 && d->level <= g_level - 1;
 }
@@ -232,8 +237,8 @@ static void gfx_parse(const char *text, int core) {
                 if (n + 1 > cur->nst) cur->nst = n + 1;
             }
         } else if (pass <= 0 && stage == 2 && gfx_value(line, "SamplerState", v, sizeof(v))) {
-            /* SamplerState=(n, U, V, W): WRAP, CLAMP or MIRROR, without case (sub_5F97C0; another word is the game's
-               -1, left to the texture's own addressing here). */
+            /* SamplerState=(n, U, V, W): WRAP, CLAMP or MIRROR, without case (another word is the game's -1, left to
+               the texture's own addressing here). */
             char f[4][16];
             int nf = 0, n, a, ok = 1;
             unsigned bits = 0;
@@ -257,8 +262,8 @@ static void gfx_parse(const char *text, int core) {
             }
             if (n >= 0 && n < 8) cur->saddr[n] = ok ? (uint8_t)(GFX_ADDR_SET | bits) : 0;
         } else if (pass <= 0 && gfx_value(line, "Define", v, sizeof(v))) {
-            /* Define=(NAME, value): the game keeps a stage's list in a table of 32 entries (sub_5F97C0) and hands it to
-               the compiler as it is; the port keeps the lines, however long (an SRPL block gives 13, 353 bytes). */
+            /* Define=(NAME, value): the game keeps a stage's list in a table of 32 entries and hands it to the compiler
+               as it is; the port keeps the lines, however long (an SRPL block gives 13, 353 bytes). */
             char name[64], value[64];
             const char *a = strchr(v, '('), *c = a ? strchr(a, ',') : 0, *e = c ? strchr(c, ')') : 0;
             char **defs = stage == 1 ? &cur->vs_defs : &cur->ps_defs;
@@ -280,15 +285,10 @@ static void gfx_parse(const char *text, int core) {
     }
 }
 
-static int ends_with_ci(const char *s, const char *tail) {
-    size_t a = strlen(s), b = strlen(tail);
-    return a >= b && strcasecmp(s + a - b, tail) == 0;
-}
-
-/* A file the shaders read (a GFX, a block's File=), found as the game's file opener finds it (sub_5DE270,
-   spec_shaders_restes 2, point 11): the name as written, sub-folders and either separator included (an SRPL block's
+/* A file the shaders read (a GFX, a block's File=), found as the game's file opener finds it (spec_shaders_restes 2,
+   point 11): the name as written, sub-folders and either separator included (an SRPL block's
    "SRPL_ShaderPack/L25/SRPL_L25_TERRAIN01.VSH"), below the game's folder, then below the search path the shader load
-   adds (ShadersDir, sub_5FB460), then in the MAS file open then (coreshaders.mas while its GFX are read). */
+   adds (ShadersDir), then in the MAS file open then (coreshaders.mas while its GFX are read). */
 int shaders_read_file(const char *name, uint8_t **out, size_t *size) {
     char path[PATH_CAP];
     if (!name || !name[0]) return 0;
@@ -304,16 +304,15 @@ void shaders_init(const char *root) {
     char rel[128], path[PATH_CAP];
     char *names = 0;
     int i, n;
-    /* The game reads its shaders once, from its own folder, when its rendering starts (sub_5F0830): a load that does
-       not know the game's folder yet (a car not found) leaves them to the next one. */
+    /* The game reads its shaders once, from its own folder, when its rendering starts: a load that does not know the
+       game's folder yet (a car not found) leaves them to the next one. */
     if (g_inited || !root || !root[0]) return;
     g_inited = 1;
     str_copy(g_game_dir, sizeof(g_game_dir), root);
-    /* ShaderLevel of Config.ini as the display read it once at start (display.h; the PC's rfpc.ini may read it over;
-       rF Config.exe writes 1..3, the player's install has 3). The game turns 1, 2 and 3 into caps on what the card can
-       do (DX7 only; up to vs 1.1 / ps 1.x; up to vs 2.0 / ps 2.0), and 0 or any other value into none (sub_48DEA0,
-       sub_608050, sub_5EFE50): the card's own level, which is DX9 on every card the port draws with. spec_pc_video
-       9.12. */
+    /* ShaderLevel of Config.ini as the display read it once at start (display.h; the PC's rfpc.ini may read it over; rF
+       Config.exe writes 1..3, the player's install has 3). The game turns 1, 2 and 3 into caps on what the card can do
+       (DX7 only; up to vs 1.1 / ps 1.x; up to vs 2.0 / ps 2.0), and 0 or any other value into none: the card's own
+       level, which is DX9 on every card the port draws with. spec_pc_video 9.12. */
     g_level = display_keys()->shader_level;
     if (g_level < 1 || g_level > 3) g_level = 3;
     rfm_config_value(root, "ShadersDir", "GameData\\Shared\\", rel, sizeof(rel));
@@ -329,8 +328,8 @@ void shaders_init(const char *root) {
         for (i = 0; i < n; i++, e += strlen(e) + 1) {
             uint8_t *data = 0;
             size_t size = 0;
-            if (!ends_with_ci(e, ".gfx")) continue;
-            /* The file the folder lists, opened by its name as every shader file (sub_5FB460). */
+            if (!str_ends_ci(e, ".gfx")) continue;
+            /* The file the folder lists, opened by its name as every shader file. */
             if (shaders_read_file(e, &data, &size)) {
                 char *text = xmalloc(size + 1);
                 memcpy(text, data, size);
@@ -346,9 +345,9 @@ void shaders_init(const char *root) {
         for (i = 0; i < g_core.count; i++) {
             uint8_t *data = 0;
             size_t size = 0;
-            if (!ends_with_ci(g_core.entries[i].name, ".gfx")) continue;
+            if (!str_ends_ci(g_core.entries[i].name, ".gfx")) continue;
             /* A member's name, opened as every shader file: a loose file of that name below the game's folder or
-               ShadersDir comes first (sub_5FB460). */
+               ShadersDir comes first. */
             if (shaders_read_file(g_core.entries[i].name, &data, &size)) {
                 char *text = xmalloc(size + 1);
                 memcpy(text, data, size);
@@ -377,14 +376,10 @@ void shaders_init(const char *root) {
                  g_shaders_dir[0] ? g_shaders_dir : "(none)");
         shaders_log(line);
         /* What the backend says it can bind: the fourth map of a program crashed vitaGL on the console and in Vita3K
-           (see the cap in shader_resolve). */
+           (see the cap in key_map_cap). */
         gfx_prog_limits(line, sizeof(line));
         shaders_log(line);
     }
-}
-
-int shaders_level(void) {
-    return g_level;
 }
 
 /* ---- the level a material is drawn with (spec 1.3) ---- */
@@ -535,167 +530,190 @@ static const Dx8File k_dx8[] = {
     {"ps11_blinnbumpspecmapt0", "0", SH_SPEC, 2, 2, 0, 2, 0},
 };
 
+/* The defines a core block's pixel shader reads (their value in the block's "#define" lines, 0 without the line). */
+typedef struct BlockDefs {
+    const char *text;
+    int numtex, multex, lerpalpha, add, addalpha, addcolor;
+} BlockDefs;
+
+/* DX9's ps20_blinnCmap files (rest: the file's name after "ps20_blinncmap"): the cube families. 0 for a file the port
+   does not know. */
+static int feat_dx9_cmap(const char *rest, const BlockDefs *b, ShFeat *f) {
+    f->cube = 1;
+    set_combo(f, b->numtex > 1 && b->multex == 0 ? "s(0+1)" : b->numtex > 1 && b->multex == 1 ? "0*1" : "0");
+    if (!*rest) {
+        f->form = b->addalpha == 1 ? SH_C_ADD_CA : b->addalpha == 2 ? SH_C_ADD_T1A : b->addcolor == 1 ? SH_C_ADD_T1C :
+                  b->addcolor == 2 ? SH_C_ADD_T1G : b->lerpalpha == 1 ? SH_C_LERP_CA : b->add == 1 ? SH_C_ADDK : SH_C_LERPK;
+    } else if (strcmp(rest, "spec") == 0) {
+        f->spec = 1;
+        f->specsat = 1;
+        f->form = b->add == 1 ? SH_CS_ADD : b->addalpha == 1 ? SH_CS_ADD_CA : SH_CS_LERPK;
+    } else if (strcmp(rest, "specmap") == 0) {
+        f->spec = 2;
+        f->specsat = 1;
+        f->form = b->addalpha == 1 ? SH_CSM_ADD_SG : def_int(b->text, "SWAPALPHA", 0) == 1 ? SH_CSM_SWAP : SH_CS_LERPK;
+    } else {
+        return 0;
+    }
+    return 1;
+}
+
+/* DX9's ps20_blinnBump files (rest: the file's name after "ps20_blinnbump"): the bump families. 0 for a file the port
+   does not know. */
+static int feat_dx9_bump(const char *rest, const BlockDefs *b, ShFeat *f) {
+    if (!*rest || strcmp(rest, "spec") == 0) {
+        /* BumpSpecT0 computes a specular term and does not add it. */
+        f->bump = 1;
+        f->form = SH_LIT;
+        set_combo(f, b->numtex <= 1 ? "0" : b->lerpalpha == 1 && !*rest ? "v" : b->multex == 0 ? "s(0+1)" : b->multex == 1 ? "0*1" : "0");
+    } else if (strcmp(rest, "specmap") == 0) {
+        f->bump = 2;
+        f->spec = 2;
+        f->specsat = 0;
+        f->form = SH_BS;
+        f->lerp2 = def_int(b->text, "LERP", 0) == 1;
+        f->matalpha = b->lerpalpha != 1 && def_int(b->text, "MULTALPHA", 0) == 1;
+        set_combo(f, b->lerpalpha == 1 ? "v" : f->matalpha ? "m" : "0");
+    } else if (strcmp(rest, "cmap") == 0) {
+        f->bump = 3;
+        f->cube = 1;
+        set_combo(f, "0");
+        if (b->numtex <= 1) f->form = b->addalpha == 1 ? SH_BC_ADD_CA : SH_BC_LERPK;
+        else f->form = b->addalpha == 1 ? SH_BC_ADD_T1A : b->addcolor == 1 ? SH_C_ADD_T1C : b->addcolor == 2 ? SH_C_ADD_T1G : SH_BC_LERPK;
+    } else if (strcmp(rest, "cmapspecmap") == 0) {
+        f->bump = 3;
+        f->cube = 1;
+        f->spec = 2;
+        f->specsat = 1;
+        f->matalpha = def_int(b->text, "MULTALPHA", 0) == 1;
+        set_combo(f, f->matalpha ? "m" : "0");
+        f->form = b->addalpha == 1 ? SH_BCS_ADD_CA : def_int(b->text, "ADDSPECALPHA", 0) == 1 ? SH_BCS_ADD_SA : f->matalpha ? SH_BCS_ADDK :
+                  SH_CS_LERPK;
+    } else {
+        return 0;
+    }
+    return 1;
+}
+
+/* A DX9 block (HLSL) from its pixel shader file ps (its key): the diffuse, unshaded, specular, cube, bump and two-tone
+   families. 0 for a file the port does not know. */
+static int feat_dx9(const char *ps, const BlockDefs *b, ShFeat *f) {
+    f->light = 2;
+    if (strcmp(ps, "ps20_blinndiffuse") == 0) {
+        /* The vertex-alpha lerp of four maps is lit (L2DiffuseT0LerpT1xT2T3VertexAlpha, 2 857 RallyWorld
+           materials); LERPTEX (the sky's T0 lerp T1) is drawn unlit and unclamped. */
+        if (def_has(b->text, "LERPTEX") && b->numtex == 2) {
+            f->light = 0;
+            f->form = SH_UNLIT;
+            set_combo(f, "k");
+        } else {
+            f->form = SH_LIT;
+            set_combo(f, combo_diffuse9(b->numtex, b->multex, b->lerpalpha, b->addalpha, def_int(b->text, "MULALPHA", 0)));
+        }
+        return 1;
+    }
+    if (strcmp(ps, "ps20_noshade") == 0) {
+        f->light = 0;
+        f->form = SH_NOV;
+        set_combo(f, "0");
+        return 1;
+    }
+    if (strcmp(ps, "ps20_blinnspec") == 0 || strcmp(ps, "ps20_blinnspecmap") == 0) {
+        int map = ps[14] == 'm';
+        f->form = SH_SPEC;
+        f->spec = map ? 2 : 1;
+        f->specsat = map ? 0 : 1;
+        set_combo(f, combo_spec9(map, b->numtex, b->multex, b->lerpalpha));
+        return 1;
+    }
+    if (strncmp(ps, "ps20_blinncmap", 14) == 0) return feat_dx9_cmap(ps + 14, b, f);
+    if (strncmp(ps, "ps20_blinnbump", 14) == 0) return feat_dx9_bump(ps + 14, b, f);
+    if (strcmp(ps, "ps20_twotonepaint") == 0) {
+        /* Its nine "Special1" registers are never written by the engine (spec_shaders_restes 4.6): it has no fixed
+           image. The port keeps the specular colour form; no installed material takes it. */
+        f->form = SH_SPEC;
+        f->spec = 1;
+        f->specsat = 1;
+        set_combo(f, "0");
+        return 1;
+    }
+    return 0;
+}
+
+/* A DX8 block (assembler) from its pixel shader file ps (its key): its row of k_dx8. 0 for a file the port does not
+   know. */
+static int feat_dx8(const char *ps, const BlockDefs *b, ShFeat *f) {
+    size_t i;
+    for (i = 0; i < sizeof(k_dx8) / sizeof(k_dx8[0]); i++) {
+        if (strcmp(ps, k_dx8[i].key) != 0) continue;
+        f->form = k_dx8[i].form;
+        f->light = k_dx8[i].light;
+        f->spec = k_dx8[i].spec;
+        f->specsat = k_dx8[i].specsat;
+        f->bump = k_dx8[i].bump;
+        /* VS11_BLINNCMAP...: the reflection vector per vertex (eye - 2 (N.eye) N), as DX7's. */
+        f->cube = f->vcube = k_dx8[i].cube;
+        f->dx8 = 1;
+        set_combo(f, k_dx8[i].combo);
+        /* lrp_sat r0, v0.a, t0, t1: T1 lerp T0 by the vertex alpha, as DX9's LERPALPHA. */
+        if (strcmp(ps, "ps11_blinndiffuset0t1") == 0 && b->lerpalpha == 1) set_combo(f, "s(v)");
+        if (strcmp(ps, "ps11_blinncmapt0") == 0 && b->add == 1) f->form = SH_8C_ADDK;
+        return 1;
+    }
+    return 0;
+}
+
+/* DX7: the vertex shader vs (its file's key) lights per vertex (gouraud), or not (noShade), or without direction
+   (nonDirectional); Direct3D's fixed stages (the block's pixel entry) combine the maps (each stage's result held to
+   0..1). 0 for a vertex shader the port does not know. */
+static int feat_dx7(const ShDef *d, const char *vs, ShFeat *f) {
+    char fx[32];
+    if (strncmp(vs, "vs11_gouraud", 12) == 0) {
+        f->light = 1;
+    } else if (strcmp(vs, "vs11_nondirectional") == 0) {
+        f->light = 1;
+        f->ambonly = 1;
+    } else if (strcmp(vs, "vs11_noshade") != 0) {
+        return 0;
+    }
+    str_copy(fx, sizeof(fx), d->ps_entry);
+    str_tolower(fx);
+    f->form = SH_UNLIT;
+    set_combo(f, "0");
+    if (strcmp(fx, "fixedma") == 0) set_combo(f, "s(0+1)");
+    else if (strcmp(fx, "fixedmm") == 0) set_combo(f, "0*1");
+    else if (strcmp(fx, "fixedlerp") == 0) set_combo(f, "k");
+    else if (strcmp(fx, "fixedlerpvertexalpha") == 0) set_combo(f, "w");
+    else if (strcmp(fx, "fixedcubelerp") == 0 || strcmp(fx, "fixedcubema") == 0) {
+        f->cube = 1;
+        f->vcube = 1;
+        f->form = fx[9] == 'l' ? SH_8C_LERPK : SH_8C_ADDK;
+    } else if (strcmp(fx, "fixedspecma") == 0) {
+        f->spec = 2;
+    }
+    /* The specular per vertex (gouraudSpec...): added by Direct3D only with the state bit 0x400 (key_family);
+       FixedSpecMA weighs it by the specular map in its own stage. */
+    if (strncmp(vs, "vs11_gouraudspec", 16) == 0 || strncmp(vs, "vs11_gouraudcmapspec", 20) == 0) f->vspec = 1;
+    return 1;
+}
+
 /* A core block's family from its files and defines; 0 when the port does not know its files. */
 static int feat_from_block(const ShDef *d, ShFeat *f) {
     char ps[64], vs[64];
-    const char *dfs = d->ps_defs;
-    int numtex, multex, lerpalpha, add, addalpha, addcolor;
-    size_t i;
+    BlockDefs b;
     memset(f, 0, sizeof(*f));
     file_key(d->ps_file, ps, sizeof(ps));
     file_key(d->vs_file, vs, sizeof(vs));
-    numtex = def_int(dfs, "NUMTEX", 0);
-    multex = def_int(dfs, "MULTEX", 0);
-    lerpalpha = def_int(dfs, "LERPALPHA", 0);
-    add = def_int(dfs, "ADD", 0);
-    addalpha = def_int(dfs, "ADDALPHA", 0);
-    addcolor = def_int(dfs, "ADDCOLOR", 0);
-    if (d->level == 2 && d->ps_hlsl) {
-        f->light = 2;
-        if (strcmp(ps, "ps20_blinndiffuse") == 0) {
-            /* The vertex-alpha lerp of four maps is lit (L2DiffuseT0LerpT1xT2T3VertexAlpha, 2 857 RallyWorld
-               materials); LERPTEX (the sky's T0 lerp T1) is drawn unlit and unclamped. */
-            if (def_has(dfs, "LERPTEX") && numtex == 2) {
-                f->light = 0;
-                f->form = SH_UNLIT;
-                set_combo(f, "k");
-            } else {
-                f->form = SH_LIT;
-                set_combo(f, combo_diffuse9(numtex, multex, lerpalpha, addalpha, def_int(dfs, "MULALPHA", 0)));
-            }
-            return 1;
-        }
-        if (strcmp(ps, "ps20_noshade") == 0) {
-            f->light = 0;
-            f->form = SH_NOV;
-            set_combo(f, "0");
-            return 1;
-        }
-        if (strcmp(ps, "ps20_blinnspec") == 0 || strcmp(ps, "ps20_blinnspecmap") == 0) {
-            int map = ps[14] == 'm';
-            f->form = SH_SPEC;
-            f->spec = map ? 2 : 1;
-            f->specsat = map ? 0 : 1;
-            set_combo(f, combo_spec9(map, numtex, multex, lerpalpha));
-            return 1;
-        }
-        if (strncmp(ps, "ps20_blinncmap", 14) == 0) {
-            const char *rest = ps + 14;
-            f->cube = 1;
-            set_combo(f, numtex > 1 && multex == 0 ? "s(0+1)" : numtex > 1 && multex == 1 ? "0*1" : "0");
-            if (!*rest) {
-                f->form = addalpha == 1 ? SH_C_ADD_CA : addalpha == 2 ? SH_C_ADD_T1A : addcolor == 1 ? SH_C_ADD_T1C :
-                          addcolor == 2 ? SH_C_ADD_T1G : lerpalpha == 1 ? SH_C_LERP_CA : add == 1 ? SH_C_ADDK : SH_C_LERPK;
-            } else if (strcmp(rest, "spec") == 0) {
-                f->spec = 1;
-                f->specsat = 1;
-                f->form = add == 1 ? SH_CS_ADD : addalpha == 1 ? SH_CS_ADD_CA : SH_CS_LERPK;
-            } else if (strcmp(rest, "specmap") == 0) {
-                f->spec = 2;
-                f->specsat = 1;
-                f->form = addalpha == 1 ? SH_CSM_ADD_SG : def_int(dfs, "SWAPALPHA", 0) == 1 ? SH_CSM_SWAP : SH_CS_LERPK;
-            } else {
-                return 0;
-            }
-            return 1;
-        }
-        if (strncmp(ps, "ps20_blinnbump", 14) == 0) {
-            const char *rest = ps + 14;
-            if (!*rest || strcmp(rest, "spec") == 0) {
-                /* BumpSpecT0 computes a specular term and does not add it. */
-                f->bump = 1;
-                f->form = SH_LIT;
-                set_combo(f, numtex <= 1 ? "0" : lerpalpha == 1 && !*rest ? "v" : multex == 0 ? "s(0+1)" : multex == 1 ? "0*1" : "0");
-            } else if (strcmp(rest, "specmap") == 0) {
-                f->bump = 2;
-                f->spec = 2;
-                f->specsat = 0;
-                f->form = SH_BS;
-                f->lerp2 = def_int(dfs, "LERP", 0) == 1;
-                f->matalpha = lerpalpha != 1 && def_int(dfs, "MULTALPHA", 0) == 1;
-                set_combo(f, lerpalpha == 1 ? "v" : f->matalpha ? "m" : "0");
-            } else if (strcmp(rest, "cmap") == 0) {
-                f->bump = 3;
-                f->cube = 1;
-                set_combo(f, "0");
-                if (numtex <= 1) f->form = addalpha == 1 ? SH_BC_ADD_CA : SH_BC_LERPK;
-                else f->form = addalpha == 1 ? SH_BC_ADD_T1A : addcolor == 1 ? SH_C_ADD_T1C : addcolor == 2 ? SH_C_ADD_T1G : SH_BC_LERPK;
-            } else if (strcmp(rest, "cmapspecmap") == 0) {
-                f->bump = 3;
-                f->cube = 1;
-                f->spec = 2;
-                f->specsat = 1;
-                f->matalpha = def_int(dfs, "MULTALPHA", 0) == 1;
-                set_combo(f, f->matalpha ? "m" : "0");
-                f->form = addalpha == 1 ? SH_BCS_ADD_CA : def_int(dfs, "ADDSPECALPHA", 0) == 1 ? SH_BCS_ADD_SA : f->matalpha ? SH_BCS_ADDK :
-                          SH_CS_LERPK;
-            } else {
-                return 0;
-            }
-            return 1;
-        }
-        if (strcmp(ps, "ps20_twotonepaint") == 0) {
-            /* Its nine "Special1" registers are never written by the engine (spec_shaders_restes 4.6): it has no fixed
-               image. The port keeps the specular colour form; no installed material takes it. */
-            f->form = SH_SPEC;
-            f->spec = 1;
-            f->specsat = 1;
-            set_combo(f, "0");
-            return 1;
-        }
-        return 0;
-    }
-    if (d->level == 1 && d->ps_asm) {
-        for (i = 0; i < sizeof(k_dx8) / sizeof(k_dx8[0]); i++) {
-            if (strcmp(ps, k_dx8[i].key) != 0) continue;
-            f->form = k_dx8[i].form;
-            f->light = k_dx8[i].light;
-            f->spec = k_dx8[i].spec;
-            f->specsat = k_dx8[i].specsat;
-            f->bump = k_dx8[i].bump;
-            /* VS11_BLINNCMAP...: the reflection vector per vertex (eye - 2 (N.eye) N), as DX7's. */
-            f->cube = f->vcube = k_dx8[i].cube;
-            f->dx8 = 1;
-            set_combo(f, k_dx8[i].combo);
-            /* lrp_sat r0, v0.a, t0, t1: T1 lerp T0 by the vertex alpha, as DX9's LERPALPHA. */
-            if (strcmp(ps, "ps11_blinndiffuset0t1") == 0 && lerpalpha == 1) set_combo(f, "s(v)");
-            if (strcmp(ps, "ps11_blinncmapt0") == 0 && add == 1) f->form = SH_8C_ADDK;
-            return 1;
-        }
-        return 0;
-    }
-    if (d->level == 0 && !d->ps_file[0] && strncasecmp(d->ps_entry, "Fixed", 5) == 0) {
-        /* DX7: the vertex shader lights per vertex (gouraud), or not (noShade), or without direction (nonDirectional);
-           Direct3D's fixed stages combine the maps (each stage's result held to 0..1). */
-        char fx[32];
-        if (strncmp(vs, "vs11_gouraud", 12) == 0) {
-            f->light = 1;
-        } else if (strcmp(vs, "vs11_nondirectional") == 0) {
-            f->light = 1;
-            f->ambonly = 1;
-        } else if (strcmp(vs, "vs11_noshade") != 0) {
-            return 0;
-        }
-        str_copy(fx, sizeof(fx), d->ps_entry);
-        str_tolower(fx);
-        f->form = SH_UNLIT;
-        set_combo(f, "0");
-        if (strcmp(fx, "fixedma") == 0) set_combo(f, "s(0+1)");
-        else if (strcmp(fx, "fixedmm") == 0) set_combo(f, "0*1");
-        else if (strcmp(fx, "fixedlerp") == 0) set_combo(f, "k");
-        else if (strcmp(fx, "fixedlerpvertexalpha") == 0) set_combo(f, "w");
-        else if (strcmp(fx, "fixedcubelerp") == 0 || strcmp(fx, "fixedcubema") == 0) {
-            f->cube = 1;
-            f->vcube = 1;
-            f->form = fx[9] == 'l' ? SH_8C_LERPK : SH_8C_ADDK;
-        } else if (strcmp(fx, "fixedspecma") == 0) {
-            f->spec = 2;
-        }
-        /* The specular per vertex (gouraudSpec...): added by Direct3D only with the state bit 0x400 (shader_resolve);
-           FixedSpecMA weighs it by the specular map in its own stage. */
-        if (strncmp(vs, "vs11_gouraudspec", 16) == 0 || strncmp(vs, "vs11_gouraudcmapspec", 20) == 0) f->vspec = 1;
-        return 1;
-    }
+    b.text = d->ps_defs;
+    b.numtex = def_int(b.text, "NUMTEX", 0);
+    b.multex = def_int(b.text, "MULTEX", 0);
+    b.lerpalpha = def_int(b.text, "LERPALPHA", 0);
+    b.add = def_int(b.text, "ADD", 0);
+    b.addalpha = def_int(b.text, "ADDALPHA", 0);
+    b.addcolor = def_int(b.text, "ADDCOLOR", 0);
+    if (d->level == 2 && d->ps_hlsl) return feat_dx9(ps, &b, f);
+    if (d->level == 1 && d->ps_asm) return feat_dx8(ps, &b, f);
+    if (d->level == 0 && !d->ps_file[0] && strncasecmp(d->ps_entry, "Fixed", 5) == 0) return feat_dx7(d, vs, f);
     return 0;
 }
 
@@ -877,6 +895,28 @@ void shader_prog_needs(const GfxProgDesc *k, GfxProgNeeds *n) {
     n->vamb = f->light == 1;
     n->vdif = f->light == 1;
     n->vspc = n->vs;
+}
+
+const char *shader_slot5_name(const GfxProgNeeds *n) {
+    return n->tframe ? "vT" : n->tlight ? "vL" : n->vh ? "vH" : n->vs ? "vS" : 0;
+}
+
+const char *shader_slot6_name(const GfxProgNeeds *n) {
+    return n->tframe ? "vBn" : n->et ? "vEt" : n->vr ? "vR" : 0;
+}
+
+void shader_uv_slots(const GfxProgDesc *k, int slot[RS_COUNT], int *count) {
+    int s, n = 0;
+    for (s = 0; s < RS_COUNT; s++) {
+        slot[s] = -1;
+        if (s != RS_CUBE && k->uv[s] >= 0) slot[s] = n++;
+    }
+    *count = n;
+}
+
+const char *shader_uv_pair(int slot) {
+    static const char *const pairs[6] = {"vA.xy", "vA.zw", "vB.xy", "vB.zw", "vC.xy", "vC.zw"};
+    return slot >= 0 && slot < 6 ? pairs[slot] : "vA.xy";
 }
 
 typedef struct Body {
@@ -1063,8 +1103,8 @@ size_t shader_pixel_body(const GfxProgDesc *k, int part, char *out, size_t cap) 
             const char *Or = O ? (f->omni_vcol ? "vCol.rgb" : "vO.rgb") : 0;
             const char *sp;
             if (f->dx8) {
-                /* texdp3tex: the engine's table SPECPOWER<p> (1024 x 1, texel i = (byte)(256 (i / 1024)^p), clamped, read
-                   with bilinear filtering) at u = the dot product (sub_5D1B20). */
+                /* texdp3tex: the engine's table SPECPOWER<p> (1024 x 1, texel i = (byte)(256 (i / 1024)^p), clamped,
+                   read with bilinear filtering) at u = the dot product. */
                 body(&b, " float tu = saturate(%s) * 1024.0 - 0.5;\n float ti = floor(tu);\n"
                          " float sp = lerp(floor(256.0 * pow(clamp(ti, 0.0, 1023.0) * 0.0009765625, fSpc.a)), floor(256.0 * pow(clamp(ti + 1.0, 0.0, 1023.0) * 0.0009765625, fSpc.a)), tu - ti) / 255.0;\n",
                      f->bump ? "dot(vEt, nm)" : "dot(vH, N)");
@@ -1437,13 +1477,13 @@ static int lower_level(const GmtMaterial *m, int level) {
     return 0;
 }
 
-void shader_resolve(const GmtMaterial *m, RMat *r) {
-    int level = m->level, s, chain;
-    const char *name;
-    ProgKey key;
-    char what[96];
-    memset(r, 0, sizeof(*r));
-    r->level = level;
+/* A material's states from its flags, blending and colours (spec_shaders 6); the scene's lights (spec_eclairage 6, 7):
+   the flags that take the light's intensity, a name that has NIGHT_ anywhere (without case); no program with omni
+   lights yet. */
+static void resolve_states(const GmtMaterial *m, RMat *r) {
+    char up[sizeof(m->name)];
+    int c;
+    r->level = m->level;
     r->bucket = (uint8_t)bucket_of(m->flags);
     r->sky = (m->flags & 0x100u) != 0;
     r->cull = !(m->flags & 0x800u);
@@ -1455,29 +1495,180 @@ void shader_resolve(const GmtMaterial *m, RMat *r) {
     memcpy(r->spc, m->specular, sizeof(r->spc));
     memcpy(r->emi, m->emissive, sizeof(r->emi));
     r->power = m->power > 0 ? m->power : 1.0f;
-    /* The scene's lights (spec_eclairage 6, 7): the flags that take the light's intensity, a name that has NIGHT_
-       anywhere (without case); no program with omni lights yet. */
     r->mflags = m->flags;
-    {
-        char up[sizeof(m->name)];
-        int c;
-        str_copy(up, sizeof(up), m->name);
-        for (c = 0; up[c]; c++) up[c] = (char)toupper((unsigned char)up[c]);
-        r->night = strstr(up, "NIGHT_") != 0;
-    }
+    str_copy(up, sizeof(up), m->name);
+    for (c = 0; up[c]; c++) up[c] = (char)toupper((unsigned char)up[c]);
+    r->night = strstr(up, "NIGHT_") != 0;
     r->prog_omni = -1;
     r->prog_skin = -1;
-    stages_of(m, level, 0, 0, r);
-    /* Alpha test: a chroma stage in the level, reference of the level's first stage, ">=" (spec 6.2). */
-    {
-        int first = m->levels[level].first, count = m->levels[level].count;
-        for (s = first; s >= 0 && s < first + count && s < m->stage_count; s++) {
-            if (m->stages[s].flags & GMT_STAGE_KEY) r->test = 1;
-        }
-        r->ref = r->test && first >= 0 && first < m->stage_count ? (float)m->stages[first].alpha_ref / 255.0f : 0.0f;
-        if (r->ref < 0) r->ref = 0;
-        if (r->ref > 1) r->ref = 1;
+}
+
+/* Alpha test: a chroma stage in the level, reference of the level's first stage, ">=" (spec 6.2). */
+static void resolve_alpha_test(const GmtMaterial *m, int level, RMat *r) {
+    int first = m->levels[level].first, count = m->levels[level].count, s;
+    for (s = first; s >= 0 && s < first + count && s < m->stage_count; s++) {
+        if (m->stages[s].flags & GMT_STAGE_KEY) r->test = 1;
     }
+    r->ref = r->test && first >= 0 && first < m->stage_count ? (float)m->stages[first].alpha_ref / 255.0f : 0.0f;
+    if (r->ref < 0) r->ref = 0;
+    if (r->ref > 1) r->ref = 1;
+}
+
+/* File=asm / File=hlsl: the game sets the language and reads no text (its pointer stays null, nothing is compiled):
+   the block is made without that shader and Direct3D draws with its fixed pipeline, the port's basic program (no file
+   installed has it). */
+static int def_language_only(const ShDef *def) {
+    return def && created(def) && (strcasecmp(def->vs_file, "asm") == 0 || strcasecmp(def->vs_file, "hlsl") == 0 ||
+                                   strcasecmp(def->ps_file, "asm") == 0 || strcasecmp(def->ps_file, "hlsl") == 0);
+}
+
+/* The program's family for shader `name` (its block def, its level lv): a mod's own program when the block is a mod's
+   with both its shaders, else the port's family; DX7: the specular colour per vertex is added by Direct3D only with
+   the state bit 0x400 (FixedSpecMA weighs it in its own stage). */
+static void key_family(const GmtMaterial *m, int level, const char *name, const ShDef *def, int lv, ProgKey *key) {
+    memset(key, 0, sizeof(*key));
+    key->mod = -1;
+    if (def && created(def) && (!def->core || core_as_mod(def->name)) && (def->vs_hlsl || def->vs_asm) && (def->ps_hlsl || def->ps_asm))
+        key->mod = (int16_t)(def - g_defs);
+    features_of(name, lv, &key->f);
+    if (key->f.light == 1 && key->f.vspec && key->f.spec != 2 && !fixed_specular(m, level)) key->f.vspec = 0;
+}
+
+/* The level's stages by the block's samplers (a core or a mod block's), the percentage of the blend stage (c4.w: the
+   cube or the lerp stage) and the bump stage's own float (c4.z, 1 when the file has 0, gmt.c). */
+static void resolve_stages(const GmtMaterial *m, int level, const ShDef *def, const ProgKey *key, RMat *r) {
+    stages_of(m, level, def && (def->core || key->mod >= 0) ? def : 0, key->f.lerp2, r);
+    r->k = 1.0f;
+    if (r->stage[RS_CUBE] >= 0) r->k = m->stages[r->stage[RS_CUBE]].factor;
+    else if (r->stage[RS_T1] >= 0) r->k = m->stages[r->stage[RS_T1]].factor;
+    r->kz = r->stage[RS_BUMP] >= 0 ? m->stages[r->stage[RS_BUMP]].w140 : 1.0f;
+}
+
+/* The uv pair of each map the family reads (-1: not read); no base map: the program still reads one (white); the cube
+   map at its own coordinates. */
+static void key_maps(const RMat *r, ProgKey *key) {
+    int s;
+    for (s = 0; s < RS_COUNT; s++) {
+        key->uv[s] = -1;
+        if (s == RS_CUBE) continue;
+        if (r->stage[s] < 0 && s != RS_T0) continue;
+        if (s == RS_SPEC && !(key->f.spec == 2 && (key->f.light == 2 || key->f.vspec))) continue;
+        if (s == RS_BUMP && !key->f.bump) continue;
+        if (s >= RS_T1 && s <= RS_T3 && !shader_reads_t(&key->f, s - RS_T0)) continue;
+        key->uv[s] = (int8_t)stage_uv(r, s);
+    }
+    if (key->uv[RS_T0] < 0) key->uv[RS_T0] = 0;
+    key->uv[RS_CUBE] = key->f.cube ? 0 : -1;
+}
+
+/* Three maps at most: a fourth map bound made vitaGL corrupt its program tables in Vita3K (a sampler index out of its
+   table, then a crash) and every draw slow (50 ms of draw for 500 parts); three never did. A material that reads four
+   (the bodies: livery, specular map, bump map, reflection) loses its bump map, then its specular map, then its last
+   detail maps. The console crashed the same way (vitaGL's update_scissor_test from glClear, in the
+   showroom, once a body program bound four maps), so the cap holds everywhere. The word "tex4" in Vita3K's vita3k.txt
+   lifts it there, for tests. The cap is the port's choice PORT_PROGRAM_MAX_MAPS (port.h: 3 on the Vita, 0 no cap). */
+static void key_map_cap(ProgKey *key) {
+    int most = (int)port_value(PORT_PROGRAM_MAX_MAPS);
+    int used = 0, t;
+    if (!(most > 0 && key->mod < 0 && !(glview_compat_flags() & GLVIEW_COMPAT_TEX4))) return;
+    for (t = 0; t < RS_COUNT; t++) used += key->uv[t] >= 0;
+    if (used > most && key->f.bump && !key->f.lerp2) {
+        /* Without its bump map the family is drawn with the vertex's normal (the DX9 diffuse one's light). */
+        key->f.bump = 0;
+        key->uv[RS_BUMP] = -1;
+        used--;
+    }
+    if (used > most && key->f.spec == 2 && !key->f.lerp2) {
+        key->f.spec = key->f.light == 2 ? 1 : 0;
+        key->f.specsat = 1;
+        key->uv[RS_SPEC] = -1;
+        used--;
+    }
+    for (t = RS_T3; used > most && t > RS_T0; t--) {
+        if (key->uv[t] >= 0 && !(t == RS_T1 && shader_needs_t1(&key->f))) {
+            key->uv[t] = -1;
+            used--;
+        }
+    }
+}
+
+/* The vertex the program reads: its uv pairs (as many as its maps read), its tangents (a bump map), the alpha test; a
+   mod's program takes the vertex as the game declares it: every uv pair and the tangents. */
+static void key_vertex(const RMat *r, ProgKey *key) {
+    int s;
+    key->uv_sets = 1;
+    for (s = 0; s < RS_CUBE; s++) {
+        if (key->uv[s] + 1 > key->uv_sets) key->uv_sets = (uint8_t)(key->uv[s] + 1);
+    }
+    key->tangents = key->f.bump != 0;
+    key->test = r->test;
+    if (key->mod >= 0) {
+        key->uv_sets = 4;
+        key->tangents = 1;
+        memset(&key->f, 0, sizeof(key->f));
+    }
+}
+
+/* The block's SamplerState, copied by the game into the level's stages when the block has a pixel shader (levels 1 and
+   2): the Clamp and Mirror ones (a mod's program reads them, shader_bind_lit). */
+static void resolve_samplers(const ShDef *def, RMat *r) {
+    int k;
+    if (!(def && created(def) && def->level >= 1)) return;
+    for (k = 0; k < 8; k++) r->addr[k] = (def->saddr[k] & GFX_ADDR_SET) && (def->saddr[k] & 0x3Fu) ? def->saddr[k] : 0;
+}
+
+/* The same family with the scene's omni lights (spec_eclairage 4), while such a scene loads (what: the program's line
+   in the log). */
+static void resolve_omni(const char *name, int lv, const ProgKey *key, const char *what, RMat *r) {
+    ProgKey lit = *key;
+    int always = 0;
+    if (g_omni_scene && key->mod < 0 && omni_features(name, lv, &lit.f, &always)) {
+        char w2[112];
+        snprintf(w2, sizeof(w2), "%s, omni", what);
+        r->prog_omni = program_for(&lit, w2);
+        r->omni_always = r->prog_omni >= 0 && always;
+    }
+}
+
+/* The game's fall for a shader that does not exist (spec 1.3): the material's lower level, then L0DiffuseT0. 0 when
+   none is left. */
+static int resolve_fall(const GmtMaterial *m, int *level, const char **name, RMat *r) {
+    if (*level > 0) {
+        *level = lower_level(m, *level);
+        r->level = *level;
+        *name = drawn_name(m, *level);
+    } else if (strcasecmp(*name, "L0DiffuseT0") != 0) {
+        *name = "L0DiffuseT0";
+    } else {
+        return 0;
+    }
+    return 1;
+}
+
+/* The level bias of the drawn level's stages (spec_materiaux_textures 5: the game sets each sampler's
+   D3DSAMP_MIPMAPLODBIAS to its stage's, the global bias being 0), and their types. */
+static void resolve_stage_bias(const GmtMaterial *m, RMat *r) {
+    int first = m->levels[r->level].first, count = m->levels[r->level].count, k;
+    for (k = 0; k < 8; k++) {
+        int st = first + k;
+        r->stype[k] = (int8_t)(first >= 0 && k < count && st < m->stage_count ? m->stages[st].type : 0);
+        r->bias[k] = first >= 0 && k < count && st < m->stage_count ? m->stages[st].mip_bias : 0.0f;
+        /* A file's bias that is not a number reads as none (the game would hand it to Direct3D as it is). */
+        if (!(r->bias[k] == r->bias[k]) || r->bias[k] > 1e6f || r->bias[k] < -1e6f) r->bias[k] = 0.0f;
+    }
+}
+
+static void material_prepare(const RMat *r);
+
+void shader_resolve(const GmtMaterial *m, RMat *r) {
+    int level = m->level, chain;
+    const char *name;
+    ProgKey key;
+    char what[96];
+    memset(r, 0, sizeof(*r));
+    resolve_states(m, r);
+    stages_of(m, level, 0, 0, r);
+    resolve_alpha_test(m, level, r);
     /* The shader, and the game's fall when it does not exist (spec 1.3): the material's lower levels, then L0BumpT0 /
        L0DiffuseT0. ShaderDowngrade is never read by the game (spec_shaders_restes 2, point 9). A shader the game makes
        but the machine cannot (a refused program) takes the same way (the port's choice PORT_REFUSED_SHADER_DOWN). Without
@@ -1487,117 +1678,22 @@ void shader_resolve(const GmtMaterial *m, RMat *r) {
     for (chain = (glview_compat_flags() & GLVIEW_COMPAT_SHADERS) ? 8 : 0; chain < 8 && r->prog < 0; chain++) {
         const ShDef *def = shader_def(name);
         int lv = def && def->level >= 0 ? def->level : level;
-        memset(&key, 0, sizeof(key));
-        key.mod = -1;
-        if (def && created(def) && (strcasecmp(def->vs_file, "asm") == 0 || strcasecmp(def->vs_file, "hlsl") == 0 ||
-                                    strcasecmp(def->ps_file, "asm") == 0 || strcasecmp(def->ps_file, "hlsl") == 0)) {
-            /* File=asm / File=hlsl: the game sets the language and reads no text (its pointer stays null, nothing is
-               compiled, sub_5F97C0): the block is made without that shader and Direct3D draws with its fixed pipeline,
-               the port's basic program (no file installed has it). */
-            break;
-        }
-        if (def && created(def) && (!def->core || core_as_mod(def->name)) && (def->vs_hlsl || def->vs_asm) && (def->ps_hlsl || def->ps_asm))
-            key.mod = (int16_t)(def - g_defs);
-        features_of(name, lv, &key.f);
-        /* DX7: the specular colour per vertex is added by Direct3D only with the state bit 0x400 (FixedSpecMA weighs it
-           in its own stage). */
-        if (key.f.light == 1 && key.f.vspec && key.f.spec != 2 && !fixed_specular(m, level)) key.f.vspec = 0;
-        stages_of(m, level, def && (def->core || key.mod >= 0) ? def : 0, key.f.lerp2, r);
-        /* The percentage of the blend stage (c4.w: the cube or the lerp stage) and the bump stage's own float (c4.z,
-           1 when the file has 0, gmt.c). */
-        r->k = 1.0f;
-        if (r->stage[RS_CUBE] >= 0) r->k = m->stages[r->stage[RS_CUBE]].factor;
-        else if (r->stage[RS_T1] >= 0) r->k = m->stages[r->stage[RS_T1]].factor;
-        r->kz = r->stage[RS_BUMP] >= 0 ? m->stages[r->stage[RS_BUMP]].w140 : 1.0f;
-        for (s = 0; s < RS_COUNT; s++) {
-            key.uv[s] = -1;
-            if (s == RS_CUBE) continue;
-            if (r->stage[s] < 0 && s != RS_T0) continue;
-            if (s == RS_SPEC && !(key.f.spec == 2 && (key.f.light == 2 || key.f.vspec))) continue;
-            if (s == RS_BUMP && !key.f.bump) continue;
-            if (s >= RS_T1 && s <= RS_T3 && !shader_reads_t(&key.f, s - RS_T0)) continue;
-            key.uv[s] = (int8_t)stage_uv(r, s);
-        }
-        /* No base map: the program still reads one (white). */
-        if (key.uv[RS_T0] < 0) key.uv[RS_T0] = 0;
-        key.uv[RS_CUBE] = key.f.cube ? 0 : -1;
-        {
-            /* Three maps at most: a fourth map bound made vitaGL corrupt its program tables in Vita3K (a sampler index
-               out of its table, then a crash) and every draw slow (50 ms of draw for 500 parts); three never did. A
-               material that reads four (the bodies: livery, specular map, bump map, reflection) loses its bump map,
-               then its specular map, then its last detail maps. The console crashed the same way (2026-11-13: vitaGL's
-               update_scissor_test from glClear, in the showroom, once a body program bound four maps), so the cap holds
-               everywhere. The word "tex4" in Vita3K's vita3k.txt lifts it there, for tests. The cap is the port's
-               choice PORT_PROGRAM_MAX_MAPS (port.h: 3 on the Vita, 0 no cap). */
-            int most = (int)port_value(PORT_PROGRAM_MAX_MAPS);
-            if (most > 0 && key.mod < 0 && !(glview_compat_flags() & GLVIEW_COMPAT_TEX4)) {
-                int used = 0, t;
-                for (t = 0; t < RS_COUNT; t++) used += key.uv[t] >= 0;
-                if (used > most && key.f.bump && !key.f.lerp2) {
-                    /* Without its bump map the family is drawn with the vertex's normal (the DX9 diffuse one's light). */
-                    key.f.bump = 0;
-                    key.uv[RS_BUMP] = -1;
-                    used--;
-                }
-                if (used > most && key.f.spec == 2 && !key.f.lerp2) {
-                    key.f.spec = key.f.light == 2 ? 1 : 0;
-                    key.f.specsat = 1;
-                    key.uv[RS_SPEC] = -1;
-                    used--;
-                }
-                for (t = RS_T3; used > most && t > RS_T0; t--) {
-                    if (key.uv[t] >= 0 && !(t == RS_T1 && shader_needs_t1(&key.f))) {
-                        key.uv[t] = -1;
-                        used--;
-                    }
-                }
-            }
-        }
-        key.uv_sets = 1;
-        for (s = 0; s < RS_CUBE; s++) {
-            if (key.uv[s] + 1 > key.uv_sets) key.uv_sets = (uint8_t)(key.uv[s] + 1);
-        }
-        key.tangents = key.f.bump != 0;
-        key.test = r->test;
-        if (key.mod >= 0) {
-            /* A mod's program takes the vertex as the game declares it: every uv pair and the tangents. */
-            key.uv_sets = 4;
-            key.tangents = 1;
-            memset(&key.f, 0, sizeof(key.f));
-        }
+        if (def_language_only(def)) break;
+        key_family(m, level, name, def, lv, &key);
+        resolve_stages(m, level, def, &key, r);
+        key_maps(r, &key);
+        key_map_cap(&key);
+        key_vertex(r, &key);
         snprintf(what, sizeof(what), "%s (%s)", name, m->name);
         r->prog = program_for(&key, what);
         r->uv_sets = key.uv_sets;
         r->tangents = key.tangents;
         if (r->prog >= 0) {
-            /* The same family with the scene's omni lights (spec_eclairage 4), while such a scene loads. */
-            ProgKey lit = key;
-            int always = 0;
-            /* The block's SamplerState, copied by the game into the level's stages when the block has a pixel shader
-               (sub_607DA0: levels 1 and 2): the Clamp and Mirror ones (a mod's program reads them, shader_bind_lit). */
-            if (def && created(def) && def->level >= 1) {
-                int k;
-                for (k = 0; k < 8; k++) r->addr[k] = (def->saddr[k] & GFX_ADDR_SET) && (def->saddr[k] & 0x3Fu) ? def->saddr[k] : 0;
-            }
-            if (g_omni_scene && key.mod < 0 && omni_features(name, lv, &lit.f, &always)) {
-                char w2[112];
-                snprintf(w2, sizeof(w2), "%s, omni", what);
-                r->prog_omni = program_for(&lit, w2);
-                r->omni_always = r->prog_omni >= 0 && always;
-            }
+            resolve_samplers(def, r);
+            resolve_omni(name, lv, &key, what, r);
             break;
         }
-        if (!port_on(PORT_REFUSED_SHADER_DOWN)) break;
-        /* The game's fall for a shader that does not exist: the material's lower level (spec 1.3). */
-        if (level > 0) {
-            level = lower_level(m, level);
-            r->level = level;
-            name = drawn_name(m, level);
-        } else if (strcasecmp(name, "L0DiffuseT0") != 0) {
-            name = "L0DiffuseT0";
-        } else {
-            break;
-        }
+        if (!port_on(PORT_REFUSED_SHADER_DOWN) || !resolve_fall(m, &level, &name, r)) break;
     }
     if (r->prog < 0) {
         stages_of(m, r->level, 0, 0, r);
@@ -1606,20 +1702,10 @@ void shader_resolve(const GmtMaterial *m, RMat *r) {
     }
     r->base_uv = (uint8_t)stage_uv(r, RS_T0);
     if (r->base_uv >= r->uv_sets) r->base_uv = 0;
-    /* The level bias of the drawn level's stages (spec_materiaux_textures 5: the game sets each sampler's
-       D3DSAMP_MIPMAPLODBIAS to its stage's, the global bias being 0). */
-    {
-        int first = m->levels[r->level].first, count = m->levels[r->level].count, k;
-        for (k = 0; k < 8; k++) {
-            int st = first + k;
-            r->stype[k] = (int8_t)(first >= 0 && k < count && st < m->stage_count ? m->stages[st].type : 0);
-            r->bias[k] = first >= 0 && k < count && st < m->stage_count ? m->stages[st].mip_bias : 0.0f;
-            /* A file's bias that is not a number reads as none (the game would hand it to Direct3D as it is). */
-            if (!(r->bias[k] == r->bias[k]) || r->bias[k] > 1e6f || r->bias[k] < -1e6f) r->bias[k] = 0.0f;
-        }
-    }
+    resolve_stage_bias(m, r);
     /* Every material may receive a headlight's projection (spec_phares 6.4): its layout's program is made now. */
     shader_proj_ready(r);
+    material_prepare(r);
 }
 
 /* Port tool (test word "matsurvey"): why a level's shader is passed over, with its SV_* bit. */
@@ -1857,11 +1943,11 @@ static void frame_params(void) {
 /* ---- ~Lit Instruments (port choice; PORTING "Lit instruments with the headlights (port choice)") ----
    The game has no light of the instruments of its own: a face is lit by the scene like the rest of the cabin, plus the
    emissive its material is given (ISI's faces and readouts mostly 1, many mods' 0). With the choice, while a car's
-   headlights are on (spin.c decides which parts and when), its instruments take a light of their own, whatever the
-   scene's: as strong as the scene is dark by the game's own measure of the dark, the sun's brightness (|sun colour|,
-   0..sqrt 3, spec_meteo 2.3, spec_phares 2, 4). The view's sun colour is the one the materials are lit with, times the
-   share of the sun the clouds let through at the camera when the colour does not hold it (sky_sun_at_camera: ~Sky Scene
-   Light with ~Cloud Shadows), so that a dark storm lights them as the night does. */
+   headlights are on (spin_meshes.c decides which parts and when), its instruments take a light of their own, whatever
+   the scene's: as strong as the scene is dark by the game's own measure of the dark, the sun's brightness (|sun
+   colour|, 0..sqrt 3, spec_meteo 2.3, spec_phares 2, 4). The view's sun colour is the one the materials are lit with,
+   times the share of the sun the clouds let through at the camera when the colour does not hold it (sky_sun_at_camera:
+   ~Sky Scene Light with ~Cloud Shadows), so that a dark storm lights them as the night does. */
 /* No backlight from this brightness up: the game's AI switches its headlights on under 0.94 (L = 0.94 - 0.9 r, r 0:
    spec_phares 2), so above it the game itself holds it day. */
 #define LIT_DUSK 0.94f
@@ -1915,14 +2001,6 @@ void shader_frame(const RFrame *f) {
     g_bound = -1;
     g_bound_mat = 0;
     frame_params();
-}
-
-void shader_fog(int on) {
-    if (on != g_fog_on) {
-        g_fog_on = on;
-        g_serial++;
-        frame_params();
-    }
 }
 
 void shader_projection(const float proj[16]) {
@@ -1994,11 +2072,11 @@ int shader_omni_used(const RMat *r, int omni, int lights) {
     return omni && r->prog_omni >= 0 && r->prog_omni < g_prog_count && g_progs[r->prog_omni].ok && (r->omni_always || lights > 0);
 }
 
-/* ---- the engine's generated maps (stage types 9 and 14, sub_5D1B20) ----
-   A stage of type SpecularPowerMap takes the map "SPECPOWER<power %.1f>": 1024 x 1, texel i = (byte)(int)(256 x
-   (i / 1024)^power) in its four channels, one per power; a Normalizer stage the cube "CUBENORMALIZER", 16 x 16, each texel
-   0.5 x (its direction normalized) + 0.5 (D3DXFillCubeTexture, sub_602E70), one for all. The port's programs compute
-   both directly; a mod's shader (a ps.1.x one's texdp3tex, texm3x3...) reads the maps. Made at their first use, kept. */
+/* ---- the engine's generated maps (stage types 9 and 14) ---- A stage of type SpecularPowerMap takes the map
+   "SPECPOWER<power %.1f>": 1024 x 1, texel i = (byte)(int)(256 x (i / 1024)^power) in its four channels, one per power;
+   a Normalizer stage the cube "CUBENORMALIZER", 16 x 16, each texel 0.5 x (its direction normalized) + 0.5
+   (D3DXFillCubeTexture), one for all. The port's programs compute both directly; a mod's shader (a ps.1.x one's
+   texdp3tex, texm3x3...) reads the maps. Made at their first use, kept. */
 #define SPEC_MAPS 64
 static struct {
     char key[16];
@@ -2172,7 +2250,7 @@ int shader_bind_lit(const RMat *r, const unsigned tex[RS_COUNT], const float tin
         n++;
     }
     if (p->mod) {
-        /* The engine's own maps for a SpecularPowerMap or Normalizer stage (sub_5D1B20), on the sampler of its rank. */
+        /* The engine's own maps for a SpecularPowerMap or Normalizer stage, on the sampler of its rank. */
         int k;
         for (k = 0; k < 8 && n < 8; k++) {
             unsigned g = r->stype[k] == 9 ? spec_power_map(r->power) : r->stype[k] == 14 ? normalizer_map() : 0;
@@ -2226,6 +2304,37 @@ static void layout_of(const RMat *r, size_t base, int pk, GfxLayout *l) {
     if (r->tangents) l->present |= (1u << 7) | (1u << 8);
 }
 
+/* The same followed by the joints and their weights (a program with skin: shader_arrays_skin). */
+static void layout_skin_of(const RMat *r, size_t base, GfxLayout *l) {
+    layout_of(r, base, packed(r), l);
+    l->off[9] = base + (size_t)l->stride;
+    l->off[10] = l->off[9] + 4;
+    l->stride += 8;
+    l->present |= (1u << 9) | (1u << 10);
+}
+
+/* A material's pipelines prepared while it loads (gfx_prog_prepare; PORTING_PC "Every pipeline prepared at the load"):
+   its program and its program with omni lights, its layout and its own blending (track_draw.c's), the first visit of a
+   track or of the rain included. */
+static int proj_program(const RMat *r);
+
+static void material_prepare(const RMat *r) {
+    GfxLayout l;
+    int src = r->blend ? gfx_blend_from_file(r->src) : 0, dst = r->blend ? gfx_blend_from_file(r->dst) : 0, pj;
+    if (r->prog < 0 || r->prog >= g_prog_count || !g_progs[r->prog].ok) return;
+    layout_of(r, 0, packed(r), &l);
+    if (!gfx_prog_prepare(g_progs[r->prog].gp, &l, r->blend != 0, src, dst)) return;
+    if (r->prog_omni >= 0 && r->prog_omni < g_prog_count && g_progs[r->prog_omni].ok)
+        gfx_prog_prepare(g_progs[r->prog_omni].gp, &l, r->blend != 0, src, dst);
+    /* its headlights' projection as a light (~Beam Light): added over it, by its alpha when it is blended
+       (lights.c lights_receiver_blend) */
+    pj = port_value(PORT_BEAM_LIGHT) > 0.0f && !(glview_compat_flags() & GLVIEW_COMPAT_SHADERS) ? proj_program(r) : -1;
+    if (pj >= 0) {
+        gfx_prog_prepare(g_progs[pj].gp, &l, 1, GFX_ONE, GFX_ONE);
+        gfx_prog_prepare(g_progs[pj].gp, &l, 1, GFX_SRC_ALPHA, GFX_ONE);
+    }
+}
+
 void shader_arrays(const RMat *r, size_t base) {
     GfxLayout l;
     if (g_bound < 0) return;
@@ -2244,6 +2353,12 @@ int shader_skin_ready(RMat *r) {
     key.skin = 1;
     snprintf(what, sizeof(what), "pit crew, skin");
     r->prog_skin = program_for(&key, what);
+    if (r->prog_skin >= 0) {
+        GfxLayout l;
+        layout_skin_of(r, 0, &l);
+        gfx_prog_prepare(g_progs[r->prog_skin].gp, &l, r->blend != 0, r->blend ? gfx_blend_from_file(r->src) : 0,
+                         r->blend ? gfx_blend_from_file(r->dst) : 0);
+    }
     return r->prog_skin >= 0;
 }
 
@@ -2259,11 +2374,7 @@ int shader_bind_skin(const RMat *r, const unsigned tex[RS_COUNT], const float ti
 void shader_arrays_skin(const RMat *r, size_t base) {
     GfxLayout l;
     if (g_bound < 0) return;
-    layout_of(r, base, packed(r), &l);
-    l.off[9] = base + (size_t)l.stride;
-    l.off[10] = l.off[9] + 4;
-    l.stride += 8;
-    l.present |= (1u << 9) | (1u << 10);
+    layout_skin_of(r, base, &l);
     gfx_prog_arrays(g_progs[g_bound].gp, &l);
 }
 
@@ -2392,23 +2503,23 @@ static int proj_program(const RMat *r) {
 }
 
 /* The beam as a light (~Beam Light, GfxProgFeat.proj 2; lights.c, PORTING "Headlight beams as light (port choice)"):
-   the stencil is the projector's picture where the game's camera puts it, as ~Beam Light's smooth copy (spin.c
-   beam_stencil: its brightness low-passed and held to 1 from 0.3 up; lamp2.w 1), else the picture itself, its
-   brightness held here (lamp2.w 0): the mod's shape and its soft edges, not its painted fall. Each of the car's two
-   lamps (lamp, lamp2: each side's) lights the point by itself, with the picture moved across to its own place (its
-   offset from the pair's middle, in the picture's coordinates: fwd.w, col.w for lamp, the opposite for lamp2): col x
-   its stencil x the dipped beam's vertical profile (by the tangent of the point's drop under that lamp's horizontal:
+   the stencil is the projector's picture where the game's camera puts it, as ~Beam Light's smooth copy
+   (spin_projectors.c beam_stencil: its brightness low-passed and held to 1 from 0.3 up; lamp2.w 1), else the picture
+   itself, its brightness held here (lamp2.w 0): the mod's shape and its soft edges, not its painted fall. Each of the
+   car's two lamps (lamp, lamp2: each side's) lights the point by itself, with the picture moved across to its own place
+   (its offset from the pair's middle, in the picture's coordinates: fwd.w, col.w for lamp, the opposite for lamp2): col
+   x its stencil x the dipped beam's vertical profile (by the tangent of the point's drop under that lamp's horizontal:
    the hot spot's tangent in lamp.w, the glare share above the cut-off in up.w, gone 4 degrees above the horizontal) /
    its d^2, nothing behind that lamp (a soft edge from its side, fwd), times its N.l; added: the receiver's base map x
    its material's diffuse x (1 - exp(-the two lamps' light)), the eye's response (linear for a faint light, the
-   surface's own colour at the most, as the full day shows it), times the scene's fog fraction. The gloss (27 November
-   2026): the specular the receiver's material gives the sun (the game's Blinn term of its program, shader_pixel_body:
-   pow(|N.H|, its power) x its specular colour, x its specular map where its program reads one), given each lamp's
-   light on the surface instead of the sun's colour (its light x N.l, as the diffuse's: nothing from a lamp behind the
-   surface or at a grazing angle; H the half vector between that lamp and the eye), through the same response: its
-   specular colour x its map x (1 - exp(-the two lamps' lobes)) x the fog fraction; fSpc 0 for a material whose program
-   has no specular, or a receiver without the gloss (shader_proj_bind's gloss 0: a car's inside). The backend reads the
-   stencil through PROJ_T1(uv), the specular map through PROJ_SPEC(uv) at the varying vS, the block's fSpc. */
+   surface's own colour at the most, as the full day shows it), times the scene's fog fraction. The gloss: the specular
+   the receiver's material gives the sun (the game's Blinn term of its program, shader_pixel_body: pow(|N.H|, its power)
+   x its specular colour, x its specular map where its program reads one), given each lamp's light on the surface
+   instead of the sun's colour (its light x N.l, as the diffuse's: nothing from a lamp behind the surface or at a
+   grazing angle; H the half vector between that lamp and the eye), through the same response: its specular colour x its
+   map x (1 - exp(-the two lamps' lobes)) x the fog fraction; fSpc 0 for a material whose program has no specular, or a
+   receiver without the gloss (shader_proj_bind's gloss 0: a car's inside). The backend reads the stencil through
+   PROJ_T1(uv), the specular map through PROJ_SPEC(uv) at the varying vS, the block's fSpc. */
 #define PROJ_LAMP_TEXT(i, L, S)                                                                                           \
     " float4 t1" #i " = PROJ_T1(vA.xy " S " float2(fFwd.w, fCol.w));\n"                                                    \
     " float st" #i " = lerp(smoothstep(0.0, 0.3, max(t1" #i ".r, max(t1" #i ".g, t1" #i ".b))), t1" #i ".r, fLamp2.w);\n"   \
@@ -2499,8 +2610,8 @@ int shader_proj_bind(const RMat *r, unsigned base, unsigned spec, int gloss, uns
         }
         gfx_prog_projector(p->gp, &q);
     }
-    /* The receiver's base map with its stage's level bias, the projected map with none (sub_600E40,
-       spec_materiaux_textures 5); the beam as a light's specular map with its stage's (white without one). */
+    /* The receiver's base map with its stage's level bias, the projected map with none (spec_materiaux_textures 5); the
+       beam as a light's specular map with its stage's (white without one). */
     units[0] = p->unit[RS_T0] >= 0 ? p->unit[RS_T0] : 0;
     units[1] = p->unit[RS_T1] >= 0 ? p->unit[RS_T1] : 1;
     maps[0] = base ? base : g_map_white;
@@ -2598,13 +2709,15 @@ int shader_shadow_bind(int blot, int blur, unsigned map, unsigned blot_tex, cons
    frame's block as the materials', the sky's own block, the noise atlas on T0. Made at the load of a track when
    ~Dynamic Sky is on; the Vita's backend makes none (the game's sky stays). Kind 8, the light sky (~Light Sky), the
    same with its table on T0: the one the Vita's backend makes. */
-#define SKY_KINDS 12
+#define SKY_KINDS 16
 static int g_sky_prog[SKY_KINDS]; /* each kind's program index + 1, -1 refused, 0 not made yet */
 
 static int sky_program(int kind) {
     static const char *const k_what[SKY_KINDS] = {"", "dynamic sky", "clouds' shadow map", "drops on the screen", "rain", "splashes and spray",
                                                   "beams in the air", "splashes' veil", "light sky", "drops on the lens", "drops on the mirror",
-                                                  "drops leaving the cars"};
+                                                  "drops leaving the cars", "splashes at half definition",
+                                                  "splashes' veil at half definition", "splashes' half picture laid over the view",
+                                                  "dynamic sky's picture laid over the view"};
     if (kind < 1 || kind >= SKY_KINDS) return -1;
     if (!g_sky_prog[kind]) {
         ProgKey k;
@@ -2613,7 +2726,7 @@ static int sky_program(int kind) {
         for (i = 0; i < RS_COUNT; i++) k.uv[i] = -1;
         k.f.sky = (uint8_t)kind;
         /* the splashes' quads carry their numbers in four uv pairs (splash.c) */
-        k.uv_sets = kind == 5 ? 4 : 1;
+        k.uv_sets = kind == 5 || kind == 12 ? 4 : 1;
         k.has_tex[RS_T0] = 1;
         k.mod = -1;
         p = program_for(&k, k_what[kind]);
@@ -2627,12 +2740,52 @@ int shader_sky_kind_ready(int kind) {
     return sky_program(kind) >= 0;
 }
 
+void shaders_effects_prepare(void) {
+    /* the effects drawn in the world: the rain, the splashes and spray, the beams in the air, the veil, the drops on
+       the lens and the mirror, the drops leaving the cars; with ~Rain Splash Definition 2 or ~Rain Splash One Sample the
+       splashes and their veil in a picture of their own and that picture laid over the view (premultiplied: one, one
+       less the alpha) */
+    static const int kinds[] = {4, 5, 6, 7, 9, 10, 11, 12, 13, 14};
+    static const int blends[4][2] = {{GFX_SRC_ALPHA, GFX_INV_SRC_ALPHA}, {GFX_SRC_ALPHA, GFX_ONE}, {GFX_ONE, GFX_ONE}, {GFX_ONE, GFX_INV_SRC_ALPHA}};
+    GfxLayout l;
+    size_t k, b;
+    if ((glview_compat_flags() & GLVIEW_COMPAT_SHADERS) || !gfx_prog_prepare(0, 0, 0, 0, 0)) return;
+    memset(&l, 0, sizeof(l));
+    l.stride = 60;
+    l.off[1] = 12;
+    l.off[2] = 24;
+    for (k = 0; k < 4; k++) l.off[3 + k] = 28 + 8 * k;
+    l.present = 0x7Fu;
+    for (k = 0; k < sizeof(kinds) / sizeof(kinds[0]); k++) {
+        int i;
+        if (kinds[k] >= 12 && !splash_half_division()) continue;
+        i = sky_program(kinds[k]);
+        if (i < 0) continue;
+        for (b = kinds[k] >= 12 ? 3 : 0; b < (kinds[k] >= 12 ? 4u : 3u); b++) gfx_prog_prepare(g_progs[i].gp, &l, 1, blends[b][0], blends[b][1]);
+    }
+}
+
 int shader_sky_ready(void) {
     return shader_sky_kind_ready(1);
 }
 
 int shader_sky_bind(const GfxSkyParams *sp, unsigned noise) {
     return shader_sky_kind_bind(1, sp, noise);
+}
+
+void shader_sky_dome_prepare(int kind, const RMat *r) {
+    GfxLayout l;
+    int i = sky_program(kind);
+    if (i < 0) return;
+    layout_of(r, 0, packed(r), &l);
+    gfx_prog_prepare(g_progs[i].gp, &l, 0, 0, 0);
+}
+
+void shader_sky_target_prepare(int kind, const GfxLayout *l, int target_flags) {
+    int i;
+    if (glview_compat_flags() & GLVIEW_COMPAT_SHADERS) return;
+    i = sky_program(kind);
+    if (i >= 0) gfx_prog_prepare_target(g_progs[i].gp, l, 0, 0, 0, target_flags);
 }
 
 int shader_sky_kind_bind(int kind, const GfxSkyParams *sp, unsigned noise) {
@@ -2667,6 +2820,12 @@ int shader_sky_kind_bind(int kind, const GfxSkyParams *sp, unsigned noise) {
     return 1;
 }
 
+void shader_sky_map1(unsigned tex) {
+    static const int unit1[1] = {1};
+    static const float no_bias[1] = {0.0f};
+    if (g_bound >= 0 && tex) gfx_prog_maps(unit1, &tex, no_bias, 0, 1);
+}
+
 void shader_sky_arrays(const GfxLayout *l) {
     if (g_bound >= 0) gfx_prog_arrays(g_progs[g_bound].gp, l);
 }
@@ -2686,12 +2845,11 @@ uint64_t shaders_compile_us(void) {
     return g_compile_us;
 }
 
-/* ---- a change of series (port choice ~Series Refresh; PORTING "Change of series (port choice)") ----
-   The game reads its shaders once, when its rendering starts (VidMan::Enter, sub_48E5E0: the engine's shader folder set
-   from ShadersDir, then sub_5F0830, sub_607970, sub_5FB460), after the profile's series has applied its ConfigOverrides
-   (PlayerFile::Enter, sub_45F470 -> sub_457A50 -> sub_4654D0): a series chosen afterwards sets ShadersDir again
-   (sub_493DF0) but no shader is read again, and its materials whose blocks the first series' folder did not define
-   fall to their lower levels (spec_shaders 1.3). With the port's choice, apps.c (series_refresh) calls this once
+/* ---- a change of series (port choice ~Series Refresh; PORTING "Change of series (port choice)") ---- The game reads
+   its shaders once, when its rendering starts (VidMan::Enter, the engine's shader folder set from ShadersDir), after
+   the profile's series has applied its ConfigOverrides (PlayerFile::Enter): a series chosen afterwards sets ShadersDir
+   again but no shader is read again, and its materials whose blocks the first series' folder did not define fall to
+   their lower levels (spec_shaders 1.3). With the port's choice, apps_widgets.c (series_refresh) calls this once
    nothing drawn holds a program any more (the showroom's car and the opponents' models let go of, no track loaded):
    every program made, every mod shader read and every block go, and the next load reads the new series' ShadersDir
    (shaders_init), as a start on it would. */

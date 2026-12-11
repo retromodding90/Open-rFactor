@@ -1,12 +1,13 @@
-/* SPDX-License-Identifier: GPL-3.0-or-later */
-#include "jpeg.h"
-
-#include <math.h>
-
+/* SPDX-License-Identifier: MPL-2.0 */
+/* Copyright (c) 2026 retromodding90 and the Open-rFactor contributors */
 /* JPEG as the game reads it (ITU T.81): the game loads its pictures with D3DX9 (d3dx9_30.dll), whose decoder is IJG
    libjpeg 6b: sequential DCT (SOF0, SOF1) and progressive DCT (SOF2), Huffman, 8-bit samples; lossless (SOF3) and
    arithmetic coding (SOF9 to SOF15) refused, as D3DX refuses them (spec_petits_systemes 7.1). Every scan is decoded
    into the components' coefficients, then dequantized and turned into samples. */
+#include "jpeg.h"
+#include "byteorder.h"
+
+#include <math.h>
 
 typedef struct Huff {
     uint8_t vals[256];
@@ -238,31 +239,165 @@ static void block_out(Comp *c, const int16_t *blk, const uint16_t *q, int bx, in
     }
 }
 
-static uint16_t be16(const uint8_t *p) {
-    return (uint16_t)((p[0] << 8) | p[1]);
-}
-
 /* The first marker at or after p that is neither a stuffed FF nor a restart: the end of a scan's data. */
 static const uint8_t *scan_end(const uint8_t *p, const uint8_t *end) {
     while (p + 1 < end && !(p[0] == 0xFF && p[1] != 0x00 && p[1] != 0xFF && !(p[1] >= 0xD0 && p[1] <= 0xD7))) p++;
     return p;
 }
 
-int jpeg_decode(const uint8_t *data, size_t size, Image *out) {
+/* One file's reading: its tables, its frame (size, components, sampling) and the coefficients of its scans. */
+typedef struct JpegFile {
     uint16_t qt[4][64];
     Huff dc[4], ac[4];
     Comp comp[3];
-    int16_t *coefs[3] = {0, 0, 0};
-    int ncomp = 0, width = 0, height = 0, hmax = 1, vmax = 1, mcux = 0, mcuy = 0, restart = 0, ok = 0, progressive = 0, scans = 0, i;
-    const uint8_t *p = data, *end = data + size;
-    memset(out, 0, sizeof(*out));
-    memset(dc, 0, sizeof(dc));
-    memset(ac, 0, sizeof(ac));
-    memset(comp, 0, sizeof(comp));
-    memset(qt, 0, sizeof(qt));
-    if (size < 4 || data[0] != 0xFF || data[1] != 0xD8) return 0;
-    cos_table();
-    p += 2;
+    int16_t *coefs[3];
+    int ncomp, width, height, hmax, vmax, mcux, mcuy, restart, progressive, scans;
+} JpegFile;
+
+/* DQT: quantization tables, 8 or 16 bits, in zigzag order. 0 when a table is refused. */
+static int jpeg_quant_tables(JpegFile *file, const uint8_t *q, const uint8_t *qe) {
+    while (q < qe) {
+        int prec = q[0] >> 4, id = q[0] & 3, k;
+        /* (A precision other than 8 or 16 bits is no table: refused, as libjpeg refuses it; a 16-bit value needs its
+           two bytes inside the segment. Found by tools/filefuzz: a 16-bit table cut at the file's end was read past
+           it.) */
+        if (prec > 1) return 0;
+        q++;
+        for (k = 0; k < 64 && q + (prec ? 1 : 0) < qe; k++) {
+            file->qt[id][k] = prec ? read_be16(q) : q[0];
+            q += prec ? 2 : 1;
+        }
+    }
+    return 1;
+}
+
+/* DHT: Huffman tables; a table that does not fit in the segment ends the segment's reading. */
+static void jpeg_huffman_tables(JpegFile *file, const uint8_t *h, const uint8_t *he) {
+    while (h + 17 <= he) {
+        int cls = h[0] >> 4, id = h[0] & 3, total = 0, k;
+        for (k = 0; k < 16; k++) total += h[1 + k];
+        if (total > 256 || h + 17 + total > he) break;
+        huff_build(cls ? &file->ac[id] : &file->dc[id], h + 1, h + 17, total);
+        h += 17 + total;
+    }
+}
+
+/* SOF0, SOF1, SOF2: the picture's size and components, whose coefficients are allocated here. 0 when refused. */
+static int jpeg_frame(JpegFile *file, int marker, const uint8_t *f, int len) {
+    int i;
+    /* The frame's header within its segment: 6 bytes, then 3 for each component (found by tools/filefuzz). */
+    if (len < 8 || file->ncomp || f[0] != 8 || len < 8 + 3 * f[5]) return 0;
+    file->progressive = marker == 0xC2;
+    file->height = read_be16(f + 1);
+    file->width = read_be16(f + 3);
+    file->ncomp = f[5];
+    if ((file->ncomp != 1 && file->ncomp != 3) || !file->width || !file->height) return 0;
+    for (i = 0; i < file->ncomp; i++) {
+        Comp *c = &file->comp[i];
+        c->id = f[6 + i * 3];
+        c->h = f[7 + i * 3] >> 4;
+        c->v = f[7 + i * 3] & 15;
+        c->tq = f[8 + i * 3] & 3;
+        if (c->h < 1 || c->h > 2 || c->v < 1 || c->v > 2) return 0;
+        if (c->h > file->hmax) file->hmax = c->h;
+        if (c->v > file->vmax) file->vmax = c->v;
+    }
+    if (file->ncomp == 1) file->hmax = file->vmax = file->comp[0].h = file->comp[0].v = 1;
+    file->mcux = (file->width + 8 * file->hmax - 1) / (8 * file->hmax);
+    file->mcuy = (file->height + 8 * file->vmax - 1) / (8 * file->vmax);
+    for (i = 0; i < file->ncomp; i++) {
+        Comp *c = &file->comp[i];
+        c->bw = file->mcux * c->h;
+        c->bh = file->mcuy * c->v;
+        file->coefs[i] = calloc((size_t)c->bw * (size_t)c->bh * 64, sizeof(int16_t));
+        if (!file->coefs[i]) return 0;
+    }
+    return 1;
+}
+
+/* SOS: one scan, its header in the segment at p and its entropy-coded data after it, decoded into the coefficients
+   of its components. 0 when the scan is refused or its data are broken. */
+static int jpeg_scan(JpegFile *file, const uint8_t *p, int len, const uint8_t *end) {
+    const uint8_t *s = p + 4;
+    Comp *comp = file->comp;
+    int ns = s[0], who[3], mx, my, count = 0, nx, ny, i;
+    Scan sc;
+    Bits b;
+    if (!file->ncomp || ns < 1 || ns > file->ncomp || len < 6 + 2 * ns) return 0;
+    for (i = 0; i < ns; i++) {
+        int k;
+        who[i] = -1;
+        for (k = 0; k < file->ncomp; k++) {
+            if (comp[k].id == s[1 + i * 2]) {
+                who[i] = k;
+                comp[k].td = s[2 + i * 2] >> 4 & 3;
+                comp[k].ta = s[2 + i * 2] & 3;
+            }
+        }
+        if (who[i] < 0) return 0;
+    }
+    sc.ss = s[1 + ns * 2];
+    sc.se = s[2 + ns * 2];
+    sc.ah = s[3 + ns * 2] >> 4;
+    sc.al = s[3 + ns * 2] & 15;
+    sc.eobrun = 0;
+    if (!file->progressive) {
+        sc.ss = 0;
+        sc.se = 63;
+        sc.ah = sc.al = 0;
+    } else if (sc.se > 63 || sc.ss > sc.se || (sc.ss > 0 && ns != 1) || (sc.ss == 0 && sc.se != 0) || sc.al > 13) {
+        return 0;
+    }
+    for (i = 0; i < ns; i++) {
+        const Comp *c = &comp[who[i]];
+        if (sc.ss == 0 && sc.ah == 0 && !file->dc[c->td].ready) return 0;
+        if ((!file->progressive || sc.ss > 0) && !file->ac[c->ta].ready) return 0;
+        comp[who[i]].dc = 0;
+    }
+    memset(&b, 0, sizeof(b));
+    b.p = p + 2 + len;
+    b.end = end;
+    /* An interleaved scan goes MCU by MCU; a scan of one component block by block over the component's own
+       picture (T.81 A.2.2, A.2.3). */
+    if (ns > 1) {
+        nx = file->mcux;
+        ny = file->mcuy;
+    } else {
+        const Comp *c = &comp[who[0]];
+        nx = ((file->width * c->h + file->hmax - 1) / file->hmax + 7) / 8;
+        ny = ((file->height * c->v + file->vmax - 1) / file->vmax + 7) / 8;
+    }
+    for (my = 0; my < ny; my++) {
+        for (mx = 0; mx < nx; mx++) {
+            int c, bx, by;
+            if (file->restart && count > 0 && count % file->restart == 0) {
+                /* RSTn: byte aligned, the predictions and the run of empty blocks start again. */
+                b.n = 0;
+                while (b.p + 1 < end && !(b.p[0] == 0xFF && b.p[1] >= 0xD0 && b.p[1] <= 0xD7)) b.p++;
+                if (b.p + 1 < end) b.p += 2;
+                for (c = 0; c < file->ncomp; c++) comp[c].dc = 0;
+                sc.eobrun = 0;
+            }
+            for (c = 0; c < ns; c++) {
+                Comp *cc = &comp[who[c]];
+                const Huff *dc = &file->dc[cc->td], *ac = &file->ac[cc->ta];
+                int hs = ns > 1 ? cc->h : 1, vs = ns > 1 ? cc->v : 1;
+                for (by = 0; by < vs; by++) {
+                    for (bx = 0; bx < hs; bx++) {
+                        int16_t *blk = coef_at(cc, file->coefs[who[c]], mx * hs + bx, my * vs + by);
+                        if (!scan_block(&b, cc, dc, ac, &sc, blk, file->progressive)) return 0;
+                    }
+                }
+            }
+            count++;
+        }
+    }
+    return 1;
+}
+
+/* The file's segments, from after its SOI marker. 1 when the picture's data are read: a sequential file's scan, or
+   a progressive file's scans up to its end; 0 when a segment is refused. */
+static int jpeg_read(JpegFile *file, const uint8_t *p, const uint8_t *end) {
     while (p + 4 <= end) {
         int marker, len;
         if (p[0] != 0xFF) {
@@ -279,191 +414,93 @@ int jpeg_decode(const uint8_t *data, size_t size, Image *out) {
             p += 2;
             continue;
         }
-        len = be16(p + 2);
+        len = read_be16(p + 2);
         if (p + 2 + len > end || len < 2) break;
         if (marker == 0xDB) {
-            /* Quantization tables, 8 or 16 bits, in zigzag order. */
-            const uint8_t *q = p + 4, *qe = p + 2 + len;
-            while (q < qe) {
-                int prec = q[0] >> 4, id = q[0] & 3, k;
-                /* (A precision other than 8 or 16 bits is no table: refused, as libjpeg refuses it; a 16-bit value needs its
-                   two bytes inside the segment. Found by tools/filefuzz: a 16-bit table cut at the file's end was read past
-                   it.) */
-                if (prec > 1) goto done;
-                q++;
-                for (k = 0; k < 64 && q + (prec ? 1 : 0) < qe; k++) {
-                    qt[id][k] = prec ? be16(q) : q[0];
-                    q += prec ? 2 : 1;
-                }
-            }
+            if (!jpeg_quant_tables(file, p + 4, p + 2 + len)) return 0;
         } else if (marker == 0xC4) {
-            const uint8_t *h = p + 4, *he = p + 2 + len;
-            while (h + 17 <= he) {
-                int cls = h[0] >> 4, id = h[0] & 3, total = 0, k;
-                for (k = 0; k < 16; k++) total += h[1 + k];
-                if (total > 256 || h + 17 + total > he) break;
-                huff_build(cls ? &ac[id] : &dc[id], h + 1, h + 17, total);
-                h += 17 + total;
-            }
+            jpeg_huffman_tables(file, p + 4, p + 2 + len);
         } else if (marker == 0xC0 || marker == 0xC1 || marker == 0xC2) {
-            const uint8_t *f = p + 4;
-            /* The frame's header within its segment: 6 bytes, then 3 for each component (found by tools/filefuzz). */
-            if (len < 8 || ncomp || f[0] != 8 || len < 8 + 3 * f[5]) goto done;
-            progressive = marker == 0xC2;
-            height = be16(f + 1);
-            width = be16(f + 3);
-            ncomp = f[5];
-            if ((ncomp != 1 && ncomp != 3) || !width || !height) goto done;
-            for (i = 0; i < ncomp; i++) {
-                comp[i].id = f[6 + i * 3];
-                comp[i].h = f[7 + i * 3] >> 4;
-                comp[i].v = f[7 + i * 3] & 15;
-                comp[i].tq = f[8 + i * 3] & 3;
-                if (comp[i].h < 1 || comp[i].h > 2 || comp[i].v < 1 || comp[i].v > 2) goto done;
-                if (comp[i].h > hmax) hmax = comp[i].h;
-                if (comp[i].v > vmax) vmax = comp[i].v;
-            }
-            if (ncomp == 1) hmax = vmax = comp[0].h = comp[0].v = 1;
-            mcux = (width + 8 * hmax - 1) / (8 * hmax);
-            mcuy = (height + 8 * vmax - 1) / (8 * vmax);
-            for (i = 0; i < ncomp; i++) {
-                comp[i].bw = mcux * comp[i].h;
-                comp[i].bh = mcuy * comp[i].v;
-                coefs[i] = calloc((size_t)comp[i].bw * (size_t)comp[i].bh * 64, sizeof(int16_t));
-                if (!coefs[i]) goto done;
-            }
+            if (!jpeg_frame(file, marker, p + 4, len)) return 0;
         } else if (marker == 0xC3 || (marker >= 0xC5 && marker <= 0xCF && marker != 0xC8 && marker != 0xCC)) {
-            goto done; /* lossless, hierarchical, arithmetic: refused, as D3DX's libjpeg 6b refuses them */
+            return 0; /* lossless, hierarchical, arithmetic: refused, as D3DX's libjpeg 6b refuses them */
         } else if (marker == 0xDD) {
-            if (len < 4) goto done;
-            restart = be16(p + 4);
+            if (len < 4) return 0;
+            file->restart = read_be16(p + 4);
         } else if (marker == 0xDA) {
-            const uint8_t *s = p + 4;
-            int ns = s[0], who[3], mx, my, count = 0, nx, ny;
-            Scan sc;
-            Bits b;
-            if (!ncomp || ns < 1 || ns > ncomp || len < 6 + 2 * ns) goto done;
-            for (i = 0; i < ns; i++) {
-                int k;
-                who[i] = -1;
-                for (k = 0; k < ncomp; k++) {
-                    if (comp[k].id == s[1 + i * 2]) {
-                        who[i] = k;
-                        comp[k].td = s[2 + i * 2] >> 4 & 3;
-                        comp[k].ta = s[2 + i * 2] & 3;
-                    }
-                }
-                if (who[i] < 0) goto done;
-            }
-            sc.ss = s[1 + ns * 2];
-            sc.se = s[2 + ns * 2];
-            sc.ah = s[3 + ns * 2] >> 4;
-            sc.al = s[3 + ns * 2] & 15;
-            sc.eobrun = 0;
-            if (!progressive) {
-                sc.ss = 0;
-                sc.se = 63;
-                sc.ah = sc.al = 0;
-            } else if (sc.se > 63 || sc.ss > sc.se || (sc.ss > 0 && ns != 1) || (sc.ss == 0 && sc.se != 0) || sc.al > 13) {
-                goto done;
-            }
-            for (i = 0; i < ns; i++) {
-                const Comp *c = &comp[who[i]];
-                if ((sc.ss == 0 && sc.ah == 0 && !dc[c->td].ready) || ((!progressive || sc.ss > 0) && !ac[c->ta].ready)) goto done;
-                comp[who[i]].dc = 0;
-            }
-            memset(&b, 0, sizeof(b));
-            b.p = p + 2 + len;
-            b.end = end;
-            /* An interleaved scan goes MCU by MCU; a scan of one component block by block over the component's own
-               picture (T.81 A.2.2, A.2.3). */
-            if (ns > 1) {
-                nx = mcux;
-                ny = mcuy;
-            } else {
-                const Comp *c = &comp[who[0]];
-                nx = ((width * c->h + hmax - 1) / hmax + 7) / 8;
-                ny = ((height * c->v + vmax - 1) / vmax + 7) / 8;
-            }
-            for (my = 0; my < ny; my++) {
-                for (mx = 0; mx < nx; mx++) {
-                    int c, bx, by;
-                    if (restart && count > 0 && count % restart == 0) {
-                        /* RSTn: byte aligned, the predictions and the run of empty blocks start again. */
-                        b.n = 0;
-                        while (b.p + 1 < end && !(b.p[0] == 0xFF && b.p[1] >= 0xD0 && b.p[1] <= 0xD7)) b.p++;
-                        if (b.p + 1 < end) b.p += 2;
-                        for (c = 0; c < ncomp; c++) comp[c].dc = 0;
-                        sc.eobrun = 0;
-                    }
-                    for (c = 0; c < ns; c++) {
-                        Comp *cc = &comp[who[c]];
-                        int hs = ns > 1 ? cc->h : 1, vs = ns > 1 ? cc->v : 1;
-                        for (by = 0; by < vs; by++) {
-                            for (bx = 0; bx < hs; bx++) {
-                                int16_t *blk = coef_at(cc, coefs[who[c]], mx * hs + bx, my * vs + by);
-                                if (!scan_block(&b, cc, &dc[cc->td], &ac[cc->ta], &sc, blk, progressive)) goto done;
-                            }
-                        }
-                    }
-                    count++;
-                }
-            }
-            scans++;
+            if (!jpeg_scan(file, p, len, end)) return 0;
+            file->scans++;
             /* A sequential file's single scan ends the reading; a progressive one goes on after the scan's data. */
-            if (!progressive) {
-                ok = 1;
-                break;
-            }
+            if (!file->progressive) return 1;
             p = scan_end(p + 2 + len, end);
             continue;
         }
         p += 2 + len;
     }
-    if (progressive && scans > 0) ok = 1;
-done:
-    if (ok) {
-        int c, bx, by;
-        for (c = 0; c < ncomp && ok; c++) {
-            comp[c].plane = calloc((size_t)comp[c].bw * 8 * (size_t)comp[c].bh * 8, 1);
-            if (!comp[c].plane) {
-                ok = 0;
-                break;
-            }
-            for (by = 0; by < comp[c].bh; by++) {
-                for (bx = 0; bx < comp[c].bw; bx++) block_out(&comp[c], coef_at(&comp[c], coefs[c], bx, by), qt[comp[c].tq], bx, by);
-            }
-        }
-    }
-    if (ok) {
-        int x, y;
-        out->width = width;
-        out->height = height;
-        out->rgba = malloc((size_t)width * (size_t)height * 4);
-        if (!out->rgba) ok = 0;
-        for (y = 0; ok && y < height; y++) {
-            for (x = 0; x < width; x++) {
-                uint8_t *d = out->rgba + ((size_t)y * (size_t)width + (size_t)x) * 4;
-                const Comp *cy = &comp[0];
-                float Y = cy->plane[(size_t)(y * cy->v / vmax) * (size_t)(cy->bw * 8) + (size_t)(x * cy->h / hmax)];
-                if (ncomp == 3) {
-                    const Comp *cb = &comp[1], *cr = &comp[2];
-                    float Cb = (float)cb->plane[(size_t)(y * cb->v / vmax) * (size_t)(cb->bw * 8) + (size_t)(x * cb->h / hmax)] - 128.0f;
-                    float Cr = (float)cr->plane[(size_t)(y * cr->v / vmax) * (size_t)(cr->bw * 8) + (size_t)(x * cr->h / hmax)] - 128.0f;
-                    float r = Y + 1.402f * Cr, g = Y - 0.344136f * Cb - 0.714136f * Cr, bl = Y + 1.772f * Cb;
-                    d[0] = (uint8_t)(r < 0 ? 0 : r > 255 ? 255 : r + 0.5f);
-                    d[1] = (uint8_t)(g < 0 ? 0 : g > 255 ? 255 : g + 0.5f);
-                    d[2] = (uint8_t)(bl < 0 ? 0 : bl > 255 ? 255 : bl + 0.5f);
-                } else {
-                    d[0] = d[1] = d[2] = (uint8_t)Y;
-                }
-                d[3] = 255;
+    return file->progressive && file->scans > 0;
+}
+
+/* Each component's coefficients dequantized and turned into its plane of samples. 0 when out of memory. */
+static int jpeg_planes(JpegFile *file) {
+    int c, bx, by;
+    for (c = 0; c < file->ncomp; c++) {
+        Comp *comp = &file->comp[c];
+        comp->plane = calloc((size_t)comp->bw * 8 * (size_t)comp->bh * 8, 1);
+        if (!comp->plane) return 0;
+        for (by = 0; by < comp->bh; by++) {
+            for (bx = 0; bx < comp->bw; bx++) {
+                block_out(comp, coef_at(comp, file->coefs[c], bx, by), file->qt[comp->tq], bx, by);
             }
         }
     }
+    return 1;
+}
+
+/* One sample of a component's plane for the picture's pixel (x, y), the plane scaled by its sampling. */
+static uint8_t plane_sample(const JpegFile *file, const Comp *c, int x, int y) {
+    return c->plane[(size_t)(y * c->v / file->vmax) * (size_t)(c->bw * 8) + (size_t)(x * c->h / file->hmax)];
+}
+
+/* The planes into the picture's RGBA pixels: YCbCr to RGB for three components, grey for one. 0 when out of
+   memory. */
+static int jpeg_rgba(const JpegFile *file, Image *out) {
+    int x, y;
+    out->width = file->width;
+    out->height = file->height;
+    out->rgba = malloc((size_t)file->width * (size_t)file->height * 4);
+    if (!out->rgba) return 0;
+    for (y = 0; y < file->height; y++) {
+        for (x = 0; x < file->width; x++) {
+            uint8_t *d = out->rgba + ((size_t)y * (size_t)file->width + (size_t)x) * 4;
+            float Y = plane_sample(file, &file->comp[0], x, y);
+            if (file->ncomp == 3) {
+                float Cb = (float)plane_sample(file, &file->comp[1], x, y) - 128.0f;
+                float Cr = (float)plane_sample(file, &file->comp[2], x, y) - 128.0f;
+                float r = Y + 1.402f * Cr, g = Y - 0.344136f * Cb - 0.714136f * Cr, bl = Y + 1.772f * Cb;
+                d[0] = (uint8_t)(r < 0 ? 0 : r > 255 ? 255 : r + 0.5f);
+                d[1] = (uint8_t)(g < 0 ? 0 : g > 255 ? 255 : g + 0.5f);
+                d[2] = (uint8_t)(bl < 0 ? 0 : bl > 255 ? 255 : bl + 0.5f);
+            } else {
+                d[0] = d[1] = d[2] = (uint8_t)Y;
+            }
+            d[3] = 255;
+        }
+    }
+    return 1;
+}
+
+int jpeg_decode(const uint8_t *data, size_t size, Image *out) {
+    JpegFile file;
+    int ok, i;
+    memset(out, 0, sizeof(*out));
+    memset(&file, 0, sizeof(file));
+    file.hmax = file.vmax = 1;
+    if (size < 4 || data[0] != 0xFF || data[1] != 0xD8) return 0;
+    cos_table();
+    ok = jpeg_read(&file, data + 2, data + size) && jpeg_planes(&file) && jpeg_rgba(&file, out);
     for (i = 0; i < 3; i++) {
-        free(comp[i].plane);
-        free(coefs[i]);
+        free(file.comp[i].plane);
+        free(file.coefs[i]);
     }
     if (!ok) {
         free(out->rgba);

@@ -1,4 +1,5 @@
-/* SPDX-License-Identifier: GPL-3.0-or-later */
+/* SPDX-License-Identifier: MPL-2.0 */
+/* Copyright (c) 2026 retromodding90 and the Open-rFactor contributors */
 /* Menu themes: the interface a theme's Lua scripts call (docs/MODDING_THEMES.md, "The interface"): gfx (2D drawing,
    pictures, text), car (the 3D car), ui (the page's model and its actions), game (what the game knows), lang (the
    game's dictionary, the theme's texts), sys (the screen, the clock, the theme's files). Every action goes through the
@@ -873,6 +874,57 @@ static float input_of(const char *what) {
     return 0;
 }
 
+/* The navbar's item: its place, the branch open, its tabs and the branches' own labels. */
+static void push_navbar_item(lua_State *L, const Navbar *nb) {
+    set_str(L, "kind", "APP_NAVBAR");
+    set_str(L, "state", "shown");
+    set_num(L, "x", nb->x);
+    set_num(L, "y", nb->y);
+    set_num(L, "w", nb->w);
+    set_num(L, "h", nb->h);
+    set_int(L, "open", g_theme.host->branch());
+    push_navbar(L, nb);
+    lua_setfield(L, -2, "tabs");
+    {
+        /* the branches' own labels (the navbar's first level), 1..3 */
+        int b;
+        lua_createtable(L, 3, 0);
+        for (b = 1; b <= 3; b++) {
+            char lb[40];
+            str_copy(lb, sizeof(lb), nb->branch_label[b]);
+            str_trim(lb);
+            push_game_text(L, lb, 1);
+            lua_rawseti(L, -2, b);
+        }
+        lua_setfield(L, -2, "branches");
+    }
+}
+
+/* The credits the game scrolls up its box: the game's, or the mod's after Toggle Credits (mod true). */
+static void push_credits(lua_State *L) {
+    static const char *const kinds[4] = {"text", "title", "subtitle", "picture"};
+    int mod = 0, n, i;
+    HOST(n = credits_lines(&mod));
+    set_bool(L, "mod", mod);
+    lua_createtable(L, n, 0);
+    for (i = 0; i < n; i++) {
+        int kind = 0, w = 0, h = 0;
+        const char *t = credits_line(i, &kind, &w, &h);
+        lua_createtable(L, 0, 4);
+        set_str(L, "kind", kinds[kind & 3]);
+        if (kind == 3) {
+            set_str(L, "picture", t);
+            set_int(L, "w", w);
+            set_int(L, "h", h);
+        } else {
+            push_cp850(L, t);
+            lua_setfield(L, -2, "text");
+        }
+        lua_rawseti(L, -2, i + 1);
+    }
+    lua_setfield(L, -2, "lines");
+}
+
 /* One widget's table. */
 static void push_item(lua_State *L, int id) {
     const Item *it = &g_items[id - 1];
@@ -883,29 +935,7 @@ static void push_item(lua_State *L, int id) {
     set_str(L, "type", k_types[it->type]);
     set_bool(L, "layer", it->layer);
     if (it->type == THEME_W_NAVBAR) {
-        const Navbar *nb = (const Navbar *)(const void *)g;
-        set_str(L, "kind", "APP_NAVBAR");
-        set_str(L, "state", "shown");
-        set_num(L, "x", nb->x);
-        set_num(L, "y", nb->y);
-        set_num(L, "w", nb->w);
-        set_num(L, "h", nb->h);
-        set_int(L, "open", g_theme.host->branch());
-        push_navbar(L, nb);
-        lua_setfield(L, -2, "tabs");
-        {
-            /* the branches' own labels (the navbar's first level), 1..3 */
-            int b;
-            lua_createtable(L, 3, 0);
-            for (b = 1; b <= 3; b++) {
-                char lb[40];
-                str_copy(lb, sizeof(lb), nb->branch_label[b]);
-                str_trim(lb);
-                push_game_text(L, lb, 1);
-                lua_rawseti(L, -2, b);
-            }
-            lua_setfield(L, -2, "branches");
-        }
+        push_navbar_item(L, (const Navbar *)(const void *)g);
         return;
     }
     set_str(L, "kind", g->kind);
@@ -997,28 +1027,7 @@ static void push_item(lua_State *L, int id) {
         set_num(L, "share", input_of(g->kind + 16));
     }
     if (str_eq(g->kind, "APP_ANIMATION_CREDITS")) {
-        /* The credits the game scrolls up its box: the game's, or the mod's after Toggle Credits (mod true). */
-        static const char *const kinds[4] = {"text", "title", "subtitle", "picture"};
-        int mod = 0, n, i;
-        HOST(n = credits_lines(&mod));
-        set_bool(L, "mod", mod);
-        lua_createtable(L, n, 0);
-        for (i = 0; i < n; i++) {
-            int kind = 0, w = 0, h = 0;
-            const char *t = credits_line(i, &kind, &w, &h);
-            lua_createtable(L, 0, 4);
-            set_str(L, "kind", kinds[kind & 3]);
-            if (kind == 3) {
-                set_str(L, "picture", t);
-                set_int(L, "w", w);
-                set_int(L, "h", h);
-            } else {
-                push_cp850(L, t);
-                lua_setfield(L, -2, "text");
-            }
-            lua_rawseti(L, -2, i + 1);
-        }
-        lua_setfield(L, -2, "lines");
+        push_credits(L);
     }
     if (it->type == THEME_W_LIST) {
         int sel = -1, first = 0, vis = 0, n = list_row_count(it, &sel, &first, &vis);

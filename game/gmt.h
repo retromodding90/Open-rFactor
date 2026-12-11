@@ -1,11 +1,14 @@
-/* SPDX-License-Identifier: GPL-3.0-or-later */
+/* SPDX-License-Identifier: MPL-2.0 */
+/* Copyright (c) 2026 retromodding90 and the Open-rFactor contributors */
+/* The game's GMT models (gmt.c): a mesh, its materials and their stages, its vertices and primitives, read from a GMT
+   file. */
 #pragma once
 
 #include "common.h"
 
-/* No bound on a mesh's materials or primitives: the game reads its material library one material at a time (sub_5D92A0)
-   and keeps the primitives in the file's own block (sub_5D4A10), as many as the file has; so does the port
-   (spec_finitions_pc 4.1). The stages are bound: the game refuses more ("Too many textures stages"). */
+/* No bound on a mesh's materials or primitives: the game reads its material library one material at a time and keeps
+   the primitives in the file's own block, as many as the file has; so does the port (spec_finitions_pc 4.1). The stages
+   are bound: the game refuses more ("Too many textures stages"). */
 #define GMT_MAX_STAGES 16
 
 /* Texture stage flags the readers use (spec_modeles_voiture 4.4). */
@@ -133,20 +136,20 @@ void gmt_set_allocator(void *(*alloc)(size_t), void (*release)(void *));
 void gmt_need_geometry(int on);
 void gmt_free(GmtMesh *mesh);
 /* An instance's pose (rows: the turn's three rows, then the place; row vectors, v' = v R + P) from a place and the
-   game's three angles (sub_5D2F00 -> sub_5C7EC0: yaw-pitch-roll, reduced modulo 2 pi; spec_scene_reflets 2). */
+   game's three angles (yaw-pitch-roll, reduced modulo 2 pi; spec_scene_reflets 2). */
 void gmt_pose_rows(const float pos[3], const float ori[3], float pose[12]);
-/* The pose a GMT gives the instance that loads it (sub_5D4A10: its header's place at 0x13C and angles at 0x148, the
-   last MeshFile of an instance's block wins), from the file's first bytes (`got` of them; `full` its whole size): a
-   plain file needs 0x1E4 bytes, an encrypted one about 700 (its head is decrypted on a copy). 0 when it is not a GMT. */
+/* The pose a GMT gives the instance that loads it (its header's place at 0x13C and angles at 0x148, the last MeshFile
+   of an instance's block wins), from the file's first bytes (`got` of them; `full` its whole size): a plain file needs
+   0x1E4 bytes, an encrypted one about 700 (its head is decrypted on a copy). 0 when it is not a GMT. */
 int gmt_head_pose(const uint8_t *head, size_t got, size_t full, float pose[12]);
 /* The move from where gmt.c laid the mesh out (its own matrix: origin, basis) to `pose`, where the game draws it in an
    instance of that pose (its vertices are in its GMT's own frame, spec_modeles_voiture 3.9): lay as rows (v_new = v
    A + t: A's three rows, then t). Returns the largest move of a vertex (m); 0 when the pose is the mesh's own. */
 float gmt_layout(const GmtMesh *mesh, const float pose[12], float lay[12]);
-/* The name the game gives a mesh that a scene's MeshFile line loaded (sub_5D4A10, spec_modeles_voiture 4.1): the line's
-   value in capitals (the scene reader's _strupr, sub_5DDB10), cut at its last '.' (sub_5D78E0: the extension goes, a
-   folder written before the name stays); when that differs from the header's name by more than the ASCII letters'
-   case (_stricmp), it replaces it, its first 63 bytes (sub_5D26E0). The header's own name thus never survives. */
+/* The name the game gives a mesh that a scene's MeshFile line loaded (spec_modeles_voiture 4.1): the line's value in
+   capitals (the scene reader's _strupr), cut at its last '.' (the extension goes, a folder written before the name
+   stays); when that differs from the header's name by more than the ASCII letters' case (_stricmp), it replaces it, its
+   first 63 bytes. The header's own name thus never survives. */
 void gmt_mesh_name(GmtMesh *mesh, const char *mesh_file);
 
 /* ---- The wiper tool's export (wipertool.c; PORTING "The wiper tool (the port's own)"): a GMT's own bytes edited in

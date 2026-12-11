@@ -1,4 +1,7 @@
-/* SPDX-License-Identifier: GPL-3.0-or-later */
+/* SPDX-License-Identifier: MPL-2.0 */
+/* Copyright (c) 2026 retromodding90 and the Open-rFactor contributors */
+/* The driving HUD (hud.h): the stats bar, the tachometer, the MFD pages, the flags, the message centre and the progress
+   bar drawn over the race view. */
 #include "hud.h"
 #include "net.h"
 
@@ -20,9 +23,7 @@
 #include <stdio.h>
 #include <strings.h>
 
-/* Behaviour notes: docs/specs/spec_hud.md (section numbers in the comments). Landmarks of the exe:
-   sub_519AE0 (HUD init), sub_517930 (backgrounds), sub_51AFC0 (stats bar), sub_51C120 (tachometer), sub_51C600 (MFD
-   pages), sub_51B690 (pit page), sub_519290 (icons), sub_4B5960 / sub_4B4BC0 (message centre), sub_4B9E70 (Automap). */
+/* Behaviour notes: docs/specs/spec_hud.md (section numbers in the comments). */
 
 /* Colours of the game are ARGB; glview takes RGBA8. */
 #define ARGB(c) RGBA8(((c) >> 16) & 255, ((c) >> 8) & 255, (c)&255, ((c) >> 24) & 255)
@@ -41,7 +42,7 @@ typedef struct HudFont {
 static HudFont g_font;  /* RFACTORFTHUD, the HUD's font 1 */
 static HudFont g_icons; /* FTINGAME01, font 3: icons and the Automap's numbered dots */
 static HudFont g_font0; /* FTFU30WH, font 0 (UIfont.mas): Show Seating's status */
-/* NetProblem.bmp (sub_4B82xx's second picture, 32 x 32): a laggy label's mark (sub_4B7D20); tried once. */
+/* NetProblem.bmp (sub_4B82xx's second picture, 32 x 32): a laggy label's mark; tried once. */
 static GlTex g_netproblem;
 static int g_netproblem_tried;
 static GlTex g_atlas;   /* HUDTEXTURE.TGA */
@@ -99,11 +100,6 @@ static GlTex hud_texture(const char *name) {
 
 /* ISI bitmap font (spec_hud 1): key colours on the last row but one, cells measured to the grid colour, glyphs from
    the space, widths from the end marker; the three key colours become transparent. */
-static uint32_t px32(const Image *im, int x, int y) {
-    const uint8_t *p = &im->rgba[((size_t)y * (size_t)im->width + (size_t)x) * 4];
-    return (uint32_t)p[0] | ((uint32_t)p[1] << 8) | ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24);
-}
-
 static int font_build(HudFont *f, const char *name, const uint8_t *data, size_t size) {
     Image im;
     uint32_t grid, bg, end;
@@ -114,12 +110,12 @@ static int font_build(HudFont *f, const char *name, const uint8_t *data, size_t 
         image_free(&im);
         return 0;
     }
-    grid = px32(&im, im.width - 1, im.height - 2);
-    bg = px32(&im, im.width - 2, im.height - 2);
-    end = px32(&im, im.width - 3, im.height - 2);
-    for (x = 1; x < im.width && px32(&im, x, 1) != grid; x++) {
+    grid = image_rgba_at(&im, im.width - 1, im.height - 2);
+    bg = image_rgba_at(&im, im.width - 2, im.height - 2);
+    end = image_rgba_at(&im, im.width - 3, im.height - 2);
+    for (x = 1; x < im.width && image_rgba_at(&im, x, 1) != grid; x++) {
     }
-    for (y = 1; y < im.height && px32(&im, 1, y) != grid; y++) {
+    for (y = 1; y < im.height && image_rgba_at(&im, 1, y) != grid; y++) {
     }
     f->cell_w = x;
     f->cell_h = y;
@@ -135,7 +131,7 @@ static int font_build(HudFont *f, const char *name, const uint8_t *data, size_t 
         int x0 = (g % f->cols) * f->cell_w + 1, y0 = (g / f->cols) * f->cell_h + 1;
         f->width[g] = (unsigned char)(f->cell_w - 1);
         for (x = 0; x < f->cell_w - 1 && x0 + x < im.width; x++) {
-            if (px32(&im, x0 + x, y0) == end) {
+            if (image_rgba_at(&im, x0 + x, y0) == end) {
                 f->width[g] = (unsigned char)x;
                 break;
             }
@@ -143,13 +139,13 @@ static int font_build(HudFont *f, const char *name, const uint8_t *data, size_t 
     }
     for (y = 0; y < im.height; y++) {
         for (x = 0; x < im.width; x++) {
-            uint32_t c = px32(&im, x, y);
+            uint32_t c = image_rgba_at(&im, x, y);
             if (c == grid || c == bg || c == end) im.rgba[((size_t)y * (size_t)im.width + (size_t)x) * 4 + 3] = 0;
         }
     }
     {
         GlTex t;
-        /* Low Detail UI: the HUD's fonts as the game's 16-bit font textures (sub_4B5800, sub_519810; display.h). */
+        /* Low Detail UI: the HUD's fonts as the game's 16-bit font textures (display.h). */
         display_ui_font(im.rgba, im.width, im.height);
         t = glview_upload_rgba(im.rgba, im.width, im.height, 0);
         f->tex = t.tex;
@@ -160,8 +156,8 @@ static int font_build(HudFont *f, const char *name, const uint8_t *data, size_t 
     return f->tex != 0;
 }
 
-/* The game takes no code page (sub_5E2E70, sub_5E2980; spec_langue 3.1): byte c is the sheet's cell c - 32 (the
-   sheets are drawn in the code page 850 order, the dictionaries'); none under the space or past the sheet. */
+/* The game takes no code page (spec_langue 3.1): byte c is the sheet's cell c - 32 (the sheets are drawn in the code
+   page 850 order, the dictionaries'); none under the space or past the sheet. */
 int hud_glyph(unsigned char c, int glyphs) {
     return c >= 32 && c - 32 < glyphs ? c - 32 : -1;
 }
@@ -220,8 +216,7 @@ static float zy(float fy) {
     return g_zy + (float)(int)(g_zh * fy);
 }
 
-/* Label right-aligned on xl, value left-aligned on xv, both at y (sub_4B8250); a scale factor of the base text scale
-   when given. */
+/* Label right-aligned on xl, value left-aligned on xv, both at y; a scale factor of the base text scale when given. */
 static void line_lv(float xl, float xv, float y, const char *label, const char *value, unsigned lc, unsigned vc, float k) {
     if (k > 0) {
         g_fsx = k * g_bsx;
@@ -301,7 +296,7 @@ int hud_load(const char *root, const char *track_dir, const MasLibrary *ui_lib) 
     for (i = 0; i < g_dir_count && !g_have_mas; i++) {
         if (find_ci(g_dirs[i], "RFHUD.MAS", path, sizeof(path))) g_have_mas = mas_index_open(&g_mas, path);
     }
-    /* The fonts come from <VehiclesDir>rfhud.mas by its full path (sub_519810). */
+    /* The fonts come from <VehiclesDir>rfhud.mas by its full path. */
     if (find_ci(vdir, "rfhud.mas", path, sizeof(path))) g_have_font_mas = mas_index_open(&g_font_mas, path);
     g_atlas = hud_texture("HUDTEXTURE.TGA");
     for (i = 0; i < 14; i++) {
@@ -362,10 +357,6 @@ int hud_load(const char *root, const char *track_dir, const MasLibrary *ui_lib) 
     g_mfd_forced = 0;
     g_stand_off = 0;
     g_loaded = g_atlas.tex != 0 && g_font.tex != 0;
-    return g_loaded;
-}
-
-int hud_loaded(void) {
     return g_loaded;
 }
 
@@ -583,7 +574,7 @@ void hud_pit_exit(void) {
 }
 
 static void hud_commands(const HudInput *in, int visible) {
-    /* The toggles and the direct page keys are read while the HUD is shown (sub_51E260). */
+    /* The toggles and the direct page keys are read while the HUD is shown. */
     if (visible) {
         static const int page_value[7] = {1, 7, 2, 4, 3, 5, 6}; /* HUD MFD each direct key writes, by page */
         if (in->toggle_stats) {
@@ -614,7 +605,7 @@ static void hud_commands(const HudInput *in, int visible) {
     if (in->display_mode) step_page(1);
     /* Port addition: a long press on Pit Menu Dec / Inc turns the page like Display Mode, both ways. */
     if (in->page_step) step_page(in->page_step > 0 ? 1 : -1);
-    /* Up / Down / Inc / Dec by page (sub_4B9B00), one key per frame. */
+    /* Up / Down / Inc / Dec by page, one key per frame. */
     if (g_page == 2) {
         race_pit_key(in->menu_up, in->menu_down && !in->menu_up, in->menu_inc && !in->menu_up && !in->menu_down,
                      in->menu_dec && !in->menu_up && !in->menu_down && !in->menu_inc);
@@ -704,7 +695,7 @@ static int watched_row(const RaceStanding *st, int n, int ai) {
     return 0;
 }
 
-/* The gap between two rows in a race, the ahead one first (sub_4B8A60, race_hud_gap): 1 with seconds or whole laps. */
+/* The gap between two rows in a race, the ahead one first (race_hud_gap): 1 with seconds or whole laps. */
 static int race_gap(const RaceStanding *ahead, const RaceStanding *behind, float *secs, int *laps) {
     return race_hud_gap(ahead->ai, behind->ai, secs, laps);
 }
@@ -795,9 +786,9 @@ static void text_standard(const RaceHud *h, int ai, HudPageText *t) {
     }
 }
 
-/* The standings window (sub_4B9260), one for the HUD and the LCD: Standings Func 0 starts at place - 3 + the scroll,
-   held in [0, N - 5]; 1 the same start modulo N; 2 the scroll modulo N, one row more each second when N > 5 while the
-   page is shown (the timer runs once per frame whoever asks). */
+/* The standings window, one for the HUD and the LCD: Standings Func 0 starts at place - 3 + the scroll, held in [0, N -
+   5]; 1 the same start modulo N; 2 the scroll modulo N, one row more each second when N > 5 while the page is shown
+   (the timer runs once per frame whoever asks). */
 static unsigned g_stand_frame = ~0u;
 static uint64_t g_stand_us;
 
@@ -879,7 +870,7 @@ static void temp_text(char *out, size_t cap, float c) {
     else snprintf(out, cap, "%d", (int)floorf(c + 0.5f));
 }
 
-/* Fuel as "litres/laps" (sub_4B9110). */
+/* Fuel as "litres/laps". */
 static void fuel_text(char *out, size_t cap, const RaceHud *h) {
     float f = phys_fuel();
     char laps[16];
@@ -889,8 +880,8 @@ static void fuel_text(char *out, size_t cap, const RaceHud *h) {
     else snprintf(out, cap, "%ld%s", lrintf(f), laps);
 }
 
-/* Page 3, Vehicle status (spec_hud 7.3, spec_lcd_tableau 4.4): FUEL only when the watched car is the player's
-   (sub_47FC20); the tyres are the player's. */
+/* Page 3, Vehicle status (spec_hud 7.3, spec_lcd_tableau 4.4): FUEL only when the watched car is the player's; the
+   tyres are the player's. */
 static void text_status(const RaceHud *h, int ai, HudPageText *t) {
     PhysProbe pr;
     int k;
@@ -928,20 +919,6 @@ static void text_aids(HudPageText *t) {
     }
 }
 
-/* An integer with a comma every three digits (sub_5BD6C0: 8500 is "8,500"). */
-static void thousands(char *out, size_t cap, int v) {
-    char d[16];
-    int n, i, k = 0, neg = v < 0;
-    snprintf(d, sizeof(d), "%d", neg ? -v : v);
-    n = (int)strlen(d);
-    if (neg && k + 1 < (int)cap) out[k++] = '-';
-    for (i = 0; i < n && k + 1 < (int)cap; i++) {
-        if (i > 0 && (n - i) % 3 == 0 && k + 1 < (int)cap) out[k++] = ',';
-        if (k + 1 < (int)cap) out[k++] = d[i];
-    }
-    out[k] = 0;
-}
-
 /* Page 5, Extra info (spec_hud 7.6, spec_lcd_tableau 4.6): the player's engine and brakes, read on the full model (frozen
    while the AI drives the car, spec_controle_ia 10.4). */
 static void text_extra(HudPageText *t) {
@@ -953,7 +930,7 @@ static void text_extra(HudPageText *t) {
     phys_probe_full(&pr);
     t->lines = 6;
     str_copy(L[0].label, sizeof(L[0].label), lang_tr("RPM:"));
-    thousands(n, sizeof(n), (int)floorf(pr.rpm + 0.5f));
+    format_thousands(n, sizeof(n), (int)floorf(pr.rpm + 0.5f));
     snprintf(L[0].value, sizeof(L[0].value), "%6s", n);
     str_copy(L[1].label, sizeof(L[1].label), lang_tr("WATER:"));
     temp_text(n, sizeof(n), pr.water_temp);
@@ -1023,7 +1000,7 @@ static void page_standard(const RaceHud *h) {
     line_lv(0.893f, 0.893f, 0.960f, 0, t.name, 0, C_VALUE, 0);
 }
 
-/* A name cut until its width fits max_w (the loop of sub_51C600 and sub_5654E0): the first cut takes two characters
+/* A name cut until its width fits max_w (the loop of the MFD pages and of the LCD): the first cut takes two characters
    off, the next ones one each. */
 static void cut_name(char *name, float max_w, float sx) {
     size_t len = strlen(name);
@@ -1056,12 +1033,12 @@ static void page_standings(const RaceHud *h) {
     }
 }
 
-/* ---------- The damage picture HUDDAMAGEBKGD (spec_hud 7.4; sub_4B92F0, sub_4B8570, sub_4B7170, sub_517930) ----------
-   The game composes it in a target of DAMAGE_00's size at each frame of page 3: the target cleared, then DAMAGE_13 into
-   which the four tyres' polygons were drawn (without blending), then the thirteen part layers DAMAGE_00..12 tinted by
-   their state, each blended (SRC_ALPHA / INV_SRC_ALPHA on the colour and the alpha); the HUD draws it with 0xC0FFFFFF,
-   the cockpit's LCD in white. The port composes it on the CPU, again only where something changed (the tyres' strips
-   change with their temperatures), and writes it into the next of three textures. */
+/* ---------- The damage picture HUDDAMAGEBKGD (spec_hud 7.4) ---------- The game composes it in a target of DAMAGE_00's
+   size at each frame of page 3: the target cleared, then DAMAGE_13 into which the four tyres' polygons were drawn
+   (without blending), then the thirteen part layers DAMAGE_00..12 tinted by their state, each blended (SRC_ALPHA /
+   INV_SRC_ALPHA on the colour and the alpha); the HUD draws it with 0xC0FFFFFF, the cockpit's LCD in white. The port
+   composes it on the CPU, again only where something changed (the tyres' strips change with their temperatures), and
+   writes it into the next of three textures. */
 #define DMG_LAYERS 14
 static uint8_t *g_pic;           /* the composed picture, RGBA */
 static int g_pic_w, g_pic_h;
@@ -1092,7 +1069,7 @@ static void dmg_free(void) {
     g_pic_ok = g_pic_dirty = 0;
 }
 
-/* Tyre temperature colour (sub_4B84B0): blue under 30 C, to magenta at 70, red at 110, yellow at 150 and over. */
+/* Tyre temperature colour: blue under 30 C, to magenta at 70, red at 110, yellow at 150 and over. */
 static unsigned temp_color(float c) {
     if (c < 30.0f) c = 30.0f;
     if (c > 150.0f) c = 150.0f;
@@ -1101,14 +1078,14 @@ static unsigned temp_color(float c) {
     return 0xFFFF0000u | ((unsigned)((c - 110.0f) * 0.025f * 255.0f) << 8);
 }
 
-/* The tyres' polygon in DAMAGE_13 (sub_517930): per wheel (FL FR RL RR) the wear bar at (bx, by), 4 x 29, and three
-   strips of 5 x 19 from sx, sx + sd, sx + 2 sd. */
+/* The tyres' polygon in DAMAGE_13: per wheel (FL FR RL RR) the wear bar at (bx, by), 4 x 29, and three strips of 5 x 19
+   from sx, sx + sd, sx + 2 sd. */
 static const float k_bar_x[4] = {17, 106, 17, 106}, k_bar_y[4] = {25, 25, 85, 85};
 static const float k_strip_x[4] = {22, 105, 22, 105}, k_strip_d[4] = {5, -5, 5, -5};
 
-/* The state of each part (sub_4B7170): body places 0..4 and 6..8 from the dent severities (0 grey, 1 yellow, 2 red);
-   wings 2 or 3 blinking once off; the engine (the player's) 1 overheating, 2 broken and smoking, 2 / 3 blinking broken
-   without smoke; 5 and 12 always 0. A blink shows 3 the second half of each second. */
+/* The state of each part: body places 0..4 and 6..8 from the dent severities (0 grey, 1 yellow, 2 red); wings 2 or 3
+   blinking once off; the engine (the player's) 1 overheating, 2 broken and smoking, 2 / 3 blinking broken without
+   smoke; 5 and 12 always 0. A blink shows 3 the second half of each second. */
 static void dmg_state(const RaceHud *hd, const float zone[4][3], DmgState *s) {
     static const signed char dent_of[13] = {0, 1, 2, 3, 4, -1, 5, 6, 7, -1, -1, -1, -1};
     float t = (float)fmod(race_clock(), 1.0);
@@ -1121,9 +1098,9 @@ static void dmg_state(const RaceHud *hd, const float zone[4][3], DmgState *s) {
     if (hd->wing_gone[0]) s->state[9] = (unsigned char)(2 + blink);
     if (hd->wing_gone[1]) s->state[10] = (unsigned char)(2 + blink);
     s->state[11] = (unsigned char)(hd->engine_state == 3 ? 2 + blink : hd->engine_state);
-    /* The tyres (sub_4B8570), the player's: the bar 29 px x the tread left from its top (sub_4B7780: green above 0.8,
-       yellow above 0.5, red), the strips' zones in order on the left wheels and the other way on the right; a wheel off:
-       everything red, black the second half of each second, the bar empty. */
+    /* The tyres, the player's: the bar 29 px x the tread left from its top (green above 0.8, yellow above 0.5, red),
+       the strips' zones in order on the left wheels and the other way on the right; a wheel off: everything red, black
+       the second half of each second, the bar empty. */
     phys_tyre_wear(wear, 0);
     for (c = 0; c < 4; c++) {
         if (phys_wheel_off(c)) {
@@ -1280,10 +1257,10 @@ static void damage_picture(const RaceHud *hd, const PhysProbe *pr) {
     unsigned tex = dmg_picture(hd, pr->tread_zone);
     if (tex) glview_draw_sub(tex, x, y, w, h, 0, 0, 1, 1, ARGB(C_LIGHT));
 }
-/* The pages 2 to 5 unavailable (sub_51E260, sub_51C600): for the player's car with its ignition off; for an AI car (the
-   player's under Toggle AI Control too) on any page but 0 and 6. The text (through the dictionary) left-aligned at
-   trunc(0.882 Wz) - trunc(Wz / 1024 x half its width at scale 1), at trunc(0.796 Hz) (page 5: 0.882 / 0.866), in the
-   value colour at the base scale. */
+/* The pages 2 to 5 unavailable: for the player's car with its ignition off; for an AI car (the player's under Toggle AI
+   Control too) on any page but 0 and 6. The text (through the dictionary) left-aligned at trunc(0.882 Wz) - trunc(Wz /
+   1024 x half its width at scale 1), at trunc(0.796 Hz) (page 5: 0.882 / 0.866), in the value colour at the base
+   scale. */
 static int page_unavailable(const RaceHud *h) {
     if (h->control == 0) return !h->ignition;
     return g_page != 0 && g_page != 6;
@@ -1312,7 +1289,7 @@ static void page_status(const RaceHud *h, const PhysProbe *pr) {
 }
 
 /* Page 4, Driving aids: the icons with their labels at 0.8 of the base scale, each label through the dictionary
-   (sub_51C600, 0051D54B "Invulnerable" ... 0051D80E "Reverse"; before 27 November 2026 the port drew them in English). */
+   ("Invulnerable" ... "Reverse"). */
 static void page_aids(void) {
     HudPageText t;
     int k;
@@ -1388,7 +1365,7 @@ static void stats_bar(const RaceHud *h) {
     if (h->laps_total > 0) snprintf(b, sizeof(b), " %d/%d", laps, h->laps_total);
     else snprintf(b, sizeof(b), " %d/--", laps);
     line_lv(0.51f, 0.516f, 0.924f, lang_tr(extra ? "LAP:" : "LAPS:"), b, C_LABEL, C_VALUE, 1.0f);
-    /* The watched car's place (sub_4B6EA0). */
+    /* The watched car's place. */
     if (h->watched_ai >= 0) me = watched_row(st, n, h->watched_ai);
     snprintf(b, sizeof(b), " %d/%d", me + 1, n > 0 ? n : 1);
     line_lv(0.51f, 0.516f, 0.898f, lang_tr("POS:"), b, C_LABEL, C_VALUE, 0);
@@ -1402,10 +1379,10 @@ static void tachometer(const RaceHud *h) {
         g_needle_tried = 1;
         g_needle = hud_texture("NEEDLE.TGA");
     }
-    /* Gear of the watched car (sub_4B5FB0: R, N or the digit), red while its engine turns faster than its upshift point,
-       yellow otherwise (sub_51C120). The game writes '0' + gear, one character (a tenth gear would be ':'); a gear past
-       the ninth (the engine's extension, manual "More than seven forward gears (an extension of the engine)") is its
-       number in full, centred where one digit is. */
+    /* Gear of the watched car (R, N or the digit), red while its engine turns faster than its upshift point, yellow
+       otherwise. The game writes '0' + gear, one character (a tenth gear would be ':'); a gear past the ninth (the
+       engine's extension, manual "More than seven forward gears (an extension of the engine)") is its number in full,
+       centred where one digit is. */
     if (gear >= 10) {
         float one, all;
         snprintf(b, sizeof(b), "%d", gear);
@@ -1423,14 +1400,14 @@ static void tachometer(const RaceHud *h) {
     w = text_w(&g_font, b, sx);
     text_draw(&g_font, zx(0.68f) - w, zy(0.951f), sx, sy, C_VALUE, b);
     text_draw(&g_font, zx(0.682f), zy(0.959f), 0.8f * g_bsx, 0.8f * g_bsy, C_VALUE, kph ? " KPH" : " MPH");
-    /* Fuel "litres/laps" in green, only for the player's car (sub_4B9110). */
+    /* Fuel "litres/laps" in green, only for the player's car. */
     if (h->watched_ai < 0) {
         fuel_text(b, sizeof(b), h);
         text_draw(&g_font, zx(0.68f), zy(0.93f), 0.75f * g_bsx, 0.75f * g_bsy, C_GREEN, b);
     }
     /* The needle: its picture centred on the dial's pivot, turned clockwise from 225 to 15 degrees over the scale, the
-       full scale the watched car's rev limit at its factory setting in rpm (sub_5A1630 +0x3CC8, read at each frame; 0
-       when not above 0: the needle stays at 225). */
+       full scale the watched car's rev limit at its factory setting in rpm (read at each frame; 0 when not above 0: the
+       needle stays at 225). */
     if (g_needle.tex) {
         float inv = h->full_rpm > 0 ? 1.0f / h->full_rpm : 0.0f;
         float f = h->rpm * inv, deg = 225.0f - f * 210.0f, th = deg * 0.01745433f;
@@ -1458,13 +1435,13 @@ static void icons(const RaceHud *h) {
     char text[64];
     if (mode <= 0 || !g_icons.tex) return;
     flags = race_flags(text, sizeof(text));
-    /* The watched car's blue flag (sub_4B6190): the port raises it for the player's car. */
+    /* The watched car's blue flag: the port raises it for the player's car. */
     if ((flags & RACE_FLAG_BLUE) && h->watched_ai < 0) list[n++] = 95;
     if (h->finish_status == 3) list[n++] = 93;
     if (h->penalty == 2) list[n++] = 102;
     if (h->penalty == 1) list[n++] = 103;
-    /* White flag (sub_4B8D70 as a landmark): the last lap begun less than 100 m ago, or the line less than 100 m ahead
-       on the lap before it; lap distance and lap of the AIW (wp_score, lap_length). */
+    /* White flag: the last lap begun less than 100 m ago, or the line less than 100 m ahead on the lap before it; lap
+       distance and lap of the AIW (wp_score, lap_length). */
     if (((int)settings_value("One Lap To Go Warning", 1) & 2) && h->session == 7 && h->laps_total > 0 &&
         ((h->laps == h->laps_total - 1 && h->lap_dist < 100.0f) ||
          (h->laps == h->laps_total - 2 && h->lap_dist > track_lap_length() - 100.0f)))
@@ -1473,12 +1450,12 @@ static void icons(const RaceHud *h) {
         (h->laps_total > 0 && h->laps >= h->laps_total - 1 && h->lap_dist > track_lap_length() - 100.0f && h->session == 7))
         list[n++] = 96;
     if (h->pits_closed) list[n++] = 100;
-    /* Yellow (sub_4B60D0): a local yellow where the car is; under a caution its first half of each second, or in the queue
-       lit while the caution is pending or the safety car is out. */
+    /* Yellow: a local yellow where the car is; under a caution its first half of each second, or in the queue lit while
+       the caution is pending or the safety car is out. */
     if (h->yellow_lit) list[n++] = 92;
     if (mode == 2) {
-        /* Overheating (130, sub_4B8CC0), low fuel (98, sub_4B8D30: under 0.05 x Fuel Consumption Multiplier of the
-           tank), the pit request (140 for states 1 to 3; the test of sub_4B6030 gives 0 or 1, so 141 never shows). */
+        /* Overheating (130), low fuel (98, under 0.05 x Fuel Consumption Multiplier of the tank), the pit request (140
+           for states 1 to 3; the game's test gives 0 or 1, so 141 never shows). */
         if (h->overheat) list[n++] = 130;
         if (h->fuel_low) list[n++] = 98;
         if (h->pit_state >= 1 && h->pit_state <= 3) list[n++] = 140;
@@ -1486,11 +1463,11 @@ static void icons(const RaceHud *h) {
     for (k = 0; k < n; k++) x += icon_draw(list[k], x, y, sx, sy, 0xFFFFFFFFu);
 }
 
-/* ---------- Automap (spec_hud 11, sub_4B9E70): the lap as a line with a numbered dot per car ---------- */
+/* ---------- Automap (spec_hud 11): the lap as a line with a numbered dot per car ---------- */
 
 /* One dot: the glyph of FTINGAME01 at scale 0.7, centred on its place along the line (its width and (cell - 2) height
-   measured at that scale, sub_5E2E70), its pen placed in units of the scale and rounded (ties to even), the cell drawn
-   from (pen + 0.5) x 0.7. */
+   measured at that scale), its pen placed in units of the scale and rounded (ties to even), the cell drawn from (pen +
+   0.5) x 0.7. */
 static void map_dot(int glyph, float frac, float line_y, unsigned rgb) {
     const HudFont *f = &g_icons;
     int g = glyph - 32;
@@ -1506,7 +1483,7 @@ static void map_dot(int glyph, float frac, float line_y, unsigned rgb) {
     py = lrintf((line_y - h * 0.57f) * 1.4285715f);
     u0 = (float)((g % f->cols) * f->cell_w + 1) / (float)f->tex_w;
     v0 = (float)((g / f->cols) * f->cell_h + 1) / (float)f->tex_h;
-    /* The game's colours have no alpha: the glyph is drawn without blending (sub_5E2D00), the port draws it opaque. */
+    /* The game's colours have no alpha: the glyph is drawn without blending, the port draws it opaque. */
     glview_draw_sub(f->tex, ((float)px + 0.5f) * 0.7f, ((float)py + 0.5f) * 0.7f, f->cell_w * 0.7f, f->cell_h * 0.7f, u0, v0,
                     u0 + (float)(f->cell_w - 1) / (float)f->tex_w, v0 + (float)(f->cell_h - 1) / (float)f->tex_h, ARGB(0xFF000000u | rgb));
 }
@@ -1515,10 +1492,10 @@ static void map_dot(int glyph, float frac, float line_y, unsigned rgb) {
    from the last down to the leader, then the safety car (glyph 91) while it is shown; a car still racing (finish status
    0; a remote car only within 5 s of its last news, none offline). Colours by priority: the player's car red, the
    watched car 0x6040FF, the car it must follow in a caution queue or a rolling formation 0xE0E060, the leader 0x60C060,
-   the safety car 0x909090, the others 0x60A0E0. Glyph 33 + place - 1 (90 from the 56th). Its place: the scoring distance
-   over the lap, held to [0, 1]; a car in the pit lane on a point of a branch 0.005 of the height up when the point's pit
-   side is set (its lane joins the lap on the side wp_perp points away from, sub_41ACB0), else down (race_map_lane),
-   every car alike (the safety car too, sub_4B9E70 tests it the same way). */
+   the safety car 0x909090, the others 0x60A0E0. Glyph 33 + place - 1 (90 from the 56th). Its place: the scoring
+   distance over the lap, held to [0, 1]; a car in the pit lane on a point of a branch 0.005 of the height up when the
+   point's pit side is set (its lane joins the lap on the side wp_perp points away from), else down (race_map_lane),
+   every car alike (the safety car too: the game tests it the same way). */
 static void automap(const RaceHud *h) {
     const RaceStanding *st;
     int me, n = standings(&st, &me), k, bits = (int)settings_value("Automap", 3);
@@ -1556,9 +1533,9 @@ static void zone(float screen_w, float screen_h) {
     g_bsy = g_zh / 768.0f;
 }
 
-/* A text of the menus' kind on the help bar (sub_5BDC80; spec_pc_video 9.1): at a fraction of the zone, its measured
-   width taken off when it ends there (justification 7) and half its measured height taken off (6 and 7 centre it
-   vertically), the starting point rounded (+ 0.5, truncated). */
+/* A text of the menus' kind on the help bar (spec_pc_video 9.1): at a fraction of the zone, its measured width taken
+   off when it ends there (justification 7) and half its measured height taken off (6 and 7 centre it vertically), the
+   starting point rounded (+ 0.5, truncated). */
 static void replay_help_text(float fx, float fy, int to_the_left, float s, const char *t) {
     float w = text_w(&g_font, t, s), h = (float)(int)((float)(g_font.cell_h - 2) * s);
     float x = (float)(int)(g_zw * fx - (to_the_left ? w : 0) + 0.5f) + g_zx;
@@ -1567,13 +1544,13 @@ static void replay_help_text(float fx, float fy, int to_the_left, float s, const
 }
 
 /* Instant replay (spec_replay 5.1, notes E): black bars of 10 % of the screen height each when closed; once closed (or
-   without Allow Letterboxing) the help bar (sub_4371A0): from 5 % to 95 % of the screen's width, about 92 % of its
-   height (its top at 0.92 H - 3.5, x87 rounding), a white frame 7 px high, inside it 4 rows of orange (240, 64, 0) 2 px
-   in, as long as the replay's progress over the width less 3. The keys in RFACTORFTHUD at the scale W / 1024 (both
-   ways), each piece through the dictionary: three rows at 94, 96 and 98 % of the zone's height, centred on them; the
-   keys end at 29 % (left) and 70 % (right) of its width, their actions start at 30 % and 71 %. The game's keys are the
-   keyboard's arrows and Ctrl (sub_44AEC0); the Vita has none (~Vita Pad Bindings): its d-pad and L / R stand for them,
-   by the port's key names. The driving HUD is not drawn meanwhile. */
+   without Allow Letterboxing) the help bar: from 5 % to 95 % of the screen's width, about 92 % of its height (its top
+   at 0.92 H - 3.5, x87 rounding), a white frame 7 px high, inside it 4 rows of orange (240, 64, 0) 2 px in, as long as
+   the replay's progress over the width less 3. The keys in RFACTORFTHUD at the scale W / 1024 (both ways), each piece
+   through the dictionary: three rows at 94, 96 and 98 % of the zone's height, centred on them; the keys end at 29 %
+   (left) and 70 % (right) of its width, their actions start at 30 % and 71 %. The game's keys are the keyboard's arrows
+   and Ctrl; the Vita has none (~Vita Pad Bindings): its d-pad and L / R stand for them, by the port's key names. The
+   driving HUD is not drawn meanwhile. */
 static void replay_overlay(float sw, float sh) {
     static const char *const keys_pc[6] = {"Left Arrow:", "Control + Left Arrow:", "Down Arrow + Left Arrow:", "Up Arrow:",
                                            "Right Arrow:", "Down Arrow:"};
@@ -1609,12 +1586,12 @@ static void replay_overlay(float sw, float sh) {
     }
 }
 
-/* The game's box (sub_4BBBB0, sub_4BC010, sub_4BB770; spec_interface_restante 1): in the zone (Xz, Yz, Wz, Hz), its width
-   Wz x s x 0.25 / Hz of Wz, its height (n + 1) x 0.035 x s of Hz, centred; two layers of HUDTEXTURE.TGA stretched over it
-   ((154, 216)-(506, 275) tinted 0xC0202020, then the rounded frame (154, 278)-(506, 337) in white); line k centred at
-   0.5 + (k + 1 - (n + 1) / 2) x 0.035 s of Hz, its rectangle 90 % of the box wide and 0.9 x 0.035 s high, outlined by
-   one-pixel opaque lines (0x606000 under the pointer, 0x3E4040 else), its text in RFACTORFTHUD centred, scaled
-   Hz x s / 600, yellow under the pointer, white else. s opens from 0 by s = min(1, sqrt(s^2 + 10 dt)) before each frame. */
+/* The game's box (spec_interface_restante 1): in the zone (Xz, Yz, Wz, Hz), its width Wz x s x 0.25 / Hz of Wz, its
+   height (n + 1) x 0.035 x s of Hz, centred; two layers of HUDTEXTURE.TGA stretched over it ((154, 216)-(506, 275)
+   tinted 0xC0202020, then the rounded frame (154, 278)-(506, 337) in white); line k centred at 0.5 + (k + 1 - (n + 1) /
+   2) x 0.035 s of Hz, its rectangle 90 % of the box wide and 0.9 x 0.035 s high, outlined by one-pixel opaque lines
+   (0x606000 under the pointer, 0x3E4040 else), its text in RFACTORFTHUD centred, scaled Hz x s / 600, yellow under the
+   pointer, white else. s opens from 0 by s = min(1, sqrt(s^2 + 10 dt)) before each frame. */
 static float g_exit_s;
 static uint64_t g_exit_seen;
 
@@ -1674,18 +1651,17 @@ static void game_exit_box(const char *const *labels, int n, int sel, float scree
     }
 }
 
-/* Without HUDTEXTURE.TGA the game has no box to show: its texture is the HUD's atlas (dword_AB98A4 of sub_517930, else
-   HUDTEXTURE.TGA read from RFHUD.MAS, sub_4BCFA0), and without it no polygon is made; the drawing (sub_4BC010) then
-   does nothing, neither the layers nor the lines nor the texts, and the box's scale, grown only there, stays at the 0
-   of its opening (sub_4BBF70): the pointer's rectangles have no width (sub_4BB770), so the button let go picks nothing
-   (sub_4BB8D0, the box's only input) and the box stays open, unseen. The port does the same; on the console the keys
-   of ~Exit Box Keys still pick a line. */
+/* Without HUDTEXTURE.TGA the game has no box to show: its texture is the HUD's atlas (else HUDTEXTURE.TGA read from
+   RFHUD.MAS), and without it no polygon is made; the drawing then does nothing, neither the layers nor the lines nor
+   the texts, and the box's scale, grown only there, stays at the 0 of its opening: the pointer's rectangles have no
+   width, so the button let go picks nothing (the box's only input) and the box stays open, unseen. The port does the
+   same; on the console the keys of ~Exit Box Keys still pick a line. */
 int hud_exit_menu_line(const char *const *labels, int n, float screen_w, float screen_h, float px, float py) {
     float x, y, w, h;
     int i;
     (void)labels;
     if (n <= 0 || !g_atlas.tex) return -1;
-    /* The game's rectangles (the line's, strict inequalities, sub_4BB770). */
+    /* The game's rectangles (the line's, strict inequalities). */
     for (i = 0; i < n; i++) {
         game_exit_line(n, g_exit_s > 0 ? g_exit_s : 1.0f, screen_w, screen_h, i, &x, &y, &w, &h);
         if (px > x && px < x + w && py > y && py < y + h) return i;
@@ -1699,11 +1675,11 @@ void hud_exit_menu(const char *const *labels, int n, int sel, float screen_w, fl
 }
 
 /* The vehicles' labels (spec_commandes 12.1): on with Display Vehicle Labels' single-player bit (1), on the network its
-   multiplayer bit (2: the key's default 2 shows them in multiplayer only), up to 3 of the view (race_labels), each in the
-   HUD's font at 0.55 - 0.275 x distance / range of the screen's scale, white, centred over its point. With them off,
-   Display Laggy Labels (Multiplayer.ini, 0 by default) labels the laggy remote cars alone, each with NetProblem.bmp after
-   its text, a square of the text's height and 4 pixels, its white faded in and out over each second of the clock
-   (sub_4BA630, sub_4B7D20, sub_4B7CC0). */
+   multiplayer bit (2: the key's default 2 shows them in multiplayer only), up to 3 of the view (race_labels), each in
+   the HUD's font at 0.55 - 0.275 x distance / range of the screen's scale, white, centred over its point. With them
+   off, Display Laggy Labels (Multiplayer.ini, 0 by default) labels the laggy remote cars alone, each with
+   NetProblem.bmp after its text, a square of the text's height and 4 pixels, its white faded in and out over each
+   second of the clock. */
 static void labels_draw(float screen_w, float screen_h) {
     RaceLabel lab[3];
     int n, i, on = ((int)settings_value("Display Vehicle Labels", 2) & (net_active() ? 2 : 1)) != 0;
@@ -1722,12 +1698,35 @@ static void labels_draw(float screen_w, float screen_h) {
     }
 }
 
-/* Show Seating (Multiplayer.ini, 0 by default; sub_51E260 -> sub_51B0E0, sub_51B1B0): with the vehicle labels on (their
-   multiplayer bit on the network, their single-player bit off line), the four seats of the car the cameras show as
-   FTINGAME01's seat (code 248) at 0 and 27 across, 50 and 77 down (of 800 x 600 of the zone, the font at the zone's
-   width / 800), dark grey past its drivers, yellow for a driver's seat, red for this machine's own; on the network
-   "STATUS: " and this machine's role (Driver, Passenger, Spectator) at (0, 106), yellow, in the font 0 at half that
-   scale. */
+/* ~Formation Guide: a green chevron pointing down over the car to follow (race_follow_mark), 40 x 24 pixels of the
+   zone's 800 x 600 at the label size 0.55, drawn in rows of 2 pixels over a dark one 2 pixels larger; its tip 24 pixels
+   of the 600 over the label's point, above the vehicle label's text (from 20 pixels of the 768 over it down to the
+   point), so that the name stays readable. */
+static void follow_mark_draw(float screen_w, float screen_h) {
+    float x, y, size, k, w, hgt, row;
+    int i, rows;
+    if (!race_follow_mark(screen_w, screen_h, &x, &y, &size)) return;
+    k = (g_zh > 0 ? g_zh : screen_h) / 600.0f * size / 0.55f;
+    y -= 24.0f * k;
+    w = 40.0f * k;
+    hgt = 24.0f * k;
+    row = fmaxf(1.0f, floorf(2.0f * k));
+    rows = (int)(hgt / row);
+    for (i = 0; i < rows; i++) {
+        float f = 1.0f - (float)i / (float)rows, half = 0.5f * w * f, top = y - hgt + (float)i * row;
+        glview_rect(floorf(x - half - 2.0f), floorf(top - 2.0f), 2.0f * half + 4.0f, row + 2.0f, RGBA8(0, 0, 0, 160));
+    }
+    for (i = 0; i < rows; i++) {
+        float f = 1.0f - (float)i / (float)rows, half = 0.5f * w * f, top = y - hgt + (float)i * row;
+        glview_rect(floorf(x - half), floorf(top), 2.0f * half, row, RGBA8(70, 225, 95, 235));
+    }
+}
+
+/* Show Seating (Multiplayer.ini, 0 by default): with the vehicle labels on (their multiplayer bit on the network, their
+   single-player bit off line), the four seats of the car the cameras show as FTINGAME01's seat (code 248) at 0 and 27
+   across, 50 and 77 down (of 800 x 600 of the zone, the font at the zone's width / 800), dark grey past its drivers,
+   yellow for a driver's seat, red for this machine's own; on the network "STATUS: " and this machine's role (Driver,
+   Passenger, Spectator) at (0, 106), yellow, in the font 0 at half that scale. */
 static void seating_draw(void) {
     int count, own, role, i;
     float sx = g_zw / 800.0f, sy = g_zh / 600.0f;
@@ -1747,11 +1746,11 @@ static void seating_draw(void) {
     }
 }
 
-/* Logo Seconds (sub_4371A0, spec_affichage_restes 6): with the replay's bars wholly open, for the first N seconds of the
-   session's clock (stopped in a pause), RFACTOR_LOGO.TGA in a square of S = 0.1625 x the screen's height in the top
-   left corner of the screen, centred in it: S sin(t pi / 3) over the first 1.5 s, S sin((N - t) pi / 3) over the last
-   1.5 s, S between, nothing at 0 or less. Blended by its alpha, its corners on the pixels' centres (Direct3D 9): half a
-   pixel on in the port. Under the rest of the HUD. */
+/* Logo Seconds (spec_affichage_restes 6): with the replay's bars wholly open, for the first N seconds of the session's
+   clock (stopped in a pause), RFACTOR_LOGO.TGA in a square of S = 0.1625 x the screen's height in the top left corner
+   of the screen, centred in it: S sin(t pi / 3) over the first 1.5 s, S sin((N - t) pi / 3) over the last 1.5 s, S
+   between, nothing at 0 or less. Blended by its alpha, its corners on the pixels' centres (Direct3D 9): half a pixel on
+   in the port. Under the rest of the HUD. */
 static void logo(float screen_h) {
     int n = (int)settings_value("Logo Seconds", 0.0f);
     double t = race_clock(), full = (double)screen_h * 0.1 * 1.625, s = full;
@@ -1795,27 +1794,27 @@ void hud_frame(const HudInput *in, float dt, int visible, float screen_w, float 
         zone_h = screen_h;
     }
     {
-        /* The black bars of the way back to the monitor (No AI Control 0, sub_4BCE50), as the instant replay's. */
+        /* The black bars of the way back to the monitor (No AI Control 0), as the instant replay's. */
         float bar = race_letterbox() * 0.1f * screen_h;
         if (bar > 0) {
             glview_rect(0, 0, screen_w, bar, RGBA8(0, 0, 0, 255));
             glview_rect(0, screen_h - bar, screen_w, bar, RGBA8(0, 0, 0, 255));
         }
-        /* The TV channel's module 0 (a cinematic script's walk along the grid): its background 2, 50 % black from 256 to
-           768 of the overlay's 1024 x 768, the whole width (sub_517930; spec_mods_seuls 7). */
+        /* The TV channel's module 0 (a cinematic script's walk along the grid): its background 2, 50 % black from 256
+           to 768 of the overlay's 1024 x 768, the whole width (spec_mods_seuls 7). */
         if (race_tv_band()) glview_rect(0, screen_h * (256.0f / 768.0f), screen_w, screen_h * (512.0f / 768.0f), RGBA8(0, 0, 0, 128));
     }
     g_time += dt;
-    /* The watched car's (dword_756A64): ours, or the one watched from it. */
+    /* The watched car's: ours, or the one watched from it. */
     race_hud_car(race_follow_ai(), &h);
     phys_probe(&pr);
     hud_commands(in, visible);
     /* Display Vehicle Labels: the single-player bit turned over (the multiplayer bit kept), on the network the
-       multiplayer bit (sub_4BA630). Toggle Overlays: Broadcast
-       Overlay 0 / 1 (the overlays themselves are the broadcast HUD's). */
+       multiplayer bit. Toggle Overlays: Broadcast Overlay 0 / 1 (the overlays themselves are the broadcast HUD's). */
     if (in->toggle_labels) settings_put("Display Vehicle Labels", (float)((int)settings_value("Display Vehicle Labels", 2) ^ (net_active() ? 2 : 1)));
     if (in->toggle_overlays) settings_put("Broadcast Overlay", settings_value("Broadcast Overlay", 1) != 0 ? 0.0f : 1.0f);
     labels_draw(screen_w, screen_h);
+    follow_mark_draw(screen_w, screen_h);
     seating_draw();
     /* Icons first; then, while the camera shows the HUD, the backgrounds and the three parts. */
     icons(&h);
@@ -1831,7 +1830,7 @@ void hud_frame(const HudInput *in, float dt, int visible, float screen_w, float 
         if (mfd) {
             if (g_page == 2 || g_page == 3 || g_page == 4) zone_quad(0.767f, 0.775f, 0.23f, 0.222f, 4, 216, 149, 323, C_DARK);
             else zone_quad(0.767f, 0.845f, 0.23f, 0.153f, 4, 216, 149, 323, C_DARK);
-            /* Page 3's background 0x100 (sub_517760): the pit page's, then the atlas's silhouette, page unavailable too. */
+            /* Page 3's background 0x100: the pit page's, then the atlas's silhouette, page unavailable too. */
             if (g_page == 3) zone_quad(0.766f, 0.788f, 0.15f, 0.196f, 0, 384, 128, 512, C_LIGHT);
         }
         if (stats) stats_bar(&h);

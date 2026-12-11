@@ -1,9 +1,9 @@
-/* SPDX-License-Identifier: GPL-3.0-or-later */
+/* SPDX-License-Identifier: MPL-2.0 */
+/* Copyright (c) 2026 retromodding90 and the Open-rFactor contributors */
+/* The port's reliable layer (netrel.h). Numbers wrap at 2^16; "newer" is the signed difference. */
 #include "netrel.h"
 
 #include <string.h>
-
-/* The port's reliable layer (netrel.h). Numbers wrap at 2^16; "newer" is the signed difference. */
 
 static int newer(uint16_t a, uint16_t b) {
     return (int16_t)(uint16_t)(a - b) > 0;

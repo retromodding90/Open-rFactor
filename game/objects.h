@@ -1,9 +1,5 @@
-/* SPDX-License-Identifier: GPL-3.0-or-later */
-#pragma once
-
-#include "gmt.h"
-#include "physics.h"
-
+/* SPDX-License-Identifier: MPL-2.0 */
+/* Copyright (c) 2026 retromodding90 and the Open-rFactor contributors */
 /* Free objects (spec_circuits 4; spec_collisions_joueur 12, 25; spec_contact 17): the track's moveable SCN instances
    named CONE..., POST..., SIGN..., WHEEL..., WING..., PART... (any case), and the cars' wheels, wings and DEBRIS pieces
    knocked off. Rigid bodies asleep until something hits them; awake ones are integrated at 40 Hz (two steps of 12.5 ms,
@@ -15,6 +11,10 @@
    The game's search grid (spec_collisions_joueur 25): the cars and the objects, in the order the collision passes meet
    them (cells of 8 x 8 over the scene, each cell's awake entries then its sleeping ones).
    Clock: the session's (s), given with each call that needs it. */
+#pragma once
+
+#include "gmt.h"
+#include "physics.h"
 
 enum { OBJ_CONE, OBJ_POST, OBJ_SIGN, OBJ_WHEEL, OBJ_WING, OBJ_PART, OBJ_TYPES };
 
@@ -53,29 +53,29 @@ void objects_record(int on);
 /* Session start (spec 4.7): every track object back to its pose, stopped and asleep; the cars' parts taken away. */
 void objects_reset(void);
 
-/* The cars in the search grid (sub_480B90, sub_481980 as landmarks): a car joins the awake list when its vehicle is
-   loaded and leaves it when its vehicle goes. key: the caller's (PhysRival.grid). objects_car_place: where it is for the
-   pass about to run (its CG, its grid radius: its farthest feeler + 0.1 m). */
+/* The cars in the search grid: a car joins the awake list when its vehicle is loaded and leaves it when its vehicle
+   goes. key: the caller's (PhysRival.grid). objects_car_place: where it is for the pass about to run (its CG, its grid
+   radius: its farthest feeler + 0.1 m). */
 void objects_car_enter(int key);
 void objects_car_leave(int key);
 void objects_cars_clear(void);
 void objects_car_place(int key, const float cg[3], float radius);
 
-/* The 40 Hz pass, in the game's order (sub_4625A0): the cars and objects advance (objects_advance: the awake list in
-   its order, each object integrated, each car put back in the grid's cells where objects_car_place has it), each car's
-   collision pass (physics.c, through objects_phys), objects_pass (awake objects against the others). objects_tick_due:
-   the time of the next pass the session owes the objects when no car's pass ran them (no field and the player not
-   driving), 0 when none is due by now. */
+/* The 40 Hz pass, in the game's order: the cars and objects advance (objects_advance: the awake list in its order, each
+   object integrated, each car put back in the grid's cells where objects_car_place has it), each car's collision pass
+   (physics_collision.c, through objects_phys), objects_pass (awake objects against the others). objects_tick_due: the
+   time of the next pass the session owes the objects when no car's pass ran them (no field and the player not driving),
+   0 when none is due by now. */
 void objects_advance(double now);
 void objects_pass(double now);
 double objects_tick_due(double now);
 
-/* The cars' pieces knocked off (spec_circuits 4.9; spec_contact 17): the damage (physics.c) launches them through
-   PhysObjects.launch, the object of the piece (car key, type OBJ_WHEEL with the wheel 0..3, OBJ_WING 0 front 1 rear,
-   OBJ_PART n for DEBRISn) is set up from the car's instance, which the session gives: */
+/* The cars' pieces knocked off (spec_circuits 4.9; spec_contact 17): the damage (physics_damage.c) launches them
+   through PhysObjects.launch, the object of the piece (car key, type OBJ_WHEEL with the wheel 0..3, OBJ_WING 0 front 1
+   rear, OBJ_PART n for DEBRISn) is set up from the car's instance, which the session gives: */
 typedef struct ObjPartMesh {
     const char *name;      /* the instance's name (the GDB's key) */
-    const float *big;      /* the vertices of its largest mesh the contact points take (sub_558680's choice, in order) */
+    const float *big;      /* the vertices of its largest mesh the contact points take (the game's choice, in order) */
     int nbig;
     const float *first;    /* its first mesh's vertices (the cars' vertex test) */
     int nfirst;
@@ -94,10 +94,6 @@ void objects_set_part_source(ObjPartSource src, ObjSlotCar car_of_slot);
    car key, type, index, whether it casts a shadow of its own, its pose. */
 int objects_drawn_count(void);
 int objects_drawn_piece(int id, int *car, int *type, int *index, int *shadow, float pos[3], float rot[9]);
-/* A car's part's object (-1 none or gone). The drawing places the part there. */
-int objects_part_of(int car, int type, int index);
-/* A car's parts put back on it (repair, a new session): their objects leave. */
-void objects_parts_drop(int car);
 
 /* Instant replay: the live state kept, then given back. */
 void objects_save(void);
@@ -109,7 +105,7 @@ void objects_replay_event(int type, const void *data, int size, double now, int 
 /* ~Part Torn Off By The Air (port.h): a piece's half the air tore off is a car's part of its piece's type with the index
    + PHYS_CHUNK x its half (physics.h); its events are the port's (REPLAY_EV_CHUNK), taken as objects_replay_event's. */
 void objects_replay_chunk(const void *data, int size, double now, int mode);
-/* Each frame of a recording (sub_441F00): the awake objects' events (all every 0.25 s, else those moved). */
+/* Each frame of a recording: the awake objects' events (all every 0.25 s, else those moved). */
 void objects_replay_frame(double now);
 
 /* Port test tools (test word "conehit"): the track's first object of the type set down at (x, z), still and asleep (its

@@ -400,7 +400,7 @@ From the waypoint of the previous pass: advances through the next one (+408) as 
 
 ### 7.9 States 2 and 3 of the stop [H]
 
-The port tells them apart since the pits (work item 4): `race.c` gives `PIT_APPROACH` (2) before the service and `PIT_SERVICE` (3) during it; the law of the stop at the stall holds for both, the push of the mechanics is excluded in state 3 (`physics.c`, `g_ctx.pit_state`). Uncertainty 4 resolved.
+The port tells them apart since the pits (work item 4): `race.c` gives `PIT_APPROACH` (2) before the service and `PIT_SERVICE` (3) during it; the law of the stop at the stall holds for both, the push of the mechanics is excluded in state 3 (`physics_drivetrain.c`, `g_ctx.pit_state`). Uncertainty 4 resolved.
 
 ### 7.10 Nearest waypoint: additions and port (16 November 2026, night, end of work item 10) [H]
 
@@ -412,7 +412,7 @@ The port tells them apart since the pits (work item 4): `race.c` gives `PIT_APPR
   when they are both positive; a neighbour that coincides with the waypoint (or is absent) gives 50.
 - **Paths walked**: those whose `wp_branchID` is < 2 (the lap and the first pit lane), and 2 (the second
   lane) when the key `pitlanes` of the AIW's header (+ 0x1DC) exceeds 1; never the lead-ins of the stalls and of the grid.
-- **Port**: `track.c` `track_nearest_wp(point, start, 0)` does this search (walk through the next then through the
-  previous one, box, full walk weighted in height); the aids (`race.c` `aid_line_nearest`), the pits
+- **Port**: `track_aiw.c` `track_nearest_wp(point, start, 0)` does this search (walk through the next then through the
+  previous one, box, full walk weighted in height); the aids (`race_control.c` `aid_line_nearest`), the pits
   worker and the free objects (`objects.c` `wp_nearest`) call it; the port's local descent and periodic search
   are removed.

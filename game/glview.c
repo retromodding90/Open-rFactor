@@ -1,4 +1,5 @@
-/* SPDX-License-Identifier: GPL-3.0-or-later */
+/* SPDX-License-Identifier: MPL-2.0 */
+/* Copyright (c) 2026 retromodding90 and the Open-rFactor contributors */
 /*
  * The drawing's common layer (glview.h) over the rendering interface (gfx.h): the screen and its targets as the game
  * uses them, the scenes' projection, the 2D of the HUD and menus, the budget of the GPU's memory, the counts and the
@@ -299,8 +300,8 @@ uint8_t *glview_auto_dxt(const char *name, const uint8_t *data, size_t size, uns
 }
 
 int glview_stage_keeps_alpha(int format_alpha, int dxt_format, unsigned stage_flags, int w, int h) {
-    /* The game's format choice (sub_5D0FD0): the file's own (format_alpha: image_format_alpha), or DXT1 / DXT5 with
-       Compressed Textures; both DXT keep the keys' transparent black (DXT1 as its fourth colour). */
+    /* The game's format choice: the file's own (format_alpha: image_format_alpha), or DXT1 / DXT5 with Compressed
+       Textures; both DXT keep the keys' transparent black (DXT1 as its fourth colour). */
     return format_alpha || (dxt_format != DDS_NONE && auto_dxt_on(stage_flags) && w >= 16 && h >= 16);
 }
 
@@ -397,12 +398,12 @@ static uint64_t g_res_left[GLM_COUNT];
 static uint32_t g_sim_cap_kib;
 /* "gpulate=N" with it (vita3k.txt, tests): on the console vitaGL gives memory back late. What a freed texture, buffer
    or block held, and the copy a texture is sent through once the frame's vertex pool is used up, come back at a swap
-   some frames later. The console's log of 14 November 2026 shows it (run10: 202 track maps freed and loaded again in
-   one frame, 49.5 MiB of them in when the heaps stood at their floor, 18.4 MiB more than the maps themselves taken
-   from the heaps; "vertex pool max 19319 KiB" in that frame). The gpumem test counts memory as returned at once, so it
-   could not show a load that runs out for that reason. With gpulate=N a freed object's bytes and three eighths of each
-   texture sent (the measure above: 18.4 for 49.5) stay counted until N swaps later. An approximation of vitaGL's
-   behaviour, for tests only. */
+   some frames later. The console's log shows it (run10: 202 track maps freed and loaded again in one frame, 49.5 MiB of
+   them in when the heaps stood at their floor, 18.4 MiB more than the maps themselves taken from the heaps; "vertex
+   pool max 19319 KiB" in that frame). The gpumem test counts memory as returned at once, so it could not show a load
+   that runs out for that reason. With gpulate=N a freed object's bytes and three eighths of each texture sent (the
+   measure above: 18.4 for 49.5) stay counted until N swaps later. An approximation of vitaGL's behaviour, for tests
+   only. */
 #define SIM_LATE_MAX 8
 static int g_sim_late, g_sim_late_at, g_sim_stage = 37; /* "gpustage=P": the percentage of a texture counted as its copy */
 static uint64_t g_sim_pend[SIM_LATE_MAX], g_sim_pend_total;
@@ -547,11 +548,11 @@ static int room_for(size_t block, size_t staging) {
     return gpu_free_bytes() >= (uint64_t)block + staging + keep;
 }
 
-/* Frames while a load sends its textures (port). vitaGL gives back the copy a texture is sent through, and what a
-   freed texture held, only some swaps later (FRAME_PURGE_FREQ): a plan of 50 MiB sent in one frame needed up to 19
-   MiB more than its maps (console, 14 November 2026) and ran into the floor although the plan was right. Every
-   BREATHE_BYTES sent, the loading screen is drawn and swapped a few times (the function glview_budget_settle was
-   given), at the start of an upload, before any texture is bound. Only during a race load. */
+/* Frames while a load sends its textures (port). vitaGL gives back the copy a texture is sent through, and what a freed
+   texture held, only some swaps later (FRAME_PURGE_FREQ): a plan of 50 MiB sent in one frame needed up to 19 MiB more
+   than its maps (console) and ran into the floor although the plan was right. Every BREATHE_BYTES sent, the loading
+   screen is drawn and swapped a few times (the function glview_budget_settle was given), at the start of an upload,
+   before any texture is bound. Only during a race load. */
 #define BREATHE_BYTES (6u << 20)
 #define BREATHE_FRAMES 4
 static void (*g_settle_fn)(void *ctx);
@@ -748,8 +749,9 @@ unsigned glview_budget_allow(int cat, int models_left) {
    hint (est_level). While everything does not fit the pool, one category goes one level down, in this order:
    opponents, player's car, track, then again; the category being planned takes the level this gives it. A level that
    frees nothing is not taken. A thirty-second of what a category is allowed is left unused: the sizes read from the
-   files are a little under what the uploads take. The opponent models of a field come last, all together (spin.c bodies_finish: their
-   geometry is in by then and their files are sized like the others'): they take the best level that fits the pool. */
+   files are a little under what the uploads take. The opponent models of a field come last, all together (spin_load.c
+   bodies_finish: their geometry is in by then and their files are sized like the others'): they take the best level
+   that fits the pool. */
 /* On the console vitaGL gives back what a load has just let go of (the copy each texture is sent through, a model
    freed) only three or four swaps later: a plan made at once would count that memory as taken. The race load gives a
    function that draws its loading screen and swaps; a plan runs it a few times first. */
@@ -891,13 +893,6 @@ unsigned glview_budget_need_kib(int cat) {
     return cat >= 0 && cat < GLM_COUNT ? g_plan[cat].need_kib : 0;
 }
 
-int glview_budget_active(void) {
-    return g_budget.active;
-}
-
-unsigned glview_mem_category_kib(int cat) {
-    return cat >= 0 && cat < GLM_COUNT ? kib_of(g_cat_bytes[cat]) : 0;
-}
 void glview_count_draw(int tris, int ffp) {
     int k = !g_in_scene ? GLS_2D : g_target_tex ? GLS_TARGET : GLS_MAIN;
     g_st_draws[k]++;
@@ -1617,6 +1612,9 @@ void glview_text(float x, float y, unsigned color, const char *text) {
 }
 /* Planes of the open scene's frustum (left, right, bottom, top, near, far). */
 static float g_frus[6];
+/* The open scene's viewport as the backend took it (x, y from the bound target's bottom row for the screen, w, h) and
+   its target's height (glview_scene_rect). */
+static int g_scene_vp[4], g_scene_target_h;
 
 /* The projection of the open scene with this far plane, for the programs (the backend's basic program takes the same
    frustum). */
@@ -1660,6 +1658,11 @@ void glview_begin_scene(float x, float y, float w, float h, const GlviewScene *s
     v.y = g_target_tex ? vy : g_target_h - (vy + vh);
     v.w = vw;
     v.h = vh;
+    g_scene_vp[0] = v.x;
+    g_scene_vp[1] = v.y;
+    g_scene_vp[2] = v.w;
+    g_scene_vp[3] = v.h;
+    g_scene_target_h = g_target_h;
     memcpy(v.ambient, scene->ambient, sizeof(v.ambient));
     memcpy(v.light_color, scene->light_color, sizeof(v.light_color));
     /* The vertical FOV is kept and the horizontal one follows the viewport aspect. */
@@ -1682,6 +1685,20 @@ void glview_begin_scene(float x, float y, float w, float h, const GlviewScene *s
     memcpy(v.frustum, g_frus, sizeof(v.frustum));
     v.front_ccw = g_front_ccw;
     gfx_view_3d(&v);
+}
+
+void glview_scene_rect(int out[4], int *target_w, int *target_h) {
+    out[0] = g_scene_vp[0];
+    out[1] = g_scene_target_h - (g_scene_vp[1] + g_scene_vp[3]);
+    out[2] = g_scene_vp[2];
+    out[3] = g_scene_vp[3];
+    if (target_w) *target_w = g_target_w;
+    if (target_h) *target_h = g_target_h;
+}
+
+void glview_scene_restore(void) {
+    gfx_viewport(g_scene_vp[0], g_scene_vp[1], g_scene_vp[2], g_scene_vp[3]);
+    gfx_scissor(1, g_scene_vp[0], g_scene_vp[1], g_scene_vp[2], g_scene_vp[3]);
 }
 
 void glview_scene_far(float far_plane) {
@@ -1738,10 +1755,10 @@ unsigned glview_upload_cube_stage(const uint8_t *data, size_t size, int *flat) {
     if (flat) *flat = 0;
     if (!data || size < 128 || memcmp(data, "DDS ", 4) != 0) return 0;
     if (data[113] & 0x02) return gfx_tex_cube(data, size); /* DDSCAPS2_CUBEMAP */
-    /* The cube keeps the file's format (a cube stage's texture is never made DXT, sub_5D0FD0) and D3DX writes the
-       constant in it: a DXT1 cube keeps its fourth colour, transparent black, where the alpha is under one half
-       (spec_materiaux_textures 9.4); a format without alpha reads its alpha as 1. A 1 x 1 A8R8G8B8 cube of the result:
-       one colour over every texel of every face samples the same at any size. */
+    /* The cube keeps the file's format (a cube stage's texture is never made DXT) and D3DX writes the constant in it: a
+       DXT1 cube keeps its fourth colour, transparent black, where the alpha is under one half (spec_materiaux_textures
+       9.4); a format without alpha reads its alpha as 1. A 1 x 1 A8R8G8B8 cube of the result: one colour over every
+       texel of every face samples the same at any size. */
     {
         unsigned pf = (unsigned)data[80] | (unsigned)data[81] << 8;
         int fourcc = (pf & 0x4u) != 0, dxt1 = fourcc && memcmp(data + 84, "DXT1", 4) == 0, alpha = fourcc || (pf & 0x1u);

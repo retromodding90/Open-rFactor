@@ -1,4 +1,5 @@
-/* SPDX-License-Identifier: GPL-3.0-or-later */
+/* SPDX-License-Identifier: MPL-2.0 */
+/* Copyright (c) 2026 retromodding90 and the Open-rFactor contributors */
 /* A local DHT for the tests of the Internet list (docs/MULTIPLAYER.md, step 4, "How to try it"): N nodes of the port's
    own DHT (game/netdht.c) on the loopback only, 127.0.0.1:BASE .. BASE+N-1, in one process. Node 0 plays the public
    bootstrap nodes' part (the others start from it); rfpc started with "mpdhtboot=127.0.0.1:BASE" joins it the same way.
@@ -32,28 +33,13 @@
 #include <windows.h>
 #include <bcrypt.h>
 
+#include "plat_pc_sockaddr.h" /* the PC's address conversion (platforms/pc/src/platform) */
+
 #define NMAX 256
 
 /* [i][0] IPv4, [i][1] IPv6 */
 static SOCKET g_sock[NMAX][2];
 static Dht *g_d[NMAX][2];
-
-static int to_sa(const PlatAddr *a, struct sockaddr_storage *ss) {
-    memset(ss, 0, sizeof(*ss));
-    if (a->v6) {
-        struct sockaddr_in6 *s6 = (struct sockaddr_in6 *)ss;
-        s6->sin6_family = AF_INET6;
-        s6->sin6_port = htons(a->port);
-        memcpy(&s6->sin6_addr, a->ip, 16);
-        return (int)sizeof(*s6);
-    } else {
-        struct sockaddr_in *s4 = (struct sockaddr_in *)ss;
-        s4->sin_family = AF_INET;
-        s4->sin_port = htons(a->port);
-        memcpy(&s4->sin_addr.s_addr, a->ip, 4);
-        return (int)sizeof(*s4);
-    }
-}
 
 static SOCKET udp_open(const PlatAddr *at) {
     struct sockaddr_storage ss;
@@ -65,7 +51,7 @@ static SOCKET udp_open(const PlatAddr *at) {
     if (s == INVALID_SOCKET) return INVALID_SOCKET;
     WSAIoctl(s, _WSAIOW(IOC_VENDOR, 12), &off, sizeof(off), 0, 0, &got, 0, 0);
     if (at->v6) setsockopt(s, IPPROTO_IPV6, IPV6_V6ONLY, (const char *)&on, sizeof(on));
-    len = to_sa(at, &ss);
+    len = sockaddr_from_plat_addr(at, &ss);
     if (bind(s, (struct sockaddr *)&ss, len) != 0 || ioctlsocket(s, FIONBIO, &nb) != 0) {
         closesocket(s);
         return INVALID_SOCKET;
@@ -75,7 +61,7 @@ static SOCKET udp_open(const PlatAddr *at) {
 
 static void udp_send(int i, const PlatAddr *to, const void *d, int n) {
     struct sockaddr_storage ss;
-    int len = to_sa(to, &ss);
+    int len = sockaddr_from_plat_addr(to, &ss);
     sendto(g_sock[i][to->v6 ? 1 : 0], (const char *)d, n, 0, (struct sockaddr *)&ss, len);
 }
 
@@ -83,26 +69,16 @@ static int udp_recv(SOCKET s, PlatAddr *from, void *buf, int cap) {
     struct sockaddr_storage ss;
     int len = sizeof(ss), r = recvfrom(s, (char *)buf, cap, 0, (struct sockaddr *)&ss, &len);
     if (r <= 0) return 0;
-    memset(from, 0, sizeof(*from));
-    if (ss.ss_family == AF_INET6) {
-        const struct sockaddr_in6 *s6 = (const struct sockaddr_in6 *)&ss;
-        memcpy(from->ip, &s6->sin6_addr, 16);
-        from->v6 = 1;
-        from->port = ntohs(s6->sin6_port);
-    } else {
-        const struct sockaddr_in *s4 = (const struct sockaddr_in *)&ss;
-        memcpy(from->ip, &s4->sin_addr.s_addr, 4);
-        from->port = ntohs(s4->sin_port);
-    }
+    plat_addr_from_sockaddr(&ss, from);
     return r;
 }
 
-/* ---- the real DHT's faults (docs/MULTIPLAYER.md, "The DHT made reliable": what 2 December 2026's trial met) ----
-   Each node draws its part once (node 0, the bootstrap node, none): --unreach P, P % of the nodes go silent at
-   --unreach-at T s (gone, or behind a router: they stay in the others' tables and in their answers' nodes); --refuse P,
-   P % answer announce_peer and put as taken and keep nothing (libtorrent at its tables' limits); --badtoken P, P % take
-   an announce only within 2 s of the get_peers that gave its token (short-lived tokens); --liars P, P % add two
-   addresses of nobody to every get_peers answer (a node that lies or crawls); --loss P: each datagram lost with P %. */
+/* ---- the real DHT's faults (docs/MULTIPLAYER.md, "The DHT made reliable": what a trial met) ---- Each node draws its
+   part once (node 0, the bootstrap node, none): --unreach P, P % of the nodes go silent at --unreach-at T s (gone, or
+   behind a router: they stay in the others' tables and in their answers' nodes); --refuse P, P % answer announce_peer
+   and put as taken and keep nothing (libtorrent at its tables' limits); --badtoken P, P % take an announce only within
+   2 s of the get_peers that gave its token (short-lived tokens); --liars P, P % add two addresses of nobody to every
+   get_peers answer (a node that lies or crawls); --loss P: each datagram lost with P %. */
 static int g_unreach_pc, g_refuse_pc, g_badtoken_pc, g_liars_pc, g_loss_pc, g_trace;
 static double g_unreach_at = 15.0;
 static unsigned char g_role_unreach[NMAX], g_role_refuse[NMAX], g_role_badtoken[NMAX], g_role_liar[NMAX];

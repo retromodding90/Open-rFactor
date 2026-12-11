@@ -1,5 +1,9 @@
-/* SPDX-License-Identifier: GPL-3.0-or-later */
+/* SPDX-License-Identifier: MPL-2.0 */
+/* Copyright (c) 2026 retromodding90 and the Open-rFactor contributors */
+/* The port's soft pieces (soft.h; port choice ~Soft Pieces): a body's panels half torn off, their hinges, built and
+   stepped as soft pieces. */
 #include "soft.h"
+#include "vec3.h"
 
 #include <math.h>
 #include <string.h>
@@ -13,16 +17,6 @@
 #define SOFT_MU 0.5f
 #define SOFT_HOLD_F 2.0f
 #define SOFT_STEP (1.0f / 480.0f)
-
-static float dot3(const float a[3], const float b[3]) {
-    return a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
-}
-
-static void cross3(const float a[3], const float b[3], float o[3]) {
-    o[0] = a[1] * b[2] - a[2] * b[1];
-    o[1] = a[2] * b[0] - a[0] * b[2];
-    o[2] = a[0] * b[1] - a[1] * b[0];
-}
 
 /* A unit quaternion (w, x, y, z) as its matrix, m[3 i + j] row i, column j. */
 static void qmat(const float q[4], float m[9]) {
@@ -50,7 +44,8 @@ static void mtvec(const float m[9], const float v[3], float o[3]) {
     o[2] = m[2] * v[0] + m[5] * v[1] + m[8] * v[2];
 }
 
-static void qnorm(float q[4]) {
+/* q made of length 1; the identity when that length is under 1e-12 or not a number. */
+static void quat_unit_or_identity(float q[4]) {
     float l = sqrtf(q[0] * q[0] + q[1] * q[1] + q[2] * q[2] + q[3] * q[3]);
     int k;
     if (!(l > 1.0e-12f)) {
@@ -68,7 +63,7 @@ static void qturn(float q[4], const float r[3]) {
     q[1] += 0.5f * (r[0] * w + r[1] * z - r[2] * y);
     q[2] += 0.5f * (r[1] * w + r[2] * x - r[0] * z);
     q[3] += 0.5f * (r[2] * w + r[0] * y - r[1] * x);
-    qnorm(q);
+    quat_unit_or_identity(q);
 }
 
 /* ---- layout ---- */
@@ -233,7 +228,7 @@ void soft_kick(SoftBody *s, const float p[3], const float dv[3], float reach) {
         float d[3], l, f;
         if ((s->gone >> n & 1u) || (s->loose >> n & 1u)) continue;
         for (k = 0; k < 3; k++) d[k] = s->x[n][k] - p[k];
-        l = sqrtf(dot3(d, d));
+        l = sqrtf(v3_dot(d, d));
         if (l >= reach) continue;
         f = 1.0f - l / reach;
         for (k = 0; k < 3; k++) s->v[n][k] += f * dv[k];
@@ -266,28 +261,28 @@ static void pos_fix(SoftBody *s, int i, const float ri[3], int j, const float rj
         pj[k] = j >= 0 ? s->x[j][k] + rj[k] : at[k];
         d[k] = pi[k] - pj[k];
     }
-    c = sqrtf(dot3(d, d));
+    c = sqrtf(v3_dot(d, d));
     if (!(c > 1.0e-7f)) return;
     for (k = 0; k < 3; k++) n[k] = d[k] / c;
-    cross3(ri, n, t);
+    v3_cross(t, ri, n);
     inv_in(s, i, mi, t, it);
-    wi = 1.0f + dot3(t, it);
+    wi = 1.0f + v3_dot(t, it);
     if (j >= 0) {
         float jt[3], ijt[3];
         qmat(s->q[j], mj);
-        cross3(rj, n, jt);
+        v3_cross(jt, rj, n);
         inv_in(s, j, mj, jt, ijt);
-        wj = 1.0f + dot3(jt, ijt);
+        wj = 1.0f + v3_dot(jt, ijt);
     }
     dl = -c / (wi + wj + alpha / (h * h));
     for (k = 0; k < 3; k++) P[k] = dl * n[k];
     for (k = 0; k < 3; k++) s->x[i][k] += P[k];
-    cross3(ri, P, t);
+    v3_cross(t, ri, P);
     inv_in(s, i, mi, t, r);
     qturn(s->q[i], r);
     if (j >= 0) {
         for (k = 0; k < 3; k++) s->x[j][k] -= P[k];
-        cross3(rj, P, t);
+        v3_cross(t, rj, P);
         inv_in(s, j, mj, t, r);
         for (k = 0; k < 3; k++) r[k] = -r[k];
         qturn(s->q[j], r);
@@ -313,7 +308,7 @@ static float fold_of(const SoftBody *s, int h, float e[3]) {
     for (k = 0; k < 3; k++) el[k] = s->he[h][1][k] - s->he[h][0][k];
     mvec(ma, el, e);
     {
-        float l = sqrtf(dot3(e, e));
+        float l = sqrtf(v3_dot(e, e));
         for (k = 0; k < 3; k++) e[k] /= l > 1.0e-9f ? l : 1.0f;
     }
     na[0] = ma[L->c];
@@ -322,8 +317,8 @@ static float fold_of(const SoftBody *s, int h, float e[3]) {
     nb[0] = mb[L->c];
     nb[1] = mb[3 + L->c];
     nb[2] = mb[6 + L->c];
-    cross3(na, nb, x);
-    return atan2f(dot3(e, x), dot3(na, nb));
+    v3_cross(x, na, nb);
+    return atan2f(v3_dot(e, x), v3_dot(na, nb));
 }
 
 /* Hinge h's fold held to its set, compliance alpha. */
@@ -335,8 +330,8 @@ static void bend_fix(SoftBody *s, int h, float alpha, float dt) {
     qmat(s->q[j], mj);
     inv_in(s, i, mi, e, ii);
     inv_in(s, j, mj, e, ij);
-    wi = dot3(e, ii);
-    wj = dot3(e, ij);
+    wi = v3_dot(e, ii);
+    wj = v3_dot(e, ij);
     if (!(wi + wj > 0.0f)) return;
     dl = -c / (wi + wj + alpha / (dt * dt));
     for (k = 0; k < 3; k++) r[k] = ij[k] * dl;
@@ -396,20 +391,262 @@ unsigned soft_needed(const SoftBody *s) {
     return need;
 }
 
+/* The panels' places and turns at a moment of the step (soft_step). */
+typedef struct SoftPlaces {
+    float x[SOFT_BODIES][3], q[SOFT_BODIES][4];
+} SoftPlaces;
+
+/* The loads over the sub-step h at the time t: gravity less the frame's acceleration, the air past each panel, the
+   wing's downforce, a damaged loose panel's flutter. */
+static void loads_apply(SoftBody *s, const SoftEnv *e, unsigned only, float h, float t) {
+    const SoftLayout *L = &s->L;
+    int n, k;
+    for (n = 0; n < s->np; n++) {
+        float m[9], nn[3], u[3], un, ul, a[3], rot[3];
+        if ((s->gone >> n & 1u) || !(only >> n & 1u)) continue;
+        qmat(s->q[n], m);
+        nn[0] = m[L->c];
+        nn[1] = m[3 + L->c];
+        nn[2] = m[6 + L->c];
+        for (k = 0; k < 3; k++) u[k] = e->air[k] - s->v[n][k];
+        un = v3_dot(u, nn);
+        ul = sqrtf(v3_dot(u, u));
+        for (k = 0; k < 3; k++) a[k] = e->g[k] + SOFT_RHO_SIGMA * (SOFT_CN * un * fabsf(un) * nn[k] + SOFT_CF * ul * u[k]);
+        if (e->lift_on >> n & 1u) a[1] -= e->lift * v3_dot(e->air, e->air);
+        if (s->damage > 0.0f && !(s->hold[n] > 0.0f)) {
+            float fl = 0.25f * s->damage * sinf(81.68141f * t + 1.7f * (float)n) * SOFT_RHO_SIGMA * ul * ul;
+            for (k = 0; k < 3; k++) a[k] += fl * nn[k];
+        }
+        for (k = 0; k < 3; k++) {
+            s->v[n][k] += h * a[k];
+            s->x[n][k] += h * s->v[n][k];
+            rot[k] = h * s->w[n][k];
+        }
+        qturn(s->q[n], rot);
+    }
+}
+
+/* The hinges' sides held together (twice). */
+static void hinge_sides_hold(SoftBody *s, unsigned only, float h) {
+    int k, g;
+    for (k = 0; k < 2; k++) {
+        for (g = 0; g < s->nh; g++) {
+            int i = s->ha[g], j = s->hb[g], end;
+            if ((s->broken >> g & 1u) || (s->gone >> i & 1u) || (s->gone >> j & 1u) || !(only >> i & only >> j & 1u)) continue;
+            for (end = 0; end < 2; end++) {
+                float ri[3], rj[3];
+                arm(s, i, s->he[g][end], ri);
+                arm(s, j, s->he[g][end], rj);
+                pos_fix(s, i, ri, j, rj, 0, 0.0f, h);
+            }
+        }
+    }
+}
+
+/* The hinges' folds held to their sets, ab their bending compliances. */
+static void folds_hold(SoftBody *s, const float ab[SOFT_HINGES], unsigned only, float h) {
+    int g;
+    for (g = 0; g < s->nh; g++) {
+        int i = s->ha[g], j = s->hb[g];
+        if ((s->broken >> g & 1u) || (s->gone >> i & 1u) || (s->gone >> j & 1u) || !(only >> i & only >> j & 1u)) continue;
+        bend_fix(s, g, ab[g], h);
+    }
+}
+
+/* The mounts: three points of each held panel (0.4 of a cell sa by sb from its centre) held to their rest, at the
+   mounts' angular frequency wh. */
+static void mounts_hold(SoftBody *s, const SoftEnv *e, unsigned only, float sa, float sb, float wh, float h) {
+    const SoftLayout *L = &s->L;
+    int n;
+    for (n = 0; n < s->np; n++) {
+        float f = s->hold[n] * e->hold, pts[3][3], ri[3];
+        int j;
+        if (!(f > 0.0f) || (s->gone >> n & 1u) || !(only >> n & 1u)) continue;
+        for (j = 0; j < 3; j++) memcpy(pts[j], s->c0[n], sizeof(pts[j]));
+        pts[0][L->a] += 0.4f * sa;
+        pts[1][L->a] -= 0.4f * sa;
+        pts[2][L->b] += 0.4f * sb;
+        for (j = 0; j < 3; j++) {
+            arm(s, n, pts[j], ri);
+            pos_fix(s, n, ri, -1, 0, pts[j], 1.0f / (wh * wh * f), h);
+        }
+    }
+}
+
+/* The ground: each panel's box's corners pushed up out of it, their slide since the sub-step's start held back by the
+   friction; c the deepest corner. */
+static void ground_hold(SoftBody *s, const SoftEnv *e, SoftContact *c, unsigned only, const SoftPlaces *start, float h) {
+    float deepest = 0;
+    int n, k;
+    for (n = 0; n < s->np; n++) {
+        float gy = e->ground_p ? e->ground_p[n] : e->ground_y;
+        int cu, cv, cw;
+        if ((s->gone >> n & 1u) || !(only >> n & 1u) || !(gy > -1.0e29f)) continue;
+        for (cu = 0; cu < 2; cu++) {
+            for (cv = 0; cv < 2; cv++) {
+                for (cw = 0; cw < 2; cw++) {
+                    float lx[3], ri[3], p[3], pen, m0[9], l0[3], p0[3], d[3], dl, ti[3], iti[3], w, P[3], rr[3];
+                    /* The corners of its triangles' box. */
+                    lx[0] = cu ? s->bhi[n][0] : s->blo[n][0];
+                    lx[1] = cv ? s->bhi[n][1] : s->blo[n][1];
+                    lx[2] = cw ? s->bhi[n][2] : s->blo[n][2];
+                    arm(s, n, lx, ri);
+                    for (k = 0; k < 3; k++) p[k] = s->x[n][k] + ri[k];
+                    pen = gy - p[1];
+                    if (!(pen > 0.0f)) continue;
+                    /* Pushed up to the ground; its slide along the ground since the sub-step's start held back
+                       by the friction (all of it while under mu times the push). */
+                    {
+                        float mm[9], up[3] = {0, 1, 0};
+                        qmat(s->q[n], mm);
+                        v3_cross(ti, ri, up);
+                        inv_in(s, n, mm, ti, iti);
+                        w = 1.0f + v3_dot(ti, iti);
+                        dl = pen / w;
+                        s->x[n][1] += dl;
+                        P[0] = 0;
+                        P[1] = dl;
+                        P[2] = 0;
+                        v3_cross(ti, ri, P);
+                        inv_in(s, n, mm, ti, rr);
+                        qturn(s->q[n], rr);
+                    }
+                    qmat(start->q[n], m0);
+                    for (k = 0; k < 3; k++) l0[k] = lx[k] - s->c0[n][k];
+                    mvec(m0, l0, p0);
+                    arm(s, n, lx, ri);
+                    for (k = 0; k < 3; k++) d[k] = (s->x[n][k] + ri[k]) - (start->x[n][k] + p0[k]) - e->ground_v[k] * h;
+                    d[1] = 0;
+                    {
+                        float dlen = sqrtf(v3_dot(d, d)), cut, at[3];
+                        if (c && pen > deepest) {
+                            deepest = pen;
+                            c->on = 1;
+                            for (k = 0; k < 3; k++) c->p[k] = s->x[n][k] + ri[k];
+                            c->slide = dlen / h;
+                        }
+                        if (!(dlen > 1.0e-7f)) continue;
+                        cut = SOFT_MU * pen >= dlen ? 1.0f : SOFT_MU * pen / dlen;
+                        for (k = 0; k < 3; k++) at[k] = s->x[n][k] + ri[k] - cut * d[k];
+                        pos_fix(s, n, ri, -1, 0, at, 0.0f, h);
+                    }
+                }
+            }
+        }
+    }
+}
+
+/* The velocities from the sub-step's moves since start; the mounts' damping (wh their angular frequency). */
+static void velocities_from_moves(SoftBody *s, const SoftRule *r, const SoftEnv *e, unsigned only, const SoftPlaces *start, float wh,
+                                  float h) {
+    int n, k;
+    for (n = 0; n < s->np; n++) {
+        float dq[4], iw = 1.0f / h;
+        const float *was = start->q[n];
+        if ((s->gone >> n & 1u) || !(only >> n & 1u)) continue;
+        for (k = 0; k < 3; k++) s->v[n][k] = (s->x[n][k] - start->x[n][k]) * iw;
+        /* q was^-1 */
+        dq[0] = s->q[n][0] * was[0] + s->q[n][1] * was[1] + s->q[n][2] * was[2] + s->q[n][3] * was[3];
+        dq[1] = -s->q[n][0] * was[1] + s->q[n][1] * was[0] - s->q[n][2] * was[3] + s->q[n][3] * was[2];
+        dq[2] = -s->q[n][0] * was[2] + s->q[n][1] * was[3] + s->q[n][2] * was[0] - s->q[n][3] * was[1];
+        dq[3] = -s->q[n][0] * was[3] - s->q[n][1] * was[2] + s->q[n][2] * was[1] + s->q[n][3] * was[0];
+        for (k = 0; k < 3; k++) s->w[n][k] = (dq[0] < 0 ? -2.0f : 2.0f) * dq[1 + k] * iw;
+        if (s->hold[n] > 0.0f && e->hold > 0.0f) {
+            float f = 2.0f * r->damp * wh * sqrtf(s->hold[n] * e->hold) * h;
+            if (f > 1.0f) f = 1.0f;
+            for (k = 0; k < 3; k++) {
+                s->v[n][k] *= 1.0f - f;
+                s->w[n][k] *= 1.0f - f;
+            }
+        }
+    }
+}
+
+/* The hinges' damping of the panels' relative spin about their sides (wb their angular frequency, soft the stiffness
+   the dents left). */
+static void hinges_damp(SoftBody *s, const SoftRule *r, unsigned only, float wb, float soft, float h) {
+    int g, k;
+    for (g = 0; g < s->nh; g++) {
+        int i = s->ha[g], j = s->hb[g];
+        float ex[3], mi[9], mj[9], ii[3], ij[3], wr, f, wsum, dl;
+        if ((s->broken >> g & 1u) || (s->gone >> i & 1u) || (s->gone >> j & 1u) || !(only >> i & only >> j & 1u)) continue;
+        fold_of(s, g, ex);
+        qmat(s->q[i], mi);
+        qmat(s->q[j], mj);
+        inv_in(s, i, mi, ex, ii);
+        inv_in(s, j, mj, ex, ij);
+        wsum = v3_dot(ex, ii) + v3_dot(ex, ij);
+        if (!(wsum > 0.0f)) continue;
+        wr = v3_dot(s->w[j], ex) - v3_dot(s->w[i], ex);
+        f = 2.0f * r->damp * wb * sqrtf(soft) * h;
+        if (f > 1.0f) f = 1.0f;
+        dl = -wr * f / wsum;
+        for (k = 0; k < 3; k++) {
+            s->w[j][k] += ij[k] * dl;
+            s->w[i][k] -= ii[k] * dl;
+        }
+    }
+}
+
+/* The folds: a hinge folded past its yield keeps the excess (its set follows), one folded past the break breaks where
+   its panels stay held. */
+static void folds_settle(SoftBody *s, const SoftRule *r, unsigned only) {
+    unsigned need = 0;
+    int asked = 0;
+    int g;
+    for (g = 0; g < s->nh; g++) {
+        float ex[3], f;
+        int i = s->ha[g], j = s->hb[g];
+        if ((s->broken >> g & 1u) || (s->gone >> i & 1u) || (s->gone >> j & 1u) || !(only >> i & only >> j & 1u)) continue;
+        f = fold_of(s, g, ex);
+        s->fold[g] = f;
+        if (f - s->set[g] > r->yield) s->set[g] = f - r->yield;
+        if (f - s->set[g] < -r->yield) s->set[g] = f + r->yield;
+        if (r->brk > 0.0f && fabsf(f) > r->brk) {
+            if (!asked) {
+                need = soft_needed(s);
+                asked = 1;
+            }
+            if (!(need >> g & 1u)) {
+                s->broken |= 1u << g;
+                asked = 0;
+            }
+        }
+    }
+}
+
+/* The largest move of a panel's place or turn since before. */
+static float largest_move(const SoftBody *s, const SoftPlaces *before, unsigned only) {
+    float moved = 0;
+    int n, k;
+    for (n = 0; n < s->np; n++) {
+        if ((s->gone >> n & 1u) || !(only >> n & 1u)) continue;
+        for (k = 0; k < 3; k++) {
+            float d = fabsf(s->x[n][k] - before->x[n][k]);
+            if (d > moved) moved = d;
+        }
+        for (k = 1; k < 4; k++) {
+            float d = fabsf(s->q[n][k] - before->q[n][k]);
+            if (d > moved) moved = d;
+        }
+    }
+    return moved;
+}
+
 int soft_step(SoftBody *s, const SoftRule *r, const SoftEnv *e, float dt, SoftContact *c, unsigned only) {
     const SoftLayout *L = &s->L;
-    float wb = 6.2831853f * r->freq, soft = 1.0f - 0.6f * s->damage, wh = SOFT_HOLD_F * wb, t = e->t, h, moved = 0;
+    float wb = 6.2831853f * r->freq, soft = 1.0f - 0.6f * s->damage, wh = SOFT_HOLD_F * wb, t = e->t, h;
     float sa = cell(L, L->a, L->nu), sb = cell(L, L->b, L->nv);
-    float x0[SOFT_BODIES][3], q0[SOFT_BODIES][4], xp[SOFT_BODIES][3], qp[SOFT_BODIES][4];
     float ab[SOFT_HINGES];
-    int steps, it, n, k, g;
+    SoftPlaces before, start;
+    int steps, it, g;
     if (c) memset(c, 0, sizeof(*c));
     if (!(dt > 0.0f) || s->np <= 0) return 0;
     steps = (int)ceilf(dt / SOFT_STEP);
     if (steps > 48) steps = 48;
     h = dt / (float)steps;
-    memcpy(x0, s->x, sizeof(x0));
-    memcpy(q0, s->q, sizeof(q0));
+    memcpy(before.x, s->x, sizeof(before.x));
+    memcpy(before.q, s->q, sizeof(before.q));
     /* Each hinge's bending compliance: the panel across it swinging at the rule's frequency (its inertia about its side,
        per unit mass, a third of its width squared), less what the dents took. */
     for (g = 0; g < s->nh; g++) {
@@ -418,202 +655,21 @@ int soft_step(SoftBody *s, const SoftRule *r, const SoftEnv *e, float dt, SoftCo
         ab[g] = 1.0f / (w * w / 3.0f * wb * wb * soft * (s->hk[g] > 0.0f ? s->hk[g] : 1.0f));
     }
     for (it = 0; it < steps; it++, t += h) {
-        float deepest = 0;
-        memcpy(xp, s->x, sizeof(xp));
-        memcpy(qp, s->q, sizeof(qp));
-        /* The loads: gravity less the frame's acceleration, the air past each panel, the wing's downforce, a damaged
-           loose panel's flutter. */
-        for (n = 0; n < s->np; n++) {
-            float m[9], nn[3], u[3], un, ul, a[3], rot[3];
-            if ((s->gone >> n & 1u) || !(only >> n & 1u)) continue;
-            qmat(s->q[n], m);
-            nn[0] = m[L->c];
-            nn[1] = m[3 + L->c];
-            nn[2] = m[6 + L->c];
-            for (k = 0; k < 3; k++) u[k] = e->air[k] - s->v[n][k];
-            un = dot3(u, nn);
-            ul = sqrtf(dot3(u, u));
-            for (k = 0; k < 3; k++) a[k] = e->g[k] + SOFT_RHO_SIGMA * (SOFT_CN * un * fabsf(un) * nn[k] + SOFT_CF * ul * u[k]);
-            if (e->lift_on >> n & 1u) a[1] -= e->lift * dot3(e->air, e->air);
-            if (s->damage > 0.0f && !(s->hold[n] > 0.0f)) {
-                float fl = 0.25f * s->damage * sinf(81.68141f * t + 1.7f * (float)n) * SOFT_RHO_SIGMA * ul * ul;
-                for (k = 0; k < 3; k++) a[k] += fl * nn[k];
-            }
-            for (k = 0; k < 3; k++) {
-                s->v[n][k] += h * a[k];
-                s->x[n][k] += h * s->v[n][k];
-                rot[k] = h * s->w[n][k];
-            }
-            qturn(s->q[n], rot);
-        }
+        memcpy(start.x, s->x, sizeof(start.x));
+        memcpy(start.q, s->q, sizeof(start.q));
+        loads_apply(s, e, only, h, t);
         /* The constraints: the hinges' sides held together (twice), their folds held to their sets, the mounts, the
            ground. */
-        for (k = 0; k < 2; k++) {
-            for (g = 0; g < s->nh; g++) {
-                int i = s->ha[g], j = s->hb[g], end;
-                if ((s->broken >> g & 1u) || (s->gone >> i & 1u) || (s->gone >> j & 1u) || !(only >> i & only >> j & 1u)) continue;
-                for (end = 0; end < 2; end++) {
-                    float ri[3], rj[3];
-                    arm(s, i, s->he[g][end], ri);
-                    arm(s, j, s->he[g][end], rj);
-                    pos_fix(s, i, ri, j, rj, 0, 0.0f, h);
-                }
-            }
-        }
-        for (g = 0; g < s->nh; g++) {
-            int i = s->ha[g], j = s->hb[g];
-            if ((s->broken >> g & 1u) || (s->gone >> i & 1u) || (s->gone >> j & 1u) || !(only >> i & only >> j & 1u)) continue;
-            bend_fix(s, g, ab[g], h);
-        }
-        for (n = 0; n < s->np; n++) {
-            float f = s->hold[n] * e->hold, pts[3][3], ri[3];
-            int j;
-            if (!(f > 0.0f) || (s->gone >> n & 1u) || !(only >> n & 1u)) continue;
-            for (j = 0; j < 3; j++) memcpy(pts[j], s->c0[n], sizeof(pts[j]));
-            pts[0][L->a] += 0.4f * sa;
-            pts[1][L->a] -= 0.4f * sa;
-            pts[2][L->b] += 0.4f * sb;
-            for (j = 0; j < 3; j++) {
-                arm(s, n, pts[j], ri);
-                pos_fix(s, n, ri, -1, 0, pts[j], 1.0f / (wh * wh * f), h);
-            }
-        }
-        if (e->ground_y > -1.0e29f || e->ground_p) {
-            for (n = 0; n < s->np; n++) {
-                float gy = e->ground_p ? e->ground_p[n] : e->ground_y;
-                int cu, cv, cw;
-                if ((s->gone >> n & 1u) || !(only >> n & 1u) || !(gy > -1.0e29f)) continue;
-                for (cu = 0; cu < 2; cu++) {
-                    for (cv = 0; cv < 2; cv++) {
-                        for (cw = 0; cw < 2; cw++) {
-                            float lx[3], ri[3], p[3], pen, m0[9], l0[3], p0[3], d[3], dl, ti[3], iti[3], w, P[3], rr[3];
-                            /* The corners of its triangles' box. */
-                            lx[0] = cu ? s->bhi[n][0] : s->blo[n][0];
-                            lx[1] = cv ? s->bhi[n][1] : s->blo[n][1];
-                            lx[2] = cw ? s->bhi[n][2] : s->blo[n][2];
-                            arm(s, n, lx, ri);
-                            for (k = 0; k < 3; k++) p[k] = s->x[n][k] + ri[k];
-                            pen = gy - p[1];
-                            if (!(pen > 0.0f)) continue;
-                            /* Pushed up to the ground; its slide along the ground since the sub-step's start held back
-                               by the friction (all of it while under mu times the push). */
-                            {
-                                float mm[9], up[3] = {0, 1, 0};
-                                qmat(s->q[n], mm);
-                                cross3(ri, up, ti);
-                                inv_in(s, n, mm, ti, iti);
-                                w = 1.0f + dot3(ti, iti);
-                                dl = pen / w;
-                                s->x[n][1] += dl;
-                                P[0] = 0;
-                                P[1] = dl;
-                                P[2] = 0;
-                                cross3(ri, P, ti);
-                                inv_in(s, n, mm, ti, rr);
-                                qturn(s->q[n], rr);
-                            }
-                            qmat(qp[n], m0);
-                            for (k = 0; k < 3; k++) l0[k] = lx[k] - s->c0[n][k];
-                            mvec(m0, l0, p0);
-                            arm(s, n, lx, ri);
-                            for (k = 0; k < 3; k++) d[k] = (s->x[n][k] + ri[k]) - (xp[n][k] + p0[k]) - e->ground_v[k] * h;
-                            d[1] = 0;
-                            {
-                                float dlen = sqrtf(dot3(d, d)), cut, at[3];
-                                if (c && pen > deepest) {
-                                    deepest = pen;
-                                    c->on = 1;
-                                    for (k = 0; k < 3; k++) c->p[k] = s->x[n][k] + ri[k];
-                                    c->slide = dlen / h;
-                                }
-                                if (!(dlen > 1.0e-7f)) continue;
-                                cut = SOFT_MU * pen >= dlen ? 1.0f : SOFT_MU * pen / dlen;
-                                for (k = 0; k < 3; k++) at[k] = s->x[n][k] + ri[k] - cut * d[k];
-                                pos_fix(s, n, ri, -1, 0, at, 0.0f, h);
-                            }
-                        }
-                    }
-                }
-            }
-        }
+        hinge_sides_hold(s, only, h);
+        folds_hold(s, ab, only, h);
+        mounts_hold(s, e, only, sa, sb, wh, h);
+        if (e->ground_y > -1.0e29f || e->ground_p) ground_hold(s, e, c, only, &start, h);
         /* The velocities from the moves; the hinges' and the mounts' damping. */
-        for (n = 0; n < s->np; n++) {
-            float dq[4], iw = 1.0f / h;
-            if ((s->gone >> n & 1u) || !(only >> n & 1u)) continue;
-            for (k = 0; k < 3; k++) s->v[n][k] = (s->x[n][k] - xp[n][k]) * iw;
-            /* q qp^-1 */
-            dq[0] = s->q[n][0] * qp[n][0] + s->q[n][1] * qp[n][1] + s->q[n][2] * qp[n][2] + s->q[n][3] * qp[n][3];
-            dq[1] = -s->q[n][0] * qp[n][1] + s->q[n][1] * qp[n][0] - s->q[n][2] * qp[n][3] + s->q[n][3] * qp[n][2];
-            dq[2] = -s->q[n][0] * qp[n][2] + s->q[n][1] * qp[n][3] + s->q[n][2] * qp[n][0] - s->q[n][3] * qp[n][1];
-            dq[3] = -s->q[n][0] * qp[n][3] - s->q[n][1] * qp[n][2] + s->q[n][2] * qp[n][1] + s->q[n][3] * qp[n][0];
-            for (k = 0; k < 3; k++) s->w[n][k] = (dq[0] < 0 ? -2.0f : 2.0f) * dq[1 + k] * iw;
-            if (s->hold[n] > 0.0f && e->hold > 0.0f) {
-                float f = 2.0f * r->damp * wh * sqrtf(s->hold[n] * e->hold) * h;
-                if (f > 1.0f) f = 1.0f;
-                for (k = 0; k < 3; k++) {
-                    s->v[n][k] *= 1.0f - f;
-                    s->w[n][k] *= 1.0f - f;
-                }
-            }
-        }
-        for (g = 0; g < s->nh; g++) {
-            int i = s->ha[g], j = s->hb[g];
-            float ex[3], mi[9], mj[9], ii[3], ij[3], wr, f, wsum, dl;
-            if ((s->broken >> g & 1u) || (s->gone >> i & 1u) || (s->gone >> j & 1u) || !(only >> i & only >> j & 1u)) continue;
-            fold_of(s, g, ex);
-            qmat(s->q[i], mi);
-            qmat(s->q[j], mj);
-            inv_in(s, i, mi, ex, ii);
-            inv_in(s, j, mj, ex, ij);
-            wsum = dot3(ex, ii) + dot3(ex, ij);
-            if (!(wsum > 0.0f)) continue;
-            wr = dot3(s->w[j], ex) - dot3(s->w[i], ex);
-            f = 2.0f * r->damp * wb * sqrtf(soft) * h;
-            if (f > 1.0f) f = 1.0f;
-            dl = -wr * f / wsum;
-            for (k = 0; k < 3; k++) {
-                s->w[j][k] += ij[k] * dl;
-                s->w[i][k] -= ii[k] * dl;
-            }
-        }
+        velocities_from_moves(s, r, e, only, &start, wh, h);
+        hinges_damp(s, r, only, wb, soft, h);
     }
-    /* The folds: a hinge folded past its yield keeps the excess (its set follows), one folded past the break breaks
-       where its panels stay held. */
-    {
-        unsigned need = 0;
-        int asked = 0;
-        for (g = 0; g < s->nh; g++) {
-            float ex[3], f;
-            int i = s->ha[g], j = s->hb[g];
-            if ((s->broken >> g & 1u) || (s->gone >> i & 1u) || (s->gone >> j & 1u) || !(only >> i & only >> j & 1u)) continue;
-            f = fold_of(s, g, ex);
-            s->fold[g] = f;
-            if (f - s->set[g] > r->yield) s->set[g] = f - r->yield;
-            if (f - s->set[g] < -r->yield) s->set[g] = f + r->yield;
-            if (r->brk > 0.0f && fabsf(f) > r->brk) {
-                if (!asked) {
-                    need = soft_needed(s);
-                    asked = 1;
-                }
-                if (!(need >> g & 1u)) {
-                    s->broken |= 1u << g;
-                    asked = 0;
-                }
-            }
-        }
-    }
-    for (n = 0; n < s->np; n++) {
-        if ((s->gone >> n & 1u) || !(only >> n & 1u)) continue;
-        for (k = 0; k < 3; k++) {
-            float d = fabsf(s->x[n][k] - x0[n][k]);
-            if (d > moved) moved = d;
-        }
-        for (k = 1; k < 4; k++) {
-            float d = fabsf(s->q[n][k] - q0[n][k]);
-            if (d > moved) moved = d;
-        }
-    }
-    if (moved > 1.0e-4f) {
+    folds_settle(s, r, only);
+    if (largest_move(s, &before, only) > 1.0e-4f) {
         s->quiet = 0;
         return 1;
     }
@@ -644,20 +700,6 @@ float soft_hinge_gap(const SoftBody *s) {
         }
     }
     return sqrtf(most);
-}
-
-int soft_moved(const SoftBody *s) {
-    int n, k;
-    for (n = 0; n < s->np; n++) {
-        if ((s->gone >> n & 1u) || (s->loose >> n & 1u)) continue;
-        for (k = 0; k < 3; k++) {
-            if (fabsf(s->x[n][k] - s->c0[n][k]) > 1.0e-4f) return 1;
-        }
-        for (k = 1; k < 4; k++) {
-            if (fabsf(s->q[n][k]) > 1.0e-4f) return 1;
-        }
-    }
-    return 0;
 }
 
 float soft_side_distance(const SoftLayout *L, unsigned hinges, const float p[3]) {

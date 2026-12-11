@@ -1,4 +1,7 @@
-/* SPDX-License-Identifier: GPL-3.0-or-later */
+/* SPDX-License-Identifier: MPL-2.0 */
+/* Copyright (c) 2026 retromodding90 and the Open-rFactor contributors */
+/* The game's loading screen (loadbar.h; spec_affichage_restes 1). Written from the spec's prose; the game's routines it
+   follows: docs/specs/exe_map.md. */
 #include "loadbar.h"
 
 #include "common.h"
@@ -15,15 +18,12 @@
 #include <stdlib.h>
 #include <string.h>
 
-/* The game's loading screen (loadbar.h; spec_affichage_restes 1). Written from the spec's prose: the sub_ numbers are
-   landmarks only. */
-
 static struct {
     int on;               /* between loadbar_begin and loadbar_end */
     char scn[PATH_CAP];   /* the scene file */
     int total;            /* N: the scene's MeshFile lines */
     int files, meshes;    /* the scene files opened, the meshes loaded: c = files + meshes */
-    int scene;            /* the scene's callback is set (sub_5E8B00) */
+    int scene;            /* the scene's callback is set */
     uint64_t last;        /* the callback's clock: started at the first picture and at each one after */
     unsigned color;       /* Loading Bar Color, 0xRRGGBB */
     GlTex tex;            /* the picture, kept until loadbar_end (see loadbar_port_frame) */
@@ -162,9 +162,9 @@ static void paint(float f) {
     if (fill > 0 && h > 0) glview_rect((float)x0, (float)y0, (float)fill, (float)h, bar);
 }
 
-/* One picture of the load (sub_48FC10): painted and presented through Max Framerate; nothing without a picture. Then,
-   below 1, a turn of the window's messages with the loop's sleep; at 1 the picture is let go (its texture kept for the
-   port's frames until loadbar_end). */
+/* One picture of the load: painted and presented through Max Framerate; nothing without a picture. Then, below 1, a
+   turn of the window's messages with the loop's sleep; at 1 the picture is let go (its texture kept for the port's
+   frames until loadbar_end). */
 static void draw(float f) {
     if (g_theme_draw) {
         /* A menu theme draws the load's screen (loadbar_set_theme); one that fails gives the game's picture back. */
@@ -205,7 +205,7 @@ void loadbar_scene_start(const char *scn_path, int meshfiles) {
     g_lb.scene = 1;
 }
 
-/* The callback's fraction (sub_5C95F0): min(0.8 x c / N, 0.8); N = 0 gives 0.8. */
+/* The callback's fraction: min(0.8 x c / N, 0.8); N = 0 gives 0.8. */
 static float scene_fraction(void) {
     int c = g_lb.files + g_lb.meshes;
     double f = g_lb.total > 0 ? (double)c / (double)g_lb.total * (double)0.8f : 1e30;

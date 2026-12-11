@@ -1,4 +1,5 @@
-/* SPDX-License-Identifier: GPL-3.0-or-later */
+/* SPDX-License-Identifier: MPL-2.0 */
+/* Copyright (c) 2026 retromodding90 and the Open-rFactor contributors */
 /*
  * The mods' HLSL shaders on the PC (docs/PORTING.md "Rendering interface" §4; docs/PORTING_PC.md
  * "Rendering (step C)"):
@@ -283,37 +284,6 @@ typedef struct Parsed {
     Entry e;
 } Parsed;
 
-static int ident_char(char c) {
-    return isalnum((unsigned char)c) || c == '_';
-}
-
-static const char *skip_ws(const char *p) {
-    for (;;) {
-        while (*p && isspace((unsigned char)*p)) p++;
-        if (p[0] == '/' && p[1] == '/') {
-            while (*p && *p != '\n') p++;
-        } else if (p[0] == '/' && p[1] == '*') {
-            const char *e = strstr(p + 2, "*/");
-            p = e ? e + 2 : p + strlen(p);
-        } else if (p[0] == '#') {
-            /* #line and #pragma lines left by the preprocessor */
-            while (*p && *p != '\n') p++;
-        } else {
-            return p;
-        }
-    }
-}
-
-static const char *read_ident(const char *p, char *out, size_t cap) {
-    size_t k = 0;
-    while (ident_char(*p)) {
-        if (k + 1 < cap) out[k++] = *p;
-        p++;
-    }
-    out[k] = 0;
-    return p;
-}
-
 /* "type name [n] : SEM" from [a, b): name, type, semantic, out-ness. */
 static void parse_decl(const char *a, const char *b, char *type, char *name, char *sem, int *out) {
     char tok[16][48];
@@ -322,10 +292,10 @@ static void parse_decl(const char *a, const char *b, char *type, char *name, cha
     type[0] = name[0] = sem[0] = 0;
     if (out) *out = 0;
     while (p < b && n < 16) {
-        p = skip_ws(p);
+        p = hlsl_skip_space(p);
         if (p >= b) break;
-        if (ident_char(*p)) {
-            p = read_ident(p, tok[n], sizeof(tok[0]));
+        if (hlsl_ident_char(*p)) {
+            p = hlsl_read_ident(p, tok[n], sizeof(tok[0]));
             n++;
         } else if (*p == ':') {
             colon = n;
@@ -362,19 +332,19 @@ static void parse_structs(const char *text, Parsed *ps) {
     while ((p = strstr(p, "struct")) != 0) {
         const char *q;
         Struct *s;
-        if ((p > text && ident_char(p[-1])) || ident_char(p[6])) {
+        if ((p > text && hlsl_ident_char(p[-1])) || hlsl_ident_char(p[6])) {
             p += 6;
             continue;
         }
-        q = skip_ws(p + 6);
-        if (!ident_char(*q) || ps->nst >= 24) {
+        q = hlsl_skip_space(p + 6);
+        if (!hlsl_ident_char(*q) || ps->nst >= 24) {
             p += 6;
             continue;
         }
         s = &ps->st[ps->nst];
         memset(s, 0, sizeof(*s));
-        q = read_ident(q, s->name, sizeof(s->name));
-        q = skip_ws(q);
+        q = hlsl_read_ident(q, s->name, sizeof(s->name));
+        q = hlsl_skip_space(q);
         if (*q != '{') {
             p = q;
             continue;
@@ -393,7 +363,7 @@ static void parse_structs(const char *text, Parsed *ps) {
                 if (s->m[s->n].name[0]) s->n++;
             }
             q = e + 1;
-            q = skip_ws(q);
+            q = hlsl_skip_space(q);
         }
         s->body1 = (size_t)(q - text);
         ps->nst++;
@@ -418,11 +388,11 @@ static void parse_entry(const char *text, const char *entry, Parsed *ps) {
     while ((p = strstr(p, entry)) != 0) {
         const char *open, *close, *q, *r;
         int depth = 0;
-        if ((p > text && ident_char(p[-1])) || ident_char(p[el])) {
+        if ((p > text && hlsl_ident_char(p[-1])) || hlsl_ident_char(p[el])) {
             p += el;
             continue;
         }
-        open = skip_ws(p + el);
+        open = hlsl_skip_space(p + el);
         if (*open != '(') {
             p += el;
             continue;
@@ -432,12 +402,12 @@ static void parse_entry(const char *text, const char *entry, Parsed *ps) {
             else if (*close == ')' && --depth == 0) break;
         }
         if (!*close) return;
-        q = skip_ws(close + 1);
+        q = hlsl_skip_space(close + 1);
         e->ret_sem[0] = 0;
         if (*q == ':') {
-            q = skip_ws(q + 1);
-            q = read_ident(q, e->ret_sem, sizeof(e->ret_sem));
-            q = skip_ws(q);
+            q = hlsl_skip_space(q + 1);
+            q = hlsl_read_ident(q, e->ret_sem, sizeof(e->ret_sem));
+            q = hlsl_skip_space(q);
         }
         if (*q != '{') {
             p = close;
@@ -448,7 +418,7 @@ static void parse_entry(const char *text, const char *entry, Parsed *ps) {
         while (r > text && isspace((unsigned char)r[-1])) r--;
         {
             const char *t1 = r;
-            while (r > text && ident_char(r[-1])) r--;
+            while (r > text && hlsl_ident_char(r[-1])) r--;
             if (t1 - r > 0 && (size_t)(t1 - r) < sizeof(e->ret)) {
                 memcpy(e->ret, r, (size_t)(t1 - r));
                 e->ret[t1 - r] = 0;
@@ -592,10 +562,10 @@ static void rename_semantics(const char *text, size_t a, size_t b, int pixel, Ed
         size_t w0;
         int idx;
         if (text[i] != ':') continue;
-        p = skip_ws(text + i + 1);
-        if ((size_t)(p - text) >= b || !ident_char(*p)) continue;
+        p = hlsl_skip_space(text + i + 1);
+        if ((size_t)(p - text) >= b || !hlsl_ident_char(*p)) continue;
         w0 = (size_t)(p - text);
-        p = read_ident(p, word, sizeof(word));
+        p = hlsl_read_ident(p, word, sizeof(word));
         if (!pixel && sem_is(word, "POSITION", &idx) && idx == 0) edit_add(ed, w0, strlen(word), "SV_Position");
         if (pixel && sem_is(word, "COLOR", &idx) && idx < 4) {
             char t[16];
@@ -616,10 +586,10 @@ static void quiet_registers(const char *text, Edits *ed) {
         if (*p == '{') depth++;
         else if (*p == '}') depth--;
         else if (*p == '\n') line = p + 1;
-        else if (depth == 0 && strncmp(p, "register", 8) == 0 && (p == text || !ident_char(p[-1]))) {
-            const char *q = skip_ws(p + 8), *colon = p, *before;
+        else if (depth == 0 && strncmp(p, "register", 8) == 0 && (p == text || !hlsl_ident_char(p[-1]))) {
+            const char *q = hlsl_skip_space(p + 8), *colon = p, *before;
             if (*q != '(') continue;
-            q = skip_ws(q + 1);
+            q = hlsl_skip_space(q + 1);
             if (*q != 'i' && *q != 'b' && *q != 'I' && *q != 'B') continue;
             while (colon > line && *colon != ':') colon--;
             if (*colon != ':') continue;
@@ -650,12 +620,12 @@ static int place_registers(const char *text, const HlslShader *s, int pixel, Edi
         if (*p == '{') depth++;
         else if (*p == '}') depth--;
         else if (*p == '\n') line = p + 1;
-        else if (depth == 0 && strncmp(p, "register", 8) == 0 && (p == text || !ident_char(p[-1]))) {
-            const char *q = skip_ws(p + 8), *colon = p, *e, *num;
+        else if (depth == 0 && strncmp(p, "register", 8) == 0 && (p == text || !hlsl_ident_char(p[-1]))) {
+            const char *q = hlsl_skip_space(p + 8), *colon = p, *e, *num;
             char name[48];
             int reg, regs = 1, i, k;
             if (*q != '(') continue;
-            q = skip_ws(q + 1);
+            q = hlsl_skip_space(q + 1);
             if (*q != 'c' && *q != 'C') continue;
             num = q + 1;
             if (!isdigit((unsigned char)*num)) continue;
@@ -671,7 +641,7 @@ static int place_registers(const char *text, const HlslShader *s, int pixel, Edi
                 while (e > line && isspace((unsigned char)e[-1])) e--;
             }
             k = 0;
-            while (e - k > line && ident_char(e[-k - 1])) k++;
+            while (e - k > line && hlsl_ident_char(e[-k - 1])) k++;
             if (k <= 0 || k >= (int)sizeof(name)) continue;
             memcpy(name, e - k, (size_t)k);
             name[k] = 0;
@@ -707,11 +677,11 @@ static int place_registers(const char *text, const HlslShader *s, int pixel, Edi
 static void cube_samplers(const char *text, int cube[8]) {
     const char *p = text;
     while ((p = strstr(p, "register")) != 0) {
-        const char *line = p, *q = skip_ws(p + 8);
+        const char *line = p, *q = hlsl_skip_space(p + 8);
         p += 8;
         while (line > text && line[-1] != '\n') line--;
         if (*q != '(') continue;
-        q = skip_ws(q + 1);
+        q = hlsl_skip_space(q + 1);
         if (*q != 's' && *q != 'S') continue;
         {
             int n = atoi(q + 1);
@@ -841,12 +811,12 @@ static int mod_sun_on(void) {
 }
 
 /* What the wrapper reads: the table's cascades (binding 3), comparing sampler (4), maps (0) and samplers (2) as set 1,
-   the sun's rows (vk_frame.c vk_sun_rows), the sun's light of the game (c1, c3). rfv_share: the share of the sun at the
-   pixel (fc: its SV_Position) as the port's programs find it (vk_prog.c sun_term, the same readings): the point from
-   the depth through the projection's inverse, the triangle's own normal, the cascade by the distance, its blockers
-   along the receiver's plane and its penumbra, the compared readings in the cascade the penumbra calls for, faded at
-   the range's end; times the clouds' map (its place and sampler bounded to the table, as the port's programs bound
-   theirs: vk_prog.c K_TABLE_INDEX). */
+   the sun's rows (vk_frame_shadows.c vk_sun_rows), the sun's light of the game (c1, c3). rfv_share: the share of the
+   sun at the pixel (fc: its SV_Position) as the port's programs find it (vk_prog_glsl.c sun_term, the same readings):
+   the point from the depth through the projection's inverse, the triangle's own normal, the cascade by the distance,
+   its blockers along the receiver's plane and its penumbra, the compared readings in the cascade the penumbra calls
+   for, faded at the range's end; times the clouds' map (its place and sampler bounded to the table, as the port's
+   programs bound theirs: vk_prog_glsl.c K_TABLE_INDEX). */
 static void sun_text(char *out, size_t cap) {
     snprintf(out, cap,
              "[[vk::binding(3, 1)]] Texture2DArray<float4> rfv_sm;\n"
@@ -969,12 +939,12 @@ static void sun_globals(const char *text, Edits *ed, char *c1n, char *c3n) {
         if (*p == '{') depth++;
         else if (*p == '}') depth--;
         else if (*p == '\n') line = p + 1;
-        else if (depth == 0 && strncmp(p, "register", 8) == 0 && (p == text || !ident_char(p[-1]))) {
-            const char *q = skip_ws(p + 8), *colon = p, *end;
+        else if (depth == 0 && strncmp(p, "register", 8) == 0 && (p == text || !hlsl_ident_char(p[-1]))) {
+            const char *q = hlsl_skip_space(p + 8), *colon = p, *end;
             char type[48], name[48], sem[24];
             int reg;
             if (*q != '(') continue;
-            q = skip_ws(q + 1);
+            q = hlsl_skip_space(q + 1);
             if ((*q != 'c' && *q != 'C') || !isdigit((unsigned char)q[1])) continue;
             reg = atoi(q + 1);
             if (reg != 1 && reg != 3) continue;
@@ -986,7 +956,7 @@ static void sun_globals(const char *text, Edits *ed, char *c1n, char *c3n) {
             if (!name[0] || strncmp(name, "rfv_", 4) == 0 || (strchr(line, '[') && strchr(line, '[') < colon)) continue;
             {
                 char with[160];
-                const char *t0 = skip_ws(line);
+                const char *t0 = hlsl_skip_space(line);
                 /* c1's uses that are the day's light read rfv_day_c1 (day_uses) */
                 if (reg == 1)
                     snprintf(with, sizeof(with), "static %s %s; static %s rfv_day_c1; static float rfv_sunv; float4 rfv_c1 : register(c1)", type, name,
@@ -1000,21 +970,21 @@ static void sun_globals(const char *text, Edits *ed, char *c1n, char *c3n) {
     }
 }
 
-/* ---- the light of the day in a mod's c1 (30 November 2026) ----
-   The game gives a mod's pixel shader the sun's diffuse colour of the hour in c1 (the material's diffuse times the
-   directional light, hlsl.c hlsl_material). The mods read it two ways: as the sun's light on the surface (times N.L,
-   beside the ambient c0: "saturate(dot(worldLight, normal)) * diffuseColor + ambientColor") and as their measure of the
-   day: SSTR's cars light the reflection of their environment map by it ("cubeDiffuse = diffuseColor + ..."), its
-   tracks' windows and lamps glow as it falls ("day = (diffuseColor.r + diffuseColor.g + diffuseColor.b) / 3"), its
-   wet roads mirror by it. The port's sun share (shadows and clouds) belongs to the first only: a car under a closed
-   deck lost its reflection with the sun (the user's report, the Shift Street's 360 Modena, 30 November 2026). The
-   second reads the scene's light instead: c1 times sky_day_scale (the light the weather leaves the scene on level
-   ground, of the clear sky's at that hour; 1 under a clear sky, as the game). A use of c1 is the sun's when its product
-   holds a dot product with the light (the light's register c2, a name holding "light", or a value made from them) or a
-   value made from one, or when its sum holds the ambient c0; any other use is the day's. A highlight the day scales (a
-   value made from a dot product with the light and from none of c0, c1, c3, met in a product with a value of the day:
-   ANT's "specular * day", its "(cube + specular2) * fresnel") takes the share itself (rfv_sunv), so that the sun's
-   highlights stay in the shadow while the reflection keeps the day's light. A shader that writes c1 keeps one c1. */
+/* ---- the light of the day in a mod's c1 ---- The game gives a mod's pixel shader the sun's diffuse colour of the hour
+   in c1 (the material's diffuse times the directional light, hlsl.c hlsl_material). The mods read it two ways: as the
+   sun's light on the surface (times N.L, beside the ambient c0: "saturate(dot(worldLight, normal)) * diffuseColor +
+   ambientColor") and as their measure of the day: SSTR's cars light the reflection of their environment map by it
+   ("cubeDiffuse = diffuseColor + ..."), its tracks' windows and lamps glow as it falls ("day = (diffuseColor.r +
+   diffuseColor.g + diffuseColor.b) / 3"), its wet roads mirror by it. The port's sun share (shadows and clouds) belongs
+   to the first only: a car under a closed deck lost its reflection with the sun (the user's report, the Shift Street's
+   360 Modena). The second reads the scene's light instead: c1 times sky_day_scale (the light the weather leaves the
+   scene on level ground, of the clear sky's at that hour; 1 under a clear sky, as the game). A use of c1 is the sun's
+   when its product holds a dot product with the light (the light's register c2, a name holding "light", or a value made
+   from them) or a value made from one, or when its sum holds the ambient c0; any other use is the day's. A highlight
+   the day scales (a value made from a dot product with the light and from none of c0, c1, c3, met in a product with a
+   value of the day: ANT's "specular * day", its "(cube + specular2) * fresnel") takes the share itself (rfv_sunv), so
+   that the sun's highlights stay in the shadow while the reflection keeps the day's light. A shader that writes c1
+   keeps one c1. */
 
 /* The name of the global bound to pixel register c<reg> (outside any brace), 0 when none. */
 static int reg_global_name(const char *text, int reg, char *name, size_t cap) {
@@ -1025,11 +995,11 @@ static int reg_global_name(const char *text, int reg, char *name, size_t cap) {
         if (*p == '{') depth++;
         else if (*p == '}') depth--;
         else if (*p == '\n') line = p + 1;
-        else if (depth == 0 && strncmp(p, "register", 8) == 0 && (p == text || !ident_char(p[-1]))) {
-            const char *q = skip_ws(p + 8), *colon = p;
+        else if (depth == 0 && strncmp(p, "register", 8) == 0 && (p == text || !hlsl_ident_char(p[-1]))) {
+            const char *q = hlsl_skip_space(p + 8), *colon = p;
             char type[48], nm[48], sem[24];
             if (*q != '(') continue;
-            q = skip_ws(q + 1);
+            q = hlsl_skip_space(q + 1);
             if ((*q != 'c' && *q != 'C') || !isdigit((unsigned char)q[1]) || atoi(q + 1) != reg) continue;
             while (colon > line && *colon != ':') colon--;
             if (*colon != ':') continue;
@@ -1075,10 +1045,10 @@ static int id_lighty(const char *id, size_t len) {
 static int ids_hold(const char *a, const char *b, const DayNames *set, int lighty) {
     const char *p = a;
     while (p < b) {
-        if ((isalpha((unsigned char)*p) || *p == '_') && (p == a || !ident_char(p[-1]))) {
+        if ((isalpha((unsigned char)*p) || *p == '_') && (p == a || !hlsl_ident_char(p[-1]))) {
             const char *e = p;
             int member = p > a && p[-1] == '.';
-            while (e < b && ident_char(*e)) e++;
+            while (e < b && hlsl_ident_char(*e)) e++;
             if (lighty && id_lighty(p, (size_t)(e - p))) return 1;
             if (set && !member && names_has(set, p, (size_t)(e - p))) return 1;
             p = e;
@@ -1093,7 +1063,8 @@ static int ids_hold(const char *a, const char *b, const DayNames *set, int light
 static int has_light_dot(const char *a, const char *b, const DayNames *L) {
     const char *p;
     for (p = a; p + 3 <= b; p++) {
-        if (strncmp(p, "dot", 3) == 0 && (p == a || !ident_char(p[-1])) && (p + 3 >= b || !ident_char(p[3]))) {
+        if (strncmp(p, "dot", 3) == 0 && (p == a || !hlsl_ident_char(p[-1])) &&
+            (p + 3 >= b || !hlsl_ident_char(p[3]))) {
             const char *q = p + 3, *e;
             int depth = 0;
             while (q < b && isspace((unsigned char)*q)) q++;
@@ -1124,12 +1095,12 @@ static int stmt_assign(const char *s0, const char *s1, const char **eq, char *op
             e = p - (*op != '=' ? 1 : 0);
             while (e > s0 && isspace((unsigned char)e[-1])) e--;
             b = e;
-            while (b > s0 && (ident_char(b[-1]) || b[-1] == '.' || b[-1] == '[' || b[-1] == ']')) b--;
+            while (b > s0 && (hlsl_ident_char(b[-1]) || b[-1] == '.' || b[-1] == '[' || b[-1] == ']')) b--;
             while (b < e && !(isalpha((unsigned char)*b) || *b == '_')) b++;
             if (b >= e) return 0;
             *base = b;
             *blen = 0;
-            while (b + *blen < e && ident_char(b[*blen])) (*blen)++;
+            while (b + *blen < e && hlsl_ident_char(b[*blen])) (*blen)++;
             *eq = p;
             return 1;
         }
@@ -1163,7 +1134,7 @@ static void day_term(const char *s0, const char *s1, const char **lo, const char
             const char *f = i;
             size_t fl = 0;
             while (f > s0 && isspace((unsigned char)f[-1])) f--;
-            while (f - fl > s0 && ident_char(*(f - fl - 1))) fl++;
+            while (f - fl > s0 && hlsl_ident_char(*(f - fl - 1))) fl++;
             if (fl == 0 || (fl == 8 && strncmp(f - 8, "saturate", 8) == 0) ||
                 (fl == 5 && (strncmp(f - 5, "half4", 5) == 0 || strncmp(f - 5, "half3", 5) == 0)) ||
                 (fl == 6 && (strncmp(f - 6, "float4", 6) == 0 || strncmp(f - 6, "float3", 6) == 0))) {
@@ -1230,7 +1201,7 @@ static int products_hold(const char *s0, const char *s1, const char *q, size_t n
         }
         if (j >= s1) return 0;
         while (i > s0 && isspace((unsigned char)i[-1])) i--;
-        while (i > s0 && ident_char(i[-1])) i--;
+        while (i > s0 && hlsl_ident_char(i[-1])) i--;
         lo = i;
         hi = j + 1;
     }
@@ -1275,7 +1246,8 @@ static void scan_ls(void *ctx, const char *s0, const char *s1) {
 }
 
 static int at_name(const char *s0, const char *s1, const char *q, const char *nm, size_t nl) {
-    return strncmp(q, nm, nl) == 0 && !(q > s0 && (ident_char(q[-1]) || q[-1] == '.')) && !(q + nl < s1 && ident_char(q[nl]));
+    return strncmp(q, nm, nl) == 0 && !(q > s0 && (hlsl_ident_char(q[-1]) || q[-1] == '.')) &&
+        !(q + nl < s1 && hlsl_ident_char(q[nl]));
 }
 
 /* The uses of c1: the sun's or the day's; the day's renamed, their values (D) gathered. */

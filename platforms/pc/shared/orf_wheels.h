@@ -1,4 +1,5 @@
-/* SPDX-License-Identifier: GPL-3.0-or-later */
+/* SPDX-License-Identifier: MPL-2.0 */
+/* Copyright (c) 2026 retromodding90 and the Open-rFactor contributors */
 #pragma once
 
 /* The wheels pack (packs/wheels: one INI file per maker, its README the sources): which steering wheel base a device is,
@@ -49,7 +50,6 @@ typedef struct OrfWheelTable {
 
 /* The models of one file of the pack (its text, its name), added to the table; the number added. */
 int orf_wheels_parse(OrfWheelTable *t, const char *text, const char *file);
-void orf_wheels_free(OrfWheelTable *t);
 /* The model a device is: its USB vendor and product listed by a model whose words (when it has any) are in the name
    (3), its USB identity listed by a model without words (2: a product identity shared by several bases, or a base
    whose name changes with its rim), else a model whose words are all in the name (1); 0 when none. *how the rule

@@ -1,70 +1,72 @@
-/* SPDX-License-Identifier: GPL-3.0-or-later */
-#pragma once
-
-#include <stdint.h>
-
+/* SPDX-License-Identifier: MPL-2.0 */
+/* Copyright (c) 2026 retromodding90 and the Open-rFactor contributors */
 /* The port's network protocol (port choice, docs/MULTIPLAYER.md "The protocol's shape" and "Step 2"): the game's
    transport (HotPacket) and its messages are not reproduced (spec_multijoueur 16); the port speaks its own, versioned,
    every field bounded. One message per UDP datagram of at most NET_MTU bytes, little-endian, fixed-width integers.
    Every reader here takes the received bytes and their count and either fills its structure entirely or refuses the
    message (returns 0): nothing is partly applied, nothing is allocated, no length read from the network sizes a buffer.
    The same readers are shipped and fuzzed (tools/netfuzz). */
+#pragma once
+
+#include <stdint.h>
 
 #define NET_MAGIC0 'O'
 #define NET_MAGIC1 'R'
 #define NET_MAGIC2 'F'
 #define NET_MAGIC3 'N'
 /* The protocol's version: a peer of another version is refused with a reason (REFUSE "Incompatible game versions."),
-   never guessed. 2 (1 December 2026, step 2's second part): the weekend and the rules in the server's information, the
-   race control's events. 3 (1 December 2026, step 2's end): each car's pit and garage in its vehicle record, the safety
-   car's state in the race control, the server's weather (WEATHER). 4 (1 December 2026, the rest of step 2): the penalty
-   mass (MASS), the passengers and the driver swaps. 5 (1 December 2026, step 2's last points): a hot swap's state is the
-   game's inner state of the car (NetInner) and its scoring, taken by the co-driver where his machine shows the car. 6
-   (1 December 2026, step 3): the password's channel (netauth.h): each side's X25519 public key in HELLO and CHALLENGE,
-   the server's Argon2id salt and whether it asks a password, the client's proof sealed in JOIN. 7 (1 December 2026, step
-   3): the files a client lacks (FILES: the server's offer, the manifests, the chunks; netdl.h). 8 (1 December 2026,
-   step 4): the platforms a server takes and its port as the Internet sees it, the NAT message. 9 (1 December 2026, the
-   rest of steps 3 and 4): a setup file (SVM: the vote page's Setup, the server's fixed setup; netsvm.h). 10 (1 December
-   2026, the rendezvous through the DHT and IPv6): the NAT message's rendezvous of a join (RDV_JOIN, RDV_OK) and its
-   addresses with their family (IPv4 or IPv6), how a server is reached and its identifier in its information (way,
-   sid: the list shows a server that answers in both families once). 11 (2 December 2026, the downloads' speed): a
-   file's bytes in the downloads' own flow (FDATA and FACK, outside the reliable layer: netflow.h), the files of an
-   item asked as one list (GET), a stream stopped (STOP); each file of a manifest with the form its bytes travel in
-   (its own, or its zip member's deflated bytes as the server's archive holds them: netwire.h), their count and the
-   content's CRC-32; a mod archive of the server's sent whole and the same (ARCHIVE, its map, its pieces: netarc.h). 12 (2
-   December 2026, the DHT made reliable): each player's public key (ed25519, its BEP 44 record's in the DHT) in the
-   server's information and in JOIN, with the client's list socket as the DHT's nodes see it (the players who met
-   remember each other: docs/MULTIPLAYER.md, "The DHT made reliable"). 13 (3 December 2026, step 5): host migration,
-   reconnection, the administrators' keys, the sealed commands. 14 (3 December 2026, step 5's dedicated server): the
-   server information's dedicated bit set by a dedicated server (the clients' /vote and /callvote go to it), BYE 7 (the
-   dedicated server loads its next circuit: its clients join it again). 15 (3 December 2026, the remote cars in sync):
-   the cars' effects (FX: their compact states, backfires and wall skids, as the game's class 1 events) and their pit
-   stops (STOP: what the animated crew of a remote car follows). 16 (3 December 2026, step 5's rest): the two machines'
-   return (PROBE and HOME: the server a lone backup took over asks the first server whether it is still open, which
-   answers with the nonce signed by its session key; BYE 8 with the first server's address: that server's clients follow
-   it). 17 (3 December 2026, the cheating step's re-simulation): the server's ask for a stretch of a client's driving
-   (RPASK) and the client's window or refusal (RPWIN, in parts: netrpwin.h, netreplay.h). 18 (4 December 2026, the
-   modern network): no declared connection; the server's information and a client's join carry their machine's rate
-   (~MP Net Rate, Hz) in place of the declared rates, and so does a client's record for the backup. 19 (4 December 2026,
-   the cars in use): a server with Unique Vehicle Check says which cars are in use and by whom (USED: on its query port
-   to a list's query that asks for them, in the session at a client's acceptance and at each change), its information's
-   bit NET_SI_USED_CARS, the query's ask (docs/MULTIPLAYER.md, "The cars in use"). 20 (4 December 2026, the damaged cars
-   seen by the others): a car's damage as its own machine's physics leaves it (DAMAGE: the body's operations, the game's
-   dents and repairs, class 1 sub-type 7 and its repairs; the port's hubs, ~Hub Damage, with its pieces hanging and its
-   halves torn off), reliable, the server relaying a client's and giving a joiner every car's hubs
-   (docs/MULTIPLAYER.md, "The damaged cars seen by the others"). 21 (5 December 2026, same name, other content): an
-   archive not sent whole is announced with its size and its directory's SHA-256 too (ARCHIVE), so that a client knows
-   whether it has it the same; the archives announced are those of every file of an item, not only of its key file; an
-   item's credit says its files of a type the port reads that cannot be sent (CREDIT: held, held_text); the client reads
-   the server's archives first for the session, and joins with them or not at all (docs/MULTIPLAYER.md, "Same name,
-   other content"). 22 (5 December 2026, same name, other content: the difference): an archive not sent whole is
-   announced with its directory's length too (ARCHIVE: dirlen), whose bytes a client that has another archive of that
-   name asks (GET of mode NET_GET_DIR) and checks against the directory's SHA-256; the members of it that it lacks or has
+   never guessed. 2 (step 2's second part): the weekend and the rules in the server's information, the race control's
+   events. 3 (step 2's end): each car's pit and garage in its vehicle record, the safety car's state in the race
+   control, the server's weather (WEATHER). 4 (the rest of step 2): the penalty mass (MASS), the passengers and the
+   driver swaps. 5 (step 2's last points): a hot swap's state is the game's inner state of the car (NetInner) and its
+   scoring, taken by the co-driver where his machine shows the car. 6 (step 3): the password's channel (netauth.h): each
+   side's X25519 public key in HELLO and CHALLENGE, the server's Argon2id salt and whether it asks a password, the
+   client's proof sealed in JOIN. 7 (step 3): the files a client lacks (FILES: the server's offer, the manifests, the
+   chunks; netdl.h). 8 (step 4): the platforms a server takes and its port as the Internet sees it, the NAT message. 9
+   (the rest of steps 3 and 4): a setup file (SVM: the vote page's Setup, the server's fixed setup; netsvm.h). 10 (the
+   rendezvous through the DHT and IPv6): the NAT message's rendezvous of a join (RDV_JOIN, RDV_OK) and its addresses
+   with their family (IPv4 or IPv6), how a server is reached and its identifier in its information (way, sid: the list
+   shows a server that answers in both families once). 11 (the downloads' speed): a file's bytes in the downloads' own
+   flow (FDATA and FACK, outside the reliable layer: netflow.h), the files of an item asked as one list (GET), a stream
+   stopped (STOP); each file of a manifest with the form its bytes travel in (its own, or its zip member's deflated
+   bytes as the server's archive holds them: netwire.h), their count and the content's CRC-32; a mod archive of the
+   server's sent whole and the same (ARCHIVE, its map, its pieces: netarc.h). 12 (the DHT made reliable): each player's
+   public key (ed25519, its BEP 44 record's in the DHT) in the server's information and in JOIN, with the client's list
+   socket as the DHT's nodes see it (the players who met remember each other: docs/MULTIPLAYER.md, "The DHT made
+   reliable"). 13 (step 5): host migration, reconnection, the administrators' keys, the sealed commands. 14 (step 5's
+   dedicated server): the server information's dedicated bit set by a dedicated server (the clients' /vote and /callvote
+   go to it), BYE 7 (the dedicated server loads its next circuit: its clients join it again). 15 (the remote cars in
+   sync): the cars' effects (FX: their compact states, backfires and wall skids, as the game's class 1 events) and their
+   pit stops (STOP: what the animated crew of a remote car follows). 16 (step 5's rest): the two machines' return (PROBE
+   and HOME: the server a lone backup took over asks the first server whether it is still open, which answers with the
+   nonce signed by its session key; BYE 8 with the first server's address: that server's clients follow it). 17 (the
+   cheating step's re-simulation): the server's ask for a stretch of a client's driving (RPASK) and the client's window
+   or refusal (RPWIN, in parts: netrpwin.h, netreplay.h). 18 (the modern network): no declared connection; the server's
+   information and a client's join carry their machine's rate (~MP Net Rate, Hz) in place of the declared rates, and so
+   does a client's record for the backup. 19 (the cars in use): a server with Unique Vehicle Check says which cars are
+   in use and by whom (USED: on its query port to a list's query that asks for them, in the session at a client's
+   acceptance and at each change), its information's bit NET_SI_USED_CARS, the query's ask (docs/MULTIPLAYER.md, "The
+   cars in use"). 20 (the damaged cars seen by the others): a car's damage as its own machine's physics leaves it
+   (DAMAGE: the body's operations, the game's dents and repairs, class 1 sub-type 7 and its repairs; the port's hubs,
+   ~Hub Damage, with its pieces hanging and its halves torn off), reliable, the server relaying a client's and giving a
+   joiner every car's hubs (docs/MULTIPLAYER.md, "The damaged cars seen by the others"). 21 (same name, other content):
+   an archive not sent whole is announced with its size and its directory's SHA-256 too (ARCHIVE), so that a client
+   knows whether it has it the same; the archives announced are those of every file of an item, not only of its key
+   file; an item's credit says its files of a type the port reads that cannot be sent (CREDIT: held, held_text); the
+   client reads the server's archives first for the session, and joins with them or not at all (docs/MULTIPLAYER.md,
+   "Same name, other content"). 22 (same name, other content: the difference): an archive not sent whole is announced
+   with its directory's length too (ARCHIVE: dirlen), whose bytes a client that has another archive of that name asks
+   (GET of mode NET_GET_DIR) and checks against the directory's SHA-256; the members of it that it lacks or has
    otherwise are asked by their places in that directory (MEMBERS), in parts that are items of their own (numbers
    NET_DL_CHUNK0 and on: CREDIT, MANIFEST, GET, STOP, NO and FDATA take them), kept apart under Mods/Servers; the
    player's members the server's archive does not have are hidden for the session (docs/MULTIPLAYER.md, "Same name,
-   other content"). */
-#define NET_PROTOCOL 22
+   other content"). 23 (the start when every driver is ready, ~MP Ready Start): a driver's Ready to the server
+   (NET_EV_READY), the start's wait from the server to all (NET_EV_START: the drivers waited for, those ready, the
+   countdown's end, its outcome); docs/MULTIPLAYER.md, "The start when every driver is ready". 24 (the car each driver
+   follows): the server's race control tells each driver's machine the car its steward has him follow in a formation
+   or a caution's queue (NET_EV_FOLLOW: the car of the "Stay Behind" message, the safety car for the head); the
+   client's message and ~Formation Guide's chevron come from it (docs/MULTIPLAYER.md, "The car each driver follows"). */
+#define NET_PROTOCOL 24
 /* Below every common MTU (IPv4 576 less nothing the port sends beyond it; IPv6 1280 less its 48 bytes of headers). */
 #define NET_MTU 1200
 #define NET_HEADER 24
@@ -135,7 +137,7 @@ enum {
 #define NET_EVENT_MAX 176   /* an event's own payload (the race control's, with its local yellows, is the largest: 161) */
 #define NET_AIDS 13         /* the thirteen allowed aids (spec_multijoueur 2) */
 #define NET_HZ_MIN 4        /* a machine's rate (~MP Net Rate), Hz: at least the game's slowest client (spec_multijoueur 10.2) */
-#define NET_HZ_MAX 100      /* at most the server's sampling of its own cars, every 0.01 s (10.2, sub_52B900) */
+#define NET_HZ_MAX 100      /* at most the server's sampling of its own cars, every 0.01 s (10.2) */
 #define NET_SESSIONS 8      /* the weekend's sessions in the server's information: practice 1-4, qualifying, warm-up, race */
 #define NET_RULES 24        /* the server's current rules (net.c's table of the player file's keys) */
 #define NET_ZONES 16        /* the local yellows in one race control event */
@@ -360,11 +362,11 @@ typedef struct NetVehicle {
     uint8_t upgrade[8];
     uint16_t laps;
     uint32_t time_ms;
-    /* The car's pit (0..51) and garage spot (0..2) as the server searched them (sub_480190; the server's own search,
-       carried so that every machine has the same: spec_multijoueur 8.10), -1 none (not searched yet, or none left). */
+    /* The car's pit (0..51) and garage spot (0..2) as the server searched them (the server's own search, carried so
+       that every machine has the same: spec_multijoueur 8.10), -1 none (not searched yet, or none left). */
     int8_t pit, spot;
     /* Its co-drivers: the passengers riding it (spec_multijoueur 6.2: the vehicle's drivers after its participant, four
-       in all, sub_5278B0), their names and Unique IDs; 0..3. */
+       in all), their names and Unique IDs; 0..3. */
     uint8_t co_n;
     char co_name[3][NET_NAME_MAX + 1];
     uint16_t co_uid[3];
@@ -376,6 +378,10 @@ typedef struct NetCar {
     uint32_t stamp_ms;  /* the common clock of the state */
     uint8_t data[NET_CAR_BYTES];
 } NetCar;
+/* A stamp (NetCar's, NetEvent's): the common clock in milliseconds, rounded; 0 up to the clock's start, at most 4e9. */
+static inline uint32_t net_stamp_ms(double t) {
+    return t <= 0 ? 0 : t >= 4.0e6 ? 4000000000u : (uint32_t)(t * 1000.0 + 0.5);
+}
 typedef struct NetCars {
     uint8_t count;      /* 1..NET_CARS_MAX */
     NetCar car[NET_CARS_MAX];
@@ -401,10 +407,16 @@ enum {
     NET_EV_FX = 16,      /* the effects of cars (class 1, spec_multijoueur 9.1; spec_effets_restants 2.3): their compact
                             states, backfires and wall skids, sent unreliable as the car states are, the server relaying
                             them (slot 255: the records name their cars) */
-    NET_EV_STOP = 17,    /* a car's pit stop as its machine serves it (the game applies its crew's event to a remote car,
-                            sub_5A7520): the animated crew's call, approach, service and release */
+    NET_EV_STOP = 17,    /* a car's pit stop as its machine serves it (the game applies its crew's event to a remote
+                            car): the animated crew's call, approach, service and release */
     NET_EV_DAMAGE = 18,  /* a car's damage as its machine's physics leaves it (protocol 20): its body's operations (the
                             game's class 1 sub-type 7 dents, its repairs) or its hubs (~Hub Damage), reliable */
+    NET_EV_READY = 19,   /* protocol 23: a driver's Ready for the race's start (~MP Ready Start), his machine to the
+                            server (NetReadyEv) */
+    NET_EV_START = 20,   /* protocol 23: the race's start waiting for its drivers (~MP Ready Start), the server to all
+                            (NetStart) */
+    NET_EV_FOLLOW = 21,  /* protocol 24: race control, the car the slot's driver follows in the queue (NetFollow), the
+                            server to the clients */
     NET_EV_KINDS
 };
 typedef struct NetEvent {
@@ -450,8 +462,8 @@ typedef struct NetControl {
     uint8_t zones;      /* 0..NET_ZONES: the local yellows */
     float zone_dist[NET_ZONES];  /* the slow car's lap distance, 0..1e5 m */
     float zone_until[NET_ZONES]; /* the session clock it stays until, 0..1e7 s */
-    /* The safety car (class 3 subtypes 24 to 27 on a client, sub_5B29F0): NET_SC_* bits, 0 none in the session. Its
-       states travel as slot NET_SC_SLOT's. */
+    /* The safety car (class 3 subtypes 24 to 27 on a client): NET_SC_* bits, 0 none in the session. Its states travel
+       as slot NET_SC_SLOT's. */
     uint8_t sc;
 } NetControl;
 enum { NET_SC_SHOWN = 1, NET_SC_ON = 2, NET_SC_WAIT = 4, NET_SC_IN = 8, NET_SC_PARKED = 16, NET_SC_BITS = 31 };
@@ -470,21 +482,54 @@ typedef struct NetWeather {
     char cloud_s[32], cloud_r[32]; /* the clouds' maps (the track's LOGOMAP.MAS: CLOUDS*, CLOUDR*), at most 31 bytes */
     uint8_t state[14];  /* what 1: clouds, rain, wetnesses (x 65535), air and track (x 128), parc ferme and start, scale */
 } NetWeather;
+/* Protocol 23, the port's start when every driver is ready (~MP Ready Start; docs/MULTIPLAYER.md, "The start when every
+   driver is ready"): a driver's Ready (or not) for the race session of that serial, his machine to the server. */
+typedef struct NetReadyEv {
+    uint16_t serial;    /* the race session it belongs to */
+    uint8_t ready;      /* 0..1 */
+} NetReadyEv;
+/* Protocol 24, race control for one driver (the event's slot, a driver's): the car his steward has him follow in a
+   formation or a caution's queue, as the server's queue has it ("Stay Behind ..."; docs/MULTIPLAYER.md, "The car each
+   driver follows"). Sent at each change, to a joiner, and none once the queue is over. */
+#define NET_FOLLOW_NONE 255
+typedef struct NetFollow {
+    uint16_t serial;    /* the session it belongs to */
+    uint8_t follow;     /* the car's slot (NET_SC_SLOT: the safety car, the head's behind it), NET_FOLLOW_NONE none;
+                           never the driver's own */
+    uint8_t file;       /* 0..1: the driver's file (1 the single file's, the game's second) */
+    uint8_t file0;      /* 0..1: the first file in use (two files: the message names the driver's line) */
+} NetFollow;
+#define NET_SLOT_BYTES ((NET_SLOTS + 7) / 8) /* a bit per slot */
+#define NET_READY_MIN 10                     /* ~MP Ready Countdown's bounds, s */
+#define NET_READY_MAX 600
+/* The start's wait as the server has it, to every client at each change and to a joiner: the drivers it waits for
+   (counted: the session's human drivers), those ready among them, the countdown's end on the session's clock, and once
+   decided whether every driver was ready or the countdown ended (the drivers counted but not ready then stay in their
+   garages, disqualified). */
+enum { NET_START_WAIT = 0, NET_START_ALL_READY = 1, NET_START_TIME_UP = 2 };
+typedef struct NetStart {
+    uint16_t serial;    /* the race session it belongs to */
+    uint8_t state;      /* NET_START_* */
+    uint16_t countdown; /* the server's countdown, NET_READY_MIN..NET_READY_MAX s */
+    float until;        /* the session clock the countdown ends at, 0..1e7 s */
+    uint8_t counted[NET_SLOT_BYTES];
+    uint8_t ready[NET_SLOT_BYTES]; /* a part of counted */
+} NetStart;
 /* A passenger (spec_multijoueur 6.2): the slot ridden (255 none) and the one left (255 none), the passenger's name. */
 typedef struct NetRide {
     uint8_t ride, old;
     char name[NET_NAME_MAX + 1];
 } NetRide;
-/* The car's inner state at a driver swap (spec_multijoueur 6.2: the game's 120 bytes, sub_56B270 packs them, sub_572CE0
-   puts them back): per wheel its detached, corner-off and burst bytes, its bends' sum (the game's unit: rad x 18 / pi),
-   its tread zones and carcass (K), its tread left, its disc's temperature (K), thickness and the thickness it breaks at
-   (m), each on 16 bits over the game's range; then the fuel (l), the aero damage (the front wing's lift and drag, the
-   body's two, the diffuser's, the rear wing's lift and drag) and the engine's life (s), floats. The position and the
-   speeds are not in it: the co-driver takes the car where his machine shows it (sub_59F670). */
+/* The car's inner state at a driver swap (spec_multijoueur 6.2: the game's 120 bytes): per wheel its detached,
+   corner-off and burst bytes, its bends' sum (the game's unit: rad x 18 / pi), its tread zones and carcass (K), its
+   tread left, its disc's temperature (K), thickness and the thickness it breaks at (m), each on 16 bits over the game's
+   range; then the fuel (l), the aero damage (the front wing's lift and drag, the body's two, the diffuser's, the rear
+   wing's lift and drag) and the engine's life (s), floats. The position and the speeds are not in it: the co-driver
+   takes the car where his machine shows it. */
 #define NET_INNER_BYTES 120
 typedef struct NetInner {
     uint8_t off[4], corner[4], flat[4]; /* 0..1 */
-    float bend[4];       /* -1 none, else 0..1 (the game's restore turns it into 5 degrees x bend, sub_5728A0) */
+    float bend[4];       /* -1 none, else 0..1 (the game's restore turns it into 5 degrees x bend) */
     float tread[4][3];   /* K, -100..1000 */
     float carcass[4];    /* K, -100..1000 */
     float wear[4];       /* 0..1 */
@@ -509,9 +554,9 @@ typedef struct NetSwap {
     uint8_t inner[NET_INNER_BYTES];
     uint16_t laps;      /* 0..9999 */
     uint8_t setups;     /* 1: the setup follows (NET_EV_SETUP), 0 not passed */
-    uint8_t pit;        /* 0..1: the swap of a pit stop's DRIVER line (sub_560670), not of Driver Hot Swap */
-    /* With the state, the car's scoring (the game's scoring record, class 5 subtype 4, sent after it, sub_469E00): its lap
-       open (0..1) and the race's mark of the line (0..3), the lap's start on the common clock (-1, or 0..1e7 s), the lap's
+    uint8_t pit;        /* 0..1: the swap of a pit stop's DRIVER line, not of Driver Hot Swap */
+    /* With the state, the car's scoring (the game's scoring record, class 5 subtype 4, sent after it): its lap open
+       (0..1) and the race's mark of the line (0..3), the lap's start on the common clock (-1, or 0..1e7 s), the lap's
        sector times so far, its best and last laps (0..1e6 s, 0 none). */
     uint8_t lap_open, s1;
     float lap_start, split[2], best, last;
@@ -793,7 +838,7 @@ typedef struct NetRpWin {
    file's name and its driver's, in parts of at most NET_USED_PART cars sharing one serial: bare on its query port, with
    the list's nonce, to a query that asks for them; reliable in the session (nonce 0), at a client's acceptance and at
    each change. A car held for its departed driver (~MP Car Hold) carries a tag of his player key, so that he knows it for
-   his own (net.c used_tag). */
+   his own (net_cars.c used_tag). */
 #define NET_USED_PART 16
 #define NET_USED_MAX NET_SLOTS
 #define NET_USED_PARTS ((NET_USED_MAX + NET_USED_PART - 1) / NET_USED_PART)
@@ -882,7 +927,7 @@ typedef struct NetMRec {
     /* PEER, SLOT: the driver's reconnection secret and public key (zeros none); SLOT: the AI's hold left (0 none), s */
     uint8_t secret[16], pkey[32];
     /* PEER: the client's channel key with the backup once it is the server (one way from the client's channel with this
-       server and the epoch, net.c's mg_chan_next: the channel itself never leaves the server) */
+       server and the epoch, net_migrate.c's mg_chan_next: the channel itself never leaves the server) */
     uint8_t chan[32];
     float held;             /* 0..86400 */
     /* CAR: a car the server's AI drives (its own field cars, a held one): its inner state, gear and scoring */
@@ -961,6 +1006,9 @@ int net_read_weather(const NetEvent *e, NetWeather *o);
 int net_read_fx(const NetEvent *e, NetFx *o);
 int net_read_stop(const NetEvent *e, NetStop *o);
 int net_read_damage(const NetEvent *e, NetDamage *o);
+int net_read_ready_ev(const NetEvent *e, NetReadyEv *o);
+int net_read_start(const NetEvent *e, NetStart *o);
+int net_read_follow(const NetEvent *e, NetFollow *o);
 
 int net_write_query(uint8_t *p, int cap, const NetQuery *m);
 int net_write_info(uint8_t *p, int cap, const NetInfo *m);
@@ -1004,6 +1052,9 @@ void net_make_weather(NetEvent *e, const NetWeather *w);
 void net_make_fx(NetEvent *e, const NetFx *f);
 void net_make_stop(NetEvent *e, const NetStop *s);
 void net_make_damage(NetEvent *e, const NetDamage *d);
+void net_make_ready_ev(NetEvent *e, const NetReadyEv *r);
+void net_make_start(NetEvent *e, const NetStart *s);
+void net_make_follow(NetEvent *e, const NetFollow *f);
 
 /* A favourite server of the profile's bookmarks.xml (spec_multijoueur 1.3: name, address, port, password, comment; the
    port keeps no password). The reader takes the file's bytes and its count (at most 64 KiB) and fills at most cap

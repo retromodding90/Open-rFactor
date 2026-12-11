@@ -1,9 +1,5 @@
-/* SPDX-License-Identifier: GPL-3.0-or-later */
-#pragma once
-
-#include "ffbmodel.h"
-#include "physics.h"
-
+/* SPDX-License-Identifier: MPL-2.0 */
+/* Copyright (c) 2026 retromodding90 and the Open-rFactor contributors */
 /* The pad's steering by the force feedback (port choice ~Pad FFB Steering; PORTING "The pad's steering by the force
    feedback"). Not in the game: with a pad, the game's stick sets the steering command at once (the rack takes it, Speed
    Sensitive Steering scaling it down with the speed), an input that knows nothing of the car. With this choice, and
@@ -75,6 +71,10 @@
 
    Pure functions with their own state: the game (stepin.c, at each pass of 1/360 s) and the physics harness
    (tools/simtest, padsteer mode) run the same code. */
+#pragma once
+
+#include "ffbmodel.h"
+#include "physics.h"
 
 #define PAD_DAMPING 1.0f        /* s: the level 1 turns the column a whole lock a second */
 #define PAD_HAND_PUSH 2.2f      /* the push's slope at the centre, and a stick fully over with ~Pad Stick Force 1 (levels) */

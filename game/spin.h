@@ -1,4 +1,7 @@
-/* SPDX-License-Identifier: GPL-3.0-or-later */
+/* SPDX-License-Identifier: MPL-2.0 */
+/* Copyright (c) 2026 retromodding90 and the Open-rFactor contributors */
+/* The cars as drawn (spin*.c): each car's GEN meshes fitted by its upgrades, its pose and its wheels, its liveries, and
+   the surveys of the test words. */
 #pragma once
 
 #include <stddef.h>
@@ -40,12 +43,12 @@ typedef struct SpinSurvey {
     int room_self;       /* its own receiving parts that the scene's moving list holds (they take its map when DYNAMIC) */
 } SpinSurvey;
 void spin_survey_begin(void);
-/* matsurvey: the meshes the last load laid out in their instance's pose (spin.c gen_poses), a line, and their count;
-   *most_mm the largest move. */
+/* matsurvey: the meshes the last load laid out in their instance's pose (spin_load.c gen_poses), a line, and their
+   count; *most_mm the largest move. */
 int spin_pose_report(void (*log)(const char *line), const char *car, int *most_mm);
-/* matsurvey ("matrace"): the model's steering wheel, the instance named WHEEL (sub_590CB0 finds it by its name,
-   sub_5D3370), and whether the cockpit's view draws it (the mode's switches, dv_compute: it and every instance above it
-   walked, sub_58D060): 0 no such instance, 1 drawn there, 2 not drawn there (a line naming the instances above it). */
+/* matsurvey ("matrace"): the model's steering wheel, the instance named WHEEL (the game finds it by its name), and
+   whether the cockpit's view draws it (the mode's switches, dv_compute: it and every instance above it walked): 0 no
+   such instance, 1 drawn there, 2 not drawn there (a line naming the instances above it). */
 int spin_wheel_report(void (*log)(const char *line), const char *car);
 void spin_survey_end(void (*log)(const char *line), const char *car, SpinSurvey *out);
 /* matsurvey ("matrain", PORTING "Rain on the cars (the port's own, after a clean-room spec)"): the rain on the cars of
@@ -81,7 +84,9 @@ typedef struct SpinPartSurvey {
     int taken;      /* meshes a file of the showroom's lines gave, though the car's own window holds another (other bytes) */
     int missing;    /* meshes found nowhere in the window */
     int refused;    /* meshes found, not read as a GMT */
-    int full;       /* the GEN's SearchPath / MASFile lines the window had no room for (MAS_SEARCH_PATHS, _MAS) */
+    int absent;     /* the GEN's SearchPath / MASFile lines that found no folder or archive (the game ignores such a
+                       folder; it stops reading the GEN at such an archive: PORTING "The scene's window without a
+                       bound") */
     /* parts not drawn: */
     int empty;      /* no triangle */
     int off;        /* their instance switched off (a piece knocked off, the damage file's switch) */
@@ -91,8 +96,8 @@ typedef struct SpinPartSurvey {
     int lod_none;   /* outside their LOD range at 5 m and no other level of their instance drawn there */
     int lod_other;  /* outside it, another level of their instance drawn there (the game's LOD, not a loss) */
     /* the textures: */
-    int tex_kept;   /* read from the window's own file though the pack's MAS of another folder, last in the window, holds
-                       their <name>.DDS (spin.c texture_files: until 5 December 2026 that .DDS, the game's order) */
+    int tex_kept;   /* read from the window's own file though the pack's MAS of another folder, last in the window,
+                       holds their <name>.DDS (spin_textures.c texture_files; the game's order would take that .DDS) */
     int tex_cube;   /* of those, the cube of a cube stage (that 2D .DDS was the game's filled cube: magenta in a DXT3 or DXT5) */
 } SpinPartSurvey;
 void spin_parts_begin(void);
@@ -123,17 +128,15 @@ typedef struct SpinCarView {
     float height;
 } SpinCarView;
 int spin_car_view(float x, float y, float w, float h, const SpinCarView *cv);
-/* The showroom's turntable angle now (degrees). */
-float spin_car_yaw(void);
-/* The showroom turned by the game's mouse (~Touch Gestures off; spec_pc_video 9.8.10; sub_4E21F0, sub_4CD250, sub_4D5F70
-   as landmarks), once a frame before spin_draw while it is shown: held, the left button drags it (pressed on the
-   showroom, kept until its release); x, y the pointer in the menus' space, dt the frame's time. The car turns on its
-   own at 0.5 rad/s plus the speed a drag gave it (half the pointer's x speed x 0.0003 rad a frame, fading by the frame's
-   time, 0.05 at most, each frame), and a drag tilts the camera by 0.0055 rad per unit of y, between straight above and
-   atan2(0.25, distance) under the car's height. right: the right button held on the showroom (since a press on it, until
-   a release); misc: the player file's Miscellaneous (both buttons move the car, the right one the camera's distance, the
-   left one tilts all the way round; sub_4D5F70). Without these calls (the Vita's finger) the showroom turns as before,
-   0.35 degree a frame; the camera is the game's either way (5 m, 0.5 m above the car's origin, asin(-1/5) to start). */
+/* The showroom turned by the game's mouse (~Touch Gestures off; spec_pc_video 9.8.10), once a frame before spin_draw
+   while it is shown: held, the left button drags it (pressed on the showroom, kept until its release); x, y the pointer
+   in the menus' space, dt the frame's time. The car turns on its own at 0.5 rad/s plus the speed a drag gave it (half
+   the pointer's x speed x 0.0003 rad a frame, fading by the frame's time, 0.05 at most, each frame), and a drag tilts
+   the camera by 0.0055 rad per unit of y, between straight above and atan2(0.25, distance) under the car's height.
+   right: the right button held on the showroom (since a press on it, until a release); misc: the player file's
+   Miscellaneous (both buttons move the car, the right one the camera's distance, the left one tilts all the way round).
+   Without these calls (the Vita's finger) the showroom turns as before, 0.35 degree a frame; the camera is the game's
+   either way (5 m, 0.5 m above the car's origin, asin(-1/5) to start). */
 void spin_showroom_turn(int held, int right, int misc, int x, int y, float dt);
 /* Test word "spinyaw=DEG" (main.c, the showroom's pictures): the turntable held at that angle (degrees); < 0 turns. */
 void spin_test_yaw(float deg);
@@ -141,17 +144,17 @@ typedef struct SpinWheels {
     float steer[4];
     float roll[4];
     float offset[4][3];
-    /* The full physics' car (sub_588E20 with sub_56BBE0, full 1): each wheel's axle and its carrier's up axis, car
-       space (phys_wheel_axes): the wheel drawn in its body's orientation (camber, toe, steering), its spindle in the
-       carrier's, the pulled suspension turned by the carrier's camber. full 0: the AI's model (sub_588D50), the
-       steering's turn about the vertical alone. */
+    /* The full physics' car (full 1): each wheel's axle and its carrier's up axis, car space (phys_wheel_axes): the
+       wheel drawn in its body's orientation (camber, toe, steering), its spindle in the carrier's, the pulled
+       suspension turned by the carrier's camber. full 0: the AI's model, the steering's turn about the vertical
+       alone. */
     float axle[4][3], up[4][3];
     int full;
-    /* The blurred images of the tyre instances (spec_objets_etat 2, sub_588A70): each wheel's spin, rad/s; spin_set 0
-       when none is given (each image stays as it was). spin_gate 1 for an AI car (the game moves its images only
-       within 400 m of the camera on the ground), 0 for the player's car and a replay. tread: the image of each wheel's
-       TREAD materials, the car's compound (spec_objets_etat 3, sub_588B50: 0 dry, 1 intermediate, 2 wet, 3 monsoon) on
-       the four, or each wheel's own with ~Tread Per Wheel (port.h). */
+    /* The blurred images of the tyre instances (spec_objets_etat 2): each wheel's spin, rad/s; spin_set 0 when none is
+       given (each image stays as it was). spin_gate 1 for an AI car (the game moves its images only within 400 m of the
+       camera on the ground), 0 for the player's car and a replay. tread: the image of each wheel's TREAD materials, the
+       car's compound (spec_objets_etat 3, 0 dry, 1 intermediate, 2 wet, 3 monsoon) on the four, or each wheel's own
+       with ~Tread Per Wheel (port.h). */
     float spin[4];
     int spin_set, spin_gate, tread[4];
     /* The port's animated pit crew (crew.h crew_wheel_carry): a wheel off its hub (carry_hide: its own place not drawn) and
@@ -180,6 +183,10 @@ typedef struct SpinWheels {
    their buffers follow. The drawing only. */
 void spin_soft_clock(float t);
 void spin_car_soft(int car, float t, const float pos[3], const float rot[9], unsigned semi, unsigned gone, unsigned cut);
+/* The pit crew's gesture (crew.h crew_mended_ends; PORTING "The sixth review"): the soft panels of the car of draw id
+   `car` whose middle lies at a mended end (bit 0 in front of z_split, bit 1 behind it, car space, z back) drawn at rest
+   on their mounts from its next spin_car_soft, until ends is 0 again; the game's repair is still the service's. */
+void spin_car_soft_mend(int car, unsigned ends, float z_split);
 /* Port tool (log): the soft pieces' work since the last call, the selected model's pieces and their edges' lengths. */
 void spin_soft_report(char *out, size_t cap);
 /* Port tool (test word "piecelog"): the edges of each soft buffer written measured against its rest (spin_soft_report). */
@@ -216,16 +223,8 @@ void spin_soft_digest(int car, char *out, size_t cap);
 /* Tyre mesh centre and radius in car space, corner 0..3 = LF RF LR RR. */
 int spin_wheel_geom(int corner, float center[3], float *radius);
 /* The player's model's kind for the port's animated pit crew (~Pit Crew Car Kind): 1 an open-wheeler (no body part above
-   either front tyre), 0 a closed car, -1 not measured; and the body's half width above the front tyres' tops at z (model
-   frame, the slice of 0.1 m) from the height y up, -1 none; profile (optional): the slice's half width layer by layer. */
+   either front tyre), 0 a closed car, -1 not measured. */
 int spin_car_kind(void);
-float spin_body_half_width(float z, float y, char *profile, size_t cap);
-/* The same model's body (the pit crew's filler point): its highest point in the slice at z with |x| from x0 to x1
-   (bins of 0.05 m), -1e30 none; its widest half width in that slice above the front tyres' tops, -1 none. */
-float spin_body_top(float z, float x0, float x1);
-float spin_body_side(float z);
-/* The same model's box (every part of LODIn 0 but the scene's, wheels included), model frame: 0 not measured. */
-int spin_car_box(float lo[3], float hi[3]);
 /* The player's tyre corner 0..3 (LF RF LR RR) for the pit crew: its half width (half its x extent) and its nut (the
    outermost point of its meshes near the axle, from its centre outwards, the wheel gun's), model frame. */
 int spin_wheel_shape(int corner, float *half_width, float *nut);
@@ -235,13 +234,14 @@ int spin_body_wheel_geom(int body, int corner, float center[3], float *radius);
    above); an opponent model of the player's GEN, or an empty slot, the player's too (as its wheels). */
 int spin_body_car_kind(int body);
 int spin_body_car_box(int body, float lo[3], float hi[3]);
+/* A body's windscreen as ~Rain Windscreen measured it (rainfx.h rainfx_glass_windscreen, model frame); 0 none. */
+int spin_body_windscreen(int body, float frame[12], float span[4], float *h, int n);
 float spin_body_top_of(int body, float z, float x0, float x1);
 float spin_body_side_of(int body, float z);
 float spin_body_half_width_of(int body, float z, float y, char *profile, size_t cap);
 int spin_body_wheel_shape(int body, int corner, float *half_width, float *nut);
 
-/* What the game's feeler generation reads from a race model (spec_contact 3.1 and 13; sub_5A1630 with sub_589620 and
-   sub_5893A0), in the model's frame:
+/* What the game's feeler generation reads from a race model (spec_contact 3.1 and 13), in the model's frame:
    - the box of the meshes of the root instance SLOT<ID>;
    - support points: the vertex lying furthest along a direction, of the root, of each LFTIRE, RFTIRE, LRTIRE, RRTIRE and
      of FWING and RWING (instances found by their exact name under the root).
@@ -374,11 +374,11 @@ void spin_bodies_end(void);
 void spin_field_room(int cars);
 /* Drop every opponent slot. The player's mesh stays. Called when the track is left. */
 void spin_drop_bodies(void);
-/* Port tool ("carsurvey", apps.c apps_car_survey): while a note is given, each lookup of a car's load is told to it, kind
-   SPIN_SURVEY_*: a file of the GEN's window (where: its folder's path, or "<MAS path> : <member>"; 0 when the window has
-   none), a texture (the first of its file names the window has; no texel is read while the survey is on: the texture
-   stays unloaded), a livery's file, a SearchPath or MASFile line of the GEN (where: the folder or MAS taken; 0 when
-   none; "FULL" when the window had no room left for it). 0: off. */
+/* Port tool ("carsurvey", apps_surveys.c apps_car_survey): while a note is given, each lookup of a car's load is told
+   to it, kind SPIN_SURVEY_*: a file of the GEN's window (where: its folder's path, or "<MAS path> : <member>"; 0 when
+   the window has none), a texture (the first of its file names the window has; no texel is read while the survey is on:
+   the texture stays unloaded), a livery's file, a SearchPath or MASFile line of the GEN (where: the folder or MAS
+   taken; 0 when none; "FULL" when the window had no room left for it). 0: off. */
 enum { SPIN_SURVEY_FILE, SPIN_SURVEY_TEX, SPIN_SURVEY_SKIN, SPIN_SURVEY_PATH, SPIN_SURVEY_MAS };
 typedef void (*SpinSurveyNote)(void *ctx, int kind, const char *name, const char *where);
 void spin_survey(SpinSurveyNote fn, void *ctx);
@@ -430,8 +430,8 @@ void spin_set_skin(const char *skin);
 /* Puts the current skin on the showroom car already loaded, without loading it again (its 22 generic slots, not the
    pit box). Nothing for the race car: it keeps the skin it was loaded with. */
 void spin_skin_refresh(void);
-/* The showroom's career overlay (Vview.scn instances purchased, locked, not_purchased, sub_4D6980): only the one of
-   the car's state is drawn. */
+/* The showroom's career overlay (Vview.scn instances purchased, locked, not_purchased): only the one of the car's state
+   is drawn. */
 enum { SHOWROOM_PURCHASED = 1, SHOWROOM_LOCKED, SHOWROOM_NOT_PURCHASED };
 void spin_set_showroom_state(int state);
 /* VisGroups run mask of the next car draws: an instance is drawn only when all its VisGroups bits are in it. The
@@ -490,7 +490,7 @@ struct LightsBeam;
 struct LightsProjector;
 void spin_set_draw_id(int id);
 void spin_receivers_begin(int on);
-/* The port's sun cascades being drawn (track.c track_sun_shadows, ~Dynamic Shadows): a car's opaque parts only (no
+/* The port's sun cascades being drawn (track_sun.c track_sun_shadows, ~Dynamic Shadows): a car's opaque parts only (no
    blended part queued, no reflected copy, no receiver kept). */
 void spin_caster_pass(int on);
 void spin_receivers_end(void);
@@ -526,8 +526,12 @@ void spin_wipers_step(float dt);
    a repair), its list brought to a time (a replay's), its operations, its list emptied (car < -2: every car of every
    model). A model without the deformation's tables (an opponent's without ~Deform AI Cars) takes none. */
 void spin_car_dent(int car, const DeformOp *op);
+/* The animated pit crew (a port feature): the dents of the car of draw id `car` drawn with body `body` since its last
+   repair (its list's operations after the last that is not a dent), in front of z_split and behind it (car space, z
+   back): sum[e][0..2] their places weighted by their depths, sum[e][3] their depths (m). Their number; nothing is
+   written. */
+int spin_body_dents(int body, int car, float z_split, float sum[2][4]);
 void spin_car_dent_time(int car, float t);
-int spin_car_dent_ops(int car);
 void spin_car_dent_clear(int car);
 /* Port tool (log): the vertices of the car's drawn body away from their rest places (0 at rest). */
 int spin_car_dent_off(int car);
@@ -582,6 +586,7 @@ typedef struct SpinPick {
     char mesh[64];
     char inst[24];
     int inst_no, mesh_no, slot, glass;
+    int inside; /* a part of the cockpit's own model (the COCKPIT instance or below it) */
 } SpinPick;
 /* What the tool draws over the player's car: the selection (lit, orange) and the piece under the pointer (glow, white),
    each of a kind (1 an instance by its number, 2 a mesh by its load's rank, 3 the file's blade by its number; 0 none);
@@ -610,6 +615,7 @@ typedef struct SpinOutline {
     int kind, id, parent, depth;
     char name[64];
     int tris, blade, glass, hidden;
+    int inside; /* of the cockpit's own model (the COCKPIT instance or below it) */
 } SpinOutline;
 /* The tool on (its loads of the player's model keep the meshes' arrays and the files its wiper file names; `live`, when
    given, is the file they load with instead of the disk's) or off. */
@@ -632,11 +638,9 @@ int spin_wipers_meshes(const SpinWiperMesh **out);
 int spin_wipers_game_own(void);
 /* The port's blades deduced from the player model's windscreen (~Rain Wipers) as shader blades: their count. */
 int spin_wipers_deduced(WiperBlade *out, int cap);
-/* The model's instances named WIPER... (the blades it has), at most cap. */
-int spin_wipers_instances(char (*names)[24], int cap);
-/* The wiper file's blade k's line as the rain wipes along it (spin.c wiper_line, the one rule of the surface a turned
-   piece wipes): its way from the pivot at its angle 0 (unit, across the axis) and the line's distance from the pivot
-   (m, along axis x way; rainfx.h RainWiper off); 0 none (a drawn blade, a blade not applied, no vertex). */
+/* The wiper file's blade k's line as the rain wipes along it (spin_wipers.c wiper_line, the one rule of the surface a
+   turned piece wipes): its way from the pivot at its angle 0 (unit, across the axis) and the line's distance from the
+   pivot (m, along axis x way; rainfx.h RainWiper off); 0 none (a drawn blade, a blade not applied, no vertex). */
 int spin_wipers_line(int k, float rest[3], float *off);
 /* The wiper file's blade k as the player's model turns it now: its pivot, axis and angle (rad); 0 none (a drawn blade,
    a blade not applied). */
@@ -647,7 +651,7 @@ void spin_wipers_restart(void);
 int spin_wipers_outline(SpinOutline *out, int cap);
 /* A transparent part of the player's model the rain's glass may take (wiperfile.h WiperGlass, the tool's Glass step): a
    primitive of a mesh (its faces of one material: every instance of that mesh), its triangles, drawn in the cockpit's
-   view (inside), taken by the port's own finding (autod: spin.c glass_auto), its first part's number. */
+   view (inside), taken by the port's own finding (autod: spin_rain.c glass_auto), its first part's number. */
 typedef struct SpinGlassPart {
     char mesh[64];
     int prim, tris, inside, autod, part;
@@ -676,9 +680,12 @@ float spin_wipers_ground(void);
 /* The file's angles, speeds, pivots, axes, reach and the port's blades applied to the player's model at once. */
 void spin_wipers_live(const WiperFile *f);
 /* The nearest face a ray meets (car space: origin, unit direction) among the player's model's faces drawn in the view's
-   mode at their distance; 1 found. */
-int spin_wipers_pick(const float o[3], const float d[3], SpinPick *out);
+   mode at their distance; 1 found. through_outside: the pieces of the blades that are not the cockpit's let the ray
+   through (a piece of the cockpit's own model chosen where an outside blade is drawn over its copy). */
+int spin_wipers_pick(const float o[3], const float d[3], int through_outside, SpinPick *out);
 /* The faces of the picked face's mesh joined to it by their corners (the piece it belongs to), sorted; their count. */
 int spin_wipers_piece(const SpinPick *seed, uint32_t *face, int cap);
+/* Every face of the mesh mesh_no (its load's rank) not detached into a blade, sorted; their count (at most cap). */
+int spin_wipers_mesh_faces(int mesh_no, uint32_t *face, int cap);
 /* The tool's marks drawn over the player's car from now on (0: none). */
 void spin_wipers_marks(const SpinWiperMarks *m);

@@ -1,4 +1,7 @@
-/* SPDX-License-Identifier: GPL-3.0-or-later */
+/* SPDX-License-Identifier: MPL-2.0 */
+/* Copyright (c) 2026 retromodding90 and the Open-rFactor contributors */
+/* The player's commands at each step (stepin.h): the frames' readings with their game clocks, spread over the steps as
+   the game's input layer gives them. */
 #include "stepin.h"
 
 #include "controls.h"
@@ -31,7 +34,7 @@ static double g_lead, g_lead_v[4];   /* the lead of the aimed instants and the l
 static int g_lead_i;
 static double g_frame_real, g_frame_clock;
 static float g_frame_dt;
-/* The digital ramps (the game's input object, sub_4AD200): value u and, weighted, its speed w. */
+/* The digital ramps (the game's input object): value u and, weighted, its speed w. */
 enum { R_STEER, R_THROTTLE, R_BRAKE, R_HANDBRAKE, R_CLUTCH, R_COUNT };
 static float g_u[R_COUNT], g_w[R_COUNT];
 static float g_last_steer;
@@ -144,7 +147,7 @@ static const StepInFrame *frame_at(double t) {
     return &g_fr[g_fr_cur];
 }
 
-/* ---- the sampling thread (Fixed Rate Inputs: StartAddress, sub_4AB950) ---- */
+/* ---- the sampling thread (Fixed Rate Inputs: StartAddress) ---- */
 
 #define RING 16
 static struct {
@@ -152,8 +155,8 @@ static struct {
     int mx_ok;
     Thread th;
     volatile int run, running;
-    int n_total, latest;        /* samples taken (dword_AB1A34) and the newest's place in the ring (dword_AB1A38) */
-    float interval[RING];       /* time from the sample before (flt_AB19D0) */
+    int n_total, latest;        /* samples taken and the newest's place in the ring */
+    float interval[RING];       /* time from the sample before */
     double last_real;           /* real time of the newest */
     float value[RING][SI_COUNT];
     unsigned char down[RING][SI_COUNT];
@@ -162,13 +165,9 @@ static struct {
     int samples;                /* samples taken since stepin_stats */
 } g_s;
 
-static double now_s(void) {
-    return (double)thread_now_us() * 1e-6;
-}
-
 /* One sample: the interval since the last, the controllers read now, the 19 commands (under the mutex). */
 static void take_sample(void) {
-    double t = now_s();
+    double t = thread_now_s();
     int k = (g_s.latest + 1) % RING;
     float v[SI_COUNT];
     unsigned char d[SI_COUNT];
@@ -188,7 +187,7 @@ static void sampler(void *arg) {
     while (g_s.run) {
         double e;
         thread_mutex_lock(&g_s.mx);
-        e = now_s() - g_s.last_real;
+        e = thread_now_s() - g_s.last_real;
         if (e <= 0.00675) {
             thread_mutex_unlock(&g_s.mx);
             thread_sleep_us((unsigned)((0.009 - e) * 1e6));
@@ -212,7 +211,7 @@ void stepin_thread_update(int want) {
         for (k = 0; k < RING; k++) g_s.interval[k] = 0.009f;
         memset(g_s.value, 0, sizeof(g_s.value));
         memset(g_s.down, 0, sizeof(g_s.down));
-        g_s.last_real = now_s();
+        g_s.last_real = thread_now_s();
         g_s.used_n = -1;
         g_s.used_d = 0;
         g_s.run = 1;
@@ -237,14 +236,14 @@ static float lerp01(float a, float b, float ph) {
     return r < 0 ? 0 : r > 1.0f ? 1.0f : r;
 }
 
-/* The samples at the aimed instant (sub_4AD200 with the thread): v, d the 19 commands; analog: the five values as the
-   frame's (filtered over Filter Samples pairs back at the same phase for the commands of Analog Control Filter). */
+/* The samples at the aimed instant (with the thread): v, d the 19 commands; analog: the five values as the frame's
+   (filtered over Filter Samples pairs back at the same phase for the commands of Analog Control Filter). */
 static void sampled(const StepInFrame *f, double aim, float *v, unsigned char *d) {
     int k, prev, n_k, i;
     double dd, e;
     float ph, iv;
     thread_mutex_lock(&g_s.mx);
-    e = now_s() - g_s.last_real;
+    e = thread_now_s() - g_s.last_real;
     dd = aim - g_s.last_real;
     /* Aimed past the newest sample by more than 6.75 ms, and that sample older than 2.25 ms: one is taken now. */
     if (dd > 0.00675 && e > 0.00225) {
@@ -318,7 +317,7 @@ static void sampled(const StepInFrame *f, double aim, float *v, unsigned char *d
     thread_mutex_unlock(&g_s.mx);
 }
 
-/* ---- the digital ramps (spec_reglages B.4; sub_4AD200, at every step with its length h) ---- */
+/* ---- the digital ramps (spec_reglages B.4; at every step with its length h) ---- */
 
 static void ramp_linear(int r, int on, int brake_on, float rate, float h) {
     float step = 10.0f * rate * h;
@@ -470,9 +469,9 @@ float stepin_steer(void) {
 }
 
 void stepin_frame_end(void) {
-    /* The lead (sub_4625A0, dbl_756C68): the continuous clock now minus the last pass, plus a quarter of the frame's
-       time, held to [0, 0.036 s]; half the mean of the last four. */
-    double v = (g_frame_clock + (now_s() - g_frame_real)) - g_pass_t + 0.25 * g_frame_dt;
+    /* The lead: the continuous clock now minus the last pass, plus a quarter of the frame's time, held to [0, 0.036 s];
+       half the mean of the last four. */
+    double v = (g_frame_clock + (thread_now_s() - g_frame_real)) - g_pass_t + 0.25 * g_frame_dt;
     if (v < 0) v = 0;
     if (v > 0.036) v = 0.036;
     g_lead_v[g_lead_i++ & 3] = v;

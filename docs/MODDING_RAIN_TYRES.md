@@ -18,7 +18,7 @@ The manual's section "Slicks in the wet (port choice)" (`docs/PORTING.md`) gives
 ## How the port tells a slick from a treaded tyre
 
 A TBC has no key for a tread, and its numbers do not tell a slick from a road tyre. The port reads what the files say
-about a compound, in this order (`game/physics.c`, `compound_slick`):
+about a compound, in this order (`game/physics_files.c`, `compound_slick`):
 
 1. `WetWeather=1` in the `[COMPOUND]`: a rain tyre (the game's own mark: its pit menu lists such a compound in a
    race, a warm-up or a test day, or once the track has been wet).

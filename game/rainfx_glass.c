@@ -1,4 +1,5 @@
-/* SPDX-License-Identifier: GPL-3.0-or-later */
+/* SPDX-License-Identifier: MPL-2.0 */
+/* Copyright (c) 2026 retromodding90 and the Open-rFactor contributors */
 /* The port's windscreen: the glass's unwrap and its fixed maps (rainfx.h; ~Rain Windscreen; docs/PORTING.md "Rain on the
    cars (the port's own, after a clean-room spec)"). Not the game's: rFactor 1.255 has no water on its glass. */
 #include "rainfx.h"
@@ -6,10 +7,14 @@
 #include "common.h"
 #include "gfx.h"
 #include "glview.h"
+#include "hash.h"
 #include "plat.h"
 #include "port.h"
 #include "prof.h"
+#include "scalar.h"
 #include "splash.h"
+#include "unionfind.h"
+#include "vec3.h"
 #include "water.h"
 
 #include <math.h>
@@ -47,61 +52,15 @@ struct RainGlassModel {
     float wc[3], wx[3], wu[3], wn[3];
     float wg0[2], wg1[2];
     float *wgrid;
+    /* the windscreen above measured for the pit crew alone (glass_crew_screen: steeper than the wipers' rule takes, no
+       wiper deduced from it) */
+    int crew_screen;
+    const char *crew_doubt; /* port tool (log): why the pit crew has no windscreen (windscreen_doubt), 0 none said */
+    float crew_span[3];     /* port tool (log): that glass's width, height up its slope (m) and area (m2) measured */
 };
 
 #define RG_WGX 48
 #define RG_WGU 32
-
-static float rg_sat(float x) {
-    return x < 0.0f ? 0.0f : x > 1.0f ? 1.0f : x;
-}
-
-static uint64_t rg_fnv(uint64_t h, const void *p, size_t n) {
-    const uint8_t *b = (const uint8_t *)p;
-    size_t i;
-    for (i = 0; i < n; i++) {
-        h ^= b[i];
-        h *= 1099511628211ull;
-    }
-    return h;
-}
-
-static void v3sub(const float *a, const float *b, float *o) {
-    o[0] = a[0] - b[0];
-    o[1] = a[1] - b[1];
-    o[2] = a[2] - b[2];
-}
-
-static void v3cross(const float *a, const float *b, float *o) {
-    o[0] = a[1] * b[2] - a[2] * b[1];
-    o[1] = a[2] * b[0] - a[0] * b[2];
-    o[2] = a[0] * b[1] - a[1] * b[0];
-}
-
-static float v3dot(const float *a, const float *b) {
-    return a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
-}
-
-static float v3len(const float *a) {
-    return sqrtf(v3dot(a, a));
-}
-
-static void v3norm(float *a) {
-    float l = v3len(a);
-    if (l > 1e-9f) {
-        a[0] /= l;
-        a[1] /= l;
-        a[2] /= l;
-    }
-}
-
-static int uf_find(int *par, int i) {
-    while (par[i] != i) {
-        par[i] = par[par[i]];
-        i = par[i];
-    }
-    return i;
-}
 
 /* ---- one island: its vertices (P, 3 a vertex), its triangles (T, local), flattened into UV (2 a vertex) ---- */
 
@@ -127,18 +86,18 @@ typedef struct Island {
 static float tri_closest(const float *p, const float *a, const float *b, const float *c, float *wb, float *wc) {
     float ab[3], ac[3], ap[3], bp[3], cp[3], q[3], d1, d2, d3, d4, d5, d6, va, vb, vc, den, v, w;
     int k;
-    v3sub(b, a, ab);
-    v3sub(c, a, ac);
-    v3sub(p, a, ap);
-    d1 = v3dot(ab, ap);
-    d2 = v3dot(ac, ap);
+    v3_sub(ab, b, a);
+    v3_sub(ac, c, a);
+    v3_sub(ap, p, a);
+    d1 = v3_dot(ab, ap);
+    d2 = v3_dot(ac, ap);
     if (d1 <= 0.0f && d2 <= 0.0f) {
         v = w = 0.0f;
         goto out;
     }
-    v3sub(p, b, bp);
-    d3 = v3dot(ab, bp);
-    d4 = v3dot(ac, bp);
+    v3_sub(bp, p, b);
+    d3 = v3_dot(ab, bp);
+    d4 = v3_dot(ac, bp);
     if (d3 >= 0.0f && d4 <= d3) {
         v = 1.0f;
         w = 0.0f;
@@ -150,9 +109,9 @@ static float tri_closest(const float *p, const float *a, const float *b, const f
         w = 0.0f;
         goto out;
     }
-    v3sub(p, c, cp);
-    d5 = v3dot(ab, cp);
-    d6 = v3dot(ac, cp);
+    v3_sub(cp, p, c);
+    d5 = v3_dot(ab, cp);
+    d6 = v3_dot(ac, cp);
     if (d6 >= 0.0f && d5 <= d6) {
         v = 0.0f;
         w = 1.0f;
@@ -177,7 +136,7 @@ out:
     for (k = 0; k < 3; k++) q[k] = a[k] + ab[k] * v + ac[k] * w - p[k];
     *wb = v;
     *wc = w;
-    return v3dot(q, q);
+    return v3_dot(q, q);
 }
 
 /* An island lying on the island o: every vertex within 5 cm of it (its weights kept); 1 when it does. */
@@ -246,24 +205,24 @@ static void island_axes(const Island *is, float *c, float *e1, float *e2, float 
             int k;
             for (k = 0; k < 3; k++) y[k] = (float)(cv[k][0] * x[0] + cv[k][1] * x[1] + cv[k][2] * x[2]);
             if (a == 1) {
-                float d = v3dot(y, v[0]);
+                float d = v3_dot(y, v[0]);
                 for (k = 0; k < 3; k++) y[k] -= d * v[0][k];
             }
-            l = v3len(y);
+            l = v3_len(y);
             if (!(l > 1e-12f)) break;
             for (k = 0; k < 3; k++) x[k] = y[k] / l;
         }
         if (a == 1) {
-            float d = v3dot(x, v[0]), l;
+            float d = v3_dot(x, v[0]), l;
             int k;
             for (k = 0; k < 3; k++) x[k] -= d * v[0][k];
-            l = v3len(x);
+            l = v3_len(x);
             if (l > 1e-6f)
                 for (k = 0; k < 3; k++) x[k] /= l;
         }
         memcpy(v[a], x, sizeof(x));
     }
-    v3cross(v[0], v[1], v[2]);
+    v3_cross(v[2], v[0], v[1]);
     memcpy(e1, v[0], sizeof(v[0]));
     memcpy(e2, v[1], sizeof(v[1]));
     memcpy(e3, v[2], sizeof(v[2]));
@@ -285,11 +244,11 @@ static int island_lscm(const Island *is, float *uv, int pin0, int pin1) {
     for (t = 0; t < nt; t++) {
         const float *a = is->P + is->T[t * 3] * 3, *b = is->P + is->T[t * 3 + 1] * 3, *c = is->P + is->T[t * 3 + 2] * 3;
         float ab[3], ac[3], n[3], ex[3], ey[3], l, q1x, q2x, q2y, area;
-        v3sub(b, a, ab);
-        v3sub(c, a, ac);
-        v3cross(ab, ac, n);
-        area = 0.5f * v3len(n);
-        l = v3len(ab);
+        v3_sub(ab, b, a);
+        v3_sub(ac, c, a);
+        v3_cross(n, ab, ac);
+        area = 0.5f * v3_len(n);
+        l = v3_len(ab);
         if (!(area > 1e-10f) || !(l > 1e-8f)) {
             memset(E + t * 7, 0, 7 * sizeof(float));
             continue;
@@ -298,10 +257,10 @@ static int island_lscm(const Island *is, float *uv, int pin0, int pin1) {
             ex[j] = ab[j] / l;
             n[j] /= 2.0f * area;
         }
-        v3cross(n, ex, ey);
+        v3_cross(ey, n, ex);
         q1x = l;
-        q2x = v3dot(ac, ex);
-        q2y = v3dot(ac, ey);
+        q2x = v3_dot(ac, ex);
+        q2y = v3_dot(ac, ey);
         /* e0 = q2 - q1, e1 = q0 - q2, e2 = q1 - q0 */
         E[t * 7 + 0] = q2x - q1x;
         E[t * 7 + 1] = q2y;
@@ -401,9 +360,9 @@ static int island_flatten(Island *is) {
     }
     for (i = 0; i < is->nv; i++) {
         float d[3], a;
-        v3sub(is->P + i * 3, c, d);
-        uv0[i * 2] = v3dot(d, e1);
-        uv0[i * 2 + 1] = v3dot(d, e2);
+        v3_sub(d, is->P + i * 3, c);
+        uv0[i * 2] = v3_dot(d, e1);
+        uv0[i * 2 + 1] = v3_dot(d, e2);
         a = uv0[i * 2];
         if (a < lo) {
             lo = a;
@@ -434,10 +393,10 @@ static int island_flatten(Island *is) {
         const int *T = is->T + t * 3;
         float ab[3], ac[3], n[3];
         const float *a = is->UV + T[0] * 2, *b = is->UV + T[1] * 2, *cc = is->UV + T[2] * 2;
-        v3sub(is->P + T[1] * 3, is->P + T[0] * 3, ab);
-        v3sub(is->P + T[2] * 3, is->P + T[0] * 3, ac);
-        v3cross(ab, ac, n);
-        a3 += 0.5f * v3len(n);
+        v3_sub(ab, is->P + T[1] * 3, is->P + T[0] * 3);
+        v3_sub(ac, is->P + T[2] * 3, is->P + T[0] * 3);
+        v3_cross(n, ab, ac);
+        a3 += 0.5f * v3_len(n);
         auv += 0.5f * fabsf((b[0] - a[0]) * (cc[1] - a[1]) - (cc[0] - a[0]) * (b[1] - a[1]));
     }
     if (!(auv > 1e-12f)) return 0;
@@ -533,162 +492,173 @@ static float wiper_height(const RainGlassModel *g, float x, float u) {
            (h[(iu + 1) * RG_WGX + ix] * (1.0f - tx) + h[(iu + 1) * RG_WGX + ix + 1] * tx) * tu;
 }
 
-/* The windscreen: the glass facing ahead (its outward normal 0.4 or more along the car's -z, not facing down), its plane
-   through its area's centre along its mean normal; one blade from the middle of its lowest edge (rainfx.h). */
-static void glass_wipers_deduce(RainGlassModel *g) {
-    double area = 0.0, cn[3] = {0.0, 0.0, 0.0}, cc[3] = {0.0, 0.0, 0.0};
-    float N[3], C[3], X[3], U[3], xmin = 1e30f, xmax = -1e30f, umin = 1e30f, umax = -1e30f, um0 = 1e30f, um1 = -1e30f;
-    float xmid, W, L, *grid, pp[3], hb;
-    unsigned char *take;
-    int t, k, i, j, n = g->ncorner / 3, pass;
-    g->nwp = 0;
-    if (g->open || n <= 0) return;
-    take = calloc((size_t)n, 1);
-    if (!take) return;
+/* The windscreen's frame: its plane's centre C and normal N, across X and up U; its span across and up, and up in its
+   middle fifth (um0, um1). */
+typedef struct WindscreenFrame {
+    float N[3], C[3], X[3], U[3], xmin, xmax, umin, umax, um0, um1;
+} WindscreenFrame;
+
+/* The glass facing ahead: its outward normal `facing` or more along the car's -z, not facing down. */
+static void windscreen_facing(const RainGlassModel *g, unsigned char *take, int n, float facing) {
+    int t, k;
     for (t = 0; t < n; t++) {
         const float *c0 = g->corner + (size_t)t * 3 * RG_CORNER, *c1 = c0 + RG_CORNER, *c2 = c1 + RG_CORNER;
         float ab[3], ac[3], fn[3], nt[3], a;
-        v3sub(c1 + 2, c0 + 2, ab);
-        v3sub(c2 + 2, c0 + 2, ac);
-        v3cross(ab, ac, fn);
-        a = 0.5f * v3len(fn);
+        v3_sub(ab, c1 + 2, c0 + 2);
+        v3_sub(ac, c2 + 2, c0 + 2);
+        v3_cross(fn, ab, ac);
+        a = 0.5f * v3_len(fn);
         for (k = 0; k < 3; k++) nt[k] = c0[5 + k] + c1[5 + k] + c2[5 + k];
-        v3norm(nt);
-        if (-nt[2] < 0.4f || nt[1] < -0.2f || !(a > 0.0f)) continue;
+        v3_unit(nt, 1e-9f);
+        if (-nt[2] < facing || nt[1] < -0.2f || !(a > 0.0f)) continue;
         take[t] = 1;
     }
-    /* the windscreen: the largest piece of them (triangles joined by a shared corner, to the millimetre), not a lamp's
-       cover ahead of it */
-    {
-        int *par = malloc(sizeof(int) * (size_t)n), cap = 1, *slot, best = -1;
-        double *sum;
-        while (cap < n * 6) cap <<= 1;
-        slot = malloc(sizeof(int) * (size_t)cap);
-        sum = calloc((size_t)n, sizeof(double));
-        if (!par || !slot || !sum) {
-            free(par);
-            free(slot);
-            free(sum);
-            free(take);
-            return;
-        }
-        for (t = 0; t < n; t++) par[t] = t;
-        for (i = 0; i < cap; i++) slot[i] = -1;
-        for (t = 0; t < n; t++) {
-            if (!take[t]) continue;
-            for (j = 0; j < 3; j++) {
-                const float *c = g->corner + ((size_t)t * 3 + (size_t)j) * RG_CORNER + 2;
-                int q[3], at;
-                uint32_t h = 2166136261u;
-                for (k = 0; k < 3; k++) {
-                    q[k] = (int)floorf(c[k] * 1000.0f + 0.5f);
-                    h = (h ^ (uint32_t)q[k]) * 16777619u;
-                }
-                for (at = (int)(h & (uint32_t)(cap - 1));; at = (at + 1) & (cap - 1)) {
-                    int o = slot[at];
-                    if (o < 0) {
-                        slot[at] = t * 3 + j;
+}
+
+/* The corners of the triangles taken joined to the millimetre (par: union-find over the triangles; slot: a hash
+   table of cap places). */
+static void windscreen_join_corners(const RainGlassModel *g, const unsigned char *take, int n, int *par, int *slot,
+                                    int cap) {
+    int t, i, j, k;
+    for (t = 0; t < n; t++) par[t] = t;
+    for (i = 0; i < cap; i++) slot[i] = -1;
+    for (t = 0; t < n; t++) {
+        if (!take[t]) continue;
+        for (j = 0; j < 3; j++) {
+            const float *c = g->corner + ((size_t)t * 3 + (size_t)j) * RG_CORNER + 2;
+            int q[3], at;
+            uint32_t h = 2166136261u;
+            for (k = 0; k < 3; k++) {
+                q[k] = (int)floorf(c[k] * 1000.0f + 0.5f);
+                h = (h ^ (uint32_t)q[k]) * 16777619u;
+            }
+            for (at = (int)(h & (uint32_t)(cap - 1));; at = (at + 1) & (cap - 1)) {
+                int o = slot[at];
+                if (o < 0) {
+                    slot[at] = t * 3 + j;
+                    break;
+                } else {
+                    const float *oc = g->corner + (size_t)o * RG_CORNER + 2;
+                    if ((int)floorf(oc[0] * 1000.0f + 0.5f) == q[0] && (int)floorf(oc[1] * 1000.0f + 0.5f) == q[1] &&
+                        (int)floorf(oc[2] * 1000.0f + 0.5f) == q[2]) {
+                        int ra = union_find_root(par, t), rb = union_find_root(par, o / 3);
+                        par[ra] = rb;
                         break;
-                    } else {
-                        const float *oc = g->corner + (size_t)o * RG_CORNER + 2;
-                        if ((int)floorf(oc[0] * 1000.0f + 0.5f) == q[0] && (int)floorf(oc[1] * 1000.0f + 0.5f) == q[1] &&
-                            (int)floorf(oc[2] * 1000.0f + 0.5f) == q[2]) {
-                            int ra = uf_find(par, t), rb = uf_find(par, o / 3);
-                            par[ra] = rb;
-                            break;
-                        }
                     }
                 }
             }
         }
-        for (t = 0; t < n; t++) {
-            const float *c0 = g->corner + (size_t)t * 3 * RG_CORNER, *c1 = c0 + RG_CORNER, *c2 = c1 + RG_CORNER;
-            float ab[3], ac[3], fn[3];
-            if (!take[t]) continue;
-            v3sub(c1 + 2, c0 + 2, ab);
-            v3sub(c2 + 2, c0 + 2, ac);
-            v3cross(ab, ac, fn);
-            sum[uf_find(par, t)] += 0.5 * v3len(fn);
-        }
-        for (t = 0; t < n; t++)
-            if (sum[t] > 0.0 && (best < 0 || sum[t] > sum[best])) best = t;
-        for (t = 0; t < n; t++) {
-            const float *c0 = g->corner + (size_t)t * 3 * RG_CORNER, *c1 = c0 + RG_CORNER, *c2 = c1 + RG_CORNER;
-            float ab[3], ac[3], fn[3], nt[3], a;
-            if (!take[t]) continue;
-            if (uf_find(par, t) != best) {
-                take[t] = 0;
-                continue;
-            }
-            v3sub(c1 + 2, c0 + 2, ab);
-            v3sub(c2 + 2, c0 + 2, ac);
-            v3cross(ab, ac, fn);
-            a = 0.5f * v3len(fn);
-            for (k = 0; k < 3; k++) nt[k] = c0[5 + k] + c1[5 + k] + c2[5 + k];
-            v3norm(nt);
-            area += a;
-            for (k = 0; k < 3; k++) {
-                cn[k] += nt[k] * a;
-                cc[k] += (c0[2 + k] + c1[2 + k] + c2[2 + k]) / 3.0f * a;
-            }
-        }
+    }
+}
+
+/* The windscreen: the largest piece of the glass facing ahead (triangles joined by a shared corner, to the
+   millimetre), not a lamp's cover ahead of it; the others left out of take. Its area, its normal and its centre
+   weighted by the area. 0 when out of memory. */
+static int windscreen_piece(const RainGlassModel *g, unsigned char *take, int n, double *area, double cn[3],
+                            double cc[3]) {
+    int t, k;
+    int *par = malloc(sizeof(int) * (size_t)n), cap = 1, *slot, best = -1;
+    double *sum;
+    while (cap < n * 6) cap <<= 1;
+    slot = malloc(sizeof(int) * (size_t)cap);
+    sum = calloc((size_t)n, sizeof(double));
+    if (!par || !slot || !sum) {
         free(par);
         free(slot);
         free(sum);
+        return 0;
     }
-    if (area < 0.12) {
-        free(take);
-        return;
+    windscreen_join_corners(g, take, n, par, slot, cap);
+    for (t = 0; t < n; t++) {
+        const float *c0 = g->corner + (size_t)t * 3 * RG_CORNER, *c1 = c0 + RG_CORNER, *c2 = c1 + RG_CORNER;
+        float ab[3], ac[3], fn[3];
+        if (!take[t]) continue;
+        v3_sub(ab, c1 + 2, c0 + 2);
+        v3_sub(ac, c2 + 2, c0 + 2);
+        v3_cross(fn, ab, ac);
+        sum[union_find_root(par, t)] += 0.5 * v3_len(fn);
     }
+    for (t = 0; t < n; t++)
+        if (sum[t] > 0.0 && (best < 0 || sum[t] > sum[best])) best = t;
+    for (t = 0; t < n; t++) {
+        const float *c0 = g->corner + (size_t)t * 3 * RG_CORNER, *c1 = c0 + RG_CORNER, *c2 = c1 + RG_CORNER;
+        float ab[3], ac[3], fn[3], nt[3], a;
+        if (!take[t]) continue;
+        if (union_find_root(par, t) != best) {
+            take[t] = 0;
+            continue;
+        }
+        v3_sub(ab, c1 + 2, c0 + 2);
+        v3_sub(ac, c2 + 2, c0 + 2);
+        v3_cross(fn, ab, ac);
+        a = 0.5f * v3_len(fn);
+        for (k = 0; k < 3; k++) nt[k] = c0[5 + k] + c1[5 + k] + c2[5 + k];
+        v3_unit(nt, 1e-9f);
+        *area += a;
+        for (k = 0; k < 3; k++) {
+            cn[k] += nt[k] * a;
+            cc[k] += (c0[2 + k] + c1[2 + k] + c2[2 + k]) / 3.0f * a;
+        }
+    }
+    free(par);
+    free(slot);
+    free(sum);
+    return 1;
+}
+
+/* The windscreen's plane: through its area's centre along its mean normal, across it level, up it the rest. */
+static void windscreen_axes(WindscreenFrame *f, double area, const double cn[3], const double cc[3]) {
+    int k;
     for (k = 0; k < 3; k++) {
-        N[k] = (float)cn[k];
-        C[k] = (float)(cc[k] / area);
+        f->N[k] = (float)cn[k];
+        f->C[k] = (float)(cc[k] / area);
     }
-    v3norm(N);
-    X[0] = 1.0f - N[0] * N[0];
-    X[1] = -N[0] * N[1];
-    X[2] = -N[0] * N[2];
-    v3norm(X);
-    v3cross(X, N, U);
-    /* its span across and up, and up in its middle fifth either side */
+    v3_unit(f->N, 1e-9f);
+    f->X[0] = 1.0f - f->N[0] * f->N[0];
+    f->X[1] = -f->N[0] * f->N[1];
+    f->X[2] = -f->N[0] * f->N[2];
+    v3_unit(f->X, 1e-9f);
+    v3_cross(f->U, f->X, f->N);
+}
+
+/* Its span across and up, and up in its middle fifth either side. */
+static void windscreen_span(const RainGlassModel *g, const unsigned char *take, int n, WindscreenFrame *f) {
+    int pass, t, j;
+    f->xmin = f->umin = f->um0 = 1e30f;
+    f->xmax = f->umax = f->um1 = -1e30f;
     for (pass = 0; pass < 2; pass++)
         for (t = 0; t < n; t++) {
             if (!take[t]) continue;
             for (j = 0; j < 3; j++) {
                 const float *c = g->corner + ((size_t)t * 3 + (size_t)j) * RG_CORNER;
                 float d[3], x, u;
-                v3sub(c + 2, C, d);
-                x = v3dot(d, X);
-                u = v3dot(d, U);
+                v3_sub(d, c + 2, f->C);
+                x = v3_dot(d, f->X);
+                u = v3_dot(d, f->U);
                 if (!pass) {
-                    xmin = x < xmin ? x : xmin;
-                    xmax = x > xmax ? x : xmax;
-                    umin = u < umin ? u : umin;
-                    umax = u > umax ? u : umax;
-                } else if (fabsf(x - 0.5f * (xmin + xmax)) < 0.2f * (xmax - xmin)) {
-                    um0 = u < um0 ? u : um0;
-                    um1 = u > um1 ? u : um1;
+                    f->xmin = x < f->xmin ? x : f->xmin;
+                    f->xmax = x > f->xmax ? x : f->xmax;
+                    f->umin = u < f->umin ? u : f->umin;
+                    f->umax = u > f->umax ? u : f->umax;
+                } else if (fabsf(x - 0.5f * (f->xmin + f->xmax)) < 0.2f * (f->xmax - f->xmin)) {
+                    f->um0 = u < f->um0 ? u : f->um0;
+                    f->um1 = u > f->um1 ? u : f->um1;
                 }
             }
         }
-    xmid = 0.5f * (xmin + xmax);
-    W = xmax - xmin;
-    L = fminf(um1 - um0 - 0.08f, 0.5f * W - 0.06f);
-    if (W < 0.5f || um1 - um0 < 0.25f || L < 0.25f) {
-        free(take);
-        return;
-    }
-    /* the glass's height over the plane: its triangles laid on the grid, the outermost kept, the holes filled from the
-       nearest along each column, then each row */
+}
+
+/* The glass's height over the plane: its triangles laid on the grid, the outermost kept (the holes filled after). The
+   grid, 0 when out of memory. */
+static float *windscreen_heights(RainGlassModel *g, const unsigned char *take, int n, const WindscreenFrame *f) {
+    float *grid;
+    int t, i, j;
     grid = malloc(sizeof(float) * RG_WGX * RG_WGU);
-    if (!grid) {
-        free(take);
-        return;
-    }
-    g->wg0[0] = xmin - 0.05f;
-    g->wg1[0] = xmax + 0.05f;
-    g->wg0[1] = umin - 0.08f;
-    g->wg1[1] = umax + 0.02f;
+    if (!grid) return 0;
+    g->wg0[0] = f->xmin - 0.05f;
+    g->wg1[0] = f->xmax + 0.05f;
+    g->wg0[1] = f->umin - 0.08f;
+    g->wg1[1] = f->umax + 0.02f;
     for (i = 0; i < RG_WGX * RG_WGU; i++) grid[i] = -1e30f;
     for (t = 0; t < n; t++) {
         float gx[3], gu[3], gh[3], area2;
@@ -697,10 +667,10 @@ static void glass_wipers_deduce(RainGlassModel *g) {
         for (j = 0; j < 3; j++) {
             const float *c = g->corner + ((size_t)t * 3 + (size_t)j) * RG_CORNER;
             float d[3];
-            v3sub(c + 2, C, d);
-            gx[j] = (v3dot(d, X) - g->wg0[0]) / (g->wg1[0] - g->wg0[0]) * (float)(RG_WGX - 1);
-            gu[j] = (v3dot(d, U) - g->wg0[1]) / (g->wg1[1] - g->wg0[1]) * (float)(RG_WGU - 1);
-            gh[j] = v3dot(d, N);
+            v3_sub(d, c + 2, f->C);
+            gx[j] = (v3_dot(d, f->X) - g->wg0[0]) / (g->wg1[0] - g->wg0[0]) * (float)(RG_WGX - 1);
+            gu[j] = (v3_dot(d, f->U) - g->wg0[1]) / (g->wg1[1] - g->wg0[1]) * (float)(RG_WGU - 1);
+            gh[j] = v3_dot(d, f->N);
         }
         area2 = (gx[1] - gx[0]) * (gu[2] - gu[0]) - (gx[2] - gx[0]) * (gu[1] - gu[0]);
         if (fabsf(area2) < 1e-9f) continue;
@@ -722,7 +692,12 @@ static void glass_wipers_deduce(RainGlassModel *g) {
                 if (h > grid[u * RG_WGX + x]) grid[u * RG_WGX + x] = h;
             }
     }
-    free(take);
+    return grid;
+}
+
+/* The grid's holes filled from the nearest along each column, then each row; none left: 0. */
+static void windscreen_fill_holes(float *grid) {
+    int pass, i, j;
     for (pass = 0; pass < 2; pass++) {
         int na = pass ? RG_WGU : RG_WGX, nb = pass ? RG_WGX : RG_WGU;
         for (i = 0; i < na; i++) {
@@ -739,20 +714,20 @@ static void glass_wipers_deduce(RainGlassModel *g) {
     }
     for (i = 0; i < RG_WGX * RG_WGU; i++)
         if (grid[i] < -1e29f) grid[i] = 0.0f;
-    g->wgrid = grid;
-    memcpy(g->wc, C, sizeof(C));
-    memcpy(g->wx, X, sizeof(X));
-    memcpy(g->wu, U, sizeof(U));
-    memcpy(g->wn, N, sizeof(N));
-    /* the blade: its pivot 3 cm under the lowest edge's middle, on the glass's height there; about the inward normal,
-       from 8 degrees above the bottom on the +x side over the top to 8 degrees above it on the other */
-    hb = wiper_height(g, xmid, um0 - 0.03f);
-    for (k = 0; k < 3; k++) pp[k] = C[k] + X[k] * xmid + U[k] * (um0 - 0.03f) + N[k] * hb;
+}
+
+/* The blade: its pivot 3 cm under the lowest edge's middle, on the glass's height there; about the inward normal,
+   from 8 degrees above the bottom on the +x side over the top to 8 degrees above it on the other. */
+static void windscreen_blade(RainGlassModel *g, const WindscreenFrame *f, float xmid, float L) {
+    float pp[3], hb;
+    int k;
+    hb = wiper_height(g, xmid, f->um0 - 0.03f);
+    for (k = 0; k < 3; k++) pp[k] = f->C[k] + f->X[k] * xmid + f->U[k] * (f->um0 - 0.03f) + f->N[k] * hb;
     memset(&g->wp[0], 0, sizeof(g->wp[0]));
     memcpy(g->wp[0].pivot, pp, sizeof(pp));
     for (k = 0; k < 3; k++) {
-        g->wp[0].axis[k] = -N[k];
-        g->wp[0].ref[k] = 0.99026807f * X[k] + 0.13917310f * U[k];
+        g->wp[0].axis[k] = -f->N[k];
+        g->wp[0].ref[k] = 0.99026807f * f->X[k] + 0.13917310f * f->U[k];
     }
     g->wp[0].r0 = 0.35f * L;
     g->wp[0].r1 = L;
@@ -763,15 +738,551 @@ static void glass_wipers_deduce(RainGlassModel *g) {
     g->nwp = 1;
 }
 
+/* The windscreen measured: the largest piece of the glass whose outward normal is `facing` or more along the car's -z
+   (windscreen_facing), its plane through its area's centre along its mean normal, its span; the triangles taken left
+   in take. Its area (0: none). */
+static double windscreen_measure(const RainGlassModel *g, unsigned char *take, int n, float facing,
+                                 WindscreenFrame *f) {
+    double area = 0.0, cn[3] = {0.0, 0.0, 0.0}, cc[3] = {0.0, 0.0, 0.0};
+    memset(take, 0, (size_t)n);
+    windscreen_facing(g, take, n, facing);
+    if (!windscreen_piece(g, take, n, &area, cn, cc) || !(area > 0.0)) return 0.0;
+    windscreen_axes(f, area, cn, cc);
+    windscreen_span(g, take, n, f);
+    return area;
+}
+
+/* The windscreen kept (its frame and its heights' grid): 0 when out of memory. */
+static int windscreen_keep(RainGlassModel *g, const unsigned char *take, int n, const WindscreenFrame *f) {
+    float *grid = windscreen_heights(g, take, n, f);
+    if (!grid) return 0;
+    windscreen_fill_holes(grid);
+    g->wgrid = grid;
+    memcpy(g->wc, f->C, sizeof(f->C));
+    memcpy(g->wx, f->X, sizeof(f->X));
+    memcpy(g->wu, f->U, sizeof(f->U));
+    memcpy(g->wn, f->N, sizeof(f->N));
+    return 1;
+}
+
+/* Why a windscreen measured is not one beyond doubt, where the pit crew's windscreen man may lay his cloth
+   (crew_jobs.c; 0: it is one): at least 0.25 m2, 0.8 m wide and 0.35 m high up its slope in its middle, facing ahead
+   and up (its normal 0.25 or more along the car's -z, 0.3 or more up, within 0.25 of straight ahead across), its
+   middle within 0.25 m of the car's axis. A side window, a lamp's cover, a roof's glass or a piece of a wraparound
+   screen fails it. */
+static const char *windscreen_doubt(const WindscreenFrame *f, double area) {
+    if (area < 0.25) return "smaller than 0.25 m2";
+    if (f->xmax - f->xmin < 0.8f) return "narrower than 0.8 m";
+    if (f->um1 - f->um0 < 0.35f) return "lower than 0.35 m up its slope";
+    if (-f->N[2] < 0.25f) return "not facing ahead";
+    if (f->N[1] < 0.3f) return "not facing up";
+    if (fabsf(f->N[0]) > 0.25f) return "facing aside";
+    if (fabsf(f->C[0]) > 0.25f) return "off the car's axis";
+    return 0;
+}
+
+/* The glass's measures the crew's rule read (the log's: RainGlassModel.crew_span). */
+static void screen_span_note(RainGlassModel *g, const WindscreenFrame *f, double area) {
+    g->crew_span[0] = f->xmax - f->xmin;
+    g->crew_span[1] = f->um1 - f->um0;
+    g->crew_span[2] = (float)area;
+}
+
+/* The kept windscreen (windscreen_keep) as the pit crew takes it: its frame, its span less the heights' grid's margins
+   (windscreen_heights), its area from them (kept_screen_frame); why it is not one beyond doubt, 0 sure. */
+static double kept_screen_frame(const RainGlassModel *g, WindscreenFrame *f) {
+    memcpy(f->N, g->wn, sizeof(f->N));
+    memcpy(f->C, g->wc, sizeof(f->C));
+    f->xmin = g->wg0[0] + 0.05f;
+    f->xmax = g->wg1[0] - 0.05f;
+    f->um0 = g->wg0[1] + 0.08f;
+    f->um1 = g->wg1[1] - 0.02f;
+    return (double)((f->xmax - f->xmin) * (f->um1 - f->um0)) * 0.8;
+}
+
+static const char *kept_screen_doubt(const RainGlassModel *g, WindscreenFrame *f) {
+    return windscreen_doubt(f, kept_screen_frame(g, f));
+}
+
+/* The pit crew's windscreen where no wiper was deduced: the glass facing ahead down to 0.2 along the car's -z (a
+   prototype's windscreen lies steeper than the wipers' rule takes: the GTPC's Group C cars, about 15 to 25 degrees
+   off the horizontal), kept when it is one beyond doubt (windscreen_doubt); no wiper from it (the rain's rule
+   unchanged). */
+static void glass_crew_screen(RainGlassModel *g, unsigned char *take, int n) {
+    WindscreenFrame f;
+    double area = windscreen_measure(g, take, n, 0.2f, &f);
+    if (area > 0.0) screen_span_note(g, &f, area);
+    g->crew_doubt = area > 0.0 ? windscreen_doubt(&f, area) : "no glass facing ahead";
+    if (!g->crew_doubt && windscreen_keep(g, take, n, &f)) g->crew_screen = 1;
+}
+
+/* The windscreen: the glass facing ahead (its outward normal 0.4 or more along the car's -z, not facing down), its plane
+   through its area's centre along its mean normal; one blade from the middle of its lowest edge (rainfx.h). None: the
+   pit crew's own measure (glass_crew_screen). */
+static void glass_wipers_deduce(RainGlassModel *g) {
+    WindscreenFrame f;
+    float xmid, W, L;
+    unsigned char *take;
+    double area;
+    int n = g->ncorner / 3;
+    g->nwp = 0;
+    g->crew_screen = 0;
+    if (g->open || n <= 0) return;
+    take = calloc((size_t)n, 1);
+    if (!take) return;
+    area = windscreen_measure(g, take, n, 0.4f, &f);
+    if (area >= 0.12) {
+        xmid = 0.5f * (f.xmin + f.xmax);
+        W = f.xmax - f.xmin;
+        L = fminf(f.um1 - f.um0 - 0.08f, 0.5f * W - 0.06f);
+        if (W >= 0.5f && f.um1 - f.um0 >= 0.25f && L >= 0.25f) {
+            if (windscreen_keep(g, take, n, &f)) windscreen_blade(g, &f, xmid, L);
+            free(take);
+            return;
+        }
+    }
+    glass_crew_screen(g, take, n);
+    free(take);
+}
+
+/* The glass's unwrap being made: the input and each part's first vertex in the whole, the vertices' places in the
+   atlas (u, v on 16 bits) and flags (1 in the atlas, 2 its normal turned, 4 a layer on another island), the islands
+   and the list of those kept (packed), with the counts of the log's line. */
+typedef struct GlassUnwrap {
+    const RainGlassIn *in;
+    const int *first;
+    int n;
+    uint16_t *uvq;
+    uint8_t *flags;
+    Island *isl, **list;
+    int nisl, cap, kept, left, shared;
+} GlassUnwrap;
+
+/* The cache's key of a car's glass: the version, the body's box (the outward side), every part's vertices, triangles
+   and view. */
+static uint64_t glass_key(const RainGlassIn *in) {
+    uint64_t key = FNV1A64_START;
+    unsigned version = RG_VERSION;
+    int p, i;
+    key = fnv1a64(key, &version, sizeof(version));
+    key = fnv1a64(key, in->lo, sizeof(in->lo));
+    key = fnv1a64(key, in->hi, sizeof(in->hi));
+    for (p = 0; p < in->nparts; p++) {
+        const RainGlassPart *pt = &in->parts[p];
+        key = fnv1a64(key, &pt->vcount, sizeof(pt->vcount));
+        key = fnv1a64(key, &pt->icount, sizeof(pt->icount));
+        key = fnv1a64(key, &pt->inside, sizeof(pt->inside));
+        for (i = 0; i < pt->vcount; i++) key = fnv1a64(key, pt->verts + (size_t)i * 8, 6 * sizeof(float));
+        key = fnv1a64(key, pt->idx, sizeof(uint16_t) * (size_t)pt->icount);
+    }
+    return key;
+}
+
+/* The unwrap read back from the cache (its mark, its vertex count, its islands, then the places and the flags). 1
+   when it was there. */
+static int glass_cache_read(RainGlassModel *g, GlassUnwrap *u, const char *path) {
+    int n = u->n;
+    uint16_t *uvq = u->uvq;
+    uint8_t *flags = u->flags;
+    int from_cache = 0;
+    FILE *f = fopen(path, "rb");
+    if (f) {
+        uint32_t head[4] = {0, 0, 0, 0};
+        if (fread(head, sizeof(head), 1, f) == 1 && head[0] == 0x314c4752u && head[1] == (uint32_t)n &&
+            fread(uvq, 4, (size_t)n, f) == (size_t)n && fread(flags, 1, (size_t)n, f) == (size_t)n) {
+            from_cache = 1;
+            g->islands = (int)head[2];
+            u->shared = (int)head[3];
+        }
+        fclose(f);
+    }
+    return from_cache;
+}
+
+/* The islands of one part: its triangles joined by their shared vertices, then their vertices and triangles. 0 when
+   out of memory. */
+static int glass_part_islands(GlassUnwrap *u, int p) {
+    const RainGlassIn *in = u->in;
+    int i, t;
+    const RainGlassPart *pt = &in->parts[p];
+    int *par = malloc((size_t)pt->vcount * sizeof(int)), *root = malloc((size_t)pt->vcount * sizeof(int));
+    int *loc = malloc((size_t)pt->vcount * sizeof(int));
+    if (!par || !root || !loc) {
+        free(par);
+        free(root);
+        free(loc);
+        return 0;
+    }
+    for (i = 0; i < pt->vcount; i++) {
+        par[i] = i;
+        root[i] = -1;
+    }
+    for (t = 0; t + 2 < pt->icount; t += 3) {
+        int a, b, d;
+        if (pt->idx[t] >= pt->vcount || pt->idx[t + 1] >= pt->vcount || pt->idx[t + 2] >= pt->vcount) continue;
+        a = union_find_root(par, pt->idx[t]);
+        b = union_find_root(par, pt->idx[t + 1]);
+        par[b] = a;
+        d = union_find_root(par, pt->idx[t + 2]);
+        par[d] = a;
+    }
+    for (t = 0; t + 2 < pt->icount; t += 3) {
+        int r;
+        Island *is;
+        if (pt->idx[t] >= pt->vcount || pt->idx[t + 1] >= pt->vcount || pt->idx[t + 2] >= pt->vcount) continue;
+        r = union_find_root(par, pt->idx[t]);
+        if (root[r] < 0) {
+            if (u->nisl == u->cap) {
+                Island *nw = realloc(u->isl, (size_t)(u->cap ? u->cap * 2 : 16) * sizeof(Island));
+                if (!nw) {
+                    free(par);
+                    free(root);
+                    free(loc);
+                    return 0;
+                }
+                u->isl = nw;
+                u->cap = u->cap ? u->cap * 2 : 16;
+            }
+            memset(&u->isl[u->nisl], 0, sizeof(Island));
+            u->isl[u->nisl].part = p;
+            root[r] = u->nisl++;
+        }
+        is = &u->isl[root[r]];
+        is->nt++;
+    }
+    /* their vertices and triangles */
+    for (i = 0; i < pt->vcount; i++) loc[i] = -1;
+    for (t = 0; t < u->nisl; t++)
+        if (u->isl[t].part == p && !u->isl[t].T) {
+            u->isl[t].T = malloc((size_t)u->isl[t].nt * 3 * sizeof(int));
+            u->isl[t].vmap = malloc((size_t)pt->vcount * sizeof(int));
+            u->isl[t].P = malloc((size_t)pt->vcount * 3 * sizeof(float));
+            if (!u->isl[t].T || !u->isl[t].vmap || !u->isl[t].P) {
+                free(par);
+                free(root);
+                free(loc);
+                return 0;
+            }
+            u->isl[t].nt = 0;
+        }
+    for (t = 0; t + 2 < pt->icount; t += 3) {
+        Island *is;
+        int k;
+        if (pt->idx[t] >= pt->vcount || pt->idx[t + 1] >= pt->vcount || pt->idx[t + 2] >= pt->vcount) continue;
+        is = &u->isl[root[union_find_root(par, pt->idx[t])]];
+        for (k = 0; k < 3; k++) {
+            int v = pt->idx[t + k];
+            if (loc[v] < 0) {
+                loc[v] = is->nv;
+                is->vmap[is->nv] = v;
+                memcpy(is->P + is->nv * 3, pt->verts + (size_t)v * 8, 3 * sizeof(float));
+                is->nv++;
+            }
+            is->T[is->nt * 3 + k] = loc[v];
+        }
+        is->nt++;
+    }
+    free(par);
+    free(root);
+    free(loc);
+    return 1;
+}
+
+/* Each island flattened, its outward side and its atlas's turn found; the small ones and the folding ones left
+   out. c: the body's centre. */
+static void glass_islands_flatten(GlassUnwrap *u, const float c[3]) {
+    const RainGlassIn *in = u->in;
+    int i, t;
+    for (t = 0; t < u->nisl; t++) {
+        Island *is = &u->isl[t];
+        const RainGlassPart *pt = &in->parts[is->part];
+        float a3 = 0.0f, side = 0.0f;
+        int k;
+        for (i = 0; i < is->nt; i++) {
+            float ab[3], ac[3], nn[3];
+            v3_sub(ab, is->P + is->T[i * 3 + 1] * 3, is->P + is->T[i * 3] * 3);
+            v3_sub(ac, is->P + is->T[i * 3 + 2] * 3, is->P + is->T[i * 3] * 3);
+            v3_cross(nn, ab, ac);
+            a3 += 0.5f * v3_len(nn);
+        }
+        is->area3 = a3;
+        if (a3 < RG_MIN_AREA || !island_flatten(is)) {
+            u->left++;
+            continue;
+        }
+        /* the outward side: the normals away from the body's centre */
+        for (i = 0; i < is->nv; i++) {
+            float d[3];
+            v3_sub(d, is->P + i * 3, c);
+            side += v3_dot(pt->verts + (size_t)is->vmap[i] * 8 + 3, d);
+        }
+        is->sign = side < 0.0f ? -1.0f : 1.0f;
+        /* the atlas turns with the outward normal (u, v, n right handed): mirrored when its windings turn the other
+           way to it */
+        {
+            float turn = 0.0f;
+            for (i = 0; i < is->nt; i++) {
+                float ab[3], ac[3], nn[3], nv[3] = {0, 0, 0};
+                for (k = 0; k < 3; k++) {
+                    const float *vn = pt->verts + (size_t)is->vmap[is->T[i * 3 + k]] * 8 + 3;
+                    nv[0] += vn[0];
+                    nv[1] += vn[1];
+                    nv[2] += vn[2];
+                }
+                v3_sub(ab, is->P + is->T[i * 3 + 1] * 3, is->P + is->T[i * 3] * 3);
+                v3_sub(ac, is->P + is->T[i * 3 + 2] * 3, is->P + is->T[i * 3] * 3);
+                v3_cross(nn, ab, ac);
+                turn += v3_dot(nn, nv) * is->sign;
+            }
+            if (turn < 0.0f)
+                for (i = 0; i < is->nv; i++) is->UV[i * 2] = is->w - is->UV[i * 2];
+        }
+        is->kept = 1;
+        u->kept++;
+    }
+}
+
+/* The islands kept, packed into the atlas: the vertices' places and flags. 0 when out of memory or when the
+   packing fails. */
+static int glass_islands_pack(GlassUnwrap *u) {
+    const int *first = u->first;
+    uint16_t *uvq = u->uvq;
+    uint8_t *flags = u->flags;
+    float S = 0.0f;
+    int i, t;
+    u->list = malloc((size_t)(u->kept > 0 ? u->kept : 1) * sizeof(Island *));
+    if (!u->list) return 0;
+    for (t = 0, i = 0; t < u->nisl; t++)
+        if (u->isl[t].kept) u->list[i++] = &u->isl[t];
+    /* a glass drawn twice (the cockpit's mesh and the body's, its faces inside and outside): an island lying on a
+       larger one (each vertex within 5 cm of it) takes its places from it, every layer showing the same water;
+       the others packed */
+    if (u->kept > 0) {
+        int np = 0, j;
+        qsort(u->list, (size_t)u->kept, sizeof(Island *), cmp_area);
+        for (i = 0; i < u->kept; i++) {
+            Island *is = u->list[i];
+            for (j = 0; j < np && !is->of; j++)
+                if (island_on(is, u->list[j])) is->of = u->list[j];
+            if (is->of) {
+                u->shared++;
+                continue;
+            }
+            free(is->dt);
+            free(is->dw);
+            is->dt = 0;
+            is->dw = 0;
+            u->list[np++] = is;
+        }
+        u->kept = np;
+    }
+    if (u->kept > 0) {
+        float sum = 0.0f;
+        qsort(u->list, (size_t)u->kept, sizeof(Island *), cmp_height);
+        for (i = 0; i < u->kept; i++) sum += (u->list[i]->w + 0.02f) * (u->list[i]->h + 0.02f);
+        S = sqrtf(sum / 0.9f);
+        for (i = 0; i < 400 && !pack_try(u->list, u->kept, S); i++) S *= 1.02f;
+        if (i == 400) return 0;
+        for (i = 0; i < u->kept; i++) {
+            Island *is = u->list[i];
+            int k;
+            for (k = 0; k < is->nv; k++) {
+                int v = first[is->part] + is->vmap[k];
+                float u = (is->ox + is->UV[k * 2]) / S, w = (is->oy + is->UV[k * 2 + 1]) / S;
+                int qu = (int)(clamp01(u) * 65534.0f + 0.5f), qv = (int)(clamp01(w) * 65534.0f + 0.5f);
+                uvq[v * 2] = (uint16_t)qu;
+                uvq[v * 2 + 1] = (uint16_t)qv;
+                flags[v] = (uint8_t)(1 | (is->sign < 0.0f ? 2 : 0));
+            }
+        }
+        /* the layers: their places from the island under them */
+        for (t = 0; t < u->nisl; t++) {
+            Island *is = &u->isl[t], *o = is->of;
+            int k;
+            if (!o) continue;
+            for (k = 0; k < is->nv; k++) {
+                int v = first[is->part] + is->vmap[k], m;
+                const int *T = o->T + is->dt[k] * 3;
+                float w[3], u = 0.0f, ww = 0.0f;
+                w[1] = is->dw[k * 2];
+                w[2] = is->dw[k * 2 + 1];
+                w[0] = 1.0f - w[1] - w[2];
+                for (m = 0; m < 3; m++) {
+                    u += w[m] * (o->ox + o->UV[T[m] * 2]) / S;
+                    ww += w[m] * (o->oy + o->UV[T[m] * 2 + 1]) / S;
+                }
+                uvq[v * 2] = (uint16_t)(int)(clamp01(u) * 65534.0f + 0.5f);
+                uvq[v * 2 + 1] = (uint16_t)(int)(clamp01(ww) * 65534.0f + 0.5f);
+                flags[v] = (uint8_t)(1 | 4 | (is->sign < 0.0f ? 2 : 0));
+            }
+        }
+    }
+    return 1;
+}
+
+/* The unwrap written to the cache (glass_cache_read reads it back). */
+static void glass_cache_write(const GlassUnwrap *u, const char *path) {
+    int n = u->n;
+    uint16_t *uvq = u->uvq;
+    uint8_t *flags = u->flags;
+    char dir[PATH_CAP];
+    FILE *f;
+    snprintf(dir, sizeof(dir), "%s/rainglass", plat_cache_dir());
+    plat_mkdir(plat_cache_dir());
+    plat_mkdir(dir);
+    f = fopen(path, "wb");
+    if (f) {
+        uint32_t head[4] = {0x314c4752u, (uint32_t)n, (uint32_t)u->kept, (uint32_t)u->shared};
+        fwrite(head, sizeof(head), 1, f);
+        fwrite(uvq, 4, (size_t)n, f);
+        fwrite(flags, 1, (size_t)n, f);
+        fclose(f);
+    }
+}
+
+/* The corners of the atlas's triangles (a triangle whose three vertices are in it), the box, the areas. 0 when
+   there is none or out of memory. */
+static int glass_corners(RainGlassModel *g, const GlassUnwrap *u) {
+    const RainGlassIn *in = u->in;
+    const int *first = u->first;
+    uint16_t *uvq = u->uvq;
+    uint8_t *flags = u->flags;
+    float uvarea = 0.0f;
+    int p, t, i;
+    int nc = 0;
+    float a3 = 0.0f;
+    for (p = 0; p < in->nparts; p++) {
+        const RainGlassPart *pt = &in->parts[p];
+        for (t = 0; t + 2 < pt->icount; t += 3)
+            if (pt->idx[t] < pt->vcount && pt->idx[t + 1] < pt->vcount && pt->idx[t + 2] < pt->vcount &&
+                ((flags[first[p] + pt->idx[t]] & flags[first[p] + pt->idx[t + 1]] & flags[first[p] + pt->idx[t + 2]] & 5) == 1))
+                nc += 3;
+    }
+    if (nc <= 0) return 0;
+    g->corner = malloc((size_t)nc * RG_CORNER * sizeof(float));
+    if (!g->corner) return 0;
+    for (i = 0; i < 3; i++) {
+        g->lo[i] = 1e30f;
+        g->hi[i] = -1e30f;
+    }
+    for (p = 0; p < in->nparts; p++) {
+        const RainGlassPart *pt = &in->parts[p];
+        for (t = 0; t + 2 < pt->icount; t += 3) {
+            float uvt[3][2], ab[3], ac[3], nn[3];
+            int k;
+            if (!(pt->idx[t] < pt->vcount && pt->idx[t + 1] < pt->vcount && pt->idx[t + 2] < pt->vcount &&
+                  ((flags[first[p] + pt->idx[t]] & flags[first[p] + pt->idx[t + 1]] & flags[first[p] + pt->idx[t + 2]] & 5) == 1)))
+                continue;
+            for (k = 0; k < 3; k++) {
+                int v = pt->idx[t + k], gv = first[p] + v, m;
+                float *o = g->corner + (size_t)g->ncorner * RG_CORNER;
+                const float *src = pt->verts + (size_t)v * 8;
+                float sg = (flags[gv] & 2) ? -1.0f : 1.0f, nl;
+                o[0] = uvt[k][0] = (float)uvq[gv * 2] / 65534.0f;
+                o[1] = uvt[k][1] = (float)uvq[gv * 2 + 1] / 65534.0f;
+                for (m = 0; m < 3; m++) {
+                    o[2 + m] = src[m];
+                    o[5 + m] = src[3 + m] * sg;
+                    if (src[m] < g->lo[m]) g->lo[m] = src[m];
+                    if (src[m] > g->hi[m]) g->hi[m] = src[m];
+                }
+                nl = v3_len(o + 5);
+                if (nl > 1e-6f)
+                    for (m = 0; m < 3; m++) o[5 + m] /= nl;
+                o[8] = in->expo ? (float)in->expo[(size_t)(pt->expo_first + v) * 2] / 127.0f : 1.0f;
+                if (o[8] > 1.0f) o[8] = 1.0f;
+                g->ncorner++;
+            }
+            v3_sub(ab, pt->verts + (size_t)pt->idx[t + 1] * 8, pt->verts + (size_t)pt->idx[t] * 8);
+            v3_sub(ac, pt->verts + (size_t)pt->idx[t + 2] * 8, pt->verts + (size_t)pt->idx[t] * 8);
+            v3_cross(nn, ab, ac);
+            a3 += 0.5f * v3_len(nn);
+            uvarea += 0.5f * fabsf((uvt[1][0] - uvt[0][0]) * (uvt[2][1] - uvt[0][1]) - (uvt[2][0] - uvt[0][0]) * (uvt[1][1] - uvt[0][1]));
+        }
+    }
+    g->area = a3;
+    g->s = a3 > 0.0f ? 1.5083317f * sqrtf(uvarea / a3) : 1.0f;
+    g->kmean = uvarea > 0.0f ? sqrtf(a3 / uvarea) : 1.0f;
+    return 1;
+}
+
+/* The vertices' places as a texture: 1024 a row, u and v on 16 bits (none: 65535). 0 when it cannot be made. */
+static int glass_uv_texture(RainGlassModel *g, const GlassUnwrap *u) {
+    int n = u->n;
+    uint16_t *uvq = u->uvq;
+    uint8_t *flags = u->flags;
+    int i;
+    int rows = (n + 1023) / 1024;
+    uint8_t *rgba = calloc((size_t)rows * 1024, 4);
+    GlTex tex;
+    if (!rgba) return 0;
+    for (i = 0; i < n; i++) {
+        unsigned u = (flags[i] & 1) ? uvq[i * 2] : 0xFFFFu, v = (flags[i] & 1) ? uvq[i * 2 + 1] : 0xFFFFu;
+        rgba[(size_t)i * 4] = (uint8_t)(u >> 8);
+        rgba[(size_t)i * 4 + 1] = (uint8_t)(u & 255u);
+        rgba[(size_t)i * 4 + 2] = (uint8_t)(v >> 8);
+        rgba[(size_t)i * 4 + 3] = (uint8_t)(v & 255u);
+    }
+    tex = gfx_tex_rgba(rgba, 1024, rows, 0);
+    free(rgba);
+    if (!tex.tex || tex.w != 1024) {
+        if (tex.tex) gfx_tex_free(tex.tex);
+        return 0;
+    }
+    g->uv_tex = tex.tex;
+    return 1;
+}
+
+/* The unwrap made when the cache has none: the islands of every part, flattened, packed, written to the cache. 0 when
+   out of memory or when the packing fails. */
+static int glass_unwrap(RainGlassModel *g, GlassUnwrap *u, const char *path) {
+    float c[3];
+    int i, p;
+    for (i = 0; i < 3; i++) c[i] = 0.5f * (u->in->lo[i] + u->in->hi[i]);
+    for (i = 0; i < u->n; i++) u->uvq[i * 2] = u->uvq[i * 2 + 1] = 0xFFFF;
+    /* the islands: each part's triangles joined by their shared vertices */
+    for (p = 0; p < u->in->nparts; p++) {
+        if (!glass_part_islands(u, p)) return 0;
+    }
+    glass_islands_flatten(u, c);
+    if (!glass_islands_pack(u)) return 0;
+    g->islands = u->kept;
+    glass_cache_write(u, path);
+    return 1;
+}
+
+/* The islands' memory and the unwrap's arrays let go of. */
+static void glass_unwrap_free(GlassUnwrap *u) {
+    int t;
+    for (t = 0; t < u->nisl; t++) {
+        free(u->isl[t].P);
+        free(u->isl[t].T);
+        free(u->isl[t].UV);
+        free(u->isl[t].vmap);
+        free(u->isl[t].dt);
+        free(u->isl[t].dw);
+    }
+    free(u->isl);
+    free(u->list);
+    free(u->uvq);
+    free(u->flags);
+}
+
+/* The model's steps after its arrays: the unwrap read from the cache or made, the corners, the port's wiper, the
+   places' texture. 0 when one fails. */
+static int glass_model_build(RainGlassModel *g, GlassUnwrap *u, const char *path, int *from_cache) {
+    *from_cache = glass_cache_read(g, u, path);
+    if (!*from_cache && !glass_unwrap(g, u, path)) return 0;
+    if (!glass_corners(g, u)) return 0;
+    glass_wipers_deduce(g);
+    return glass_uv_texture(g, u);
+}
+
 RainGlassModel *rainfx_glass_model(const RainGlassIn *in, int *first) {
     RainGlassModel *g;
-    Island *isl = 0, **list = 0;
-    int nisl = 0, cap = 0, p, n = 0, i, t, from_cache = 0, kept = 0, left = 0, shared = 0;
-    uint16_t *uvq = 0;
-    uint8_t *flags = 0;
-    uint64_t key = 14695981039346656037ull, t0 = prof_now();
-    unsigned version = RG_VERSION;
-    float S = 0.0f, uvarea = 0.0f;
+    GlassUnwrap u;
+    int p, n = 0, from_cache = 0, ok;
+    uint64_t t0 = prof_now();
     char path[PATH_CAP], line[300];
     if (!in || in->nparts <= 0) return 0;
     for (p = 0; p < in->nparts; p++) {
@@ -779,373 +1290,49 @@ RainGlassModel *rainfx_glass_model(const RainGlassIn *in, int *first) {
         n += in->parts[p].vcount;
     }
     if (n <= 0) return 0;
+    memset(&u, 0, sizeof(u));
+    u.in = in;
+    u.first = first;
+    u.n = n;
     g = calloc(1, sizeof(*g));
-    uvq = malloc((size_t)n * 4);
-    flags = calloc((size_t)n, 1);
-    if (!g || !uvq || !flags) goto fail;
-    g->nverts = n;
-    g->open = in->open;
-    /* the key: the version, the body's box (the outward side), every part's vertices, triangles and view */
-    key = rg_fnv(key, &version, sizeof(version));
-    key = rg_fnv(key, in->lo, sizeof(in->lo));
-    key = rg_fnv(key, in->hi, sizeof(in->hi));
-    for (p = 0; p < in->nparts; p++) {
-        const RainGlassPart *pt = &in->parts[p];
-        key = rg_fnv(key, &pt->vcount, sizeof(pt->vcount));
-        key = rg_fnv(key, &pt->icount, sizeof(pt->icount));
-        key = rg_fnv(key, &pt->inside, sizeof(pt->inside));
-        for (i = 0; i < pt->vcount; i++) key = rg_fnv(key, pt->verts + (size_t)i * 8, 6 * sizeof(float));
-        key = rg_fnv(key, pt->idx, sizeof(uint16_t) * (size_t)pt->icount);
+    u.uvq = malloc((size_t)n * 4);
+    u.flags = calloc((size_t)n, 1);
+    ok = g && u.uvq && u.flags;
+    if (ok) {
+        g->nverts = n;
+        g->open = in->open;
+        rg_cache_path(glass_key(in), path, sizeof(path));
+        ok = glass_model_build(g, &u, path, &from_cache);
     }
-    rg_cache_path(key, path, sizeof(path));
-    {
-        FILE *f = fopen(path, "rb");
-        if (f) {
-            uint32_t head[4] = {0, 0, 0, 0};
-            if (fread(head, sizeof(head), 1, f) == 1 && head[0] == 0x314c4752u && head[1] == (uint32_t)n &&
-                fread(uvq, 4, (size_t)n, f) == (size_t)n && fread(flags, 1, (size_t)n, f) == (size_t)n) {
-                from_cache = 1;
-                g->islands = (int)head[2];
-                shared = (int)head[3];
-            }
-            fclose(f);
-        }
-    }
-    if (!from_cache) {
-        float c[3];
-        for (i = 0; i < 3; i++) c[i] = 0.5f * (in->lo[i] + in->hi[i]);
-        for (i = 0; i < n; i++) uvq[i * 2] = uvq[i * 2 + 1] = 0xFFFF;
-        /* the islands: each part's triangles joined by their shared vertices */
-        for (p = 0; p < in->nparts; p++) {
-            const RainGlassPart *pt = &in->parts[p];
-            int *par = malloc((size_t)pt->vcount * sizeof(int)), *root = malloc((size_t)pt->vcount * sizeof(int));
-            int *loc = malloc((size_t)pt->vcount * sizeof(int));
-            if (!par || !root || !loc) {
-                free(par);
-                free(root);
-                free(loc);
-                goto fail;
-            }
-            for (i = 0; i < pt->vcount; i++) {
-                par[i] = i;
-                root[i] = -1;
-            }
-            for (t = 0; t + 2 < pt->icount; t += 3) {
-                int a, b, d;
-                if (pt->idx[t] >= pt->vcount || pt->idx[t + 1] >= pt->vcount || pt->idx[t + 2] >= pt->vcount) continue;
-                a = uf_find(par, pt->idx[t]);
-                b = uf_find(par, pt->idx[t + 1]);
-                par[b] = a;
-                d = uf_find(par, pt->idx[t + 2]);
-                par[d] = a;
-            }
-            for (t = 0; t + 2 < pt->icount; t += 3) {
-                int r;
-                Island *is;
-                if (pt->idx[t] >= pt->vcount || pt->idx[t + 1] >= pt->vcount || pt->idx[t + 2] >= pt->vcount) continue;
-                r = uf_find(par, pt->idx[t]);
-                if (root[r] < 0) {
-                    if (nisl == cap) {
-                        Island *nw = realloc(isl, (size_t)(cap ? cap * 2 : 16) * sizeof(Island));
-                        if (!nw) {
-                            free(par);
-                            free(root);
-                            free(loc);
-                            goto fail;
-                        }
-                        isl = nw;
-                        cap = cap ? cap * 2 : 16;
-                    }
-                    memset(&isl[nisl], 0, sizeof(Island));
-                    isl[nisl].part = p;
-                    root[r] = nisl++;
-                }
-                is = &isl[root[r]];
-                is->nt++;
-            }
-            /* their vertices and triangles */
-            for (i = 0; i < pt->vcount; i++) loc[i] = -1;
-            for (t = 0; t < nisl; t++)
-                if (isl[t].part == p && !isl[t].T) {
-                    isl[t].T = malloc((size_t)isl[t].nt * 3 * sizeof(int));
-                    isl[t].vmap = malloc((size_t)pt->vcount * sizeof(int));
-                    isl[t].P = malloc((size_t)pt->vcount * 3 * sizeof(float));
-                    if (!isl[t].T || !isl[t].vmap || !isl[t].P) {
-                        free(par);
-                        free(root);
-                        free(loc);
-                        goto fail;
-                    }
-                    isl[t].nt = 0;
-                }
-            for (t = 0; t + 2 < pt->icount; t += 3) {
-                Island *is;
-                int k;
-                if (pt->idx[t] >= pt->vcount || pt->idx[t + 1] >= pt->vcount || pt->idx[t + 2] >= pt->vcount) continue;
-                is = &isl[root[uf_find(par, pt->idx[t])]];
-                for (k = 0; k < 3; k++) {
-                    int v = pt->idx[t + k];
-                    if (loc[v] < 0) {
-                        loc[v] = is->nv;
-                        is->vmap[is->nv] = v;
-                        memcpy(is->P + is->nv * 3, pt->verts + (size_t)v * 8, 3 * sizeof(float));
-                        is->nv++;
-                    }
-                    is->T[is->nt * 3 + k] = loc[v];
-                }
-                is->nt++;
-            }
-            free(par);
-            free(root);
-            free(loc);
-        }
-        /* each flattened; the small ones and the folding ones left out */
-        for (t = 0; t < nisl; t++) {
-            Island *is = &isl[t];
-            const RainGlassPart *pt = &in->parts[is->part];
-            float a3 = 0.0f, side = 0.0f;
-            int k;
-            for (i = 0; i < is->nt; i++) {
-                float ab[3], ac[3], nn[3];
-                v3sub(is->P + is->T[i * 3 + 1] * 3, is->P + is->T[i * 3] * 3, ab);
-                v3sub(is->P + is->T[i * 3 + 2] * 3, is->P + is->T[i * 3] * 3, ac);
-                v3cross(ab, ac, nn);
-                a3 += 0.5f * v3len(nn);
-            }
-            is->area3 = a3;
-            if (a3 < RG_MIN_AREA || !island_flatten(is)) {
-                left++;
-                continue;
-            }
-            /* the outward side: the normals away from the body's centre */
-            for (i = 0; i < is->nv; i++) {
-                float d[3];
-                v3sub(is->P + i * 3, c, d);
-                side += v3dot(pt->verts + (size_t)is->vmap[i] * 8 + 3, d);
-            }
-            is->sign = side < 0.0f ? -1.0f : 1.0f;
-            /* the atlas turns with the outward normal (u, v, n right handed): mirrored when its windings turn the other
-               way to it */
-            {
-                float turn = 0.0f;
-                for (i = 0; i < is->nt; i++) {
-                    float ab[3], ac[3], nn[3], nv[3] = {0, 0, 0};
-                    for (k = 0; k < 3; k++) {
-                        const float *vn = pt->verts + (size_t)is->vmap[is->T[i * 3 + k]] * 8 + 3;
-                        nv[0] += vn[0];
-                        nv[1] += vn[1];
-                        nv[2] += vn[2];
-                    }
-                    v3sub(is->P + is->T[i * 3 + 1] * 3, is->P + is->T[i * 3] * 3, ab);
-                    v3sub(is->P + is->T[i * 3 + 2] * 3, is->P + is->T[i * 3] * 3, ac);
-                    v3cross(ab, ac, nn);
-                    turn += v3dot(nn, nv) * is->sign;
-                }
-                if (turn < 0.0f)
-                    for (i = 0; i < is->nv; i++) is->UV[i * 2] = is->w - is->UV[i * 2];
-            }
-            is->kept = 1;
-            kept++;
-        }
-        list = malloc((size_t)(kept > 0 ? kept : 1) * sizeof(Island *));
-        if (!list) goto fail;
-        for (t = 0, i = 0; t < nisl; t++)
-            if (isl[t].kept) list[i++] = &isl[t];
-        /* a glass drawn twice (the cockpit's mesh and the body's, its faces inside and outside): an island lying on a
-           larger one (each vertex within 5 cm of it) takes its places from it, every layer showing the same water;
-           the others packed */
-        if (kept > 0) {
-            int np = 0, j;
-            qsort(list, (size_t)kept, sizeof(Island *), cmp_area);
-            for (i = 0; i < kept; i++) {
-                Island *is = list[i];
-                for (j = 0; j < np && !is->of; j++)
-                    if (island_on(is, list[j])) is->of = list[j];
-                if (is->of) {
-                    shared++;
-                    continue;
-                }
-                free(is->dt);
-                free(is->dw);
-                is->dt = 0;
-                is->dw = 0;
-                list[np++] = is;
-            }
-            kept = np;
-        }
-        if (kept > 0) {
-            float sum = 0.0f;
-            qsort(list, (size_t)kept, sizeof(Island *), cmp_height);
-            for (i = 0; i < kept; i++) sum += (list[i]->w + 0.02f) * (list[i]->h + 0.02f);
-            S = sqrtf(sum / 0.9f);
-            for (i = 0; i < 400 && !pack_try(list, kept, S); i++) S *= 1.02f;
-            if (i == 400) goto fail;
-            for (i = 0; i < kept; i++) {
-                Island *is = list[i];
-                int k;
-                for (k = 0; k < is->nv; k++) {
-                    int v = first[is->part] + is->vmap[k];
-                    float u = (is->ox + is->UV[k * 2]) / S, w = (is->oy + is->UV[k * 2 + 1]) / S;
-                    int qu = (int)(rg_sat(u) * 65534.0f + 0.5f), qv = (int)(rg_sat(w) * 65534.0f + 0.5f);
-                    uvq[v * 2] = (uint16_t)qu;
-                    uvq[v * 2 + 1] = (uint16_t)qv;
-                    flags[v] = (uint8_t)(1 | (is->sign < 0.0f ? 2 : 0));
-                }
-            }
-            /* the layers: their places from the island under them */
-            for (t = 0; t < nisl; t++) {
-                Island *is = &isl[t], *o = is->of;
-                int k;
-                if (!o) continue;
-                for (k = 0; k < is->nv; k++) {
-                    int v = first[is->part] + is->vmap[k], m;
-                    const int *T = o->T + is->dt[k] * 3;
-                    float w[3], u = 0.0f, ww = 0.0f;
-                    w[1] = is->dw[k * 2];
-                    w[2] = is->dw[k * 2 + 1];
-                    w[0] = 1.0f - w[1] - w[2];
-                    for (m = 0; m < 3; m++) {
-                        u += w[m] * (o->ox + o->UV[T[m] * 2]) / S;
-                        ww += w[m] * (o->oy + o->UV[T[m] * 2 + 1]) / S;
-                    }
-                    uvq[v * 2] = (uint16_t)(int)(rg_sat(u) * 65534.0f + 0.5f);
-                    uvq[v * 2 + 1] = (uint16_t)(int)(rg_sat(ww) * 65534.0f + 0.5f);
-                    flags[v] = (uint8_t)(1 | 4 | (is->sign < 0.0f ? 2 : 0));
-                }
-            }
-        }
-        g->islands = kept;
-        {
-            char dir[PATH_CAP];
-            FILE *f;
-            snprintf(dir, sizeof(dir), "%s/rainglass", plat_cache_dir());
-            plat_mkdir(plat_cache_dir());
-            plat_mkdir(dir);
-            f = fopen(path, "wb");
-            if (f) {
-                uint32_t head[4] = {0x314c4752u, (uint32_t)n, (uint32_t)kept, (uint32_t)shared};
-                fwrite(head, sizeof(head), 1, f);
-                fwrite(uvq, 4, (size_t)n, f);
-                fwrite(flags, 1, (size_t)n, f);
-                fclose(f);
-            }
-        }
-    }
-    /* the corners of the atlas's triangles (a triangle whose three vertices are in it), the box, the areas */
-    {
-        int nc = 0;
-        float a3 = 0.0f;
-        for (p = 0; p < in->nparts; p++) {
-            const RainGlassPart *pt = &in->parts[p];
-            for (t = 0; t + 2 < pt->icount; t += 3)
-                if (pt->idx[t] < pt->vcount && pt->idx[t + 1] < pt->vcount && pt->idx[t + 2] < pt->vcount &&
-                    ((flags[first[p] + pt->idx[t]] & flags[first[p] + pt->idx[t + 1]] & flags[first[p] + pt->idx[t + 2]] & 5) == 1))
-                    nc += 3;
-        }
-        if (nc <= 0) goto fail;
-        g->corner = malloc((size_t)nc * RG_CORNER * sizeof(float));
-        if (!g->corner) goto fail;
-        for (i = 0; i < 3; i++) {
-            g->lo[i] = 1e30f;
-            g->hi[i] = -1e30f;
-        }
-        for (p = 0; p < in->nparts; p++) {
-            const RainGlassPart *pt = &in->parts[p];
-            for (t = 0; t + 2 < pt->icount; t += 3) {
-                float uvt[3][2], ab[3], ac[3], nn[3];
-                int k;
-                if (!(pt->idx[t] < pt->vcount && pt->idx[t + 1] < pt->vcount && pt->idx[t + 2] < pt->vcount &&
-                      ((flags[first[p] + pt->idx[t]] & flags[first[p] + pt->idx[t + 1]] & flags[first[p] + pt->idx[t + 2]] & 5) == 1)))
-                    continue;
-                for (k = 0; k < 3; k++) {
-                    int v = pt->idx[t + k], gv = first[p] + v, m;
-                    float *o = g->corner + (size_t)g->ncorner * RG_CORNER;
-                    const float *src = pt->verts + (size_t)v * 8;
-                    float sg = (flags[gv] & 2) ? -1.0f : 1.0f, nl;
-                    o[0] = uvt[k][0] = (float)uvq[gv * 2] / 65534.0f;
-                    o[1] = uvt[k][1] = (float)uvq[gv * 2 + 1] / 65534.0f;
-                    for (m = 0; m < 3; m++) {
-                        o[2 + m] = src[m];
-                        o[5 + m] = src[3 + m] * sg;
-                        if (src[m] < g->lo[m]) g->lo[m] = src[m];
-                        if (src[m] > g->hi[m]) g->hi[m] = src[m];
-                    }
-                    nl = v3len(o + 5);
-                    if (nl > 1e-6f)
-                        for (m = 0; m < 3; m++) o[5 + m] /= nl;
-                    o[8] = in->expo ? (float)in->expo[(size_t)(pt->expo_first + v) * 2] / 127.0f : 1.0f;
-                    if (o[8] > 1.0f) o[8] = 1.0f;
-                    g->ncorner++;
-                }
-                v3sub(pt->verts + (size_t)pt->idx[t + 1] * 8, pt->verts + (size_t)pt->idx[t] * 8, ab);
-                v3sub(pt->verts + (size_t)pt->idx[t + 2] * 8, pt->verts + (size_t)pt->idx[t] * 8, ac);
-                v3cross(ab, ac, nn);
-                a3 += 0.5f * v3len(nn);
-                uvarea += 0.5f * fabsf((uvt[1][0] - uvt[0][0]) * (uvt[2][1] - uvt[0][1]) - (uvt[2][0] - uvt[0][0]) * (uvt[1][1] - uvt[0][1]));
-            }
-        }
-        g->area = a3;
-        g->s = a3 > 0.0f ? 1.5083317f * sqrtf(uvarea / a3) : 1.0f;
-        g->kmean = uvarea > 0.0f ? sqrtf(a3 / uvarea) : 1.0f;
-    }
-    glass_wipers_deduce(g);
-    /* the vertices' places: 1024 a row, u and v on 16 bits (none: 65535) */
-    {
-        int rows = (n + 1023) / 1024;
-        uint8_t *rgba = calloc((size_t)rows * 1024, 4);
-        GlTex tex;
-        if (!rgba) goto fail;
-        for (i = 0; i < n; i++) {
-            unsigned u = (flags[i] & 1) ? uvq[i * 2] : 0xFFFFu, v = (flags[i] & 1) ? uvq[i * 2 + 1] : 0xFFFFu;
-            rgba[(size_t)i * 4] = (uint8_t)(u >> 8);
-            rgba[(size_t)i * 4 + 1] = (uint8_t)(u & 255u);
-            rgba[(size_t)i * 4 + 2] = (uint8_t)(v >> 8);
-            rgba[(size_t)i * 4 + 3] = (uint8_t)(v & 255u);
-        }
-        tex = gfx_tex_rgba(rgba, 1024, rows, 0);
-        free(rgba);
-        if (!tex.tex || tex.w != 1024) {
-            if (tex.tex) gfx_tex_free(tex.tex);
-            goto fail;
-        }
-        g->uv_tex = tex.tex;
-    }
-    snprintf(line, sizeof(line), "rain on the cars: %s: the glass's unwrap %s (%d islands, %d more lying on them, %d left out; %.2f m2 of glass, "
-             "scale s %.3f, %.2f m an atlas, %d triangles; %.1f ms)", in->name ? in->name : "a car", from_cache ? "read from the cache" : "made",
-             g->islands, shared, left, (double)g->area, (double)g->s, (double)g->kmean, g->ncorner / 3, (double)(prof_now() - t0) * 1e-3);
-    glview_log(line);
-    if (g->nwp > 0) {
-        snprintf(line, sizeof(line), "rain on the cars: %s: the port's wiper from its windscreen: its arm %.2f m, its blade from %.2f m",
-                 in->name ? in->name : "a car", (double)g->wp[0].r1, (double)g->wp[0].r0);
+    if (ok) {
+        snprintf(line, sizeof(line), "rain on the cars: %s: the glass's unwrap %s (%d islands, %d more lying on them, %d left out; %.2f m2 of glass, "
+                 "scale s %.3f, %.2f m an atlas, %d triangles; %.1f ms)", in->name ? in->name : "a car", from_cache ? "read from the cache" : "made",
+                 g->islands, u.shared, u.left, (double)g->area, (double)g->s, (double)g->kmean, g->ncorner / 3, (double)(prof_now() - t0) * 1e-3);
         glview_log(line);
-    }
-    for (t = 0; t < nisl; t++) {
-        free(isl[t].P);
-        free(isl[t].T);
-        free(isl[t].UV);
-        free(isl[t].vmap);
-        free(isl[t].dt);
-        free(isl[t].dw);
-    }
-    free(isl);
-    free(list);
-    free(uvq);
-    free(flags);
-    return g;
-fail:
-    if (isl)
-        for (t = 0; t < nisl; t++) {
-            free(isl[t].P);
-            free(isl[t].T);
-            free(isl[t].UV);
-            free(isl[t].vmap);
-            free(isl[t].dt);
-            free(isl[t].dw);
+        if (g->nwp > 0) {
+            WindscreenFrame f;
+            const char *doubt = kept_screen_doubt(g, &f);
+            screen_span_note(g, &f, kept_screen_frame(g, &f));
+            snprintf(line, sizeof(line),
+                     "rain on the cars: %s: the port's wiper from its windscreen: its arm %.2f m, its blade from "
+                     "%.2f m; the pit crew's windscreen %s%s (%.2f m wide, %.2f m up its slope, %.2f m2)",
+                     in->name ? in->name : "a car", (double)g->wp[0].r1, (double)g->wp[0].r0,
+                     doubt ? "refused: " : "sure", doubt ? doubt : "", (double)g->crew_span[0],
+                     (double)g->crew_span[1], (double)g->crew_span[2]);
+            glview_log(line);
+        } else if (!g->open) {
+            const char *crew = g->crew_screen ? "the pit crew's windscreen measured on its steeper glass facing ahead"
+                                              : "no windscreen beyond doubt for the pit crew either: ";
+            snprintf(line, sizeof(line),
+                     "rain on the cars: %s: no wiper from its glass (no windscreen within the wipers' rule); %s%s "
+                     "(%.2f m wide, %.2f m up its slope, %.2f m2)",
+                     in->name ? in->name : "a car", crew, g->crew_screen ? "" : g->crew_doubt ? g->crew_doubt : "?",
+                     (double)g->crew_span[0], (double)g->crew_span[1], (double)g->crew_span[2]);
+            glview_log(line);
         }
-    free(isl);
-    free(list);
-    free(uvq);
-    free(flags);
+    }
+    glass_unwrap_free(&u);
+    if (ok) return g;
     if (g) {
         free(g->corner);
         free(g->wgrid);
@@ -1188,32 +1375,11 @@ typedef struct RgTexel {
     int on; /* 1 drawn, 2 dilated */
 } RgTexel;
 
-int rainfx_glass_maps(RainGlassModel *g, RainGlassMaps *out) {
-    RgTexel *tx;
-    float *dist, pad = 0.01f, lo[3], hi[3], lc[3] = {0, 0, 0}, lr, ztop = 1e30f, ytop;
-    uint8_t *buf[5];
-    int i, k, t, x, y, pass, ok = 1, N = RG_MAP, en = 0;
-    uint64_t t0 = prof_now();
-    char line[200];
-    double esum = 0.0;
-    if (!g || !out) return 0;
-    if (g->maps_made) {
-        *out = g->maps;
-        return 1;
-    }
-    tx = calloc((size_t)N * N, sizeof(RgTexel));
-    dist = malloc((size_t)N * N * sizeof(float));
-    for (k = 0; k < 5; k++) buf[k] = malloc((size_t)N * N * 4);
-    if (!tx || !dist || !buf[0] || !buf[1] || !buf[2] || !buf[3] || !buf[4]) {
-        ok = 0;
-        goto done;
-    }
-    for (k = 0; k < 3; k++) {
-        lo[k] = g->lo[k] - pad;
-        hi[k] = g->hi[k] + pad;
-    }
-    /* the default lifted zone: the top middle of the glass on its front edge (its highest corners' forward most),
-       radius 0.4 x its width */
+/* The default lifted zone: the top middle of the glass on its front edge (its highest corners' forward most),
+   radius 0.4 x its width. */
+static float maps_lift_zone(const RainGlassModel *g, float lc[3]) {
+    float lr, ztop = 1e30f, ytop;
+    int i;
     ytop = g->hi[1] - 0.05f * (g->hi[1] - g->lo[1]);
     for (i = 0; i < g->ncorner; i++) {
         const float *c = g->corner + (size_t)i * RG_CORNER;
@@ -1224,7 +1390,12 @@ int rainfx_glass_maps(RainGlassModel *g, RainGlassMaps *out) {
     lc[2] = ztop < 1e29f ? ztop : g->lo[2];
     lr = 0.4f * (g->hi[0] - g->lo[0]);
     if (lr < 0.05f) lr = 0.05f;
-    /* the triangles rasterised at the texels' centres */
+    return lr;
+}
+
+/* The triangles rasterised at the texels' centres. */
+static void maps_rasterise(const RainGlassModel *g, RgTexel *tx, const float lc[3], float lr) {
+    int N = RG_MAP, k, t, x, y;
     for (t = 0; t + 2 < g->ncorner; t += 3) {
         const float *c0 = g->corner + (size_t)t * RG_CORNER, *c1 = c0 + RG_CORNER, *c2 = c1 + RG_CORNER;
         float x0 = c0[0] * N, y0 = c0[1] * N, x1 = c1[0] * N, y1 = c1[1] * N, x2 = c2[0] * N, y2 = c2[1] * N;
@@ -1236,8 +1407,8 @@ int rainfx_glass_maps(RainGlassModel *g, RainGlassMaps *out) {
         du2 = c2[0] - c0[0];
         dv2 = c2[1] - c0[1];
         det = du1 * dv2 - du2 * dv1;
-        v3sub(c1 + 2, c0 + 2, dp1);
-        v3sub(c2 + 2, c0 + 2, dp2);
+        v3_sub(dp1, c1 + 2, c0 + 2);
+        v3_sub(dp2, c2 + 2, c0 + 2);
         for (k = 0; k < 3; k++) tu[k] = (dp1[k] * dv2 - dp2[k] * dv1) / det;
         bx0 = (int)floorf(fminf(x0, fminf(x1, x2)));
         by0 = (int)floorf(fminf(y0, fminf(y1, y2)));
@@ -1260,16 +1431,20 @@ int rainfx_glass_maps(RainGlassModel *g, RainGlassMaps *out) {
                     e->n[k] = w0 * c0[5 + k] + w1 * c1[5 + k] + w2 * c2[5 + k];
                     e->tu[k] = tu[k];
                 }
-                nl = v3len(e->n);
+                nl = v3_len(e->n);
                 if (nl > 1e-6f)
                     for (k = 0; k < 3; k++) e->n[k] /= nl;
                 e->expo = w0 * c0[8] + w1 * c1[8] + w2 * c2[8];
-                v3sub(e->p, lc, d);
-                e->lift = 0.3f * (1.0f - rg_sat(3.0f * v3len(d) / lr - 2.0f));
+                v3_sub(d, e->p, lc);
+                e->lift = 0.3f * (1.0f - clamp01(3.0f * v3_len(d) / lr - 2.0f));
                 e->on = 1;
             }
     }
-    /* the edge: a chamfer distance (3-4) from the texels off the glass, in texels */
+}
+
+/* The edge: a chamfer distance (3-4) from the texels off the glass, in texels. */
+static void maps_edge_distance(const RgTexel *tx, float *dist) {
+    int N = RG_MAP, i, pass, x, y;
     for (i = 0; i < N * N; i++) dist[i] = tx[i].on ? 1e9f : 0.0f;
     for (pass = 0; pass < 2; pass++) {
         int ys = pass ? N - 1 : 0, ye = pass ? -1 : N, st = pass ? -1 : 1;
@@ -1285,7 +1460,11 @@ int rainfx_glass_maps(RainGlassModel *g, RainGlassMaps *out) {
                 }
             }
     }
-    /* the dilation: two rings of texels off the islands take their drawn neighbours' mean */
+}
+
+/* The dilation: two rings of texels off the islands take their drawn neighbours' mean. */
+static void maps_dilate(RgTexel *tx) {
+    int N = RG_MAP, i, pass, x, y, k;
     for (pass = 0; pass < 2; pass++) {
         for (y = 0; y < N; y++)
             for (x = 0; x < N; x++) {
@@ -1321,12 +1500,19 @@ int rainfx_glass_maps(RainGlassModel *g, RainGlassMaps *out) {
         for (i = 0; i < N * N; i++)
             if (tx[i].on == 3 && pass == 1) tx[i].on = 2;
     }
-    /* the five maps */
+}
+
+/* The five maps' texels: the place (high and low bytes, in the box lo..hi) and drawn, the exposure, the normal and
+   the edge, the direction of u and the stretch, the open flag and the lift. The drawn texels' exposure summed into
+   esum, counted in en. */
+static void maps_texels(const RainGlassModel *g, const RgTexel *tx, const float *dist, uint8_t *buf[5],
+                        const float lo[3], const float hi[3], double *esum, int *en) {
+    int N = RG_MAP, i, k;
     for (i = 0; i < N * N; i++) {
         const RgTexel *e = &tx[i];
         uint8_t *a0 = buf[0] + (size_t)i * 4, *a1 = buf[1] + (size_t)i * 4, *a2 = buf[2] + (size_t)i * 4, *a3 = buf[3] + (size_t)i * 4,
                 *a4 = buf[4] + (size_t)i * 4;
-        float tl = v3len(e->tu);
+        float tl = v3_len(e->tu);
         memset(a0, 0, 4);
         memset(a1, 0, 4);
         memset(a2, 0, 4);
@@ -1334,28 +1520,31 @@ int rainfx_glass_maps(RainGlassModel *g, RainGlassMaps *out) {
         memset(a4, 0, 4);
         if (!e->on) continue;
         if (e->on == 1) {
-            esum += e->expo;
-            en++;
+            *esum += e->expo;
+            (*en)++;
         }
         for (k = 0; k < 3; k++) {
-            unsigned q = (unsigned)(rg_sat((e->p[k] - lo[k]) / (hi[k] - lo[k])) * 65535.0f + 0.5f);
+            unsigned q = (unsigned)(clamp01((e->p[k] - lo[k]) / (hi[k] - lo[k])) * 65535.0f + 0.5f);
             a0[k] = (uint8_t)(q >> 8);
             a1[k] = (uint8_t)(q & 255u);
-            a2[k] = (uint8_t)(rg_sat(e->n[k] * 0.5f + 0.5f) * 255.0f + 0.5f);
-            a3[k] = (uint8_t)(rg_sat((tl > 1e-9f ? e->tu[k] / tl : 0.0f) * 0.5f + 0.5f) * 255.0f + 0.5f);
+            a2[k] = (uint8_t)(clamp01(e->n[k] * 0.5f + 0.5f) * 255.0f + 0.5f);
+            a3[k] = (uint8_t)(clamp01((tl > 1e-9f ? e->tu[k] / tl : 0.0f) * 0.5f + 0.5f) * 255.0f + 0.5f);
         }
         a0[3] = e->on == 1 ? 255 : 0;
-        a1[3] = (uint8_t)(rg_sat(e->expo) * 255.0f + 0.5f);
-        a2[3] = (uint8_t)(rg_sat(1.0f - dist[i] / (3.0f * RG_EDGE)) * 255.0f + 0.5f);
-        a3[3] = (uint8_t)(rg_sat(tl / (2.0f * g->kmean)) * 255.0f + 0.5f);
+        a1[3] = (uint8_t)(clamp01(e->expo) * 255.0f + 0.5f);
+        a2[3] = (uint8_t)(clamp01(1.0f - dist[i] / (3.0f * RG_EDGE)) * 255.0f + 0.5f);
+        a3[3] = (uint8_t)(clamp01(tl / (2.0f * g->kmean)) * 255.0f + 0.5f);
         a4[0] = g->open ? 255 : 0;
-        a4[1] = (uint8_t)(rg_sat(0.5f + 0.5f * e->lift) * 255.0f + 0.5f);
-        /* B: none (until 4 December 2026 the wipers' sweep, fixed here when the maps were made: the wiper tool's
-           changes and a file's blades then wiped only within the sweep of the maps' making; the backend now tests each
-           wiper at the place itself, as it is each frame) */
+        a4[1] = (uint8_t)(clamp01(0.5f + 0.5f * e->lift) * 255.0f + 0.5f);
+        /* B: none (the backend now tests each wiper at the place itself, as it is each frame) */
         a4[2] = 0;
         a4[3] = 0;
     }
+}
+
+/* The five maps made textures. 0 when one cannot be made (none kept then). */
+static int maps_textures(RainGlassModel *g, uint8_t *buf[5]) {
+    int N = RG_MAP, k, ok = 1;
     memset(&g->maps, 0, sizeof(g->maps));
     for (k = 0; k < 5 && ok; k++) {
         GlTex tt = gfx_tex_rgba(buf[k], N, N, 0);
@@ -1366,23 +1555,56 @@ int rainfx_glass_maps(RainGlassModel *g, RainGlassMaps *out) {
         for (k = 0; k < 5; k++)
             if (g->maps.tex[k]) gfx_tex_free(g->maps.tex[k]);
         memset(&g->maps, 0, sizeof(g->maps));
-        goto done;
+        return 0;
     }
-    memcpy(g->maps.lo, lo, sizeof(lo));
-    memcpy(g->maps.hi, hi, sizeof(hi));
-    g->maps.s = g->s;
-    g->maps.kmean = g->kmean;
-    g->maps.area = g->area;
-    memcpy(g->maps.lift, lc, sizeof(lc));
-    g->maps.lift[3] = lr;
-    g->maps.open = g->open;
-    g->maps.expo = en > 0 ? (float)(esum / en) : 0.0f;
-    g->maps_made = 1;
-    *out = g->maps;
-    snprintf(line, sizeof(line), "rain on the cars: the windscreen's fixed maps made (%d x %d, %d triangles, %.1f ms)", N, N, g->ncorner / 3,
-             (double)(prof_now() - t0) * 1e-3);
-    glview_log(line);
-done:
+    return 1;
+}
+
+int rainfx_glass_maps(RainGlassModel *g, RainGlassMaps *out) {
+    RgTexel *tx;
+    float *dist, pad = 0.01f, lo[3], hi[3], lc[3] = {0, 0, 0}, lr;
+    uint8_t *buf[5];
+    int k, ok, N = RG_MAP, en = 0;
+    uint64_t t0 = prof_now();
+    char line[200];
+    double esum = 0.0;
+    if (!g || !out) return 0;
+    if (g->maps_made) {
+        *out = g->maps;
+        return 1;
+    }
+    tx = calloc((size_t)N * N, sizeof(RgTexel));
+    dist = malloc((size_t)N * N * sizeof(float));
+    for (k = 0; k < 5; k++) buf[k] = malloc((size_t)N * N * 4);
+    ok = tx && dist && buf[0] && buf[1] && buf[2] && buf[3] && buf[4];
+    if (ok) {
+        for (k = 0; k < 3; k++) {
+            lo[k] = g->lo[k] - pad;
+            hi[k] = g->hi[k] + pad;
+        }
+        lr = maps_lift_zone(g, lc);
+        maps_rasterise(g, tx, lc, lr);
+        maps_edge_distance(tx, dist);
+        maps_dilate(tx);
+        maps_texels(g, tx, dist, buf, lo, hi, &esum, &en);
+        ok = maps_textures(g, buf);
+    }
+    if (ok) {
+        memcpy(g->maps.lo, lo, sizeof(lo));
+        memcpy(g->maps.hi, hi, sizeof(hi));
+        g->maps.s = g->s;
+        g->maps.kmean = g->kmean;
+        g->maps.area = g->area;
+        memcpy(g->maps.lift, lc, sizeof(lc));
+        g->maps.lift[3] = lr;
+        g->maps.open = g->open;
+        g->maps.expo = en > 0 ? (float)(esum / en) : 0.0f;
+        g->maps_made = 1;
+        *out = g->maps;
+        snprintf(line, sizeof(line), "rain on the cars: the windscreen's fixed maps made (%d x %d, %d triangles, %.1f ms)", N, N, g->ncorner / 3,
+                 (double)(prof_now() - t0) * 1e-3);
+        glview_log(line);
+    }
     free(tx);
     free(dist);
     for (k = 0; k < 5; k++) free(buf[k]);
@@ -1489,6 +1711,31 @@ void rainfx_glass_reset_wipers(RainGlassModel *g) {
     g->nwp = g->dnwp;
     g->own = 0;
     g->fperiod = 0.0f;
+}
+
+int rainfx_glass_windscreen(const RainGlassModel *g, float frame[12], float span[4], float *h, int n) {
+    int i, j;
+    WindscreenFrame f;
+    if (!g || !g->wgrid || n < 2) return 0;
+    /* (the wipers' windscreen too only beyond doubt) */
+    if (kept_screen_doubt(g, &f)) return 0;
+    memcpy(frame, g->wc, sizeof(g->wc));
+    memcpy(frame + 3, g->wx, sizeof(g->wx));
+    memcpy(frame + 6, g->wu, sizeof(g->wu));
+    memcpy(frame + 9, g->wn, sizeof(g->wn));
+    /* the glass's own extent: the grid's margins taken off (windscreen_heights) */
+    span[0] = g->wg0[0] + 0.05f;
+    span[1] = g->wg1[0] - 0.05f;
+    span[2] = g->wg0[1] + 0.08f;
+    span[3] = g->wg1[1] - 0.02f;
+    for (j = 0; j < n; j++) {
+        for (i = 0; i < n; i++) {
+            float x = span[0] + (span[1] - span[0]) * (float)i / (float)(n - 1);
+            float u = span[2] + (span[3] - span[2]) * (float)j / (float)(n - 1);
+            h[j * n + i] = wiper_height(g, x, u);
+        }
+    }
+    return 1;
 }
 
 int rainfx_glass_deduced(const RainGlassModel *g, RainWiper out[RAIN_WIPERS]) {
@@ -1641,10 +1888,10 @@ int rainfx_wipers_mesh(const RainGlassModel *g, const RainWiperNow *now, float *
         /* the blade (9 stations along the glass, 18 mm wide, 14 mm high) and the arm (from the pivot to the blade's
            middle, 2 cm over the glass, 14 mm wide, 12 mm high) */
         static const int stations[2] = {9, 2};
-        v3cross(w->axis, w->ref, z0);
+        v3_cross(z0, w->axis, w->ref);
         for (i = 0; i < 3; i++) dir[i] = ca * w->ref[i] + sa * z0[i];
-        v3cross(w->flat ? w->axis : g->wn, dir, side);
-        v3norm(side);
+        v3_cross(side, w->flat ? w->axis : g->wn, dir);
+        v3_unit(side, 1e-9f);
         for (j = 0; j < 2; j++) {
             int v0 = nv, st = stations[j];
             if (nv + st * 4 > cap) return ni;
@@ -1658,9 +1905,9 @@ int rainfx_wipers_mesh(const RainGlassModel *g, const RainWiperNow *now, float *
                     memcpy(base, q, sizeof(base));
                     lo = -hi;
                 } else {
-                    v3sub(q, g->wc, d);
-                    x = v3dot(d, g->wx);
-                    u = v3dot(d, g->wu);
+                    v3_sub(d, q, g->wc);
+                    x = v3_dot(d, g->wx);
+                    u = v3_dot(d, g->wu);
                     h = wiper_height(g, x, u);
                     for (m = 0; m < 3; m++) base[m] = g->wc[m] + g->wx[m] * x + g->wu[m] * u + g->wn[m] * h;
                 }
@@ -1704,14 +1951,12 @@ int rainfx_glass_cabin_holds(const float p[3]) {
            c[1] > G.maps.lo[1] - 0.3f;
 }
 
-void rainfx_glass_frame(int id, int inside, const float eye[3]) {
-    const RainFxNow *w = rainfx_now();
+/* The car's glass model this frame: the one seen lately (its maps made once, *reset then); none when it is not seen,
+   when the glass has been dry a minute or its maps failed (the backend's glass then let go of). */
+static RainGlassModel *glass_frame_model(int id, int inside, const RainFxNow *w, int *reset) {
     GfxRainGlass gg;
     RainGlassModel *g;
-    float dt = w->dt, vc[3], ac[3], air[3], down[3] = {0.0f, -1.0f, 0.0f}, gc[3], rv[3], v, la, c, Eg, A, ratio, n, open;
-    int k, reset = 0, emit;
-    static const float rate[4] = {40.0f, 5.0f, 2.5f, 0.5f};
-    if (!port_on(PORT_RAIN_WINDSCREEN) || !port_on(PORT_RAIN_CAR_WET) || !gfx_rain_able()) return;
+    float dt = w->dt;
     G.frame++;
     G.inside = inside;
     if (id != G.id) {
@@ -1730,20 +1975,25 @@ void rainfx_glass_frame(int id, int inside, const float eye[3]) {
             gfx_rain_glass(&gg);
             G.live = 0;
         }
-        return;
+        return 0;
     }
     if (!G.g) {
         if (!rainfx_glass_maps(g, &G.maps)) {
             G.failed = g;
-            return;
+            return 0;
         }
         G.g = g;
-        reset = 1;
+        *reset = 1;
         G.kin = 0;
         G.have_mouth = 0;
         memset(G.tm, 0, sizeof(G.tm));
     }
-    /* the car's velocity and accelerations from its places (world), smoothed */
+    return g;
+}
+
+/* The car's velocity and accelerations from its places (world), smoothed. */
+static void glass_kinematics(float dt) {
+    int k;
     if (dt > 0.0f) {
         if (G.kin) {
             float kv = 1.0f - expf(-dt / 0.05f), ka = 1.0f - expf(-dt / 0.15f);
@@ -1763,6 +2013,112 @@ void rainfx_glass_frame(int id, int inside, const float eye[3]) {
         }
         memcpy(G.kpos, G.pos, sizeof(G.kpos));
     }
+}
+
+/* The emission: the drops landing on the glass this frame, from the rain's intensity, the glass's exposure under the
+   open sky and the car's speed v through the falling rain. */
+static void glass_frame_emission(GfxRainGlass *gg, const RainFxNow *w, float v, float open) {
+    float dt = w->dt, c, Eg, A, ratio, n, la;
+    int emit;
+    c = w->I * 5.0f;
+    c = c < 0.0f ? 0.0f : c > 1.0f ? 1.0f : c;
+    Eg = 2.0f * G.maps.expo * open;
+    Eg = Eg > 1.0f ? 1.0f : Eg;
+    A = 2.0f * c / (c + 1.0f) * Eg;
+    ratio = sqrtf(w->fall * w->fall + v * v) / w->fall;
+    if (ratio < A) ratio = A;
+    n = ceilf((22500.0f + 45000.0f * A) * dt * (ratio > 1.0f ? 1.0f : ratio) / (gg->s * gg->s));
+    la = 120.0f * dt;
+    n *= la > 1.0f ? 1.0f : la;
+    emit = n < 1.0f ? (rg_unit() < n ? 1 : 0) : (int)n;
+    if (w->I <= 0.0f) emit = 0;
+    gg->emit = emit > RG_PLACES ? RG_PLACES : emit;
+    gg->ring = G.ring;
+    G.ring = (G.ring + gg->emit) % RG_PLACES;
+    gg->A = A;
+    gg->p_land = w->q * Eg;
+    gg->p_speed = (ratio - 1.0f) / ratio;
+    gg->p_fresh = 1.111f - 0.02f * v;
+    gg->p_fresh = gg->p_fresh < 0.0f ? 0.0f : gg->p_fresh > 1.0f ? 1.0f : gg->p_fresh;
+    gg->budget = (0.4f + 0.6f * (w->I > 1.0f ? 1.0f : w->I)) * 40000.0f;
+}
+
+/* The spray of the car ahead, and the share of the glass's box it covers. */
+static void glass_frame_spray(GfxRainGlass *gg) {
+    int k;
+    gg->nspray = splash_spray_near(G.pos, G.rot, G.vel, G.maps.lo, G.maps.hi, G.spray, RG_SPRAY);
+    gg->spray = G.spray;
+    {
+        float box = (G.maps.hi[0] - G.maps.lo[0]) * (G.maps.hi[2] - G.maps.lo[2]), st = 0.0f;
+        for (k = 0; k < gg->nspray; k++) {
+            float r = G.spray[k * 8 + 3], sh = 3.14159265f * r * r / (box > 0.01f ? box : 0.01f);
+            st += G.spray[k * 8 + 7] * (sh > 1.0f ? 1.0f : sh);
+        }
+        gg->up[3] = st > 1.0f ? 1.0f : st;
+    }
+}
+
+/* The breath (~Rain Breath Fog): the mouth 0.1 m ahead of the eye (the car's -z ahead), from the cockpit. */
+static void glass_frame_breath(GfxRainGlass *gg, int inside, const float eye[3], float v, float dt) {
+    int k;
+    if (inside && eye) {
+        float d[3];
+        for (k = 0; k < 3; k++) d[k] = eye[k] - G.pos[k];
+        to_car(G.rot, d, G.mouth);
+        G.mouth[2] -= 0.1f;
+        G.have_mouth = 1;
+    }
+    if (G.have_mouth && port_on(PORT_RAIN_BREATH_FOG)) {
+        const float b = 0.5f;
+        float ex, sp = 2.0f - 0.18f * v;
+        G.phase += dt * (3.14159265f * b + 1.5707963f * (1.0f - b));
+        G.phase = fmodf(G.phase, 6.2831853f);
+        ex = sinf(G.phase);
+        ex = 0.2f * (ex > 0.0f ? ex : 0.0f);
+        memcpy(gg->mouth, G.mouth, sizeof(G.mouth));
+        gg->mouth[3] = ex * (sp < 0.0f ? 0.0f : sp > 1.0f ? 1.0f : sp);
+    }
+}
+
+/* The wipers (~Rain Wipers): each its sweep's frame, its angle at the last frame and now (the backend wipes the whole
+   sector between them: no blade's place skipped however far it turned). */
+static void glass_frame_wipers(GfxRainGlass *gg, const RainGlassModel *g, int reset) {
+    int k;
+    RainWiper wp[RAIN_WIPERS];
+    RainWiperNow wn[RAIN_WIPERS];
+    int nw = rainfx_glass_wipers(g, wp), nn = nw > 0 ? rainfx_wipers_now(G.id, g, G.own_ok ? G.own : 0, wn) : 0;
+    if (nn < nw) nw = nn;
+    for (k = 0; k < nw; k++) {
+        float *b = &gg->wipe[k][0][0];
+        memcpy(b, wp[k].pivot, 3 * sizeof(float));
+        b[3] = wp[k].r0;
+        memcpy(b + 4, wp[k].axis, 3 * sizeof(float));
+        b[7] = wp[k].r1;
+        memcpy(b + 8, wp[k].ref, 3 * sizeof(float));
+        b[11] = wp[k].sweep;
+        b[12] = reset || !G.wseen ? wn[k].angle : G.wang[k];
+        b[13] = wn[k].angle;
+        b[14] = wp[k].half;
+        b[15] = wp[k].tol;
+        gg->wipe_line[k][0] = wp[k].off;
+        if (fabsf(b[13] - b[12]) > 1e-6f) gg->wipe_moving = 1;
+        G.wang[k] = wn[k].angle;
+    }
+    G.wseen = nw > 0;
+    gg->nwipe = nw;
+}
+
+void rainfx_glass_frame(int id, int inside, const float eye[3]) {
+    const RainFxNow *w = rainfx_now();
+    GfxRainGlass gg;
+    RainGlassModel *g;
+    float dt = w->dt, vc[3], ac[3], air[3], down[3] = {0.0f, -1.0f, 0.0f}, gc[3], rv[3], v, open;
+    int k, reset = 0;
+    static const float rate[4] = {40.0f, 5.0f, 2.5f, 0.5f};
+    if (!port_on(PORT_RAIN_WINDSCREEN) || !port_on(PORT_RAIN_CAR_WET) || !gfx_rain_able()) return;
+    g = glass_frame_model(id, inside, w, &reset);
+    if (!g) return;
+    glass_kinematics(dt);
     to_car(G.rot, G.vel, vc);
     to_car(G.rot, G.acc, ac);
     to_car(G.rot, down, gc);
@@ -1794,28 +2150,7 @@ void rainfx_glass_frame(int id, int inside, const float eye[3]) {
     }
     gg.open = open;
     gg.open_cockpit = G.maps.open && port_on(PORT_RAIN_CAR_DRIPS);
-    /* the emission */
-    c = w->I * 5.0f;
-    c = c < 0.0f ? 0.0f : c > 1.0f ? 1.0f : c;
-    Eg = 2.0f * G.maps.expo * open;
-    Eg = Eg > 1.0f ? 1.0f : Eg;
-    A = 2.0f * c / (c + 1.0f) * Eg;
-    ratio = sqrtf(w->fall * w->fall + v * v) / w->fall;
-    if (ratio < A) ratio = A;
-    n = ceilf((22500.0f + 45000.0f * A) * dt * (ratio > 1.0f ? 1.0f : ratio) / (gg.s * gg.s));
-    la = 120.0f * dt;
-    n *= la > 1.0f ? 1.0f : la;
-    emit = n < 1.0f ? (rg_unit() < n ? 1 : 0) : (int)n;
-    if (w->I <= 0.0f) emit = 0;
-    gg.emit = emit > RG_PLACES ? RG_PLACES : emit;
-    gg.ring = G.ring;
-    G.ring = (G.ring + gg.emit) % RG_PLACES;
-    gg.A = A;
-    gg.p_land = w->q * Eg;
-    gg.p_speed = (ratio - 1.0f) / ratio;
-    gg.p_fresh = 1.111f - 0.02f * v;
-    gg.p_fresh = gg.p_fresh < 0.0f ? 0.0f : gg.p_fresh > 1.0f ? 1.0f : gg.p_fresh;
-    gg.budget = (0.4f + 0.6f * (w->I > 1.0f ? 1.0f : w->I)) * 40000.0f;
+    glass_frame_emission(&gg, w, v, open);
     /* the rain's way against the car (world: falling, the car's velocity taken off), in the car's frame */
     {
         float rw[3] = {-G.vel[0], -w->fall - G.vel[1], -G.vel[2]}, l;
@@ -1829,61 +2164,9 @@ void rainfx_glass_frame(int id, int inside, const float eye[3]) {
     memcpy(gg.air, air, sizeof(air));
     gg.air[3] = v;
     gg.up[1] = 1.0f;
-    /* the spray of the car ahead */
-    gg.nspray = splash_spray_near(G.pos, G.rot, G.vel, G.maps.lo, G.maps.hi, G.spray, RG_SPRAY);
-    gg.spray = G.spray;
-    {
-        float box = (G.maps.hi[0] - G.maps.lo[0]) * (G.maps.hi[2] - G.maps.lo[2]), st = 0.0f;
-        for (k = 0; k < gg.nspray; k++) {
-            float r = G.spray[k * 8 + 3], sh = 3.14159265f * r * r / (box > 0.01f ? box : 0.01f);
-            st += G.spray[k * 8 + 7] * (sh > 1.0f ? 1.0f : sh);
-        }
-        gg.up[3] = st > 1.0f ? 1.0f : st;
-    }
-    /* the breath (~Rain Breath Fog): the mouth 0.1 m ahead of the eye (the car's -z ahead), from the cockpit */
-    if (inside && eye) {
-        float d[3];
-        for (k = 0; k < 3; k++) d[k] = eye[k] - G.pos[k];
-        to_car(G.rot, d, G.mouth);
-        G.mouth[2] -= 0.1f;
-        G.have_mouth = 1;
-    }
-    if (G.have_mouth && port_on(PORT_RAIN_BREATH_FOG)) {
-        const float b = 0.5f;
-        float ex, sp = 2.0f - 0.18f * v;
-        G.phase += dt * (3.14159265f * b + 1.5707963f * (1.0f - b));
-        G.phase = fmodf(G.phase, 6.2831853f);
-        ex = sinf(G.phase);
-        ex = 0.2f * (ex > 0.0f ? ex : 0.0f);
-        memcpy(gg.mouth, G.mouth, sizeof(G.mouth));
-        gg.mouth[3] = ex * (sp < 0.0f ? 0.0f : sp > 1.0f ? 1.0f : sp);
-    }
-    /* the wipers (~Rain Wipers): each its sweep's frame, its angle at the last frame and now (the backend wipes the
-       whole sector between them: no blade's place skipped however far it turned) */
-    {
-        RainWiper wp[RAIN_WIPERS];
-        RainWiperNow wn[RAIN_WIPERS];
-        int nw = rainfx_glass_wipers(g, wp), nn = nw > 0 ? rainfx_wipers_now(G.id, g, G.own_ok ? G.own : 0, wn) : 0;
-        if (nn < nw) nw = nn;
-        for (k = 0; k < nw; k++) {
-            float *b = &gg.wipe[k][0][0];
-            memcpy(b, wp[k].pivot, 3 * sizeof(float));
-            b[3] = wp[k].r0;
-            memcpy(b + 4, wp[k].axis, 3 * sizeof(float));
-            b[7] = wp[k].r1;
-            memcpy(b + 8, wp[k].ref, 3 * sizeof(float));
-            b[11] = wp[k].sweep;
-            b[12] = reset || !G.wseen ? wn[k].angle : G.wang[k];
-            b[13] = wn[k].angle;
-            b[14] = wp[k].half;
-            b[15] = wp[k].tol;
-            gg.wipe_line[k][0] = wp[k].off;
-            if (fabsf(b[13] - b[12]) > 1e-6f) gg.wipe_moving = 1;
-            G.wang[k] = wn[k].angle;
-        }
-        G.wseen = nw > 0;
-        gg.nwipe = nw;
-    }
+    glass_frame_spray(&gg);
+    glass_frame_breath(&gg, inside, eye, v, dt);
+    glass_frame_wipers(&gg, g, reset);
     gg.seed = (float)(rg_rand() & 0xFFFFFFu);
     gfx_rain_glass(&gg);
     G.live = 1;

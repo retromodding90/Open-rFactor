@@ -1,4 +1,5 @@
-/* SPDX-License-Identifier: GPL-3.0-or-later */
+/* SPDX-License-Identifier: MPL-2.0 */
+/* Copyright (c) 2026 retromodding90 and the Open-rFactor contributors */
 /* The game's own content: a path's lookup in the list (stocklist.h). Two binary searches over the tables of
    stocklist_names.c: the path among the folders, else its folder among them and its name among that folder's files. */
 #include "stocklist.h"
@@ -10,7 +11,8 @@
 
 static const char *const k_trees[] = {"rFm", "GameData/Vehicles", "GameData/Locations", "GameData/Talent"};
 
-static unsigned up(unsigned c) {
+/* c as the keys write it: a letter in capitals, '\\' made '/' */
+static unsigned upper_slash(unsigned c) {
     return c >= 'a' && c <= 'z' ? c - 32 : c == '\\' ? '/' : c;
 }
 
@@ -18,7 +20,7 @@ static unsigned up(unsigned c) {
 static int cmp_key(const char *key, size_t n, const char *s) {
     size_t i;
     for (i = 0; i < n; i++) {
-        unsigned a = (unsigned char)key[i], b = up((unsigned char)s[i]);
+        unsigned a = (unsigned char)key[i], b = upper_slash((unsigned char)s[i]);
         if (a != b) return a < b ? -1 : 1;
     }
     return s[n] ? -1 : 0;
@@ -71,7 +73,7 @@ static int normalise(const char *rel, char *out, size_t cap, size_t *len, size_t
         if (nseg >= max || at + n + 2 > cap) return -1;
         if (nseg) out[at++] = '/';
         starts[nseg++] = at;
-        for (k = 0; k < n; k++) out[at++] = (char)up((unsigned char)p[k]);
+        for (k = 0; k < n; k++) out[at++] = (char)upper_slash((unsigned char)p[k]);
         p += n;
     }
     out[at] = 0;
@@ -87,7 +89,7 @@ static int tree_depth(const char *key, const size_t *starts, int nseg) {
         int depth = strchr(tr, '/') ? 2 : 1;
         size_t n = strlen(tr), i;
         if (nseg < depth) continue;
-        for (i = 0; i < n && up((unsigned char)tr[i]) == (unsigned char)key[i]; i++) {
+        for (i = 0; i < n && upper_slash((unsigned char)tr[i]) == (unsigned char)key[i]; i++) {
         }
         if (i == n && (key[n] == '/' || key[n] == 0)) return depth;
     }

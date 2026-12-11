@@ -1,4 +1,8 @@
-/* SPDX-License-Identifier: GPL-3.0-or-later */
+/* SPDX-License-Identifier: MPL-2.0 */
+/* Copyright (c) 2026 retromodding90 and the Open-rFactor contributors */
+/* The game's Bink videos through FFmpeg (bink.h). Written from FFmpeg's documented API (avformat.h, avcodec.h); the
+   game's own use of binkw32.dll is in spec_pc_video 9.15 (one frame at a time, the first sound track, back to the
+   first frame after the last). */
 #include "bink.h"
 
 #include "common.h"
@@ -16,17 +20,15 @@
 #include <stdlib.h>
 #include <string.h>
 
-/* The game's Bink videos through FFmpeg (bink.h). Written from FFmpeg's documented API (avformat.h, avcodec.h); the
-   game's own use of binkw32.dll is in spec_pc_video 9.15 (one frame at a time, the first sound track, back to the
-   first frame after the last). */
-
 #define IO_BUFFER (32 * 1024)
 
 /* libavutil's transforms of doubles and of 32-bit integers (tx_double.c, tx_int32.c) serve nothing of Bink's (its sound
    uses the float ones), yet libavutil's tx.c names their two lists of codelets, which brings both files into the program
    with their tables: 12.6 MiB of zeroed static memory (on the Vita, the program's own memory) and their code. The two
    lists are given here, empty: the linker then takes nothing from those files (they are the only names tx.c takes from
-   them), and av_tx_init finds no transform of those types, as for any type it lacks. FFmpeg's source is not changed. */
+   them), and av_tx_init finds no transform of those types, as for any type it lacks. FFmpeg's source is not changed.
+   On the PC, whose libavutil is a DLL beside rfpc.exe (cmake/ffmpeg.cmake), the DLL keeps its own lists: these two
+   serve only the Vita's static link. */
 const void *const ff_tx_codelet_list_double_c[] = {0};
 const void *const ff_tx_codelet_list_int32_c[] = {0};
 

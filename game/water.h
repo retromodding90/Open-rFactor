@@ -1,9 +1,5 @@
-/* SPDX-License-Identifier: GPL-3.0-or-later */
-#pragma once
-
-#include <stddef.h>
-#include <stdint.h>
-
+/* SPDX-License-Identifier: MPL-2.0 */
+/* Copyright (c) 2026 retromodding90 and the Open-rFactor contributors */
 /* The standing water of a track (~Standing Water, port.h; PORTING "Standing water, puddles and aquaplaning (port
    choices)"; spec_meteo 16.4). Not the game's: its rain is a wetness of 0 to 1 (weather.h), without a depth of water.
 
@@ -32,11 +28,16 @@
    wetness off the path w_off (their volume times its fall, empty when it is 0); the wheels throw out the water above
    the texture in their way (the tyre's width times the distance times that depth, each step). The physics reads the
    depth under a wheel (water_depth, read only: the steps' workers too); the drawing reads a texture of it. */
+#pragma once
 
-/* The version of what water_build makes and of the cache's layout (track.c's key); 6 since 2 December 2026 (the map of
-   the ground's ponds, WaterBuildIn pond_max and ponds_off). WATER_RECORD_VERSION: the replays' water records' (a pond's
-   share of its volume by its number; the map's hash guards the numbers), kept while their layout is. */
-#define WATER_VERSION 6u
+#include <stddef.h>
+#include <stdint.h>
+
+/* The version of what water_build makes and of the cache's layout (track.c's key); 7 (the roofs and the shade of every
+   instance, whatever Track Detail; 6 the map of the ground's ponds, WaterBuildIn pond_max and ponds_off).
+   WATER_RECORD_VERSION: the replays' water records' (a pond's share of its volume by its number; the map's hash guards
+   the numbers), kept while their layout is. */
+#define WATER_VERSION 7u
 #define WATER_RECORD_VERSION 5u
 /* A tile's side, in cells (the map is kept by tiles; the drawing's atlas takes one tile a slot). */
 #define WATER_TILE 16
@@ -60,7 +61,7 @@
 enum { WATER_IN = 1, WATER_PAVED = 2 };
 /* ~Dry Line and ~Sun Drying (below): the sun's horizon is kept per block of 2 x 2 cells (a tile's 8 x 8 blocks), in
    WATER_SUN_DIRS directions from the world's +x toward +z, each the scenery's steepest rise seen there as 255 t / (1 +
-   t), t its tangent (track.c water_horizon_build). */
+   t), t its tangent (track_water.c water_horizon_build). */
 #define WATER_SUN_DIRS 16
 #define WATER_BLOCKS (WATER_TILE_CELLS / 4)
 #define WATER_LAT_NONE 255
@@ -78,7 +79,8 @@ typedef struct WaterBuildIn {
     const uint8_t *lat;
     const uint8_t *horizon;
     /* The map of the ground (track.c, no AIW's corridor): pond_max the deepest a depression may be to hold a pond (m; 0
-       no limit: the corridor's map); ponds_off 1: no pond at all (cells wider than the choice's: track.c water_load). */
+       no limit: the corridor's map); ponds_off 1: no pond at all (cells wider than the choice's: track_water.c
+       water_load). */
     float pond_max;
     int ponds_off;
 } WaterBuildIn;
@@ -252,7 +254,6 @@ int water_dry_any(void);
    game's track off the map or without ~Sun Drying), and the share of the sun over it (0..1, 1 without ~Sun Drying). */
 float water_surface_wet(float x, float z);
 float water_surface_temp(float x, float z);
-float water_surface_sunlit(float x, float z);
 /* 1 when some cell is wetter than 0.01 (the wet look reads the surface). */
 int water_surface_any(void);
 /* 1 when the surface is present and every cell of it is dry (0): what the wheels read there is 0, as a dry weather's

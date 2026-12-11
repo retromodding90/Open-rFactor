@@ -1,11 +1,5 @@
-/* SPDX-License-Identifier: GPL-3.0-or-later */
-#pragma once
-
-#include "plat.h"
-
-#include <stddef.h>
-#include <stdint.h>
-
+/* SPDX-License-Identifier: MPL-2.0 */
+/* Copyright (c) 2026 retromodding90 and the Open-rFactor contributors */
 /* BitTorrent's mainline DHT (BEP 5: Kademlia over UDP, its KRPC messages in bencoding; BEP 32: IPv6), written for the port
    (docs/MULTIPLAYER.md, step 4; manual, "The Internet list (step 4)"): the network every BitTorrent program shares,
    used by the port to find its servers without any service of its own. A node keeps a routing table of the nodes it
@@ -17,6 +11,12 @@
    into a fixed table of at most DHT_TOKENS values, nothing is allocated from what a message says, and a message out of
    the rules is dropped and counted. Only addresses pass between the DHT and the rest of the port, never information: a
    server's information comes from the server, asked directly (spec_multijoueur 3.2). */
+#pragma once
+
+#include "plat.h"
+
+#include <stddef.h>
+#include <stdint.h>
 
 #define DHT_ID 20          /* a node's identifier and a key: 160 bits */
 #define DHT_K 8            /* nodes per bucket, the closest nodes a lookup ends on */
@@ -145,8 +145,6 @@ int dht_seen_addrs(const Dht *d, PlatAddr *out, int max);
    one made from ip, or ip is a local network's (10/8, 172.16/12, 192.168/16, 169.254/16, the loopback), which BEP 42
    leaves free; dht_bep42_id: the identifier made from ip and rnd (its last byte), the other bits rest's. */
 int dht_bep42_ok(const uint8_t id[DHT_ID], const uint8_t ip[4]);
-/* IPv6's (BEP 42: the address's first 8 bytes masked with 0x0103070f1f3f7fff; fe80::/10, fc00::/7 and ::1 left free). */
-int dht_bep42_ok6(const uint8_t id[DHT_ID], const uint8_t ip[16]);
 void dht_bep42_id(const uint8_t ip[4], uint8_t rnd, const uint8_t rest[DHT_ID], uint8_t out[DHT_ID]);
 
 /* The bencoding reader alone (tools/netfuzz): 1 when data is one well-formed value within the bounds above. */

@@ -1,8 +1,5 @@
-/* SPDX-License-Identifier: GPL-3.0-or-later */
-#pragma once
-
-#include <stdint.h>
-
+/* SPDX-License-Identifier: MPL-2.0 */
+/* Copyright (c) 2026 retromodding90 and the Open-rFactor contributors */
 /* Work split between cores (port tool, not in the game; PORTING "Platform layer and the port's choices per platform"
    and "Simulation spread over several threads"): a pool of worker threads, each bound to a core, each with its own
    queue of work. Built on the platform's threads and semaphores (plat.h), so it is the same on every machine: three
@@ -12,6 +9,9 @@
    to keep: no sum shared between items, no game_rand() in them). The workers take the calling thread's state
    (thread_state_get: rounding of the floating point unit, the game's generator) at each piece of work.
    Used by the steps (simthread.h, stage E). One producer per pool: every call from the same thread. */
+#pragma once
+
+#include <stdint.h>
 
 typedef struct Jobs Jobs;
 
@@ -22,6 +22,9 @@ Jobs *jobs_create(const char *name, int workers, int first_core, int stack_bytes
 /* Runs fn(arg, item) for item 0 .. count-1 over the workers and the calling thread, the items taken as the threads
    come; returns once all are done. */
 void jobs_run(Jobs *jobs, void (*fn)(void *arg, int item), void *arg, int count);
+/* As jobs_run, fn also told the thread that runs the item (lane 0 the calling thread, k the pool's k-th worker): each
+   thread its own scratch. The items are handed out in their order: a thread's items come in increasing order. */
+void jobs_run_lanes(Jobs *jobs, void (*fn)(void *arg, int item, int lane), void *arg, int count);
 /* A cycle of work put while the calling thread goes on. jobs_open wakes the workers, which then wait for work without
    sleeping (call it a little before the first jobs_push: the wake-up is hidden behind the caller's own work; jobs_push
    opens the cycle itself otherwise). jobs_push runs fn(arg, item, lane) on worker seq modulo workers (lane = that + 1),

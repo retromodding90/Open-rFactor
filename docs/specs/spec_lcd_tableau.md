@@ -36,7 +36,7 @@ Certainty: **H** high, **M** medium. "Pen" means a position passed to the text d
    - AI or remote car, engine running: pages 0, 1 and 6 normal; pages 2 to 5 replaced by "Pit Menu
      N/A", "Vehicle Status N/A", "Driving Aids N/A" or "Extra Info N/A".
    - Replay, instant replay included: empty display. **H**
-5. **In the port** (Corrected on 22 November 2026: the port of 12 November 2026; the LCD was ported on 13 November 2026, manual "LCD display of the dashboard": `cockpit.c` `cockpit_lcd` draws the seven pages, with "N/A" and the power rule, §11 and §12 speak of the port's LCD; kept as history), `cockpit.c` draws only a partial version of page 0, whatever the page. Missing are
+5. **In the port** (Corrected on 22 November 2026: the port of 12 November 2026; the LCD was ported on 13 November 2026, manual "LCD display of the dashboard": `cockpit_displays.c` `cockpit_lcd` draws the seven pages, with "N/A" and the power rule, §11 and §12 speak of the port's LCD; kept as history), `cockpit.c` draws only a partial version of page 0, whatever the page. Missing are
    pages 1 to 6, the "N/A", the power rule, the rounding of the game's positions and the drawing at each frame
    without rounding of the stopwatch (§9).
 
@@ -515,7 +515,7 @@ Corrected on 22 November 2026: this is the state of 12 November 2026, before the
   …), which prevents the LCD from reusing them. Differences noted in passing:
   - `page_extra` writes the rpm without a thousands separator (`8500` instead of `8,500`);
   - the cut of the names of the standings removes one character at the first iteration instead of two.
-- `race.c` (`race_offscreen`):
+- `race_draw.c` (`race_offscreen`):
   - the instruments are updated only in the cockpit camera;
   - "powered" = rpm > 1;
   - in replay (`rp_view`), the display stays powered;
@@ -570,7 +570,7 @@ Corrected on 22 November 2026: this is the state of 12 November 2026, before the
    default `LCD00.BMP` is compared with the material name **with** its extension (`same_name` today removes
    the extension on both sides).
 
-### `race.c` (`race_offscreen`)
+### `race_draw.c` (`race_offscreen`)
 9. **The game's power**:
    - player: the **ignition**. It goes to 1 when getting into the car (starter), is inverted with the command `Ignition`
      and stays at 1 if the engine stalls. An access to the ignition in the physics is needed, for example `phys_ignition()`
@@ -671,7 +671,7 @@ Corrected on 22 November 2026: this is the state of 12 November 2026, before the
 - **Frame of page 2** [H] (uncertainty 1 of §10 resolved): the lines of `sub_5D75D0` are drawn under the state word
   0x100 (`sub_5FEC20`: neither blending nor alpha test), in colour 0. The pixels of the frame become (0, 0, 0, 0) in the face.
   The cockpit's material then reads this face like any texture: black if it ignores the alpha, transparent or cut out if it
-  takes it. Port (`cockpit.c` `frame_line`): colour 0, alpha written as it is on both paths (processor and GPU);
+  takes it. Port (`cockpit_displays.c` `frame_line`): colour 0, alpha written as it is on both paths (processor and GPU);
   before, alpha 255.
 - **Animated LCD of an AI of another model** [H] (point of §11 done): one instrument set per loaded cockpit model
   (`cockpit.c`: `CockpitSet`, cockpitinfo, faces, fonts, pictures and handles per set; material handles per set in

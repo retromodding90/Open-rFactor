@@ -1,15 +1,7 @@
-/* SPDX-License-Identifier: GPL-3.0-or-later */
-#pragma once
-
-#include "nethash.h"
-#include "netzip.h"
-#include "plat.h"
-
-#include <stddef.h>
-#include <stdint.h>
-
-/* A mod archive sent whole, the same at the end (docs/MULTIPLAYER.md, "The downloads' speed"; the author's decision of
-   2 December 2026; netzip.h for the layout and its rules). Its map: the pieces of netzip_pieces in the file's order,
+/* SPDX-License-Identifier: MPL-2.0 */
+/* Copyright (c) 2026 retromodding90 and the Open-rFactor contributors */
+/* A mod archive sent whole, the same at the end (docs/MULTIPLAYER.md, "The downloads' speed"; the author's decision;
+   netzip.h for the layout and its rules). Its map: the pieces of netzip_pieces in the file's order,
    each with its place, its count, its kind and the SHA-256 of its bytes; the whole file's SHA-256; the SHA-256 of the
    directory's bytes (from the directory to the end: the same for two copies of the same archive). The map travels as a
    blob of the downloads' flow, checked against the SHA-256 the server announces for it; each piece is checked against
@@ -18,6 +10,14 @@
    The client builds the archive in its file's order, each piece from where it has its bytes: the same piece (count and
    SHA-256) of another archive of its own (its map made the same way: netarc_digest), the part a download that stopped
    kept (its journal), or the server's stream. */
+#pragma once
+
+#include "nethash.h"
+#include "netzip.h"
+#include "plat.h"
+
+#include <stddef.h>
+#include <stdint.h>
 
 #define NET_ARC_PIECES (1u << 20) /* pieces of one archive at most (a mod of 100,000 files and 40 GiB: about 220,000) */
 #define NET_ARC_REC 48            /* a piece's record in the map's blob */
@@ -57,6 +57,17 @@ typedef struct NetArcMap {
    the maps (plat_cache_dir()/netdl/<the path's FNV-1a>.map: a header, the map's blob, checked against its SHA-256):
    state 2 at once, nothing read again (a mod of 40 GiB is hashed once, not at each start). */
 void netarc_map_begin(NetArcMap *m, const char *path, int strict);
+/* The map of the archive at path from the cache of the maps alone: 1 (state 2) when one was made for the same file; else
+   0, state 4, its size and date read (0 and why "it cannot be read" when the file cannot be). */
+int netarc_map_cached(NetArcMap *m, const char *path, int strict);
+/* The client's map of one of its own archives for the pieces it may take from it (docs/MULTIPLAYER.md, "The downloads'
+   speed"), its layout alone read (the directory, then each kept member's local header): the pieces of the members keep()
+   takes, as netzip_pieces gives them in the whole file, each with its SHA-256; nothing else of the file read (a member
+   of a compressed size none of the server's archives has gives one of their pieces only when it grew at its end, and an
+   archive of 47 GiB is not read through for that). m as netarc_map_cached left it (state 4, its size and date); then
+   state 2 with those pieces only (a map of part of the file: never saved nor sent), or 4 (why) when the file cannot be
+   read or *run became 0. */
+void netarc_map_some(NetArcMap *m, int (*keep)(const NetZipMember *zm, void *ctx), void *ctx, const volatile int *run);
 /* Makes the map a slice of at most *budget bytes read (taken from it); 1 done (state 2, 3 or 4), 0 not yet. */
 int netarc_map_step(NetArcMap *m, uint64_t *budget);
 /* Writes a made map (state 2) into the cache of the maps. */

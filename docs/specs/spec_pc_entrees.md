@@ -660,7 +660,7 @@ gear shift out of about five. Nothing new to read in the exe: the rule is in §1
    outside the Esc box) have anything to do with it. Simulated pad (`window.txt`, `xpad press B` / `X` held 7 to 20 frames,
    40 to 120 ms): 50 presses seen, **16** gears shifted; after the fix, 50 out of 50 (30 out of 30 at 2,500 frames/s, without
    vertical synchronisation; 40 out of 40 for presses of a single frame).
-3. **The fixed port** (`main.c`, `step_commands`): Shift Up, Shift Down and Neutral (and the port's reverse) give
+3. **The fixed port** (`main_cmdtest.c`, `step_commands`): Shift Up, Shift Down and Neutral (and the port's reverse) give
    their held bytes; the direction is made like the game (both together: nothing, or neutral and direction 2 with
    `Alternate Neutral Activation`) at each frame where the game would have a step (its own is 1/360 s: at least one per frame
    up to 360 frames per second), and the request goes at the first step of 1/60 s of the next frame that has one; the commands read once per frame of a frame without a step wait for the next frame that has one (the

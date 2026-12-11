@@ -349,7 +349,7 @@ Relation 0 or 1, car clearly alongside (`0,5·W < |lat| < 2,75·W`):
 
 ## 3. Comparison with `game/ai.c`
 
-Corrected on 22 November 2026: today `ai.c` has some 13,300 lines and the pack is ported (manual "AI: ported blocks", **Pack**): `traffic_step` (one step of traffic per car: ceilings and bounds reset, then each neighbour by its place), `keep_gap` (the gap keeping of 4.9, with the walk of `spec_peloton2.md` §1.6), the overtaking with the free distance per side and per lateral step, the side by side, the pit lane and the multi-line AIW (`aiw_lines`); the line numbers and verdicts below are those of the time of the reading, kept as history; the function names that still exist (`pace_now`, `scale_aggression`, `ai_tick`) are authoritative.
+Corrected on 22 November 2026: today `ai_traffic.c` has some 13,300 lines and the pack is ported (manual "AI: ported blocks", **Pack**): `traffic_step` (one step of traffic per car: ceilings and bounds reset, then each neighbour by its place), `keep_gap` (the gap keeping of 4.9, with the walk of `spec_peloton2.md` §1.6), the overtaking with the free distance per side and per lateral step, the side by side, the pit lane and the multi-line AIW (`aiw_lines`); the line numbers and verdicts below are those of the time of the reading, kept as history; the function names that still exist (`pace_now`, `scale_aggression`, `ai_tick`) are authoritative.
 
 The lines are those read during the writing (file of about 4,600 lines, being edited elsewhere at the same time). The function names are authoritative.
 
@@ -533,7 +533,7 @@ Copy `p2_jerks`, against the real game's race 043 (Montreal, `OWChallenge06`, th
 - The scoring stream's positions are one AI tick ahead of the telemetry's clock: the player's own scoring position is its telemetry position 0.025 s later, in every row of 043. The gaps are measured with the other cars' positions taken 0.025 s earlier.
 - Read again: `sub_4251F0` (the disassembly of its root at 0x42534C–0x425477: the root returned into the argument slot, τ_r = τ − len(W₀)/v, V* = v_o − R(W) + v − 1), `sub_420DE0`, `sub_421210` (the slot's acceleration trend is the other's 0x57C8), `sub_425CC0` (0x57C8 = 0.2 (|V + A| − |V|), A the 40 Hz object's acceleration of its last pass: the force summed in the pass over the mass, `sub_598880`), the tick's order (`sub_4625A0`: every car's waypoint step, the running order, every controller `sub_4318C0`, then every car's physics in `sub_4441B0` → `sub_443F20` → `sub_5A7520`): as the port.
 - **The drafting term (`sub_593CF0`)**, found: (V_l² − (V_l − W·a)²) k_t / m, V_l the car's speed along its axis a, W its wake (air) vector, k_t the tables' drag coefficient (0x37F4): the drag the wake takes away. The game subtracts it from the deceleration at each step of the braking walk (`sub_429D50` at 0x42B003–0x42B018, so from b = 0x3E98 too), from the coast band of the pedals (`sub_4217B0`) and, with several driving lines, a quarter of it from V_c (`sub_42D9D0`). The port takes none of it (0 alone, so the comparisons with the car alone never showed it). In a wake it lowers the walk's deceleration: the walk brakes sooner and the gap keeping's safety distance (β ∝ 1/b) is longer. Not ported here (the sign convention of W·a and each of its readers to settle).
-- **The drafting term settled and ported** (27 November 2026, copy `p2_ai8`, the disassembly of `sub_593CF0` at 0x593CF0–0x593D3A): a is the third column of the object's matrix (+0x287C, +0x2888, +0x2894: the matrix by rows at +0x2874, so the car's z axis in the world), V_l its velocity's component along that axis (+0x28C4, the third of the velocity in the car's axes at +0x28BC), W the mean of its two wake samples (+0x3308, world air speed), k_t × (1/m) the object's +0x37F4 and +0x28DC; V_l and W·a are taken along the same axis, so V_l − W·a is the air's speed along the car and the term, the drag the wake takes away, is positive for a car in another's wake and 0 for a car alone (W = 0). Its three readers: the braking walk's step (0x42B00F: the step's deceleration less the term, the first step's into b at +0x3E98 while it is unset), the pedals' coasting band (`sub_4217B0` at 0x42181E and 0x421858: k_t V_l² / m less the term, at least 0.05) and, with more than one driving line (+0x3EB4 over 1) and V_c over 0.0001, V_c less 0.25 × the term (`sub_42D9D0` at 0x42E9CB). Port: `ai.c` `drafting` (the controller and the walk, through `WalkIn.draft`), `plan_walk`, the pedals' block, the pack's V_c.
+- **The drafting term settled and ported** (27 November 2026, copy `p2_ai8`, the disassembly of `sub_593CF0` at 0x593CF0–0x593D3A): a is the third column of the object's matrix (+0x287C, +0x2888, +0x2894: the matrix by rows at +0x2874, so the car's z axis in the world), V_l its velocity's component along that axis (+0x28C4, the third of the velocity in the car's axes at +0x28BC), W the mean of its two wake samples (+0x3308, world air speed), k_t × (1/m) the object's +0x37F4 and +0x28DC; V_l and W·a are taken along the same axis, so V_l − W·a is the air's speed along the car and the term, the drag the wake takes away, is positive for a car in another's wake and 0 for a car alone (W = 0). Its three readers: the braking walk's step (0x42B00F: the step's deceleration less the term, the first step's into b at +0x3E98 while it is unset), the pedals' coasting band (`sub_4217B0` at 0x42181E and 0x421858: k_t V_l² / m less the term, at least 0.05) and, with more than one driving line (+0x3EB4 over 1) and V_c over 0.0001, V_c less 0.25 × the term (`sub_42D9D0` at 0x42E9CB). Port: `ai_walk.c` `drafting` (the controller and the walk, through `WalkIn.draft`), `plan_walk`, the pedals' block, the pack's V_c.
 
 
 ## 9. Complement of 23 November 2026 (night): the human player in the pit lane, and the car following a car that slows down in the lane [H]
@@ -586,7 +586,7 @@ brake soon and hard enough". Copy `p2_jerks` (outputs `lf01.txt` to `lf03.txt`, 
 
 ### 9.3 The port before (rfvita 04f7191)
 
-- `race.c` `step_field` gave the human player's car to the AI only out of the pits (`g_in_pits` 0, from the `XPITIN` line
+- `race_session.c` `step_field` gave the human player's car to the AI only out of the pits (`g_in_pits` 0, from the `XPITIN` line
   to the `XPITOUT` line and at the garage): in the lane no AI car saw him (neither the pack, nor the file, nor the gap
   keeping). That is the collision the user saw: the AI car following him kept Vp up to him.
 - The permission to leave the stall and to leave the garage looked at the human player on the track (out of the pits) and
@@ -594,8 +594,8 @@ brake soon and hard enough". Copy `p2_jerks` (outputs `lf01.txt` to `lf03.txt`, 
 
 ### 9.4 Port (rfvita, branch `lanefollow`, 23 November 2026): the game's rule
 
-- `race.c` `step_field` gives the AI the human player's place while he drives, the pit lane and the garage included, and
-  `push_race_control` tells it whether he is in the pits (`AiRace.player_in_pits`). `ai.c` `ai_tick` keeps two places:
+- `race_session.c` `step_field` gives the AI the human player's place while he drives, the pit lane and the garage included, and
+  `push_race_control` tells it whether he is in the pits (`AiRace.player_in_pits`). `ai_tick.c` `ai_tick` keeps two places:
   the pack's (`drive_pos`, everywhere) and the other rules' (`player_pos`, on the track only, as before: the caution's
   file, the formation, the wake, the slow player's marks).
 - The pack (`gather_near`) takes the human player in the lane, except with his point R within √3 m of his garage spot or

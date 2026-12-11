@@ -1,10 +1,12 @@
-/* SPDX-License-Identifier: GPL-3.0-or-later */
+/* SPDX-License-Identifier: MPL-2.0 */
+/* Copyright (c) 2026 retromodding90 and the Open-rFactor contributors */
 /* The port's rain on the cars: each car's map of its wetness seen from above and its block for the lit programs
    (rainfx.h rainfx_car_block). Drawing only: nothing here is read by the simulation. */
 #include "rainfx.h"
 
 #include "glview.h"
 #include "port.h"
+#include "scalar.h"
 #include "water.h"
 
 #include <math.h>
@@ -33,10 +35,6 @@ static unsigned g_frame;
 static double g_frame_clock = -1.0;
 static double g_said = -1.0e30;
 
-static float sat(float x) {
-    return x < 0.0f ? 0.0f : x > 1.0f ? 1.0f : x;
-}
-
 /* The updates' pace by the car's level of detail (its distance / 8 m): every frame, then every 2, 3, 4, 10 frames. */
 static int rc_pace(float dist) {
     int level = (int)(dist / 8.0f);
@@ -44,7 +42,7 @@ static int rc_pace(float dist) {
 }
 
 /* A cell's wetness w moved on by dt seconds under an exposure e: drying slowly below half (0.0025/s), faster above
-   by running off (0.02/s); wetting toward 0.8 e at 0.1/s (sat((0.8 e - w) 200) of it); in steps of at most a quarter
+   by running off (0.02/s); wetting toward 0.8 e at 0.1/s (clamp01((0.8 e - w) 200) of it); in steps of at most a quarter
    second (a car not drawn for minutes catches up in at most 64 of them). */
 static float rc_step(float w, float e, float dt) {
     int n = (int)ceilf(dt / 0.25f), i;
@@ -56,7 +54,7 @@ static float rc_step(float w, float e, float dt) {
         w -= (w < 0.5f ? 0.0025f : 0.02f) * h;
         if (w < 0.0f) w = 0.0f;
         if (target > w) {
-            w += sat((target - w) * 200.0f) * 0.1f * h;
+            w += clamp01((target - w) * 200.0f) * 0.1f * h;
             if (w > target) w = target;
         }
     }
@@ -79,14 +77,14 @@ static float rc_mean(const RainCarMap *m) {
 /* One update of car slot m: dt seconds of the sky's clock. */
 static void rc_update(RainCarMap *m, int id, const RainCarIn *in, float dt) {
     const RainFxNow *now = rainfx_now();
-    float wet_i = sat(10.0f * now->I), cap = 1.0f - now->D, splash = 0.0f, wxz[4][2], wd[4];
+    float wet_i = clamp01(10.0f * now->I), cap = 1.0f - now->D, splash = 0.0f, wxz[4][2], wd[4];
     float y = in->hi[1];
     int x, z, k, nw = id >= 0 ? water_car_wheels(id, wxz, wd) : 0;
     /* its own wheels' water thrown on its sides and its floor: the deepest under them, at speed (the spray's) */
     if (nw > 0) {
         float deep = 0.0f;
         for (k = 0; k < nw; k++) deep += wd[k];
-        splash = sat(0.8f * sat(250.0f * deep * 0.001f)) * sat(fabsf(m->speed) / 15.0f);
+        splash = clamp01(0.8f * clamp01(250.0f * deep * 0.001f)) * clamp01(fabsf(m->speed) / 15.0f);
     }
     for (z = 0; z < RC_SIDE; z++) {
         float cz = m->box[1] + ((float)z + 0.5f) / ((float)RC_SIDE * m->box[3]);
@@ -140,7 +138,7 @@ int rainfx_car_block(int id, const RainCarIn *in, GfxRainCar *out) {
     if (!m->started) {
         /* a car first seen: as wet as its place is (the session started in the rain, or on a wet track), its speed
            unknown */
-        float e = sat(10.0f * fmaxf(now->I, now->W)) * 0.8f;
+        float e = clamp01(10.0f * fmaxf(now->I, now->W)) * 0.8f;
         for (i = 0; i < RC_SIDE * RC_SIDE; i++) m->w[i] = fminf(e, 1.0f - now->D);
         memcpy(m->pos, in->pos, sizeof(m->pos));
         m->clock = now->clock;
@@ -192,13 +190,13 @@ int rainfx_car_block(int id, const RainCarIn *in, GfxRainCar *out) {
     out->k[2] = map ? 2.0f : 1.0f;
     out->k[3] = now->E;
     out->d[0] = now->I;
-    /* the glass's drops left out (the tiled maps' on the glass: vk_prog.c car_rain, class 1) seen from inside the car,
-       and wherever its glass holds the windscreen's water (its own drops, vk_glass.c) */
+    /* the glass's drops left out (the tiled maps' on the glass: vk_prog_glsl.c car_rain, class 1) seen from inside the
+       car, and wherever its glass holds the windscreen's water (its own drops, vk_glass.c) */
     out->d[2] = in->inside || in->glass_water ? 1.0f : 0.0f;
     if (port_on(PORT_RAIN_CAR_DROPS)) {
         /* the drops (~Rain Car Drops, 7.5): their strength; the car's frame turned with its speed, in steps of a sixth
            of 200 km/h either way, each step's angle sign(x) (sqrt|x| + |x|) / 2 rad, the two about the speed blended
-           by sat(3 frac(s) - 1) */
+           by clamp01(3 frac(s) - 1) */
         float ds = port_value(PORT_RAIN_CAR_DROPS), s = m->speed * 3.6f / 200.0f, s0, a0, a1;
         if (s > 1.0f) s = 1.0f;
         if (s < -1.0f) s = -1.0f;
@@ -208,15 +206,15 @@ int rainfx_car_block(int id, const RainCarIn *in, GfxRainCar *out) {
         a1 = ceilf(s) / 6.0f;
         a0 = (a0 < 0.0f ? -1.0f : 1.0f) * (sqrtf(fabsf(a0)) + fabsf(a0)) * 0.5f;
         a1 = (a1 < 0.0f ? -1.0f : 1.0f) * (sqrtf(fabsf(a1)) + fabsf(a1)) * 0.5f;
-        out->d[1] = sat(ds);
-        out->d[3] = sat(3.0f * (s - s0) - 1.0f);
+        out->d[1] = clamp01(ds);
+        out->d[3] = clamp01(3.0f * (s - s0) - 1.0f);
         out->rot[0] = cosf(a0);
         out->rot[1] = sinf(a0);
         out->rot[2] = cosf(a1);
         out->rot[3] = sinf(a1);
     }
     /* ~Rain Wipers: its wipers for the wiped arcs on its glass seen from outside (10.4: the drops come back on an arc as
-       the time since the blade passed it grows, vk_prog.c car_wipe) */
+       the time since the blade passed it grows, vk_prog_glsl.c car_wipe) */
     if (in->glass) {
         RainWiper wp[RAIN_WIPERS];
         RainWiperNow wn[RAIN_WIPERS];
@@ -238,7 +236,7 @@ int rainfx_car_block(int id, const RainCarIn *in, GfxRainCar *out) {
     }
     if (map) {
         for (i = 0; i < RC_SIDE * RC_SIDE; i++) {
-            uint32_t b = (uint32_t)(sat(m->w[i] * strength) * 255.0f + 0.5f);
+            uint32_t b = (uint32_t)(clamp01(m->w[i] * strength) * 255.0f + 0.5f);
             out->map[i >> 2] |= b << ((i & 3) * 8);
         }
     }

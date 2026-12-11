@@ -1,16 +1,16 @@
-/* SPDX-License-Identifier: GPL-3.0-or-later */
-#pragma once
-
-#include "netproto.h"
-
-#include <stddef.h>
-
+/* SPDX-License-Identifier: MPL-2.0 */
+/* Copyright (c) 2026 retromodding90 and the Open-rFactor contributors */
 /* The multiplayer's session (docs/MULTIPLAYER.md, step 2; the game's rule: spec_multijoueur): a server (the host: it
    also drives) or a client, over the port's protocol (netproto.h) and reliable layer (netrel.h), on the machine's UDP
    sockets (plat.h). Who decides what is the game's (spec_multijoueur 12): each machine simulates the cars it drives
    and sends their states; the host simulates its own car and the AI, runs the session, relays every car; every machine
    shows the cars it does not simulate as remote cars (netcar.h). All of it runs on the main thread, in net_frame, between
    the frames' steps (none runs then); the steps read the remote cars through ai.c's remote source, at their own clock. */
+#pragma once
+
+#include "netproto.h"
+
+#include <stddef.h>
 
 enum { NET_ROLE_NONE = 0, NET_ROLE_HOST = 2, NET_ROLE_CLIENT = 3 };
 
@@ -28,17 +28,19 @@ void net_set_log(NetLogFn fn);
    session, once it may be driven), "mpchat=TEXT@T" (a chat line T s into the session), "mpkick=T" (the host boots the
    first client T s in; "mpkickname=NAME" that client), "mpleave=T" (a client leaves T s in), "mpsilent=T0,T1" (a client
    sends no state of its car between those session clocks), "mpsay=K,T,TEXT" (a chat line or a command typed when the
-   session of kind K reaches its clock T; several allowed; TEXT "#press:KIND": that button of the pages pressed, "#next": the host monitor's Next Session), "mpaitoggle" (the server's Allow AI Toggle 1), "mppass=TEXT"
+   session of kind K reaches its clock T; several allowed; TEXT "#press:KIND": that button of the pages pressed,
+   "#next": the host monitor's Next Session, "#page:", "#row:", "#shot:": apps.h apps_mp_test_say), "mpaitoggle" (the
+   server's Allow AI Toggle 1), "mppass=TEXT"
    (the password a join answers with), "mpride=T" (a spectator's Passenger Select on the first client's car at the session's
    clock T), "mpswap=T[,V]" (the driver's Driver Hot Swap at T; with V the first moment from T the car is above V km/h), "mpquit=S" (the run ends S s of real time after its session
-   began); "mpjoin=lan"
+   began), "mpready=T" (the driver says Ready at the race's clock T while its start waits, ~MP Ready Start); "mpjoin=lan"
    with "mplan" joins the LAN search's first server. The pages' scripts are main.c's "mpcreatetest" and "mpjointest". A
    test run binds every socket to the loopback (127.0.0.1) only: nothing leaves the machine and no firewall prompt is
    raised. */
 void net_test_read(const char *text);
 /* The client's server gone (its host left, a boot, the connection lost) while its join was accepted: 1 once, 5 s after
    "Connection lost" was said; main.c then leaves the session for the main menu, as the game's network frame does
-   (sub_533310, spec_multijoueur 8.8.1). */
+   (spec_multijoueur 8.8.1). */
 int net_session_lost(void);
 /* The program ends: the session closed, the router's ports given back (waited for, 1.5 s at most), the DHT's caches
    written (main.c's leave). */
@@ -76,9 +78,36 @@ int net_downloads_served(void);
 void net_server_texts_set(const char *name, const char *password, const char *motd);
 
 int net_role(void);
+
+/* The race's start when every driver is ready (port choice ~MP Ready Start, protocol 23; net_ready.c, docs/MULTIPLAYER.md
+   "The start when every driver is ready"): the server's wait as this machine follows it. */
+typedef struct NetReadyView {
+    int state;     /* NET_START_* (netproto.h) */
+    int countdown; /* the server's countdown, s */
+    int counted;   /* the drivers waited for */
+    int ready;     /* those ready */
+    float left;    /* s to the countdown's end (0 past it) */
+    float go_in;   /* s until the cars go to the grid: every driver ready, the game's own start less 3 s; else left */
+    int own;       /* this machine's driver: -1 not waited for (a spectator, none), 0 not ready, 1 ready */
+} NetReadyView;
+/* 1 while this machine follows a wait for its race's start (its outcome included), v filled. */
+int net_ready_view(NetReadyView *v);
+/* A slot's driver: -1 not waited for, 0 not ready, 1 ready (the dedicated server's window). */
+int net_ready_slot(int slot);
+/* This machine's driver says he is ready (1) or not (0): the READY button. */
+void net_ready_set(int ready);
+/* The race's DRIVE before the outcome: 1 when it is held (the driver said ready, left at the monitor until every driver
+   gets in at once). */
+int net_ready_hold_drive(void);
+/* The server: 1 while its race's start waits for its drivers (and 3 s after the outcome, every car in place). */
+int net_ready_wait(void);
 int net_active(void);
 /* The machine's player car's slot in the session (the server's numbering, 0..104), -1 none. */
 int net_own_slot(void);
+/* A client: the car its driver follows in the queue as the server's race control last said for this session (protocol
+   24): 0 none, 1 a car (*ai: its AI index here), 2 the safety car; *file his file (1 the single file's), *file0 the
+   first file in use. */
+int net_follow_view(int *ai, int *file, int *file0);
 /* A client without a car of its own in the session: a spectator, or a passenger (spec_multijoueur 6); a player's
    server whose host gave his car at a hot swap and rides it (step 5's rest). */
 int net_spectating(void);
@@ -111,9 +140,9 @@ void net_frame(void);
 
 /* The LAN search (spec_multijoueur 3.2): QUERY to the query ports, the answers listed (net_list_*). */
 void net_lan_search(void);
-/* The server list refreshed as the JOIN tab and Refresh do (spec_multijoueur 3.2, sub_535950): the LAN search, the
-   favourites asked, and with Multiplayer Enum Type 1 (the Internet) and the port choice ~Internet List the DHT's
-   Internet list (netfind.h: the servers already seen, every shard of the key), all at once. */
+/* The server list refreshed as the JOIN tab and Refresh do (spec_multijoueur 3.2): the LAN search, the favourites
+   asked, and with Multiplayer Enum Type 1 (the Internet) and the port choice ~Internet List the DHT's Internet list
+   (netfind.h: the servers already seen, every shard of the key), all at once. */
 void net_list_refresh(void);
 /* The server list's note on the Internet list (its first start from the public nodes, its cache, the servers it could
    not reach): 1 a line given. */
@@ -124,7 +153,6 @@ int net_test_list(void);
    (the router asked with ~Router Port) and reached from another port node; the game's texts on the page's message line.
    "mpreach" (test): pressed at the menus. */
 void net_hosting_test(void);
-int net_test_reach(void);
 void net_add_server(const char *address);
 /* The list's sorts (the column buttons, Game List Sort Method 0 name, 1 ping, 2 circuit, 3 players, 4 series; click 1: a
    button pressed, the game's toggle), its update under way, its Stop. */
@@ -168,13 +196,13 @@ void net_cross(int vslot, int line, double crossing, float into, int lap, float 
 /* "mpgap" (test): each frame, every remote car as the frame draws it at the frame's game clock t: "mpgap drawn s=SLOT
    t=T p=X,Y,Z" (tools/netgap.py: the gap to its own machine's car and the frame-to-frame jumps). */
 void net_gap_drawn(double t);
-/* An effect of this machine's car (race.c's fx_record, vfx.h VfxRecord; car 0 the player, 1 + i the AI car i): its compact
-   state, backfire or wall skid at the session clock t, sent to the other machines (protocol 15) when the car is this
-   machine's own; nothing otherwise. */
+/* An effect of this machine's car (race_weather.c's fx_record, vfx.h VfxRecord; car 0 the player, 1 + i the AI car i):
+   its compact state, backfire or wall skid at the session clock t, sent to the other machines (protocol 15) when the
+   car is this machine's own; nothing otherwise. */
 void net_fx_local(int car, int kind, double t, const uint8_t *state, int n, const float *wall);
-/* A change of this machine's car's damage (race.c's dents_take, physics.h PhysDent and PhysHub; car 0 the player, 1 + i
-   the AI car i): kind 0 its body's operations, kind 1 its hubs, sent to the other machines (protocol 20) when the car is
-   this machine's own; nothing otherwise. Called by the steps; net_frame sends them. */
+/* A change of this machine's car's damage (race_replay.c's dents_take, physics.h PhysDent and PhysHub; car 0 the
+   player, 1 + i the AI car i): kind 0 its body's operations, kind 1 its hubs, sent to the other machines (protocol 20)
+   when the car is this machine's own; nothing otherwise. Called by the steps; net_frame sends them. */
 void net_damage_local(int car, const NetDamage *d);
 /* A remote car's crossings received, for ai.c (on the steps' thread: what net_frame queued). 1 one taken: its line and
    the crossing's local clock. */
@@ -186,8 +214,6 @@ int net_chat_send(const char *text);
 /* A Quick Chat line (the commands Quick Chat #1-#12): sent as a chat line, at most one every 0.667 s (spec_multijoueur
    4.2); the line's trailing spaces left out. */
 void net_quick_chat(const char *text);
-/* The last chat lines for the pages' boxes (0 newest). */
-int net_chat_line(int i, char *out, size_t cap);
 /* Passengers and hot swaps (spec_multijoueur 6.2): Passenger Select on a client watching a car (its field entry ai), and
    Driver Hot Swap (1 handled: in a multiplayer session; a player's server's host too, his own car). */
 void net_passenger_select(int ai_index);
@@ -228,6 +254,10 @@ void net_host_ports(int *game, int *query);
    - net_system_message: a line of the server's to every machine (shown here too);
    - net_slot_view: a slot's car (1 used): this machine's (local), its role (NET_VR_*), its AI index here (-1 none), the
      client driving it (net_peer_view's place, -1 none), its driver's name;
+   - net_ai_room: 1 while the AI cars this machine runs in the session (the server's AI) are fewer than
+     Multiplayer.ini's Maximum AI;
+   - net_slot_named: the slot a word of a command names (an administrator's, the server window's Boot and Ban): its
+     number (0..104), else its driver's name, case aside (the rest of the line from there); -1 none;
    - net_admins_possible: 1 when the server can have administrators (Admin Password, SuperAdminPassword, or a key of
      admin_keys.txt);
    - net_flow_rates: the last stats window's flow out and in as measured (bytes a second: the session's datagrams and
@@ -253,6 +283,8 @@ int net_peer_view(int k, NetPeerView *out);
 void net_peer_tell(int k, const char *line);
 void net_system_message(const char *text);
 int net_slot_view(int s, NetSlotView *out);
+int net_ai_room(void);
+int net_slot_named(const char *arg);
 int net_admins_possible(void);
 void net_flow_rates(double *out, double *in);
 const char *net_build(void);
@@ -272,8 +304,6 @@ void net_grid_edited(void);
 
 /* The slots for the pages and the logs: a slot's driver, vehicle, role (NET_VR_*), its node's ping (ms, -1). */
 int net_slot_info(int slot, char *name, size_t ncap, char *veh, size_t vcap, int *role, int *ping);
-/* The local AI index that shows a slot's car (-1 the machine's own player, or none). */
-int net_slot_ai(int slot);
 
 /* Test word "mpgap": each car this machine simulates at each of its steps' clocks ("mpgap own") and each car it shows
    at each 40 Hz tick ("mpgap shown": its shown pose, the age of the state it came from, the latency), for

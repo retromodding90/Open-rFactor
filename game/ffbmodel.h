@@ -1,8 +1,5 @@
-/* SPDX-License-Identifier: GPL-3.0-or-later */
-#pragma once
-
-#include "physics.h"
-
+/* SPDX-License-Identifier: MPL-2.0 */
+/* Copyright (c) 2026 retromodding90 and the Open-rFactor contributors */
 /* The port's force feedback model (port choice ~Force Feedback Model, PC 1, Vita 0; PORTING "Force feedback: the port's
    model"): the torque the steering wheel feels, computed at every step of the player's multibody car from what the
    step gives each front wheel (physics.h, PhysFfbStep), then mapped to the device's range. Pure functions with their
@@ -19,6 +16,9 @@
    force at the contact), the scrub radius (the longitudinal force at the contact), the load (the normal force at the
    wheel's centre about the inclined axis), the patch's twist (below), and what the steering bar holds besides them
    (the legs' forces on the carriers, the steered bodies' weight and inertia: the bar's moment less the others). */
+#pragma once
+
+#include "physics.h"
 
 /* The patch's twist, the one effort of the steering the game's tyre does not have (its forces act at one point): at a
    standstill a turning wheel twists its contact patch, which resists as a torsion spring until the patch slides; rolling
@@ -88,8 +88,8 @@ float ffbm_reference(const PhysFfbRef *ref, float wheel_half);
    to silence the game's force for the plugin's, and the port has no plugin). */
 float ffbm_level(float torque, float full, float gain, int *clip);
 /* Force per car (PORTING "Force feedback: the same force from one car to another"): the car's torque (N m) that the
-   level 1 stands for, each car's real force (the automatic force per car of 29 November 2026, every car brought to the
-   same share of the wheel, was removed on 30 November 2026 by the maintainer's decision). ref the car's reference (its
+   level 1 stands for, each car's real force (the automatic force per car, every car brought to the
+   same share of the wheel, was removed by the maintainer's decision). ref the car's reference (its
    torque at the grip's limit, through the rotation it is driven with), held what the driver holds of it with its power
    steering (ref without one), mult the HDV's SteeringFFBMult (the game's multiplier of the car's force: spec_pc_entrees
    5.4, 5.5; 0, a car made for a force feedback plugin, taken as 1), wheel_nm the wheel's peak torque when known (the
@@ -113,16 +113,15 @@ float ffbm_full_m(float ref, float held, float mult, float wheel_nm, float stren
    y' = m tanh(y / m) + (1 - m) y. */
 float ffbm_min_force(float y, float m);
 
-/* ---- Real Feel (port choice ~Force Feedback Model 2, the PC's since 1 December 2026; PORTING "Force feedback: Real
-   Feel") ----
-   The rFactor 1 plugin RealFeelPlugin.dll (TechAde, 18 October 2011) as it behaves, from a reading of its machine code
-   for its behaviour only (nothing of it copied; the reading's notes stay outside the repository), with the standstill
-   model it took from Leo Bodnar's LeoFFB plugin. The game hands a force feedback plugin the player car's telemetry once every
-   four steps (1/90 s: the rack force of the step, spec_multicorps 9.3, the raw steering command, the speed, the front
-   wheels' grip and ground) and asks it, once a frame, for the steering's value in place of its own (spec_pc_entrees
-   5.4 point 9: input max x a in, a = the value given back over input max, held to [-1, 1]). Real Feel gives the rack
-   force over a constant of each car, its growth limited per call, mixed with the game's value, plus the standstill
-   model's force. Its settings are the player's RealFeelPlugin.ini (ffbm_rf_general, ffbm_rf_car), read, never written. */
+/* ---- Real Feel (port choice ~Force Feedback Model 2, the PC's; PORTING "Force feedback: Real Feel") ---- The rFactor
+   1 plugin RealFeelPlugin.dll (TechAde 2011) as it behaves, from a reading of its machine code for its behaviour only
+   (nothing of it copied; the reading's notes stay outside the repository), with the standstill model it took from Leo
+   Bodnar's LeoFFB plugin. The game hands a force feedback plugin the player car's telemetry once every four steps (1/90
+   s: the rack force of the step, spec_multicorps 9.3, the raw steering command, the speed, the front wheels' grip and
+   ground) and asks it, once a frame, for the steering's value in place of its own (spec_pc_entrees 5.4 point 9: input
+   max x a in, a = the value given back over input max, held to [-1, 1]). Real Feel gives the rack force over a constant
+   of each car, its growth limited per call, mixed with the game's value, plus the standstill model's force. Its
+   settings are the player's RealFeelPlugin.ini (ffbm_rf_general, ffbm_rf_car), read, never written. */
 typedef struct FfbRfSet {
     int on;            /* RealFeelIsOn */
     float input_max;   /* SteerForceInputMax: the controller file's input max the value is made for (11,500) */
@@ -182,21 +181,21 @@ enum {
 };
 int ffbm_rf_key(FfbRfSet *s, int key, char *msg, size_t cap);
 
-/* ---- the player: what the wheel receives, at the device's rate (ffb.c's thread; the harness's closed loop) ----
-   The steps of a frame arrive at once, a frame after their clocks (ffb_frame runs after them); the player walks their
-   clock with the real time, one ingest interval behind the newest step (that interval measured plus twice its spread)
-   and interpolates between the two steps around it. live 1 (the port's): the wheel's angle read at each tick (u_live,
-   the command it gives) closes the loop at the device's rate, not a frame or two later. What the car gives at an angle
-   x of its steering is the steps' base plus their stiffness times how far it moved since the step read it, dT/du
-   (x - u_step), the tyres' damping of the steering on its rate since the step (dT/d(du/dt) (dx/dt - du_step/dt)), and
-   each patch twisted by its own rate (FfbTwist); the steps' delay then holds only what does not hang on the wheel (the
-   car's answer, the road). That car sits behind the steering's compliance (the coupling of ffbp_wheel: a spring and a
-   damper made for the wheel's acceleration and the loop's delay), x the rack's side, solved at each tick; the wheel
-   feels the coupling, plus the column's damping on its own rate (ffbp_damping). A wheel let go thus settles instead of
-   swinging on its own: a torque that grows with the angle and comes a delay late pushes the rim on as it turns back
-   (the parking stiffness on a light direct drive rim, 28 November 2026's model: 2.5 to 6 Hz at rest, a weave growing at
-   speed); the coupling holds what a wheel of that acceleration can hold across that delay, the slow torques as the car
-   gives them. live 0: the steps' total as it is, delayed (the model of 28 November 2026, kept for the comparisons). */
+/* ---- the player: what the wheel receives, at the device's rate (ffb.c's thread; the harness's closed loop) ---- The
+   steps of a frame arrive at once, a frame after their clocks (ffb_frame runs after them); the player walks their clock
+   with the real time, one ingest interval behind the newest step (that interval measured plus twice its spread) and
+   interpolates between the two steps around it. live 1 (the port's): the wheel's angle read at each tick (u_live, the
+   command it gives) closes the loop at the device's rate, not a frame or two later. What the car gives at an angle x of
+   its steering is the steps' base plus their stiffness times how far it moved since the step read it, dT/du (x -
+   u_step), the tyres' damping of the steering on its rate since the step (dT/d(du/dt) (dx/dt - du_step/dt)), and each
+   patch twisted by its own rate (FfbTwist); the steps' delay then holds only what does not hang on the wheel (the car's
+   answer, the road). That car sits behind the steering's compliance (the coupling of ffbp_wheel: a spring and a damper
+   made for the wheel's acceleration and the loop's delay), x the rack's side, solved at each tick; the wheel feels the
+   coupling, plus the column's damping on its own rate (ffbp_damping). A wheel let go thus settles instead of swinging
+   on its own: a torque that grows with the angle and comes a delay late pushes the rim on as it turns back (the parking
+   stiffness on a light direct drive rim 2026's model: 2.5 to 6 Hz at rest, a weave growing at speed); the coupling
+   holds what a wheel of that acceleration can hold across that delay, the slow torques as the car gives them. live 0:
+   the steps' total as it is, delayed (the model, kept for the comparisons). */
 /* ---- the target response, the same on every wheel (PORTING "Force feedback: the same response on every wheel") ----
    What a level asked of the wheel gives at its rim: linear from 0 to the soft clip's knee (0.6 of the range), no dead
    zone wider than the noise, flat (within 1 dB) from 0 to FFB_TARGET_BAND (twice the highest of the game's cars'
@@ -207,9 +206,9 @@ int ffbm_rf_key(FfbRfSet *s, int key, char *msg, size_t cap);
    taken as a high-end one (linear, no dead zone, no filter, no resonance, a clean 16-bit axis), its axis's noise then
    read by the thread itself (the second differences of its readings: a noisy axis is found without a calibration). */
 #define FFB_TARGET_BAND 40.0f /* Hz */
-/* The lowest resonance the notch cuts (30 November 2026): past the cars' front wheels' highest vertical mode (18.9 Hz),
-   so that its lag (2 (z_t - z_r) / w at low frequencies) stays out of the steering's band, where the loop crosses over
-   (a resonance found under it is not cut: the loop is made for the wheel as it is) */
+/* The lowest resonance the notch cuts: past the cars' front wheels' highest vertical mode (18.9 Hz), so that its lag (2
+   (z_t - z_r) / w at low frequencies) stays out of the steering's band, where the loop crosses over (a resonance found
+   under it is not cut: the loop is made for the wheel as it is) */
 #define FFB_NOTCH_MIN 20.0f /* Hz */
 #define FFB_CURVE_NODES 5
 extern const float ffb_curve_out[FFB_CURVE_NODES]; /* 0.1, 0.2, 0.3, 0.45, 0.6 of the wheel's force */
@@ -344,9 +343,8 @@ typedef struct FfbPlayer {
        adds (tau); its static curve inverted (dead, curve, ramp: the dead zone filled over the noise's width) and its
        response flattened (eq: its own filter's lead; notch: its resonance cut) */
     FfbWheelCalState wcs;
-    /* rule0 1: the rule of 29 November 2026, kept for the comparisons (the harness's LEGACY 1): the wheel's rate as
-       read, the loop made for the device's delay alone, the minimum force of before on the car's level, none of the
-       target's corrections */
+    /* rule0 1: the rule, kept for the comparisons (the harness's LEGACY 1): the wheel's rate as read, the loop made for
+       the device's delay alone, the minimum force of before on the car's level, none of the target's corrections */
     int rule0;
     /* the calibration's loop (ffbp_loop): the coupling's stiffness (1 the rule's: its damping as the square root, the
        margin's shape kept), the parking effort's cap (a share of the range the patches' sliding moment is brought to,
@@ -366,8 +364,7 @@ void ffbp_init(FfbPlayer *p, int live);
    wheel's half rotation a second: a tenth of the range for a turn from the centre to the lock in one second at the
    game's default 0.1; times share (~FFB Damping). The column's own, not the car's torque: the output max does not lower
    it; FFB Gain (the game's force slider) scales it with the level, as the device's gain scales the game's own damper
-   effect (spec_pc_entrees 18.2; 30 November 2026: before, it was made whole at the rim at any slider). After ffbp_wheel
-   and the level's mapping. */
+   effect (spec_pc_entrees 18.2). After ffbp_wheel and the level's mapping. */
 void ffbp_damping(FfbPlayer *p, float coef, float share);
 /* The wheel the loop drives (defaults 400 rad/s^2, 8 ms, the game's half range, 1): what the coupling is made for. The
    twists of the patches reach the wheel through the steering's compliance (the column, the rack, the tie rods, the
@@ -381,12 +378,12 @@ void ffbp_damping(FfbPlayer *p, float coef, float share);
    (spec_pc_entrees 18.2; the loop at its margin at 100 %, more stable below), but carried by the level itself: the
    device's own gain is asked at full (ffb.c), so that the slider acts alike whatever a wheel's firmware does with
    DirectInput's gains (the PID's rule puts it on the level, a firmware may put it on its force past its drive's curve,
-   or take it and do nothing with it: the PXN tester's, 30 November 2026, his 2 % harder than his 100 %). What corrects
-   the wheel's own behaviour (its dead zone, its curve, its software's spring and damping) is made on the level sent,
-   whole, never divided by the gain. */
+   or take it and do nothing with it: the PXN tester's, his 2 % harder than his 100 %). What corrects the wheel's own
+   behaviour (its dead zone, its curve, its software's spring and damping) is made on the level sent, whole, never
+   divided by the gain. */
 void ffbp_wheel(FfbPlayer *p, float accel, float tau, float half, float dev_gain);
-/* The level ffbp_tick returns carries the game's gain: the device's own is asked at full (the harness's wheels take
-   it so; 30 November 2026) */
+/* The level ffbp_tick returns carries the game's gain: the device's own is asked at full (the harness's wheels take it
+   so) */
 #define FFBP_LEVEL_CARRIES_GAIN 1
 /* The soft stop at the car's rotation (steering.h: the car's rotation inside the wheel's own, the axis scaled): past
    the full command (|u_ext| > 1) the wheel meets a spring towards the inside and a damper on its rate, made for the

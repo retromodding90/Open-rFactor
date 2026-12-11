@@ -1,5 +1,7 @@
-# SPDX-License-Identifier: GPL-3.0-or-later
-"""Compares two runs of the port tool "upsurvey" (game/apps.c apps_upgrade_survey): what each car's merged HDV became.
+# SPDX-License-Identifier: MPL-2.0
+# Copyright (c) 2026 retromodding90 and the Open-rFactor contributors
+"""Compares two runs of the port tool "upsurvey" (game/apps_surveys.c apps_upgrade_survey): what each car's merged HDV
+became.
 
     python -I tools/upsurvey_diff.py <before/upsurvey.txt> <after/upsurvey.txt> [--examples N] [--cars]
 

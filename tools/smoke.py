@@ -1,4 +1,5 @@
-# SPDX-License-Identifier: GPL-3.0-or-later
+# SPDX-License-Identifier: MPL-2.0
+# Copyright (c) 2026 retromodding90 and the Open-rFactor contributors
 """The PC smoke test: one headless run of rfpc.exe on a fresh copy of a profile, its log kept.
 
     python -I tools/smoke.py --exe dist/rfpc/rfpc.exe --userdata <frozen UserData> --log <out.txt> [options]

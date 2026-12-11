@@ -1,10 +1,5 @@
-/* SPDX-License-Identifier: GPL-3.0-or-later */
-#pragma once
-
-#include <stddef.h>
-
-#include "gfx.h"
-
+/* SPDX-License-Identifier: MPL-2.0 */
+/* Copyright (c) 2026 retromodding90 and the Open-rFactor contributors */
 /*
  * The port's dynamic sky (a function of the port, not of the game: the game has no sun, moon, stars or clouds of its
  * own but the pictures of the track's sky, spec_ciel 2.6; PORTING "Dynamic sky, clouds, weathers and storms (the
@@ -27,8 +22,13 @@
  * (gfx.h GfxProgFeat.sky); the Vita's backend makes none (the console keeps the game's sky: ~Dynamic Sky 0) but the
  * light sky's (~Light Sky, kind 8: sky_lite_params).
  */
+#pragma once
 
-/* The hour's astronomy, from the game's own sun (track.c tod_compute, spec_meteo 2.2): the sun's direction (towards
+#include <stddef.h>
+
+#include "gfx.h"
+
+/* The hour's astronomy, from the game's own sun (track_tod.c tod_compute, spec_meteo 2.2): the sun's direction (towards
    it, world, y up: the game's P with its true height), the world's axis U (to the celestial pole) and the frame's east
    E, the hour angle w H (rad), the year's fraction f, the hour (s after midnight); ok 0 without Latitude (no sun). */
 typedef struct SkySun {
@@ -81,8 +81,6 @@ void sky_tick(float dt, double session_t);
 /* A lightning of the storms (weather.c, spec_meteo 5.2) as it happens: its intensity 0..1, the delay of its storm's
    thunder in s (< 0 none): the bolt is put 343 m a second of that delay away (far beyond hearing without a thunder). */
 void sky_lightning(float intensity, float thunder_delay);
-/* The distance (m) of the last bolt whose thunder is due after `delay` s (the thunder's choice of sound). */
-float sky_thunder_distance(float delay);
 /* ~Sky Scene Light: the scene's colours of the hour (the game's, `game`) and the GDB's full day and night sets, made the
    sky's at the camera `eye`. */
 void sky_scene_light(const float eye[3], const SkyLight *game, const SkyLight *day, const SkyLight *night, SkyLight *out);
@@ -122,6 +120,8 @@ void sky_lite_prof_line(char *out, size_t cap);
    sky_cloud_shadow gives this frame's (world -> its coordinates along the sun to the ground, its texture), 0 none.
    sky_cloud_shadows_on: the choice on and the machine able (or not tried yet). */
 int sky_cloud_shadows_on(void);
+/* Its pipeline made while the track loads (track_sky.c), not at its first frame. */
+void sky_cloud_shadow_prepare(void);
 void sky_cloud_shadow_render(const float eye[3]);
 int sky_cloud_shadow(float world_to_map[16], unsigned *tex);
 /* ~True Cloud Shadows (docs/PORTING.md "Cloud shadows that follow the clouds (port choice)"): on (with ~Cloud Shadows,
@@ -146,9 +146,26 @@ void sky_fx_prof_line(char *out, size_t cap);
 /* The sky's effects over the world's picture this frame (~Sky Haze, ~Sun Shafts, ~Lens Flare, ~Auto Exposure, ~Sky
    Grading; docs/PORTING.md "The sky's effects (port choices)"): the main view's `views` pictures just drawn (rect: x,
    y, w, h each, y from the screen's bottom, in the order drawn: the centre last), given to the backend (gfx_post)
-   before the world's part of the frame ends, with the colour grading's inputs (inside: the camera in the car, race.c
-   race_camera_inside). Nothing without the dynamic sky and its light, or with every one off. */
+   before the world's part of the frame ends, with the colour grading's inputs (inside: the camera in the car,
+   race_cameras.c race_camera_inside). Nothing without the dynamic sky and its light, or with every one off. */
 void sky_post_frame(int views, const float *rect, int inside);
+/* At a load's end: the passes of the effects sky_post_frame will give made by the backend (gfx_post_prepare). */
+void sky_post_prepare(void);
+/* ~Sky Cloud Definition 2 or 4 (sky_picture.c): the dynamic sky's march at a reduced definition. sky_picture_begin,
+   before a main view opens on the screen (x, y from the top, w, h: its rectangle there), binds the picture the view's
+   dome is marched into and gives the view's rectangle in it (out: x, y from the top, w, h), 0 when the view keeps the
+   march (the choice at 1, the machine without its programs); sky_picture_end binds the screen again. In the view,
+   sky_picture_bind binds the program that lays the picture on the dome (kind 15), 0 without a picture for it;
+   sky_picture_done, the view ended. The program's text of kind 15. */
+int sky_picture_begin(float x, float y, float w, float h, int out[4]);
+void sky_picture_end(void);
+int sky_picture_bind(void);
+void sky_picture_done(void);
+size_t sky_picture_program_text(char *out, size_t cap);
+/* A test stepping by a fixed count ("steps=N"): the eye's adaptation and the grading's smoothing take the frames' own
+   N/60 s instead of the real time between them (the same pictures in two runs: tools/perf_bench.py --shots); 0 the
+   real time. */
+void sky_post_test_frame(float dt);
 /* The port's rain in the air (~Rain Streaks): sky_rain_streaks_on, the choice on and the machine able (or not tried
    yet: the game's drops are then not drawn, particles.c); sky_rain_draw, after a view's blended buckets (its depth
    tested): streaks on four cylinders about the eye along the drops' way, lit by the scene's ambient and sun, in its fog
@@ -187,8 +204,9 @@ void sky_status(char *out, size_t cap);
 /* Test word "skytest=C,K,S,A" (autotest.txt): coverage and kind forced (< 0 the weather's), a lightning every S s (S < 0:
    a bolt held on, -S seconds of thunder away toward the azimuth A, degrees from the world's x toward its z). */
 void sky_test(float coverage, float kind, float lightning_every, float azimuth);
-/* Test word "skylayers=M" (the dynamic sky's pictures, layer by layer): bit 1 SKYBOXI's own meshes left out (track.c
-   track_test_sky_layers), 2 the middle layer, 4 the high layer, 8 the low layer (the volume) and its shadows. */
+/* Test word "skylayers=M" (the dynamic sky's pictures, layer by layer): bit 1 SKYBOXI's own meshes left out
+   (track_sky.c track_test_sky_layers), 2 the middle layer, 4 the high layer, 8 the low layer (the volume) and its
+   shadows. */
 void sky_test_layers(int mask);
 /* Test word "skylayer=MC,MK,HC,HS": the middle layer's coverage and kind, the high layer's coverage and streaks forced
    (< 0: the session's regime's). */

@@ -33,7 +33,7 @@ Source: rFactor.exe 1.255 (32-bit PE, 2007), private copy of the IDA database. T
 | AI Max Load | PLR | PLR registry | 40000 N | load axis of the performance tables | missing |
 | AI Min Radius | PLR | PLR registry | 20 m | curvature axis of the speed table | missing |
 | AI Power Calibration | PLR | PLR registry | 7 | torque, gearbox, consumption according to S | gearbox only, without condition |
-| AI Realism | PLR | PLR registry | 0.5 | **aggression scale** and giving way | ported: `ai.c` `scale_aggression` reads `AI Realism` (default 0.5), and the giving way × (1 − Realism) (Corrected on 22 November 2026: this said the port reads a key `AI Aggression`) |
+| AI Realism | PLR | PLR registry | 0.5 | **aggression scale** and giving way | ported: `ai_field.c` `scale_aggression` reads `AI Realism` (default 0.5), and the giving way × (1 − Realism) (Corrected on 22 November 2026: this said the port reads a key `AI Aggression`) |
 
 ---
 

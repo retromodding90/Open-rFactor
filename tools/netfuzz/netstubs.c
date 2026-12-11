@@ -1,4 +1,5 @@
-/* SPDX-License-Identifier: GPL-3.0-or-later */
+/* SPDX-License-Identifier: MPL-2.0 */
+/* Copyright (c) 2026 retromodding90 and the Open-rFactor contributors */
 /* What netfuzz's targets of step 4 link against without the platform: game/netgate.c's sockets (never called by its
    readers, which are all the fuzz reaches) and common.c's str_copy. */
 #include "plat.h"

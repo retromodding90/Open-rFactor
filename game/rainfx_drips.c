@@ -1,4 +1,5 @@
-/* SPDX-License-Identifier: GPL-3.0-or-later */
+/* SPDX-License-Identifier: MPL-2.0 */
+/* Copyright (c) 2026 retromodding90 and the Open-rFactor contributors */
 /* The drops leaving the wet cars (~Rain Car Drips): the port's own, after a clean-room behaviour spec of a known rain
    effect (docs/PORTING.md "Rain on the cars (the port's own, after a clean-room spec)", the spec's 12.2). Not the game's:
    rFactor 1.255 has no water on its cars. Drawing only: they read the weather, the cars' drawn places and wetness maps,
@@ -12,9 +13,11 @@
 #include "glview.h"
 #include "port.h"
 #include "prof.h"
+#include "scalar.h"
 #include "shaders.h"
 #include "sky.h"
 #include "track.h"
+#include "vec3.h"
 #include "water.h"
 
 #include <math.h>
@@ -93,20 +96,12 @@ static struct {
     unsigned frames, born, rings_born, drawn, from_glass;
 } D = {.rng = 0x7D1C3A95u};
 
-static float sat(float x) {
-    return x < 0.0f ? 0.0f : x > 1.0f ? 1.0f : x;
-}
-
 /* The drips' own sequence (xorshift32), never the game's. */
 static float dr_rnd(void) {
     D.rng ^= D.rng << 13;
     D.rng ^= D.rng >> 17;
     D.rng ^= D.rng << 5;
     return (float)(D.rng >> 8) * (1.0f / 16777216.0f);
-}
-
-static float dot3(const float *a, const float *b) {
-    return a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
 }
 
 /* car space -> world (the rows of rot are the car's axes) */
@@ -173,7 +168,7 @@ static void tri_normal(const float *a, const float *b, const float *c, float *n,
     n[0] = u[1] * w[2] - u[2] * w[1];
     n[1] = u[2] * w[0] - u[0] * w[2];
     n[2] = u[0] * w[1] - u[1] * w[0];
-    l = sqrtf(dot3(n, n));
+    l = sqrtf(v3_dot(n, n));
     *area = 0.5f * l;
     if (l > 1e-12f)
         for (k = 0; k < 3; k++) n[k] /= l;
@@ -186,9 +181,60 @@ static int in_wheel(const RainDripModel *m, const float *p) {
         int k;
         if (!(m->wheel[w][3] > 0.0f)) continue;
         for (k = 0; k < 3; k++) d[k] = p[k] - m->wheel[w][k];
-        if (dot3(d, d) < r * r) return 1;
+        if (v3_dot(d, d) < r * r) return 1;
     }
     return 0;
+}
+
+/* The part's edges: each triangle's three, by their ends' places to the millimetre; its size in cap. */
+static EdgeKey *edge_table(const RainExpoPart *pp, int nt, int *cap_out) {
+    EdgeKey *tab;
+    int t, cap = 1;
+    while (cap < nt * 6) cap <<= 1;
+    tab = calloc((size_t)cap, sizeof(*tab));
+    if (!tab) return 0;
+    for (t = 0; t < nt; t++) {
+        int e;
+        for (e = 0; e < 3; e++) {
+            int32_t a[3], b[3];
+            uint32_t h;
+            int at;
+            qpos(pp->verts + (size_t)pp->idx[t * 3 + e] * 8, a);
+            qpos(pp->verts + (size_t)pp->idx[t * 3 + (e + 1) % 3] * 8, b);
+            edge_order(a, b);
+            h = edge_hash(a, b);
+            for (at = (int)(h & (uint32_t)(cap - 1));; at = (at + 1) & (cap - 1)) {
+                EdgeKey *k = &tab[at];
+                if (!k->used) {
+                    memcpy(k->a, a, sizeof(a));
+                    memcpy(k->b, b, sizeof(b));
+                    k->tri = t;
+                    k->used = 1;
+                    break;
+                }
+                if (!memcmp(k->a, a, sizeof(a)) && !memcmp(k->b, b, sizeof(b))) {
+                    /* shared: the second triangle's index kept as a negative mark past the first's */
+                    k->used = 2 + t;
+                    break;
+                }
+            }
+        }
+    }
+    *cap_out = cap;
+    return tab;
+}
+
+/* The other triangle that shares triangle t's edge from qa to qb (ends in edge_order), or -1 when none does. */
+static int edge_other_triangle(const EdgeKey *tab, int cap, const int32_t *qa, const int32_t *qb, int t) {
+    uint32_t h = edge_hash(qa, qb);
+    int at;
+    for (at = (int)(h & (uint32_t)(cap - 1)); tab[at].used; at = (at + 1) & (cap - 1)) {
+        if (!memcmp(tab[at].a, qa, 3 * sizeof(*qa)) && !memcmp(tab[at].b, qb, 3 * sizeof(*qb))) {
+            if (tab[at].used >= 2) return tab[at].tri == t ? tab[at].used - 2 : tab[at].tri;
+            return -1;
+        }
+    }
+    return -1;
 }
 
 /* The surfaces facing up (a triangle's normal 0.5 or more up) under 0.8 m over the model's lowest point, and the edges
@@ -220,38 +266,8 @@ RainDripModel *rainfx_drips_model(const RainExpoIn *in, const float wheel[4][4],
             if (!pp->verts || !pp->occluder || pp->inside || pp->wheel || pp->icount < 3) continue;
             nt = pp->icount / 3;
             for (t = 0; t < 3 * nt; t++) seed += (uint32_t)pp->idx[t] * 2654435761u;
-            /* the part's edges: each triangle's three, by their ends' places to the millimetre */
-            cap = 1;
-            while (cap < nt * 6) cap <<= 1;
-            tab = calloc((size_t)cap, sizeof(*tab));
+            tab = edge_table(pp, nt, &cap);
             if (!tab) continue;
-            for (t = 0; t < nt; t++) {
-                int e;
-                for (e = 0; e < 3; e++) {
-                    int32_t a[3], b[3];
-                    uint32_t h;
-                    int at;
-                    qpos(pp->verts + (size_t)pp->idx[t * 3 + e] * 8, a);
-                    qpos(pp->verts + (size_t)pp->idx[t * 3 + (e + 1) % 3] * 8, b);
-                    edge_order(a, b);
-                    h = edge_hash(a, b);
-                    for (at = (int)(h & (uint32_t)(cap - 1));; at = (at + 1) & (cap - 1)) {
-                        EdgeKey *k = &tab[at];
-                        if (!k->used) {
-                            memcpy(k->a, a, sizeof(a));
-                            memcpy(k->b, b, sizeof(b));
-                            k->tri = t;
-                            k->used = 1;
-                            break;
-                        }
-                        if (!memcmp(k->a, a, sizeof(a)) && !memcmp(k->b, b, sizeof(b))) {
-                            /* shared: the second triangle's index kept as a negative mark past the first's */
-                            k->used = 2 + t;
-                            break;
-                        }
-                    }
-                }
-            }
             for (t = 0; t < nt; t++) {
                 const float *a = pp->verts + (size_t)pp->idx[t * 3] * 8, *b = pp->verts + (size_t)pp->idx[t * 3 + 1] * 8,
                             *c = pp->verts + (size_t)pp->idx[t * 3 + 2] * 8;
@@ -284,19 +300,12 @@ RainDripModel *rainfx_drips_model(const RainExpoIn *in, const float wheel[4][4],
                 for (e = 0; e < 3; e++) {
                     const float *ea = pp->verts + (size_t)pp->idx[t * 3 + e] * 8, *eb = pp->verts + (size_t)pp->idx[t * 3 + (e + 1) % 3] * 8;
                     int32_t qa[3], qb[3];
-                    uint32_t h;
-                    int at, other = -1, edge = 0;
+                    int other, edge = 0;
                     float len;
                     qpos(ea, qa);
                     qpos(eb, qb);
                     edge_order(qa, qb);
-                    h = edge_hash(qa, qb);
-                    for (at = (int)(h & (uint32_t)(cap - 1)); tab[at].used; at = (at + 1) & (cap - 1)) {
-                        if (!memcmp(tab[at].a, qa, sizeof(qa)) && !memcmp(tab[at].b, qb, sizeof(qb))) {
-                            if (tab[at].used >= 2) other = tab[at].tri == t ? tab[at].used - 2 : tab[at].tri;
-                            break;
-                        }
-                    }
+                    other = edge_other_triangle(tab, cap, qa, qb, t);
                     if (other < 0) {
                         edge = 1;
                     } else {
@@ -310,7 +319,7 @@ RainDripModel *rainfx_drips_model(const RainExpoIn *in, const float wheel[4][4],
                     {
                         float d[3];
                         for (k = 0; k < 3; k++) d[k] = eb[k] - ea[k];
-                        len = sqrtf(dot3(d, d));
+                        len = sqrtf(v3_dot(d, d));
                     }
                     if (pass == 0) {
                         edge_sum += len;
@@ -324,7 +333,7 @@ RainDripModel *rainfx_drips_model(const RainExpoIn *in, const float wheel[4][4],
                                 o[k] = ea[k] + (eb[k] - ea[k]) * u;
                                 out[k] = o[k] - cen[k];
                             }
-                            l = sqrtf(dot3(out, out));
+                            l = sqrtf(v3_dot(out, out));
                             for (k = 0; k < 3; k++) o[3 + k] = l > 1e-6f ? out[k] / l : 0.0f;
                             edge_next += edge_sum / DR_EDGE_PTS;
                         }
@@ -371,7 +380,7 @@ void rainfx_drips_car(int id, const RainDripModel *m, const float pos[3], const 
     if (s->kin && now->clock > s->clock) {
         float dt = (float)(now->clock - s->clock), kv = 1.0f - expf(-dt / 0.05f), vn[3];
         for (k = 0; k < 3; k++) vn[k] = (pos[k] - s->pos[k]) / dt;
-        if (dt > 0.5f || dot3(vn, vn) > 150.0f * 150.0f) {
+        if (dt > 0.5f || v3_dot(vn, vn) > 150.0f * 150.0f) {
             s->kin = 0;
         } else {
             for (k = 0; k < 3; k++) s->vel[k] += (vn[k] - s->vel[k]) * kv;
@@ -400,7 +409,7 @@ void rainfx_drips_car(int id, const RainDripModel *m, const float pos[3], const 
         if (nw > 0) lo[1] = sy / (float)nw;
         to_world(pos, rot, lo, g);
         for (k = 0; k < 3; k++) s->ground[k] = rot[3 + k];
-        s->ground[3] = dot3(s->ground, g);
+        s->ground[3] = v3_dot(s->ground, g);
         s->have_ground = 1;
     }
     if (D.ncar >= DR_NEAR) {
@@ -420,7 +429,7 @@ void rainfx_drips_car(int id, const RainDripModel *m, const float pos[3], const 
     memcpy(c->rot, rot, sizeof(c->rot));
     memcpy(c->vel, s->vel, sizeof(c->vel));
     c->dist = dist;
-    c->speed = sqrtf(dot3(s->vel, s->vel));
+    c->speed = sqrtf(v3_dot(s->vel, s->vel));
 }
 
 void rainfx_drips_glass(int id, const float pos[3], const float rot[9], const float vel[3], const float *esc, int n) {
@@ -467,7 +476,7 @@ static void dr_emit_car(const DripCar *c, DripSlot *s, float h) {
     /* the body: its surfaces facing up under 0.8 m, kept by the wetness of the map's cell there (the spec's 12.2): two
        candidates a step at speed, half a candidate at rest (the port's count: the spec leaves it open) */
     if (m->nbody > 0 && mean > 0.0f) {
-        n = 2.0f * (0.25f + 0.75f * sat(c->speed / 30.0f));
+        n = 2.0f * (0.25f + 0.75f * clamp01(c->speed / 30.0f));
         while (n > 0.0f) {
             const float *b;
             if (n < 1.0f && dr_rnd() >= n) break;
@@ -491,7 +500,7 @@ static void dr_emit_car(const DripCar *c, DripSlot *s, float h) {
     if (m->nedge > 0 && mean > 0.5f) {
         const float *e = m->edge[(int)(dr_rnd() * (float)m->nedge) % m->nedge];
         w = rainfx_car_wet_at(c->id, e[0], e[2]);
-        if (dr_rnd() < sat(2.0f * (w - 0.5f))) {
+        if (dr_rnd() < clamp01(2.0f * (w - 0.5f))) {
             float off[3];
             for (k = 0; k < 3; k++) off[k] = e[k] + e[3 + k] * 0.002f;
             off[1] -= 0.002f;
@@ -499,7 +508,7 @@ static void dr_emit_car(const DripCar *c, DripSlot *s, float h) {
             dr_new(s, p, c->vel, 0.5f);
         }
     }
-    /* the wheels: the water each carries (the spec's accumulator, down by e^(-6 h), (1 - sat(1.5 dt))^4 written per
+    /* the wheels: the water each carries (the spec's accumulator, down by e^(-6 h), (1 - clamp01(1.5 dt))^4 written per
        second: its 17.3; up by the depth under it (m) x its turn (rad/s) x 3 h x the speed); under 0.15 it drips from the
        arch (the accumulator x 15 drops a step), over it the tread throws it (~Spray Drops' part) */
     nw = water_car_wheels(c->id, wxz, wd);
@@ -600,15 +609,15 @@ static void dr_step(void) {
             float a = 1.0f - expf(-0.5f * q->age * dt);
             for (k = 0; k < 3; k++) q->v[k] += (wind[k] - q->v[k]) * a;
         }
-        /* the near cars' air (4 at most): a bubble of radius 4 sqrt(s) m, s = sat(speed / 90 - 0.05) (m/s), pushing the
+        /* the near cars' air (4 at most): a bubble of radius 4 sqrt(s) m, s = clamp01(speed / 90 - 0.05) (m/s), pushing the
            drop out from its centre, then carrying it at the car's speed */
         for (j = 0; j < nnear && j < 4; j++) {
             const DripCar *c = near[j];
-            float s = sat(c->speed / 90.0f - 0.05f), R, dd[3], dl;
+            float s = clamp01(c->speed / 90.0f - 0.05f), R, dd[3], dl;
             if (!(s > 0.0f)) continue;
             R = 4.0f * sqrtf(s);
             for (k = 0; k < 3; k++) dd[k] = q->p[k] - c->pos[k];
-            dl = sqrtf(dot3(dd, dd));
+            dl = sqrtf(v3_dot(dd, dd));
             if (dl < R && dl > 1e-3f) {
                 float f = 1.0f - dl / R, a = 1.0f - expf(-4.0f * f * dt);
                 for (k = 0; k < 3; k++) q->v[k] += dd[k] / dl * (10.0f * s * f * dt) + (c->vel[k] - q->v[k]) * a;
@@ -621,10 +630,10 @@ static void dr_step(void) {
         for (j = 0; j < nwheel && !dead; j++) {
             float dd[3];
             for (k = 0; k < 3; k++) dd[k] = q->p[k] - wheel[j][k];
-            if (dot3(dd, dd) < wheel[j][3] * wheel[j][3]) dead = 1;
+            if (v3_dot(dd, dd) < wheel[j][3] * wheel[j][3]) dead = 1;
         }
         /* the ground: within 5 mm of the road's plane it lands, a ring in the water where the road is wet */
-        gd = dot3(q->ground, q->p) - q->ground[3];
+        gd = v3_dot(q->ground, q->p) - q->ground[3];
         if (!dead && gd < 0.005f) {
             if (now->W > 0.0f && D.nring < DR_RINGS) {
                 Ring *r = &D.ring[D.nring++];
@@ -662,7 +671,7 @@ static int by_far(const void *a, const void *b) {
 
 static float fog_keep(const float *fog, float r) {
     int mode = (int)lrintf(fog[3]);
-    if (mode == 1) return fog[1] > fog[0] ? sat((fog[1] - r) / (fog[1] - fog[0])) : (r < fog[1] ? 1.0f : 0.0f);
+    if (mode == 1) return fog[1] > fog[0] ? clamp01((fog[1] - r) / (fog[1] - fog[0])) : (r < fog[1] ? 1.0f : 0.0f);
     if (mode == 2) return expf(-fog[2] * r);
     if (mode >= 3) return expf(-(fog[2] * r) * (fog[2] * r));
     return 1.0f;
@@ -679,7 +688,100 @@ static void put_vertex(float *o, const float p[3], float shape, float lr, float 
 }
 
 static uint8_t byte_of(float x) {
-    return (uint8_t)lrintf(sat(x) * 255.0f);
+    return (uint8_t)lrintf(clamp01(x) * 255.0f);
+}
+
+/* One drop's quad at o: 0 when the eye does not see it (too near, behind it). */
+static int drip_quad(const Drip *q, const RainDripsView *in, const float *ls, float fpx, float *o) {
+    const float *V = in->view;
+    float dv[3], r, vr[3], vs[3], vl, ax[3], ac[3], px, rd, a, hl, h[3], gu, gv, c[3], fwd[3], len;
+    uint8_t col[4];
+    int k;
+    for (k = 0; k < 3; k++) dv[k] = q->p[k] - in->eye[k];
+    r = sqrtf(v3_dot(dv, dv));
+    if (r < 0.05f) return 0;
+    for (k = 0; k < 3; k++) fwd[k] = dv[k] / r;
+    /* in front of the eye */
+    if (-(V[2] * dv[0] + V[6] * dv[1] + V[10] * dv[2]) <= 0.05f) return 0;
+    /* its streak: its velocity against the car it left, over 0.01 s, across the eye's way */
+    for (k = 0; k < 3; k++) vr[k] = (q->v[k] - q->src_v[k]) * 0.01f;
+    for (k = 0; k < 3; k++) vs[k] = vr[k] - fwd[k] * v3_dot(vr, fwd);
+    vl = sqrtf(v3_dot(vs, vs));
+    if (vl > 1e-6f) {
+        for (k = 0; k < 3; k++) ax[k] = vs[k] / vl;
+    } else {
+        /* none: the eye's right */
+        ax[0] = V[0];
+        ax[1] = V[4];
+        ax[2] = V[8];
+    }
+    ac[0] = fwd[1] * ax[2] - fwd[2] * ax[1];
+    ac[1] = fwd[2] * ax[0] - fwd[0] * ax[2];
+    ac[2] = fwd[0] * ax[1] - fwd[1] * ax[0];
+    /* a drop under three quarters of a pixel drawn at that size, its alpha its share of it */
+    px = r / fpx;
+    rd = q->r > 0.75f * px ? q->r : 0.75f * px;
+    a = (q->r / rd) * (q->r / rd) * clamp01(q->life * 4.0f);
+    hl = 0.5f * vl / rd;
+    /* the sun's glint: where the drop's normal halves the sun's way and the eye's (in the quad's axes, its radii) */
+    for (k = 0; k < 3; k++) h[k] = ls[k] - fwd[k];
+    len = sqrtf(v3_dot(h, h));
+    for (k = 0; k < 3; k++) h[k] = len > 1e-6f ? h[k] / len : 0.0f;
+    gu = 0.8f * v3_dot(h, ax);
+    gv = 0.8f * v3_dot(h, ac);
+    col[0] = byte_of(0.5f + 0.5f * gu);
+    col[1] = byte_of(0.5f + 0.5f * gv);
+    col[2] = byte_of(fog_keep(in->fog, r));
+    col[3] = byte_of(q->seed);
+    /* the quad: half 2 radii across, 2 radii past the streak's core along (the drop's radius 1 in its uv) */
+    for (k = 0; k < 3; k++) c[k] = q->p[k] - 0.5f * vs[k];
+    {
+        static const float s4[4][2] = {{-1, -1}, {1, -1}, {1, 1}, {-1, 1}};
+        int qv;
+        for (qv = 0; qv < 4; qv++) {
+            float pp[3], ua = s4[qv][0] * (2.0f + hl), ub = s4[qv][1] * 2.0f;
+            for (k = 0; k < 3; k++) pp[k] = c[k] + ax[k] * (ua * rd) + ac[k] * (ub * rd);
+            put_vertex(o + qv * DR_VF, pp, 0.0f, hl, a, col, ua, ub);
+        }
+    }
+    return 1;
+}
+
+/* One ring's quad at o, on the ground: 0 when the eye does not see it (under a pixel, behind it). */
+static int ring_quad(const Ring *g, const RainDripsView *in, float fpx, float *o) {
+    const float *V = in->view;
+    float t = g->age / 0.5f, rr = 0.04f * (0.25f + 0.75f * t), half = 0.045f, dv[3], r, px, a, u[3], w[3], ul;
+    uint8_t col[4];
+    int k;
+    for (k = 0; k < 3; k++) dv[k] = g->p[k] - in->eye[k];
+    r = sqrtf(v3_dot(dv, dv));
+    px = r / fpx;
+    /* a ring under a pixel is not seen */
+    if (rr < px || -(V[2] * dv[0] + V[6] * dv[1] + V[10] * dv[2]) <= 0.05f) return 0;
+    a = (1.0f - t) * (1.0f - t);
+    /* on the ground: two axes in its plane */
+    u[0] = 1.0f - g->n[0] * g->n[0];
+    u[1] = -g->n[0] * g->n[1];
+    u[2] = -g->n[0] * g->n[2];
+    ul = sqrtf(v3_dot(u, u));
+    for (k = 0; k < 3; k++) u[k] = ul > 1e-6f ? u[k] / ul : (k == 0 ? 1.0f : 0.0f);
+    w[0] = g->n[1] * u[2] - g->n[2] * u[1];
+    w[1] = g->n[2] * u[0] - g->n[0] * u[2];
+    w[2] = g->n[0] * u[1] - g->n[1] * u[0];
+    col[0] = col[1] = 128;
+    col[2] = byte_of(fog_keep(in->fog, r));
+    col[3] = 0;
+    {
+        static const float s4[4][2] = {{-1, -1}, {1, -1}, {1, 1}, {-1, 1}};
+        int qv;
+        for (qv = 0; qv < 4; qv++) {
+            float pp[3];
+            /* 2 mm over the road (its depth test) */
+            for (k = 0; k < 3; k++) pp[k] = g->p[k] + g->n[k] * 0.002f + u[k] * (s4[qv][0] * half) + w[k] * (s4[qv][1] * half);
+            put_vertex(o + qv * DR_VF, pp, 1.0f, rr / half, a, col, s4[qv][0], s4[qv][1]);
+        }
+    }
+    return 1;
 }
 
 void rainfx_drips_draw(const RainDripsView *in) {
@@ -687,7 +789,6 @@ void rainfx_drips_draw(const RainDripsView *in) {
     GfxSkyParams sp;
     GfxLayout l;
     float P[16], fpx, amb[3], sun[3], dir[3], ls[3], len;
-    const float *V = in->view;
     uint64_t t0;
     int i, k, nq = 0, sw = 0, sh = 0, need;
     if (!port_on(PORT_RAIN_CAR_DRIPS) || D.ok < 0 || !in || !in->eye || !in->view) return;
@@ -731,104 +832,19 @@ void rainfx_drips_draw(const RainDripsView *in) {
     fpx = fabsf(P[5]) * (float)(sh > 0 ? sh : 720) * 0.5f;
     track_light(amb, sun, dir);
     /* toward the sun (track_light's direction is where the light goes) */
-    len = sqrtf(dot3(dir, dir));
+    len = sqrtf(v3_dot(dir, dir));
     for (k = 0; k < 3; k++) ls[k] = len > 1e-6f ? -dir[k] / len : (k == 1 ? 1.0f : 0.0f);
     /* the farthest first (the spec's sort key) */
     for (i = 0; i < D.n; i++) {
         float dv[3];
         for (k = 0; k < 3; k++) dv[k] = D.d[i].p[k] - in->eye[k];
-        D.d[i].key = dot3(dv, dv);
+        D.d[i].key = v3_dot(dv, dv);
     }
     qsort(D.d, (size_t)D.n, sizeof(D.d[0]), by_far);
-    for (i = 0; i < D.n; i++) {
-        const Drip *q = &D.d[i];
-        float dv[3], r, vr[3], vs[3], vl, ax[3], ac[3], px, rd, a, hl, h[3], gu, gv, c[3], fwd[3];
-        uint8_t col[4];
-        float *o = D.v + (size_t)nq * 4 * DR_VF;
-        for (k = 0; k < 3; k++) dv[k] = q->p[k] - in->eye[k];
-        r = sqrtf(dot3(dv, dv));
-        if (r < 0.05f) continue;
-        for (k = 0; k < 3; k++) fwd[k] = dv[k] / r;
-        /* in front of the eye */
-        if (-(V[2] * dv[0] + V[6] * dv[1] + V[10] * dv[2]) <= 0.05f) continue;
-        /* its streak: its velocity against the car it left, over 0.01 s, across the eye's way */
-        for (k = 0; k < 3; k++) vr[k] = (q->v[k] - q->src_v[k]) * 0.01f;
-        for (k = 0; k < 3; k++) vs[k] = vr[k] - fwd[k] * dot3(vr, fwd);
-        vl = sqrtf(dot3(vs, vs));
-        if (vl > 1e-6f) {
-            for (k = 0; k < 3; k++) ax[k] = vs[k] / vl;
-        } else {
-            /* none: the eye's right */
-            ax[0] = V[0];
-            ax[1] = V[4];
-            ax[2] = V[8];
-        }
-        ac[0] = fwd[1] * ax[2] - fwd[2] * ax[1];
-        ac[1] = fwd[2] * ax[0] - fwd[0] * ax[2];
-        ac[2] = fwd[0] * ax[1] - fwd[1] * ax[0];
-        /* a drop under three quarters of a pixel drawn at that size, its alpha its share of it */
-        px = r / fpx;
-        rd = q->r > 0.75f * px ? q->r : 0.75f * px;
-        a = (q->r / rd) * (q->r / rd) * sat(q->life * 4.0f);
-        hl = 0.5f * vl / rd;
-        /* the sun's glint: where the drop's normal halves the sun's way and the eye's (in the quad's axes, its radii) */
-        for (k = 0; k < 3; k++) h[k] = ls[k] - fwd[k];
-        len = sqrtf(dot3(h, h));
-        for (k = 0; k < 3; k++) h[k] = len > 1e-6f ? h[k] / len : 0.0f;
-        gu = 0.8f * dot3(h, ax);
-        gv = 0.8f * dot3(h, ac);
-        col[0] = byte_of(0.5f + 0.5f * gu);
-        col[1] = byte_of(0.5f + 0.5f * gv);
-        col[2] = byte_of(fog_keep(in->fog, r));
-        col[3] = byte_of(q->seed);
-        /* the quad: half 2 radii across, 2 radii past the streak's core along (the drop's radius 1 in its uv) */
-        for (k = 0; k < 3; k++) c[k] = q->p[k] - 0.5f * vs[k];
-        {
-            static const float s4[4][2] = {{-1, -1}, {1, -1}, {1, 1}, {-1, 1}};
-            int qv;
-            for (qv = 0; qv < 4; qv++) {
-                float pp[3], ua = s4[qv][0] * (2.0f + hl), ub = s4[qv][1] * 2.0f;
-                for (k = 0; k < 3; k++) pp[k] = c[k] + ax[k] * (ua * rd) + ac[k] * (ub * rd);
-                put_vertex(o + qv * DR_VF, pp, 0.0f, hl, a, col, ua, ub);
-            }
-        }
-        nq++;
-    }
-    for (i = 0; i < D.nring; i++) {
-        const Ring *g = &D.ring[i];
-        float t = g->age / 0.5f, rr = 0.04f * (0.25f + 0.75f * t), half = 0.045f, dv[3], r, px, a, u[3], w[3], ul;
-        uint8_t col[4];
-        float *o = D.v + (size_t)nq * 4 * DR_VF;
-        for (k = 0; k < 3; k++) dv[k] = g->p[k] - in->eye[k];
-        r = sqrtf(dot3(dv, dv));
-        px = r / fpx;
-        /* a ring under a pixel is not seen */
-        if (rr < px || -(V[2] * dv[0] + V[6] * dv[1] + V[10] * dv[2]) <= 0.05f) continue;
-        a = (1.0f - t) * (1.0f - t);
-        /* on the ground: two axes in its plane */
-        u[0] = 1.0f - g->n[0] * g->n[0];
-        u[1] = -g->n[0] * g->n[1];
-        u[2] = -g->n[0] * g->n[2];
-        ul = sqrtf(dot3(u, u));
-        for (k = 0; k < 3; k++) u[k] = ul > 1e-6f ? u[k] / ul : (k == 0 ? 1.0f : 0.0f);
-        w[0] = g->n[1] * u[2] - g->n[2] * u[1];
-        w[1] = g->n[2] * u[0] - g->n[0] * u[2];
-        w[2] = g->n[0] * u[1] - g->n[1] * u[0];
-        col[0] = col[1] = 128;
-        col[2] = byte_of(fog_keep(in->fog, r));
-        col[3] = 0;
-        {
-            static const float s4[4][2] = {{-1, -1}, {1, -1}, {1, 1}, {-1, 1}};
-            int qv;
-            for (qv = 0; qv < 4; qv++) {
-                float pp[3];
-                /* 2 mm over the road (its depth test) */
-                for (k = 0; k < 3; k++) pp[k] = g->p[k] + g->n[k] * 0.002f + u[k] * (s4[qv][0] * half) + w[k] * (s4[qv][1] * half);
-                put_vertex(o + qv * DR_VF, pp, 1.0f, rr / half, a, col, s4[qv][0], s4[qv][1]);
-            }
-        }
-        nq++;
-    }
+    for (i = 0; i < D.n; i++)
+        if (drip_quad(&D.d[i], in, ls, fpx, D.v + (size_t)nq * 4 * DR_VF)) nq++;
+    for (i = 0; i < D.nring; i++)
+        if (ring_quad(&D.ring[i], in, fpx, D.v + (size_t)nq * 4 * DR_VF)) nq++;
     if (nq > 0 && gfx_buf_data(D.buf, GFX_VERTICES, (size_t)nq * 4 * DR_VF * sizeof(float), D.v, 1, "cars' drips")) {
         float env[3], thr[3];
         memset(&sp, 0, sizeof(sp));
@@ -838,7 +854,7 @@ void rainfx_drips_draw(const RainDripsView *in) {
         for (k = 0; k < 3; k++) {
             env[k] = 1.2f * in->fog_color[k];
             thr[k] = 0.5f * (amb[k] + in->fog_color[k]);
-            sp.v[0][k] = 2.0f * sun[k] * sat(5.0f * ls[1]);
+            sp.v[0][k] = 2.0f * sun[k] * clamp01(5.0f * ls[1]);
             sp.v[1][k] = thr[k];
             sp.v[2][k] = env[k];
             sp.v[3][k] = in->fog_color[k];

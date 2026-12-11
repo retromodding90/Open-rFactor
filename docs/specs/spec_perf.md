@@ -377,7 +377,7 @@ No string of the exe corresponds to "Physics Rate", "Sim Frame Rate", "Delta Tim
 
 ### 3.9 In the port
 
-(Corrected on 22 November 2026: the port of 12 November 2026. Since, `Max Visible Vehicles` and `Extra Visible Vehicles` are applied with the factor f (`race.c` `select_visible`), the cars' LOD is computed mesh by mesh from the centre of the mesh's sphere with the game's bounds (`spin.c`), `Garage Detail` is applied, and the shadows follow the game's scheme (manual §14, item 3 **Performance**; "Shadows (the game's rule)"). Kept as history.)
+(Corrected on 22 November 2026: the port of 12 November 2026. Since, `Max Visible Vehicles` and `Extra Visible Vehicles` are applied with the factor f (`race_capture.c` `select_visible`), the cars' LOD is computed mesh by mesh from the centre of the mesh's sphere with the game's bounds (`spin.c`), `Garage Detail` is applied, and the shadows follow the game's scheme (manual §14, item 3 **Performance**; "Shadows (the game's rule)"). Kept as history.)
 
 - **Faithful**:
   - `Track Detail` at the loading (`track.c`);
@@ -484,7 +484,7 @@ Completes §2.1 (order of a frame) and §6 (drawn pose). Detail: `spec_cameras` 
   whereas the cars were drawn at the frame's clock (§6, `8081e3e`): a camera that followed a car
   stayed still between two steps while the car moved on, then caught up at once; the car shook in
   the picture as soon as the camera and the car moved (tooth of 3.5 px at 60 Hz at 1,000 frames/s on a distant
-  track camera, up to 83 px at 145 frames/s near the camera). Since then: `race.c` `cameras_frame`, once per frame before
+  track camera, up to 83 px at 145 frames/s near the camera). Since then: `race_cameras.c` `cameras_frame`, once per frame before
   the views, on the drawn pose, dt_s = the change of the drawn clock, dt_r = the real time measured (manual
   "Cameras and car drawn at the same pose"). At the monitor, the advance of the drawn poses is that of the frame (it
   stayed frozen at that of the last frame in the car).

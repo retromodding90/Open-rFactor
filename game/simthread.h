@@ -1,16 +1,16 @@
-/* SPDX-License-Identifier: GPL-3.0-or-later */
-#pragma once
-
-#include <stdint.h>
-
-#include "race.h"
-
+/* SPDX-License-Identifier: MPL-2.0 */
+/* Copyright (c) 2026 retromodding90 and the Open-rFactor contributors */
 /* The race's 60 Hz steps on a second core while the main thread draws the previous state (port tool, "Simulation on
    several cores" in PORTING.md). The steps are race_run_steps, the same code in the same order as on the main thread;
    only the thread changes. A frame in parallel:
      main: prepare the views from state N-1 | sim_batch_start | GL work of the views | sim_window_done | sim_batch_wait | HUD
      sim:                                     race_run_steps -> state N .................................|
    The main thread reads the simulation's state only while the batch is not running (the views' preparation, the HUD). */
+#pragma once
+
+#include <stdint.h>
+
+#include "race.h"
 
 /* Hands the steps of this frame to the simulation thread (created at the first call, core 1) and returns at once. */
 void sim_batch_start(const RaceInput *in, int steps);

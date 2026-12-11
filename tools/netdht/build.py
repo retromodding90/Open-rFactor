@@ -1,4 +1,5 @@
-# SPDX-License-Identifier: GPL-3.0-or-later
+# SPDX-License-Identifier: MPL-2.0
+# Copyright (c) 2026 retromodding90 and the Open-rFactor contributors
 """Builds the local DHT of the Internet list's tests (tools/netdht/dhtlab.c with game/netdht.c), without any file of the
 game; Windows (Winsock).
 
@@ -15,6 +16,7 @@ import sys
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(os.path.dirname(HERE))
 GAME = os.path.join(REPO, "game")
+PLATFORM = os.path.join(REPO, "platforms", "pc", "src", "platform")
 
 
 def main(argv):
@@ -23,7 +25,7 @@ def main(argv):
     a = p.parse_args(argv[1:])
     os.makedirs(a.out, exist_ok=True)
     exe = os.path.join(a.out, "dhtlab.exe")
-    cmd = [sys.executable, "-m", "ziglang", "cc", "-std=gnu11", "-Wall", "-O1", "-g", "-I" + GAME, os.path.join(HERE, "dhtlab.c"),
+    cmd = [sys.executable, "-m", "ziglang", "cc", "-std=gnu11", "-Wall", "-O1", "-g", "-I" + GAME, "-I" + PLATFORM, os.path.join(HERE, "dhtlab.c"),
            os.path.join(GAME, "netdht.c"), os.path.join(GAME, "nethash.c"),
            os.path.join(GAME, "third_party", "monocypher", "monocypher.c"), os.path.join(GAME, "third_party", "monocypher", "monocypher-ed25519.c"),
            "-lws2_32", "-lbcrypt", "-o", exe]

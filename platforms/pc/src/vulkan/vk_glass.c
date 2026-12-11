@@ -1,4 +1,5 @@
-/* SPDX-License-Identifier: GPL-3.0-or-later */
+/* SPDX-License-Identifier: MPL-2.0 */
+/* Copyright (c) 2026 retromodding90 and the Open-rFactor contributors */
 /*
  * The port's rain on the cars: the water on the glass of the car the camera follows (game/gfx.h gfx_rain_glass, port
  * choice ~Rain Windscreen; docs/PORTING.md "Rain on the cars (the port's own, after a clean-room spec)"). Not the
@@ -34,8 +35,7 @@
  *      fast it turns) or under the blade standing still: RG the move in the atlas that puts a drop there just ahead of
  *      the blade (out from under a still one, to the nearer side), B the place along the arm (the wiper's slice of
  *      0..1), A the cover; every texel of the glass tested against every wiper as it is this frame (wipe_at): no map
- *      fixed when the glass's maps were made (until 4 December 2026 their map 4's B, which kept the sweep of that
- *      moment: the wiper tool's changes wiped only within it);
+ *      fixed when the glass's maps were made;
  *   T. the traces, two pictures of 1024 x 1024 (RGBA8, with their levels) taken in turn: where a blade passes, its
  *      streaks laid anew (a noise along its arm, a blade's fixed wear, times the water it wiped), elsewhere fading by
  *      0.04 a step of the 5 Hz timer (5 s), none where the glass is sheltered, held under 1 - D; the glass's program
@@ -46,8 +46,8 @@
  *   share; not stretched, not slowed, its volume kept, gone if pushed off the glass); under a still blade pushed out.
  *   The water (4.) is multiplied by 1 - the cover before the drops are drawn. A drop landing in the wipers' sweep (the
  *   same test over their whole sweep: in_sweep) is kept by sat(the time since a blade last passed there x 0.5
- *   sat(5 I)): the arc behind a blade fills again at the pace of the outside glass's wiped arcs (vk_prog.c car_wipe),
- *   not within a tenth of a second (3 December 2026).
+ *   sat(5 I)): the arc behind a blade fills again at the pace of the outside glass's wiped arcs (vk_prog_glsl.c
+ *   car_wipe), not within a tenth of a second.
  *
  * Nothing at all while the sky's clock stands (a paused replay keeps the water as it is).
  */
@@ -71,24 +71,13 @@
 #define GL_WIPE 512
 #define GL_TRACE 1024
 
-typedef struct GlImg {
-    VkImage image;
-    VkImageView view;   /* every level (read) */
-    VkImageView view0;  /* level 0 (drawn into) */
-    VkAlloc mem;
-    unsigned tex;
-    int w, h, levels;
-    VkFormat format;
-    VkImageLayout layout;
-} GlImg;
-
 enum { BL_NONE, BL_ADD, BL_OVER_MAX };
 
 static struct {
     int failed, cleared, side;
     VkShaderModule tri_vs, spl_vs, drop_vs, src_fs, proj_fs, sim_fs, fade_fs, drop_fs, fin_fs, film_fs, wipe_fs, trc_fs;
     VkPipeline src, proj, sim, fade, drop, fin, film, wipe, trc;
-    GlImg srcm, projm, p[2][3], ws[2], finm, filmm[2], wipem, trcm[2];
+    VkColorImage srcm, projm, p[2][3], ws[2], finm, filmm[2], wipem, trcm[2];
     int pc, wc, fc, tc, src_dirty, trc_clear;
     unsigned passes;
     /* ~Rain Car Drips: the drops gone off an open glass, a list a frame's slot (its counter, then 64 of 2 vec4), read
@@ -241,7 +230,7 @@ static const char k_sim_fs[] =
     "  vec4 m0 = TL(M0, uv, 0.0), m1 = TL(M1, uv, 0.0), m2 = TL(M2, uv, 0.0), m4 = TL(M4, uv, 0.0);\n"
     "  if (m0.a < 0.99 || m2.a > 0.5 || m4.a > 0.5) return;\n"
     /* in the wipers' sweep, the arc behind a blade fills again with the rain at the outside glass's pace (the spec's
-       10.4, vk_prog.c car_wipe): kept by sat(the time since a blade last passed there x 0.5 sat(5 I)) */
+       10.4, vk_prog_glsl.c car_wipe): kept by sat(the time since a blade last passed there x 0.5 sat(5 I)) */
     "  if (WIPE != 0u && TRC != 0u && in_sweep(gpos(m0, m1)) && rnd(sd) >= clamp(TL(TRC, uv, 0.0).g * (255.0 / 40.0) * 0.5 * clamp(5.0 * WI, 0.0, 1.0), 0.0, 1.0)) return;\n"
     "  vec3 n = normalize(m2.rgb * 2.0 - 1.0 + 1e-5);\n"
     "  float e = m1.a * pc.gp.v[13].x;\n"
@@ -570,30 +559,6 @@ static const char k_trc_fs[] =
     " o = vec4(t, ag, 0.0, 1.0);\n"
     "}\n";
 
-static VkShaderModule module_of(const char *body, int stage, int head, const char *what) {
-    char err[1024], *text;
-    size_t words = 0, cap = sizeof(k_head) + strlen(body) + 64;
-    uint32_t *code;
-    VkShaderModule m;
-    text = malloc(cap);
-    if (!text) return 0;
-    if (head) {
-        int n = snprintf(text, cap, k_head, VK_SAMPLERS, VC.frag_atomics ? 1 : 0);
-        snprintf(text + n, cap - (size_t)n, "%s", body);
-    } else {
-        snprintf(text, cap, "%s", body);
-    }
-    code = vk_spirv(text, stage, 0, "main", &words, err, sizeof(err));
-    free(text);
-    if (!code) {
-        pc_log("rain on the cars: the windscreen's %s does not compile: %s", what, err);
-        return 0;
-    }
-    m = vk_shader_module(code, words);
-    free(code);
-    return m;
-}
-
 /* A pipeline into n targets of `format`: blend BL_NONE written, BL_ADD added, BL_OVER_MAX the colour over (its alpha
    premultiplied) and the alpha the larger. */
 static VkPipeline gl_pipeline(VkShaderModule vs, VkShaderModule fs, VkFormat format, int n, int blend) {
@@ -688,139 +653,22 @@ static VkPipeline gl_pipeline(VkShaderModule vs, VkShaderModule fs, VkFormat for
 
 /* ---- the pictures ---- */
 
-static void img_free(GlImg *m) {
-    if (m->tex) vk_tex_unregister(m->tex);
-    if (VC.device) {
-        if (m->view0 && m->view0 != m->view) vkDestroyImageView(VC.device, m->view0, 0);
-        if (m->view) vkDestroyImageView(VC.device, m->view, 0);
-        if (m->image) vkDestroyImage(VC.device, m->image, 0);
-    }
-    vk_mem_free_now(&m->mem);
-    memset(m, 0, sizeof(*m));
-}
-
-static int levels_of(int side) {
-    int n = 1;
-    while (side > 1) {
-        side >>= 1;
-        n++;
-    }
-    return n;
-}
-
-static int img_make(GlImg *m, int w, int h, int mips, VkFormat format, const char *name) {
-    VkImageCreateInfo ci;
-    VkImageViewCreateInfo vi;
-    VkMemoryRequirements req;
-    int levels = mips ? levels_of(w > h ? w : h) : 1;
-    memset(m, 0, sizeof(*m));
-    memset(&ci, 0, sizeof(ci));
-    ci.sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO;
-    ci.imageType = VK_IMAGE_TYPE_2D;
-    ci.format = format;
-    ci.extent.width = (uint32_t)w;
-    ci.extent.height = (uint32_t)h;
-    ci.extent.depth = 1;
-    ci.mipLevels = (uint32_t)levels;
-    ci.arrayLayers = 1;
-    ci.samples = VK_SAMPLE_COUNT_1_BIT;
-    ci.tiling = VK_IMAGE_TILING_OPTIMAL;
-    ci.usage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT;
-    if (vkCreateImage(VC.device, &ci, 0, &m->image) != VK_SUCCESS) {
-        m->image = 0;
-        return 0;
-    }
-    vk_core_name(VK_OBJECT_TYPE_IMAGE, (uint64_t)(uintptr_t)m->image, "the windscreen: %s %dx%d", name, w, h);
-    vkGetImageMemoryRequirements(VC.device, m->image, &req);
-    if (!vk_mem_image(&req, &m->mem)) {
-        img_free(m);
-        return 0;
-    }
-    vkBindImageMemory(VC.device, m->image, m->mem.memory, m->mem.offset);
-    memset(&vi, 0, sizeof(vi));
-    vi.sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO;
-    vi.image = m->image;
-    vi.viewType = VK_IMAGE_VIEW_TYPE_2D;
-    vi.format = format;
-    vi.subresourceRange.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
-    vi.subresourceRange.levelCount = (uint32_t)levels;
-    vi.subresourceRange.layerCount = 1;
-    if (vkCreateImageView(VC.device, &vi, 0, &m->view) != VK_SUCCESS) {
-        m->view = 0;
-        img_free(m);
-        return 0;
-    }
-    if (levels > 1) {
-        vi.subresourceRange.levelCount = 1;
-        if (vkCreateImageView(VC.device, &vi, 0, &m->view0) != VK_SUCCESS) {
-            m->view0 = 0;
-            img_free(m);
-            return 0;
-        }
-    } else {
-        m->view0 = m->view;
-    }
-    m->w = w;
-    m->h = h;
-    m->levels = levels;
-    m->format = format;
-    m->layout = VK_IMAGE_LAYOUT_UNDEFINED;
-    m->tex = vk_tex_register(m->image, m->view, w, h, 0, 1);
-    if (!m->tex) {
-        img_free(m);
-        return 0;
-    }
-    vk_tex_note(m->tex, "(the windscreen's water)");
-    return 1;
-}
-
-static void barrier_lv(VkCommandBuffer cb, VkImage im, uint32_t base, uint32_t count, VkImageLayout from, VkImageLayout to,
-                       VkPipelineStageFlags2 ss, VkAccessFlags2 sa, VkPipelineStageFlags2 dst, VkAccessFlags2 da) {
-    VkImageMemoryBarrier2 b;
-    VkDependencyInfo di;
-    memset(&b, 0, sizeof(b));
-    b.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2;
-    b.srcStageMask = ss;
-    b.srcAccessMask = sa;
-    b.dstStageMask = dst;
-    b.dstAccessMask = da;
-    b.oldLayout = from;
-    b.newLayout = to;
-    b.srcQueueFamilyIndex = b.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
-    b.image = im;
-    b.subresourceRange.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
-    b.subresourceRange.baseMipLevel = base;
-    b.subresourceRange.levelCount = count;
-    b.subresourceRange.layerCount = 1;
-    memset(&di, 0, sizeof(di));
-    di.sType = VK_STRUCTURE_TYPE_DEPENDENCY_INFO;
-    di.imageMemoryBarrierCount = 1;
-    di.pImageMemoryBarriers = &b;
-    vkCmdPipelineBarrier2(cb, &di);
+/* One of the windscreen's pictures, its levels all of them when mips (down to 1 x 1), else one. */
+static int img_make(VkColorImage *m, int w, int h, int mips, VkFormat format, const char *name) {
+    int levels = mips ? vk_tex_levels(w > h ? w : h) : 1;
+    return vk_color_image_make(m, w, h, levels, VK_COLOR_IMAGE_CLEARED, format, "the windscreen", name,
+                               "(the windscreen's water)");
 }
 
 #define RD_STAGES (VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_2_VERTEX_SHADER_BIT)
 
-/* Every level cleared to 0, then readable. */
-static void img_clear(VkCommandBuffer cb, GlImg *m) {
-    VkClearColorValue c;
-    VkImageSubresourceRange r;
-    if (!m->image) return;
-    memset(&c, 0, sizeof(c));
-    memset(&r, 0, sizeof(r));
-    r.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
-    r.levelCount = (uint32_t)m->levels;
-    r.layerCount = 1;
-    barrier_lv(cb, m->image, 0, (uint32_t)m->levels, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, RD_STAGES, 0,
-               VK_PIPELINE_STAGE_2_CLEAR_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT);
-    vkCmdClearColorImage(cb, m->image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, &c, 1, &r);
-    barrier_lv(cb, m->image, 0, (uint32_t)m->levels, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
-               VK_PIPELINE_STAGE_2_CLEAR_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT, RD_STAGES, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT);
-    m->layout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+/* Every level cleared to 0, then readable (nothing for a picture not made). */
+static void img_clear(VkCommandBuffer cb, VkColorImage *m) {
+    if (m->image) vk_color_image_clear(cb, m, RD_STAGES, RD_STAGES);
 }
 
 /* Level 0 of the n pictures drawn into (kept, or cleared), the pipeline and the table bound, push constants pc. */
-static void targets_begin(VkCommandBuffer cb, GlImg **m, int n, int clear, VkPipeline pipe, const VkPush *pc) {
+static void targets_begin(VkCommandBuffer cb, VkColorImage **m, int n, int clear, VkPipeline pipe, const VkPush *pc) {
     VkRenderingInfo ri;
     VkRenderingAttachmentInfo ca[3];
     VkViewport v;
@@ -829,7 +677,7 @@ static void targets_begin(VkCommandBuffer cb, GlImg **m, int n, int clear, VkPip
     int k;
     memset(ca, 0, sizeof(ca));
     for (k = 0; k < n; k++) {
-        barrier_lv(cb, m[k]->image, 0, 1, m[k]->layout, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
+        vk_barrier_levels(cb, m[k]->image, 0, 1, m[k]->layout, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
                    RD_STAGES | VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT | VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT,
                    VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT, VK_ACCESS_2_COLOR_ATTACHMENT_READ_BIT | VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT);
         ca[k].sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO;
@@ -862,18 +710,18 @@ static void targets_begin(VkCommandBuffer cb, GlImg **m, int n, int clear, VkPip
 }
 
 /* Done drawing: level 0 readable, or (mips) its levels made by halving and all readable. */
-static void target_done(VkCommandBuffer cb, GlImg *m, int mips) {
+static void target_done(VkCommandBuffer cb, VkColorImage *m, int mips) {
     int k;
     if (!mips || m->levels <= 1) {
-        barrier_lv(cb, m->image, 0, 1, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+        vk_barrier_levels(cb, m->image, 0, 1, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
                    VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT, VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT, RD_STAGES, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT);
         m->layout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
         return;
     }
-    barrier_lv(cb, m->image, 0, 1, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+    vk_barrier_levels(cb, m->image, 0, 1, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
                VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT, VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT, VK_PIPELINE_STAGE_2_BLIT_BIT,
                VK_ACCESS_2_TRANSFER_READ_BIT);
-    barrier_lv(cb, m->image, 1, (uint32_t)m->levels - 1, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, RD_STAGES,
+    vk_barrier_levels(cb, m->image, 1, (uint32_t)m->levels - 1, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, RD_STAGES,
                VK_ACCESS_2_SHADER_SAMPLED_READ_BIT, VK_PIPELINE_STAGE_2_BLIT_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT);
     for (k = 1; k < m->levels; k++) {
         VkImageBlit b;
@@ -890,15 +738,15 @@ static void target_done(VkCommandBuffer cb, GlImg *m, int mips) {
         b.dstOffsets[1].y = h1 > 0 ? h1 : 1;
         b.dstOffsets[1].z = 1;
         vkCmdBlitImage(cb, m->image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, m->image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &b, VK_FILTER_LINEAR);
-        barrier_lv(cb, m->image, (uint32_t)k, 1, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, VK_PIPELINE_STAGE_2_BLIT_BIT,
+        vk_barrier_levels(cb, m->image, (uint32_t)k, 1, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, VK_PIPELINE_STAGE_2_BLIT_BIT,
                    VK_ACCESS_2_TRANSFER_WRITE_BIT, VK_PIPELINE_STAGE_2_BLIT_BIT, VK_ACCESS_2_TRANSFER_READ_BIT);
     }
-    barrier_lv(cb, m->image, 0, (uint32_t)m->levels, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+    vk_barrier_levels(cb, m->image, 0, (uint32_t)m->levels, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
                VK_PIPELINE_STAGE_2_BLIT_BIT, VK_ACCESS_2_TRANSFER_READ_BIT, RD_STAGES, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT);
     m->layout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
 }
 
-static uint32_t word_of(const GlImg *m, int mode) {
+static uint32_t word_of(const VkColorImage *m, int mode) {
     int i = m->tex ? vk_tex_index(m->tex) : -1;
     return i >= 0 ? VK_TEX_WORD(i, VK_SAMPLER(0, mode)) : 0u;
 }
@@ -910,17 +758,17 @@ static uint32_t map_word(unsigned tex) {
 
 static void gpu_free(void) {
     int k, j;
-    img_free(&GL.srcm);
-    img_free(&GL.projm);
+    vk_color_image_free(&GL.srcm);
+    vk_color_image_free(&GL.projm);
     for (k = 0; k < 2; k++) {
-        for (j = 0; j < 3; j++) img_free(&GL.p[k][j]);
-        img_free(&GL.ws[k]);
-        img_free(&GL.filmm[k]);
+        for (j = 0; j < 3; j++) vk_color_image_free(&GL.p[k][j]);
+        vk_color_image_free(&GL.ws[k]);
+        vk_color_image_free(&GL.filmm[k]);
     }
-    img_free(&GL.finm);
-    img_free(&GL.wipem);
-    img_free(&GL.trcm[0]);
-    img_free(&GL.trcm[1]);
+    vk_color_image_free(&GL.finm);
+    vk_color_image_free(&GL.wipem);
+    vk_color_image_free(&GL.trcm[0]);
+    vk_color_image_free(&GL.trcm[1]);
     /* (let go of with the passes: at a loss of the device or at the end, nothing in flight reads it) */
     if (VC.device) {
         if (GL.esc_buf) vkDestroyBuffer(VC.device, GL.esc_buf, 0);
@@ -954,8 +802,8 @@ static void gpu_free(void) {
 static int water_make(int side) {
     int k;
     if (GL.side == side && GL.ws[0].image && GL.ws[1].image && GL.finm.image) return 1;
-    for (k = 0; k < 2; k++) img_free(&GL.ws[k]);
-    img_free(&GL.finm);
+    for (k = 0; k < 2; k++) vk_color_image_free(&GL.ws[k]);
+    vk_color_image_free(&GL.finm);
     GL.side = 0;
     if (img_make(&GL.ws[0], side, side, 1, VK_FORMAT_R16G16B16A16_SFLOAT, "the water's state") &&
         img_make(&GL.ws[1], side, side, 1, VK_FORMAT_R16G16B16A16_SFLOAT, "the water's state") &&
@@ -965,27 +813,34 @@ static int water_make(int side) {
         pc_log("rain on the cars: the windscreen's water %d x %d made", side, side);
         return 1;
     }
-    for (k = 0; k < 2; k++) img_free(&GL.ws[k]);
-    img_free(&GL.finm);
+    for (k = 0; k < 2; k++) vk_color_image_free(&GL.ws[k]);
+    vk_color_image_free(&GL.finm);
     return 0;
 }
 
-static int make_all(void) {
-    int k, j;
-    if (GL.sim && GL.p[1][2].image) return 1;
+/* A failure: everything let go of and the water left out. */
+static void make_failed(void) {
+    gpu_free();
+    GL.failed = 1;
+    pc_log("rain on the cars: the windscreen's passes cannot be made: no water on the glass");
+}
+
+/* The passes' programs and pipelines (the first frame with water, or a load's end: vk_glass_prepare). */
+static int passes_make(void) {
+    if (GL.trc) return 1;
     if (GL.failed) return 0;
-    GL.tri_vs = module_of(k_tri_vs, 0, 0, "triangle");
-    GL.spl_vs = module_of(k_spl_vs, 0, 1, "spray's parcels");
-    GL.drop_vs = module_of(k_drop_vs, 0, 1, "drops' quads");
-    GL.src_fs = module_of(k_src_fs, 1, 1, "spray's source");
-    GL.proj_fs = module_of(k_proj_fs, 1, 1, "spray's projection");
-    GL.sim_fs = module_of(k_sim_fs, 1, 1, "drops' step");
-    GL.fade_fs = module_of(k_fade_fs, 1, 1, "water's fading");
-    GL.drop_fs = module_of(k_drop_fs, 1, 1, "drop");
-    GL.fin_fs = module_of(k_fin_fs, 1, 1, "final map");
-    GL.film_fs = module_of(k_film_fs, 1, 1, "film and fog");
-    GL.wipe_fs = module_of(k_wipe_fs, 1, 1, "wipers' buffer");
-    GL.trc_fs = module_of(k_trc_fs, 1, 1, "wipers' traces");
+    GL.tri_vs = vk_rain_module(0, 0, k_tri_vs, 0, "the windscreen's triangle");
+    GL.spl_vs = vk_rain_module(k_head, VC.frag_atomics ? 1 : 0, k_spl_vs, 0, "the windscreen's spray's parcels");
+    GL.drop_vs = vk_rain_module(k_head, VC.frag_atomics ? 1 : 0, k_drop_vs, 0, "the windscreen's drops' quads");
+    GL.src_fs = vk_rain_module(k_head, VC.frag_atomics ? 1 : 0, k_src_fs, 1, "the windscreen's spray's source");
+    GL.proj_fs = vk_rain_module(k_head, VC.frag_atomics ? 1 : 0, k_proj_fs, 1, "the windscreen's spray's projection");
+    GL.sim_fs = vk_rain_module(k_head, VC.frag_atomics ? 1 : 0, k_sim_fs, 1, "the windscreen's drops' step");
+    GL.fade_fs = vk_rain_module(k_head, VC.frag_atomics ? 1 : 0, k_fade_fs, 1, "the windscreen's water's fading");
+    GL.drop_fs = vk_rain_module(k_head, VC.frag_atomics ? 1 : 0, k_drop_fs, 1, "the windscreen's drop");
+    GL.fin_fs = vk_rain_module(k_head, VC.frag_atomics ? 1 : 0, k_fin_fs, 1, "the windscreen's final map");
+    GL.film_fs = vk_rain_module(k_head, VC.frag_atomics ? 1 : 0, k_film_fs, 1, "the windscreen's film and fog");
+    GL.wipe_fs = vk_rain_module(k_head, VC.frag_atomics ? 1 : 0, k_wipe_fs, 1, "the windscreen's wipers' buffer");
+    GL.trc_fs = vk_rain_module(k_head, VC.frag_atomics ? 1 : 0, k_trc_fs, 1, "the windscreen's wipers' traces");
     if (GL.tri_vs && GL.spl_vs && GL.drop_vs && GL.src_fs && GL.proj_fs && GL.sim_fs && GL.fade_fs && GL.drop_fs && GL.fin_fs && GL.film_fs &&
         GL.wipe_fs && GL.trc_fs) {
         GL.src = gl_pipeline(GL.spl_vs, GL.src_fs, VK_FORMAT_R16G16B16A16_SFLOAT, 1, BL_ADD);
@@ -998,8 +853,20 @@ static int make_all(void) {
         GL.wipe = gl_pipeline(GL.tri_vs, GL.wipe_fs, VK_FORMAT_R16G16B16A16_SFLOAT, 1, BL_NONE);
         GL.trc = gl_pipeline(GL.tri_vs, GL.trc_fs, VK_FORMAT_R8G8B8A8_UNORM, 1, BL_NONE);
     }
-    if (GL.src && GL.proj && GL.sim && GL.fade && GL.drop && GL.fin && GL.film && GL.wipe && GL.trc &&
-        img_make(&GL.srcm, GL_SRC, GL_SRC, 0, VK_FORMAT_R16G16B16A16_SFLOAT, "the spray's source") &&
+    if (GL.src && GL.proj && GL.sim && GL.fade && GL.drop && GL.fin && GL.film && GL.wipe && GL.trc) return 1;
+    make_failed();
+    return 0;
+}
+
+void vk_glass_prepare(void) {
+    if (vk_live()) passes_make();
+}
+
+static int make_all(void) {
+    int k, j;
+    if (GL.sim && GL.p[1][2].image) return 1;
+    if (GL.failed || !passes_make()) return 0;
+    if (img_make(&GL.srcm, GL_SRC, GL_SRC, 0, VK_FORMAT_R16G16B16A16_SFLOAT, "the spray's source") &&
         img_make(&GL.projm, GL_PROJ, GL_PROJ, 0, VK_FORMAT_R8G8B8A8_UNORM, "the spray's projection") &&
         img_make(&GL.filmm[0], GL_FILM, GL_FILM, 0, VK_FORMAT_R8G8B8A8_UNORM, "the film and fog") &&
         img_make(&GL.filmm[1], GL_FILM, GL_FILM, 0, VK_FORMAT_R8G8B8A8_UNORM, "the film and fog") &&
@@ -1015,10 +882,7 @@ static int make_all(void) {
             return 1;
         }
     }
-    GL.failed = 1;
-    gpu_free();
-    GL.failed = 1;
-    pc_log("rain on the cars: the windscreen's passes cannot be made: no water on the glass");
+    make_failed();
     return 0;
 }
 
@@ -1159,7 +1023,7 @@ int vk_glass_escaped(float *out, int cap) {
 }
 
 /* A full pass into dst (n pictures), the block given. */
-static void pass_tri(VkCommandBuffer cb, VkPipeline pipe, GlImg **dst, int n, VkDeviceAddress gp, int mips) {
+static void pass_tri(VkCommandBuffer cb, VkPipeline pipe, VkColorImage **dst, int n, VkDeviceAddress gp, int mips) {
     VkPush pc;
     int k;
     memset(&pc, 0, sizeof(pc));
@@ -1174,7 +1038,7 @@ static void pass_tri(VkCommandBuffer cb, VkPipeline pipe, GlImg **dst, int n, Vk
 
 int vk_glass_frame(VkCommandBuffer cb, const GfxRainGlass *g, uint32_t words[4]) {
     uint32_t t[16];
-    GlImg *d[3];
+    VkColorImage *d[3];
     VkDeviceAddress gp;
     int side, k, j, nsp;
     float r;
@@ -1183,8 +1047,8 @@ int vk_glass_frame(VkCommandBuffer cb, const GfxRainGlass *g, uint32_t words[4])
         /* no glass: the big pictures let go of (made again for the next) */
         if (GL.side && VC.device && !cb) {
             vkDeviceWaitIdle(VC.device);
-            for (k = 0; k < 2; k++) img_free(&GL.ws[k]);
-            img_free(&GL.finm);
+            for (k = 0; k < 2; k++) vk_color_image_free(&GL.ws[k]);
+            vk_color_image_free(&GL.finm);
             GL.side = 0;
         }
         return 0;
@@ -1319,10 +1183,6 @@ int vk_glass_frame(VkCommandBuffer cb, const GfxRainGlass *g, uint32_t words[4])
     words[2] = g->nwipe > 0 ? word_of(&GL.trcm[GL.tc], 2) : 0;
     words[3] = map_word(g->maps[2]);
     return words[0] != 0;
-}
-
-unsigned vk_glass_passes(void) {
-    return GL.passes;
 }
 
 void vk_glass_drop(void) {

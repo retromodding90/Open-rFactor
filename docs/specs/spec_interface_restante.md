@@ -424,7 +424,7 @@ the key's scale; text and background according to the keys. Nothing changes on t
   around a point **0.5 m above the car's origin**, at 1.5 m of height and 4.9 m of distance at the start,
   looking towards this point, 11.5° downwards.
 
-**Port**: `spin.c` (`spin_draw`: d = radius of the car ÷ sin(vertical field / 2), car centred on the middle of its
+**Port**: `spin_showroom.c` (`spin_draw`: d = radius of the car ÷ sin(vertical field / 2), car centred on the middle of its
 box and set on the ground, angle of 12° with the finger; `spin_showroom_turn`). To do: d = 5 m fixed, aimed point at +0.5 m from
 the origin, x/z centring on the wheels, field and planes of the first view of `vview.scn` (the port already reads its `FOV`),
 window of the widget; the key `Miscellaneous` (the game's mouse, PC): distance with the right button, move with both buttons, full
@@ -545,7 +545,7 @@ text, nothing without a picture, the progress scene then cars. **Vita**: identic
 
 ## Porting plan (advised order)
 
-1. **Loading bar** (§9): `main.c` `load_progress`; the rFm's key through `settings`/the rFm reader; the picture through
+1. **Loading bar** (§9): `main_draw.c` `load_progress`; the rFm's key through `settings`/the rFm reader; the picture through
    the path of the scene; common to the Vita and the PC.
 2. **Esc box** (§1): the game's drawing in `hud.c` (atlas, two layers, outlines, text, opening); choice
    rectangles; on the PC the keyboard driving removed or put in `port.h`.

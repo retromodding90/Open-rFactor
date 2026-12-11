@@ -1,4 +1,5 @@
-/* SPDX-License-Identifier: GPL-3.0-or-later */
+/* SPDX-License-Identifier: MPL-2.0 */
+/* Copyright (c) 2026 retromodding90 and the Open-rFactor contributors */
 #pragma once
 
 /*
@@ -152,6 +153,10 @@ enum {
     GFX_ZERO = 1, GFX_ONE = 2, GFX_SRC_COLOR = 3, GFX_INV_SRC_COLOR = 4, GFX_SRC_ALPHA = 5, GFX_INV_SRC_ALPHA = 6,
     GFX_DST_ALPHA = 7, GFX_INV_DST_ALPHA = 8, GFX_DST_COLOR = 9, GFX_INV_DST_COLOR = 10, GFX_SRC_ALPHA_SAT = 11
 };
+/* A blend factor a file gives (a material's, an effect's TDF): D3DBLEND 1 .. 10 as it is, anything else ONE. */
+static inline int gfx_blend_from_file(int d3d) {
+    return d3d >= GFX_ZERO && d3d <= GFX_INV_DST_COLOR ? d3d : GFX_ONE;
+}
 /* Depth comparisons (and the basic program's alpha test). */
 enum { GFX_NEVER, GFX_LESS, GFX_EQUAL, GFX_LEQUAL, GFX_GREATER, GFX_NOTEQUAL, GFX_GEQUAL, GFX_ALWAYS };
 
@@ -178,6 +183,10 @@ void gfx_cull(int on);
    reflection (spec_scene_reflets 5.2: the game's culling "inverse" for the reflected copy). gfx_view_3d resets it. */
 void gfx_front_flip(int on);
 void gfx_depth_bias(int bias);
+/* The draws that follow have the depth of the far plane at every pixel (1), whatever their own: with the test "<=" and
+   no depth written, they land only where nothing was drawn yet (the sky after the scene, ~Sky After The Scene); 0
+   their own depth again. gfx_view_3d resets it. */
+void gfx_depth_far(int on);
 
 /* ---- textures ----
    Made from the game's own files and formats; the backend keeps them as it can. "repeat" wraps the coordinates (3D
@@ -402,15 +411,21 @@ typedef struct GfxProgFeat {
        over the main view (its position -1..1), T0 the scene's depth (gfx_screen_depth_copy), the lamps and the medium in
        the block's rows (lights_air_text). 7: the splashes' veil (~Rain Splash Veil, splash.h): a quad over the main view,
        T0 its depth just copied (read at the pixel), the splashes' tables, the lamps and the view in the block's rows. 8:
-       the light sky (~Light Sky, sky.c sky_lite_params): drawn as 1, the pixel reads its direction's sky in the table on
-       T0 and adds the sun's and the moon's discs, the frame's fog (the block's rows 0 to 6); no march: the console's. 9:
-       the drops on the camera's lens (~Rain Lens Drops, rainfx.h): a quad a drop over the main view (its position the
-       view's -1..1 and the drop's water height, its normal the drop's centre and radius, its uv the corner in the drop,
-       given to the pixel), T0 the scene's copy bent and blurred under it, the view in the block's rows 0 and 1. 10: the
-       drops on the rear view's mirror (~Rain Mirror Drops, rainfx.h): a quad over the mirror's map (its corners -1..1),
-       T0 the map's copy (gfx_target_copy), the fall and the light in the rows 0 to 2. 11: the drops leaving the cars
-       (~Rain Car Drips, rainfx.h): quads in the world (the modelview the view's), their numbers in the normal and the
-       colour's bytes, the uv their corner, T0 the sky's noise atlas, the light in the rows 0 to 3. */
+       the light sky (~Light Sky, sky_atmosphere.c sky_lite_params): drawn as 1, the pixel reads its direction's sky in
+       the table on T0 and adds the sun's and the moon's discs, the frame's fog (the block's rows 0 to 6); no march: the
+       console's. 9: the drops on the camera's lens (~Rain Lens Drops, rainfx.h): a quad a drop over the main view (its
+       position the view's -1..1 and the drop's water height, its normal the drop's centre and radius, its uv the corner
+       in the drop, given to the pixel), T0 the scene's copy bent and blurred under it, the view in the block's rows 0
+       and 1. 10: the drops on the rear view's mirror (~Rain Mirror Drops, rainfx.h): a quad over the mirror's map (its
+       corners -1..1), T0 the map's copy (gfx_target_copy), the fall and the light in the rows 0 to 2. 11: the drops
+       leaving the cars (~Rain Car Drips, rainfx.h): quads in the world (the modelview the view's), their numbers in the
+       normal and the colour's bytes, the uv their corner, T0 the sky's noise atlas, the light in the rows 0 to 3. 12
+       and 13: 5 and 7 drawn into the splashes' half picture (~Rain Splash Definition 2, splash_half.c): their light
+       premultiplied by their alpha, each pixel tested against the screen's depth (T1, read in the program: the half
+       picture has none). 14: that half picture laid over the main view (a quad, its position -1..1), T0 the picture,
+       T1 the screen's depth: each pixel the nearest texels whose depth is like its own. 15: the sky's picture
+       (~Sky Cloud Definition 2 or 4, sky_picture.c) laid on the dome: drawn as 1, the pixel reads its direction's
+       sky in T0 (bilinear) where 1 marches. */
     uint8_t sky;
 } GfxProgFeat;
 
@@ -441,6 +456,14 @@ typedef struct GfxProgNeeds {
     uint8_t vsun, vamb, vdif, vspc;               /* vertex parameters read */
 } GfxProgNeeds;
 void shader_prog_needs(const GfxProgDesc *k, GfxProgNeeds *n);
+/* The names of the fifth and sixth varyings the needs give (vT / vL / vH / vS, vBn / vEt / vR), 0 none. */
+const char *shader_slot5_name(const GfxProgNeeds *n);
+const char *shader_slot6_name(const GfxProgNeeds *n);
+/* The varying slot of each sampler's uv pair, two pairs per 4-vector as the console's programs have them: -1 for a
+   sampler without uv and for the cube map; count: the pairs. shader_uv_pair: the varying's half that holds a slot's
+   pair (vA.xy, vA.zw, vB.xy .. vC.zw; vA.xy for a slot out of range). */
+void shader_uv_slots(const GfxProgDesc *k, int slot[RS_COUNT], int *count);
+const char *shader_uv_pair(int slot);
 /* The shared text of a program (CG syntax: float2/3/4, saturate, lerp, rsqrt; the PC maps them to GLSL). The vertex
    body reads pe (the eye-space position, float4), nr (the normal turned, not normalized), tg / bn (tangent and binormal
    turned, when the layout has them), col (the vertex colour) and the vertex parameters; it writes oCol, oN (normal and
@@ -604,6 +627,21 @@ typedef struct GfxLayout {
     size_t off[GFX_LAYOUT_ARRAYS];
 } GfxLayout;
 void gfx_prog_arrays(GfxProg *p, const GfxLayout *l);
+/* A program's pipelines prepared at a load (a material read, an effect made: PORTING_PC "Every pipeline prepared at the
+   load"): its draws with the layout l (from byte 0) and that blending (gfx_blend, gfx_blend_func's factors; 0 0 0
+   none), into every picture the world is drawn into, made by the backend's threads while the load goes on;
+   gfx_prog_prepared_wait, at the load's end, waits for them. 1 when the backend makes pipelines ahead (p 0: only that
+   answer); the Vita's backend has no pipelines: 0, nothing done. */
+int gfx_prog_prepare(GfxProg *p, const GfxLayout *l, int blend, int src, int dst);
+/* The same for its draws into a render target of gfx_target_create's flags (one sample): an effect's own picture (the
+   clouds' shadow map), its pipeline made while the load goes on rather than at its first frame. */
+int gfx_prog_prepare_target(GfxProg *p, const GfxLayout *l, int blend, int src, int dst, int target_flags);
+void gfx_prog_prepared_wait(void);
+/* At a load's end, once its pipelines are made: the card brought out of the idle clocks its driver gave it while the
+   load left it little to do, so that the first frames after the load run at its working speed (the backend's: busy
+   work timed by the card until it runs at that speed, nothing drawn; PORTING_PC "The card awake for the first
+   frames"). The Vita's backend and the null renderer do nothing. */
+void gfx_warm_up(void);
 /* The palette of the next draws of a program with skin: n matrices (GFX_SKIN_BONES at most), each 3 rows of 4 floats,
    the affine map from the mesh's bind space to the model's space acting on column vectors (row r: x' = r.x x + r.y y +
    r.z z + r.w). Joint j of a vertex is matrix j. */
@@ -787,7 +825,7 @@ typedef struct GfxSunShadow {
     float refl[4];
     float rview[4];
     unsigned hist_color, hist_depth;
-    /* ~Wet Mirror View: the wet ground's own view of what it mirrors, drawn this frame before this view (track.c
+    /* ~Wet Mirror View: the wet ground's own view of what it mirrors, drawn this frame before this view (track_wet.c
        track_wet_view: the main camera mirrored in the plane of the ground it looks at; its picture and its depth,
        gfx_target_depth_copy): mirror takes a point of this view's eye space to that view's clip space (OpenGL's, its
        target's turn of the rows included); mref: x 1 when read, y and z its projection's [10] and [14] (its depth to a
@@ -797,10 +835,10 @@ typedef struct GfxSunShadow {
     unsigned mirror_color, mirror_depth;
     /* ~Puddles (the water of ~Standing Water's map, water.h): x 1 when read, y the road's texture depth (mm: the water
        over it is a puddle, under it it wets the texture), z the edges' noise (mm, either way), w its size (m); sky.c
-       sky_puddle_at gives the same on the processor. The map's textures (track.c water_gpu_params): water_tex[0] the
-       table, a texel a tile (R, G the low bytes of its slot's column and row in the atlas, B their high nibbles, A 255
-       when the tile exists), water_tex[1] the atlas of the tiles' slots (WATER_SLOT texels a side: the tile's cells and
-       a border; R the depth in tenths of a millimetre, G 255 where the ground holds water, B and A the roof's code,
+       sky_puddle_at gives the same on the processor. The map's textures (track_water.c water_gpu_params): water_tex[0]
+       the table, a texel a tile (R, G the low bytes of its slot's column and row in the atlas, B their high nibbles, A
+       255 when the tile exists), water_tex[1] the atlas of the tiles' slots (WATER_SLOT texels a side: the tile's cells
+       and a border; R the depth in tenths of a millimetre, G 255 where the ground holds water, B and A the roof's code,
        below); wmap: the grid's corner x0, z0 (m), 1 / its cell, the atlas's slots a row; wmap2: the atlas's width and
        height, the table's width and height (tiles). */
     float puddle[4];
@@ -858,10 +896,12 @@ unsigned gfx_target_copy(void);
 /* The screen's depth as drawn so far (after gfx_screen_copy: the same moment), copied into a texture the programs read
    (~Wet Reflections): its handle, 0 when the backend cannot. Its values are the depth buffer's (0 near .. 1 far). */
 unsigned gfx_screen_depth_copy(void);
+/* The screen's samples a pixel (its anti-aliasing, FSAA): 1 without. */
+int gfx_screen_samples(void);
 /* The bound render target's depth as drawn so far (not the screen's), copied into a texture of its own the programs
-   read (~Wet Mirror View: the wet ground's own view, track.c track_wet_view): its handle, 0 when the backend cannot,
-   the screen is bound or the target has no depth. Its values are the depth buffer's (0 near .. 1 far). Its pass is
-   closed; the target's picture is sampled from then on, as at its pass's end. */
+   read (~Wet Mirror View: the wet ground's own view, track_wet.c track_wet_view): its handle, 0 when the backend
+   cannot, the screen is bound or the target has no depth. Its values are the depth buffer's (0 near .. 1 far). Its pass
+   is closed; the target's picture is sampled from then on, as at its pass's end. */
 unsigned gfx_target_depth_copy(void);
 /* The port's tone mapping (the PC's ~Tone Mapping; docs/PORTING_PC.md "Tone mapping (port choice)"): on 1 or 2, the
    draws on the screen that follow are the 3D world's (its views, their sky, rain, lamps and copies, the virtual
@@ -875,7 +915,7 @@ unsigned gfx_target_depth_copy(void);
 void gfx_world(int on, int x, int y, int w, int h);
 /* The sky's effects over the world's picture (the PC's ~Sky Haze, ~Sun Shafts, ~Lens Flare, ~Auto Exposure, ~Sky
    Grading; docs/PORTING.md "The sky's effects (port choices)"): what the backend's pass of the world (gfx_world, with
-   ~Tone Mapping) adds to it, given by sky.c sky_post_frame once a frame before the world's part ends, read by that
+   ~Tone Mapping) adds to it, given by sky_post.c sky_post_frame once a frame before the world's part ends, read by that
    frame's next pass of the world (the air and the flare by that one only, the exposure and the grade by every one of
    the frame). Light in the picture's linear light (its values decoded from sRGB), the scene's scale (a white card
    facing the sun reads its sun). A backend without it (the Vita, the null renderer, ~Tone Mapping off) does nothing. */
@@ -949,6 +989,10 @@ typedef struct GfxPost {
     GfxGrade gr;                            /* and what it draws */
 } GfxPost;
 void gfx_post(const GfxPost *p);
+/* The passes of the effects a frame will ask for (p: its switches, haze, flare, expo, grade, gr.bloom, gr.glare; the
+   rest unread) made at a load's end rather than by the first frame that draws them (their first making compiles
+   them); the Vita's backend has none: nothing done. */
+void gfx_post_prepare(const GfxPost *p);
 
 /* ---- draws ---- */
 
@@ -995,7 +1039,7 @@ void gfx_stats_tail(char *out, size_t cap);
    changes on a sample of the frames (the PC: a Vulkan timestamp written there on one frame each 250 ms at most, read
    once the frame's slot comes back, never waited for; the Vita, the null renderer: not timed). The cascades' zones
    (GFX_ZONE_CASCADE0 + k, each cascade's pass) and GFX_ZONE_COVER (the cars' cover maps' passes) are the backend's
-   own; GFX_ZONE_VIEW is the main view's 3D (track.c track_draw: the scenery, the cars, the effects, the programs'
+   own; GFX_ZONE_VIEW is the main view's 3D (track_draw.c track_draw: the scenery, the cars, the effects, the programs'
    reading of the sun's cascades), its sky the sky's, GFX_ZONE_PREPASS its depth prepass (the backend's: the depth of
    its opaque draws drawn first, so that a covered fragment leaves the cascades unread), GFX_ZONE_SUN_READ the probe of
    the shadows' reading (the backend's: every 2 s, a pass of its own reads the cascades once for each pixel the
@@ -1006,7 +1050,19 @@ void gfx_stats_tail(char *out, size_t cap);
    reflection mappers' maps and the wet ground's own view (~Wet Mirror View, track.c), GFX_ZONE_AIR the air's pass
    over the world (the backend's: ~Sky Haze, ~Sun Shafts, gfx_post), GFX_ZONE_EXPOSURE the picture's measure (its
    luminances, their histogram, the eye's adaptation: ~Auto Exposure, ~Lens Flare, ~Grade Sun), GFX_ZONE_BLOOM the
-   bloom's pyramid and the glare's streaks (the backend's: ~Bloom, ~Glare). */
+   bloom's pyramid and the glare's streaks (the backend's: ~Bloom, ~Glare). The main view's parts, inside its zone and
+   only there (track_draw.c view_part: never the rear view's, the reflection maps' or the wet ground's own view's):
+   GFX_ZONE_V_SCENE its opaque scene (the track, its objects, the crews; the wet ground's look and the march of its
+   reflections are in their programs), GFX_ZONE_V_CARS the cars (the rain on them and its drops are in their
+   programs), GFX_ZONE_V_BLENDED the blended buckets with the shadows and the effects' systems, GFX_ZONE_V_VEIL the
+   splashes' veil (~Rain Splash Veil, with its depth's copy), GFX_ZONE_V_SPLASH the splashes (~Rain Splashes),
+   GFX_ZONE_V_SPRAY the cars' spray and its mist (~Spray Drops), GFX_ZONE_V_RAIN the rain's streaks (~Rain Streaks),
+   GFX_ZONE_V_DRIPS the drops leaving the cars (~Rain Car Drips), GFX_ZONE_V_BEAMS the headlights' beams on the
+   surfaces (lights.c lights_view_pass); GFX_ZONE_VIEW keeps the rest of the view (its clear, the occlusion's tests).
+   After the views: GFX_ZONE_COPIES the beams in the air (~Beam In Air), the view's copies for the next frame's wet
+   reflections and the drops on the screen; GFX_ZONE_HUD the interface over the world's picture (the HUD, the virtual
+   mirrors, the dials' 2D) to the frame's end. GFX_ZONE_OTHER, the rest, is what a frame draws before its first zone
+   (each frame starts in it): its uploads, the game's shadows' maps, the clears. */
 enum {
     GFX_ZONE_OTHER,
     GFX_ZONE_CASCADE0,
@@ -1023,6 +1079,17 @@ enum {
     GFX_ZONE_AIR,
     GFX_ZONE_EXPOSURE,
     GFX_ZONE_BLOOM,
+    GFX_ZONE_V_SCENE,
+    GFX_ZONE_V_CARS,
+    GFX_ZONE_V_BLENDED,
+    GFX_ZONE_V_VEIL,
+    GFX_ZONE_V_SPLASH,
+    GFX_ZONE_V_SPRAY,
+    GFX_ZONE_V_RAIN,
+    GFX_ZONE_V_DRIPS,
+    GFX_ZONE_V_BEAMS,
+    GFX_ZONE_COPIES,
+    GFX_ZONE_HUD,
     GFX_ZONES
 };
 /* The zone of the commands that follow; returns the zone before, to be given back. */

@@ -1,4 +1,5 @@
-/* SPDX-License-Identifier: GPL-3.0-or-later AND MIT */
+/* SPDX-License-Identifier: MPL-2.0 AND MIT */
+/* Copyright (c) 2026 retromodding90 and the Open-rFactor contributors */
 /* Parts derived from DirectXTex (BC.cpp; Copyright (c) Microsoft Corporation, MIT licence): THIRD_PARTY_NOTICES.md. */
 /* The DXT1 / DXT5 encoder and the triangle filter of D3DX (d3dx9_30), as the system's DLL computes them.
 
@@ -9,12 +10,14 @@
    - the fit of the axis sums the first of its four diagonals as r + (g + b);
    - the index stage reads the texels as converted (byte times 1/255), not the alpha quantized to 8 bits;
    - the arithmetic is x87 at 24 bits of precision (Direct3D 9 sets it when rFactor makes its device, without
-     D3DCREATE_FPU_PRESERVE, sub_5F0830): the loops that convert floats to integers run with rounding toward zero (the
+     D3DCREATE_FPU_PRESERVE): the loops that convert floats to integers run with rounding toward zero (the
      control word set around them), the rest rounds to nearest. Here: float operations (nearest) and their copies that
      round toward zero, in software (exact on any IEEE machine) or, five times faster, with the machine's own rounding
      mode around the same loops, used once a check has shown it gives the software's blocks (d3dxdxt_core.h holds the
      encoder, compiled once for each). */
 #include "d3dxdxt.h"
+
+#include "byteorder.h"
 
 #include <fenv.h>
 #include <float.h>
@@ -240,21 +243,6 @@ void d3dx_dxt_block(const float px[16][4], int dxt5, uint8_t *out) {
     else block_sw(px, dxt5, out);
 }
 
-void d3dx_dxt_level(const float *px, int w, int h, int dxt5, uint8_t *out) {
-    int bw = (w + 3) / 4, bh = (h + 3) / 4, bx, by, k, block = dxt5 ? 16 : 8;
-    for (by = 0; by < bh; by++) {
-        for (bx = 0; bx < bw; bx++) {
-            float b[16][4];
-            for (k = 0; k < 16; k++) {
-                /* A level under 4 texels a side repeats across its block. */
-                int x = (bx * 4 + (k & 3)) % w, y = (by * 4 + (k >> 2)) % h;
-                memcpy(b[k], px + ((size_t)y * (size_t)w + (size_t)x) * 4, sizeof(b[k]));
-            }
-            d3dx_dxt_block((const float (*)[4])b, dxt5, out + ((size_t)by * (size_t)bw + (size_t)bx) * (size_t)block);
-        }
-    }
-}
-
 /* ---- triangle filter (rounding to nearest) ---- */
 
 /* The weight of source texel i in destination texel j of an s:1 side (s a power of two): a tent one texel wide on each
@@ -363,20 +351,4 @@ void d3dx_triangle_texel(const uint8_t *rgba, int w, const D3dxTaps *tx, const D
             for (c = 0; c < 4; c++) out[c] = nadd(out[c], nmul(conv[c][s[c]], wgt));
         }
     }
-}
-
-int d3dx_triangle(const uint8_t *rgba, int w, int h, int dw, int dh, const float conv[4][256], float *out) {
-    D3dxTaps tx, ty;
-    int x, y;
-    if (!d3dx_taps(&tx, w, dw)) return 0;
-    if (!d3dx_taps(&ty, h, dh)) {
-        d3dx_taps_free(&tx);
-        return 0;
-    }
-    for (y = 0; y < dh; y++) {
-        for (x = 0; x < dw; x++) d3dx_triangle_texel(rgba, w, &tx, &ty, conv, x, y, out + ((size_t)y * (size_t)dw + (size_t)x) * 4);
-    }
-    d3dx_taps_free(&tx);
-    d3dx_taps_free(&ty);
-    return 1;
 }

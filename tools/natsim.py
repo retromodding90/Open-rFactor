@@ -1,4 +1,5 @@
-# SPDX-License-Identifier: GPL-3.0-or-later
+# SPDX-License-Identifier: MPL-2.0
+# Copyright (c) 2026 retromodding90 and the Open-rFactor contributors
 """A home router simulated on the loopback for the Internet list's tests (docs/MULTIPLAYER.md, step 4, "How to try it"):
 a NAT in front of one or more rfpc and, beside it, the router's PCP, NAT-PMP and UPnP IGD. Everything is bound to
 127.0.0.1 and ::1; nothing leaves the machine.
@@ -13,8 +14,8 @@ home router. The control port listens on 127.0.0.1 and on ::1 (an rfpc with IPv6
 datagrams to the latter). For each inside socket the NAT keeps a public socket per family (cone: one per inside socket
 whatever the destination, endpoint-independent mapping; symmetric: one per destination, as some mobile and
 carrier-grade NATs do; pool: two public addresses, 127.0.0.1 and 127.0.0.2, the destination choosing one, the inside
-socket's port the same on both: two nodes of the DHT see two addresses, as the friend's line of 2 December 2026's trial
-showed). A datagram from outside reaches the inside only through a public socket that sent to that exact
+socket's port the same on both: two nodes of the DHT see two addresses, as a friend's line showed in a
+trial). A datagram from outside reaches the inside only through a public socket that sent to that exact
 address and port before (port-restricted filtering), or through a mapping the router opened. --loss P: each datagram
 through the NAT, either way, lost with P % (the mapping still made: the router saw it, the Internet lost it), seeded,
 the same draw from one run to the next.
@@ -33,7 +34,7 @@ which cannot be on one address: without the NAT (--ctrl 0) the router alone answ
 mappings it lists as granted, nothing forwarded. --proto refuse refuses every mapping (UPnP's 718, NAT-PMP's and PCP's
 "not authorised").
 
---proto userbox: the author's box as a trial of 1 December 2026 saw it: PCP answers NO_RESOURCES (8) to every request,
+--proto userbox: the author's box as a trial saw it: PCP answers NO_RESOURCES (8) to every request,
 with or without a preferred port, in IPv4 and in IPv6; NAT-PMP does not answer; UPnP IGD v2 (WANIPConnection:2, with
 WANIPv6FirewallControl:1) refuses AddPortMapping and AddAnyPortMapping with 501 Action Failed, and AddPinhole with 606
 Action not authorized.

@@ -1,5 +1,7 @@
-# SPDX-License-Identifier: GPL-3.0-or-later
-"""Compares two runs of the port tool "soundsurvey" (game/apps.c apps_sound_survey): what each car's sounds became.
+# SPDX-License-Identifier: MPL-2.0
+# Copyright (c) 2026 retromodding90 and the Open-rFactor contributors
+"""Compares two runs of the port tool "soundsurvey" (game/apps_surveys.c apps_sound_survey): what each car's sounds
+became.
 
     python -I tools/soundsurvey_diff.py <before/soundsurvey.txt> <after/soundsurvey.txt> [--examples N]
 

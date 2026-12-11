@@ -1,7 +1,5 @@
-/* SPDX-License-Identifier: GPL-3.0-or-later */
-#ifndef RFV_TRACE_H
-#define RFV_TRACE_H
-
+/* SPDX-License-Identifier: MPL-2.0 */
+/* Copyright (c) 2026 retromodding90 and the Open-rFactor contributors */
 /* The game's trace files (util.cpp; spec_finitions_pc 2.2). The command line's "trace=N" sets the level and opens
    <LogDir>trace.txt (the folder made if missing; the port's under its own folder, plat_own_root), which starts with
    "\nTRACE LEVEL = N"; a level of 0 or less writes nothing. Each trace is written when its level is at most N, flushed at
@@ -11,12 +9,14 @@
    its own functions at the same levels, with its own files and lines. From level 3, <LogDir>tracedyn.txt gets one
    character for each stage of every frame of the loop, so that its last one says where a frame stopped; the file is
    started again (emptied) each time it reaches 15 000 bytes. */
+#ifndef RFV_TRACE_H
+#define RFV_TRACE_H
 
 void trace_init(const char *game_root, const char *command_line);
 int trace_level(void);
 void trace_at(int level, const char *file, int line, const char *fmt, ...);
-/* The start of a frame of the loop (sub_5BD4A0): tracedyn.txt closed under level 3, else opened again (emptied) when it
-   has reached 15 000 bytes. */
+/* The start of a frame of the loop: tracedyn.txt closed under level 3, else opened again (emptied) when it has reached
+   15 000 bytes. */
 void trace_frame(void);
 /* A stage of the frame into tracedyn.txt, from level 3. */
 void trace_stage(char c);

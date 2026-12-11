@@ -1,4 +1,5 @@
-/* SPDX-License-Identifier: GPL-3.0-or-later */
+/* SPDX-License-Identifier: MPL-2.0 */
+/* Copyright (c) 2026 retromodding90 and the Open-rFactor contributors */
 #pragma once
 
 /* The Config.ini rFactor.exe writes when it starts and cannot open one (spec_pc_video 1.9; docs/PORTING_PC.md,

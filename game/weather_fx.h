@@ -1,14 +1,14 @@
-/* SPDX-License-Identifier: GPL-3.0-or-later */
+/* SPDX-License-Identifier: MPL-2.0 */
+/* Copyright (c) 2026 retromodding90 and the Open-rFactor contributors */
+/* The weather in a running session outside the physics (spec_meteo 4.5, 5, 6.4, 7.3, 8): the cars' rain lights, the AI
+   headlights, the wet sounds, the storms, the monitor's conditions and the random weather file of mode 4. race.c calls
+   it; it reads weather.c and the track, and keeps no state of the cars beyond its draws. */
 #pragma once
 
 #include "rfm.h"
 #include "weather.h"
 
 #include <stddef.h>
-
-/* The weather in a running session outside the physics (spec_meteo 4.5, 5, 6.4, 7.3, 8): the cars' rain lights, the AI
-   headlights, the wet sounds, the storms, the monitor's conditions and the random weather file of mode 4. race.c calls
-   it; it reads weather.c and the track, and keeps no state of the cars beyond its draws. */
 
 /* Session start (after weather_restart): each car's rain light threshold 0.01 + 0.14u and period 0.67 (1 + nu / 32)
    (spec 4.5), the AI headlights off, the wet sounds set (spec 5.1). cars: the session's vehicles, the player first. */

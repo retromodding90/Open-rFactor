@@ -18,7 +18,7 @@ A PC x64 version in Vulkan of the clean-room recreation of rFactor 1, **entirely
 | `game/` | the game's common code, drawing included (`glview.c`, `shaders.c`, `hlsl.c`, `spin.c`, `track.c`, `cockpit.c`, `particles.c` behind the rendering interface `gfx.h`) |
 | `platforms/pc/src/platform/` | PC platform layer (`plat.h`): `plat_pc.c` (machine, settings, journal, memory, threads, clock, word of the game's random generator, sound, text input), `plat_pc_fs.c` (roots, files, folders, copy of `UserData`), `plat_pc_input.c` (window made from `rfpc.ini`, surface, focus, keyboard, the system's mouse and cursor, pad of the menus, test words of `window.txt`), `plat_pc_dinput.c` (pads, wheels, pedals, force feedback and the G27's lights through DirectInput 8), `plat_pc_xinput.c` (the XInput pads among the game's devices, their preset, their motors, the simulated pad of the tests, §6.9); `pc.h` (what the PC's files share); `pc_compat.h` (force-included in the common code, §6.6) |
 | `platforms/pc/src/gfx/` | the rendering interface `gfx.h` on the PC (§8): `gfx_pc.c` (the choice of the renderer, what both renderers answer alike), `gfx_null.c` (the null renderer of `Headless`), `gfx_pc.h` |
-| `platforms/pc/src/vulkan/` | the Vulkan renderer (§7, §8): `vk_core.c` (instance, device, swap chain), `vk_mem.c` (memory), `vk_tex.c` (textures), `vk_frame.c` (frames, passes, targets, states, draws, reading the pixels), `vk_prog.c` (GLSL programs, glslang, caches), `vk_hlsl.c` (HLSL shaders of the mods), `vk_int.h` |
+| `platforms/pc/src/vulkan/` | the Vulkan renderer (§7, §8): `vk_core.c` (instance, device, swap chain), `vk_mem.c` (memory), `vk_tex.c` (textures), `vk_frame.c` (frames, command buffers, submissions, the frame's end, the device made again) and its family `vk_frame_*.c` (`_record` the passes recorded by threads, `_targets` targets, views and passes, `_draw` states, buffers and draws, `_prepass` the depth prepass and the ambient occlusion, `_shadows` the sun's cascades and the cars' cover maps, `_copies` the copies and reading the pixels, `_rain` the rain drawn over the cars' parts and glass, `_checkpoints` the option Checkpoints; `vk_frame_internal.h` what they share), `vk_prog.c` (programs, glslang, caches) with `vk_prog_glsl.c` (their GLSL), `vk_hlsl.c` (HLSL shaders of the mods), `vk_int.h` |
 | `platforms/pc/cmake/` | `zig-toolchain.cmake`: the toolchain (§5) |
 | `tools/` | tools: `smoke.py` (the smoke run: one headless run of `rfpc.exe` on a fresh copy of a profile, its journal kept; `AGENTS.md`), `simlog_diff.py` (compares the `sim` lines of two journals) |
 | `docs/` | this manual |
@@ -109,7 +109,7 @@ The script checks the tools, configures once (`build/release` or `build/debug`),
 |---|---|---|---|
 | SDL3 | 3.4.18 (2 October 2026) | `FetchContent`, archive of the release, SHA-256 `9c75cf16…34a3`; static, without renderer, GPU or camera | window, focus, keyboard, mouse, pad of the menus (XInput and HIDAPI gamepads; out of DirectInput, §6.7), sound output, text input, Vulkan loader |
 | zlib | 1.3.2 | `FetchContent`, SHA-256 `bb329a0a…9d16`; its 15 sources compiled here into one static library | MAS archives, replays, catalogue |
-| FFmpeg | 7.1.5 (20 June 2026) | `FetchContent` of the official archive `ffmpeg.org/releases`, SHA-256 `de668509…558f` (signature `.asc` checked); configured by its `configure` (Git's `sh`), built here into three static libraries (`cmake/ffmpeg.cmake`, §18); LGPL 2.1 | the game's Bink videos: demuxer `bink`, decoders `bink`, `binkaudio_rdft`, `binkaudio_dct` |
+| FFmpeg | 7.1.5 (20 June 2026) | `FetchContent` of the official archive `ffmpeg.org/releases`, SHA-256 `de668509…558f` (signature `.asc` checked); configured by its `configure` (Git's `sh`), built here into three shared libraries beside `rfpc.exe` since 8 December 2026 (`avformat-61.dll`, `avcodec-61.dll`, `avutil-59.dll`; `cmake/ffmpeg.cmake`, §18); LGPL 2.1 | the game's Bink videos: demuxer `bink`, decoders `bink`, `binkaudio_rdft`, `binkaudio_dct` |
 | Vulkan | SDK 1.4.363.1 (`C:\VulkanSDK\1.4.363.1`, `VULKAN_SDK`) | headers only; the loader `vulkan-1.dll` is opened by SDL at run time (no link to `vulkan-1.lib`) | Vulkan; validation layers in Debug |
 | DirectInput 8 | the system's (`dinput8.dll`); linked through `dinput8` and `dxguid` (mingw libraries provided by zig) | pads, wheels, pedals (JOY1 to JOY3), force feedback, the G27's lights (§6.7) |
 | glslang | the one of SDK 1.4.363.1 (`Bin\glslang.dll`) | copied beside the exe at build time; opened by `LoadLibrary`, called through its C interface (`glslang_c_interface.h`) | GLSL and HLSL to SPIR-V at run time (§8.6, §8.7) |
@@ -124,8 +124,8 @@ All of `plat.h` is implemented. `plat_id` = `PLAT_PC`: the whole `port.h` table 
 
 - `plat_start`: console in UTF-8, clock, `timeBeginPeriod(1)`, the exe's folder taken as the current folder (relative paths, `run/` by default, start from the exe wherever it is launched from; they no longer need to be short: the common code's buffers are `PATH_CAP`, 512 bytes, since 4200676), reading the settings, roots, SDL (pad of the menus, sound; SDL kept out of DirectInput), check of the installation, copy of `UserData`, then the enumeration of the game's controllers (DirectInput, §6.7).
 - **Installation not found** (without `UIData/UI.OSC`): with a window, the game's screen says so (`show_message` of `main.c`, drawn like the rest, End = Start to quit); without a window (`Headless`), a message box and exit.
-- **Settings**: `rfpc.ini` beside the exe (`Key=Value`), then the command line (`--Key value`, `--Key` alone is 1), which wins. Keys: `GameRoot` (`--root`), `RunDir` (`--run`), the window (`Width`, `Height`, `Fullscreen`, `Display`, `Refresh`, §7.1), the display keys of `Config.ini` read again on top (`WidescreenUI`, `FSAA`, `VSync`, `SubViews`, `ShaderLevel`, §7.3), `Validation`, `Checkpoints` (diagnostic of a device's loss: a checkpoint before each draw, §30.5, §30.6, and what held a faulting GPU address, §30.8), `Robustness` (diagnostic of a device's loss: the GPU's accesses bounded, §30.7), `Headless`, `QuitAfter` (tests: number of frames before a clean exit), `TestVolume` (tests: volume of the output in per cent when `autotest.txt` is there, 2 by default), the options off by default (`ControllerHotPlug`, §6.7; `ExclusiveFullscreen`, `Tearing`, `NoFocusPause`, §7.5); test settings of the rendering: `TestAllPrograms`, `TestNoShaders` (§8.6); the folder of the animated pit crew's sets, a port feature: `PitCrewDir` (§34); the port's choices, `~Name=value` (the machine's value of a choice of `game/port.h`, under a profile's `rfvita_options.ini`; the Open-rFactor launcher writes them, §40.5). The `rfpc.ini` that `platforms/pc/build_pc.ps1` writes (if it is missing) names them all, as commented lines except `GameRoot`, `RunDir` and `Headless`.
-- **Journal**: `log.txt` in `run/` (the one of `main.c`, with its three previous journals); each line also on the console and in the debugger (`plat_log_echo`). Since 4 December 2026 `rfpc.exe` is a window program (linked with `-Wl,--subsystem,windows`: zig cc ignores `-mwindows`), so no console opens beside the game; its output goes to the file or the pipe it is given (the tests'), else to the console it was started from, when there is one (`plat_pc.c` `console_attach`). `Open-rFactor.exe` is linked the same way (`launcher.cmake`; its `orf_console` attaches the same way for the command line). The platform's lines (`pc_log`) written before `main.c` gives its writer are kept, then written: `gfx_init`, called just after `glview_set_log`, plugs `pc_log` into `glview_log` (since step D1; before, they went only to the console).
+- **Settings**: `rfpc.ini` beside the exe (`Key=Value`), then the command line (`--Key value`, `--Key` alone is 1), which wins. Keys: `GameRoot` (`--root`), `RunDir` (`--run`), the window (`Width`, `Height`, `Fullscreen`, `Display`, `Refresh`, §7.1), the display keys of `Config.ini` read again on top (`WidescreenUI`, `FSAA`, `VSync`, `SubViews`, `ShaderLevel`, §7.3), `Validation`, `Checkpoints` (diagnostic of a device's loss: a checkpoint before each draw, §30.5, §30.6, and what held a faulting GPU address, §30.8), `Robustness` (diagnostic of a device's loss: the GPU's accesses bounded, §30.7), `Headless`, `QuitAfter` (tests: number of frames before a clean exit), `TestVolume` (tests: volume of the output in per cent when `autotest.txt` is there, 2 by default), `TestWindowed` (tests: a full screen asked drawn in a window, the exclusive full screen's steps without its display mode, §75.2), the options off by default (`ControllerHotPlug`, §6.7; `ExclusiveFullscreen`, `Tearing`, `NoFocusPause`, §7.5; `NoOverlays`, §75.4); test settings of the rendering: `TestAllPrograms`, `TestNoShaders` (§8.6); the folder of the animated pit crew's sets, a port feature: `PitCrewDir` (§34); the port's choices, `~Name=value` (the machine's value of a choice of `game/port.h`, under a profile's `rfvita_options.ini`; the Open-rFactor launcher writes them, §40.5). The `rfpc.ini` that `platforms/pc/build_pc.ps1` writes (if it is missing) names them all, as commented lines except `GameRoot`, `RunDir` and `Headless`.
+- **Journal**: `log.txt` in `run/` (the one of `main.c`, with its three previous journals); each line also on the console and in the debugger (`plat_log_echo`). Since 4 December 2026 `rfpc.exe` is a window program (linked with `-Wl,--subsystem,windows`: zig cc ignores `-mwindows`), so no console opens beside the game; its output goes to the file or the pipe it is given (the tests'), else to the console it was started from, when there is one (`shared/orf_console.h` `orf_console`, which `plat_pc.c` calls). `Open-rFactor.exe` is linked the same way (`launcher.cmake`; its `orf_console` attaches the same way for the command line). The platform's lines (`pc_log`) written before `main.c` gives its writer are kept, then written: `gfx_init`, called just after `glview_set_log`, plugs `pc_log` into `glview_log` (since step D1; before, they went only to the console).
 - `plat_emulator_words` = 0; `plat_exit`: Vulkan stopped (its validation summary), SDL, exit.
 
 ### 6.2 Roots and data
@@ -327,10 +327,11 @@ Each changes the game's picture or behaviour: 0 by default, named in `rfpc.ini` 
 
 | Option | Effect | State |
 |---|---|---|
-| `ExclusiveFullscreen` (with `Refresh`) | Full screen in the screen mode closest to `Width` × `Height` (the desktop without them) at `Refresh` Hz (0: the desktop's refresh rate), like the game's exclusive full screen, latency and Alt-Tab included: SDL changes the screen's mode as long as the window is in full screen and gives it back at exit (`SDL_SetWindowFullscreenMode`), from the start with `Fullscreen=1` or when the window goes to it. With `VK_EXT_full_screen_exclusive` in the mode controlled by the program since 16 November 2026 (§28). | done |
+| `ExclusiveFullscreen` (with `Refresh`) | Full screen in the screen mode closest to `Width` × `Height` (the desktop without them) at `Refresh` Hz (0: the desktop's refresh rate), like the game's exclusive full screen, latency and Alt-Tab included: SDL changes the screen's mode as long as the window is in full screen and gives it back at exit (`SDL_SetWindowFullscreenMode`), from the start with `Fullscreen=1` or when the window goes to it. With `VK_EXT_full_screen_exclusive` in the mode controlled by the program since 16 November 2026 (§28); the display mode set once Vulkan has shown its first picture since 10 December 2026 (§75.2). | done |
 | `Tearing` | With `VSync=0`: IMMEDIATE (tearing) rather than MAILBOX, like the game's full screen without `VSync`. | done |
 | `NoFocusPause` | A session is not paused when the focus is lost (`plat_focus_pause`, 16 November 2026, §28); the rest of the focus rule is the game's (`Inactive Sleep Time`, keys and mouse not read, Reset FFB on return). | done |
 | `ControllerHotPlug` | §6.7 (step D1); on by default since 27 November 2026 (the user's wish). | done |
+| `NoOverlays` | The implicit Vulkan layers (the overlays') left out of this program alone, through its own environment before the loader is loaded; the launcher's "Start without overlays", which the safe start ticks (10 December 2026, §75.4, §75.5). | done |
 | `FovBelow34` | `Vertical FOV Angle` read from 1 to 100 instead of 34 to 100 (34 keeps the camera's field): a value of the PLR under 34 narrows the vehicle's cameras; the menu keeps the game's bounds. | done: port choice `~FOV Below 34` (`rfvita`, Vita 0, PC 0), set by `port_override` from `gfx_pc.c` |
 | `UseConfigVideoMode` | The mode of `Config.ini`: the game's list of modes made again with Windows' Direct3D 9 (`plat_pc_vidmode.c`, `d3d9.dll` loaded only with the option, no device made): adapter `VideoDriver`, its identifier equal to `VideoGUID` (written like the game), modes X1R5G5B5, R5G6B5, A8R8G8B8, X8R8G8B8 in that order, filters `MinimumVidRes` / `MaximumVidRes`, one entry per (width, height, refresh rate), `VideoMode` as index (spec §2.1, §9.13). `WindowedMode=0`: exclusive full screen in that mode at its refresh rate (the path of `ExclusiveFullscreen`), on the adapter's screen; `WindowedMode=1`: a window of that size, **not resizable**. Where the game would launch `rF Config.exe` and stop (another adapter, index outside the list): the window of `rfpc.ini`, with the reason in the journal. `UseConfigVideoMode=2` also writes the list. | done |
 | `RenderInterpolation` | Positions interpolated between two steps of 1/360 s. | not done (common code) |
@@ -450,7 +451,7 @@ Same words, same data: Vita3K (VPK of `rfvita`'s `main` 67c0aed built for the te
 
 A diagnosis (temporary copies, nothing in the repositories) wrote in hexadecimal each call of the mathematical library of `physics.c` and `mbody.c` during the first 150 steps of `walldrive`, on both machines (mode `serial`):
 - **Before the first difference, everything is identical to the bit**: arguments, results, order of the calls (same computation, without FMA, same roundings).
-- **First difference** (step 0 of the window): `sinf(0x3ac00001)` (0.00146484 rad) in `rot_vector` (`physics.c`, `s = sinf(a)` after `a = acosf(c)`) returns **0x3abffffc on PC, 0x3abffffd on the Vita**. Then `sinf(0xc225479d)` (−41.32) in `terrain_offset` (relief of the AIs): 0x3eec14d3 (PC) against 0x3eec14d2 (Vita).
+- **First difference** (step 0 of the window): `sinf(0x3ac00001)` (0.00146484 rad) in `rot_vector` (`physics_head.c`, `s = sinf(a)` after `a = acosf(c)`) returns **0x3abffffc on PC, 0x3abffffd on the Vita**. Then `sinf(0xc225479d)` (−41.32) in `terrain_offset` (relief of the AIs): 0x3eec14d3 (PC) against 0x3eec14d2 (Vita).
 - The PC gives in both cases **the correct rounding**; the Vita is one bit off. These are two libraries: on the Vita, newlib 4.1.0's `sinf`; on PC, the `sinf` of zig's compiler-rt (taken from musl).
 - Then the arguments diverge, and the simulation, chaotic, amplifies the difference.
 
@@ -668,13 +669,13 @@ missing file is (`movie.c` shows none); Car Tool's studio never shows one, the d
 Submodule `rfvita` on the branch of this work (e3d104c, on 217014e); common part, FFmpeg, licence and the game's behaviour: `docs/PORTING.md`, "Bink videos"; spec: `spec_pc_video.md` §9.15 (read in the exe, copy `p1_pneu`). Base of comparison: d548b90 (submodule 217014e).
 
 **What changes in `rfpc`**:
-- `CMakeLists.txt`: `rfv_ffmpeg(…)` of `cmake/ffmpeg.cmake` with the PC's options: `--enable-cross-compile --target-os=mingw32 --arch=x86_64`, `--cc` and `--host-cc` "`zig cc -target x86_64-windows-gnu`" (the zig of `RFPC_ZIG`, put on the `PATH` of `configure`), zig's `--ar` / `--ranlib`, `--nm=false` (zig has no `nm`; `configure` uses it only to find the symbol prefix, empty on x86-64), `--disable-x86asm` (no nasm; the Bink decoders have no x86 assembler). `rfpc_game` takes FFmpeg's headers, `rfpc` its three static libraries (`bcrypt` and `user32` of the system, asked for by `configure`). `licenses/FFmpeg-NOTICE.txt` and `licenses/COPYING.LGPLv2.1` copied beside the exe.
+- `CMakeLists.txt`: `rfv_ffmpeg(…)` of `cmake/ffmpeg.cmake` with the PC's options: `--enable-cross-compile --target-os=mingw32 --arch=x86_64`, `--cc` and `--host-cc` "`zig cc -target x86_64-windows-gnu`" (the zig of `RFPC_ZIG`, put on the `PATH` of `configure`), zig's `--ar` / `--ranlib`, `--nm=false` (zig has no `nm`; `configure` uses it only to find the symbol prefix, empty on x86-64), `--disable-x86asm` (no nasm; the Bink decoders have no x86 assembler). `rfpc_game` takes FFmpeg's headers, `rfpc` its three libraries (`bcrypt` and `user32` of the system, asked for by `configure`): static until 8 December 2026, since then shared, `rfv_ffmpeg(SHARED "${RFPC_DIST}" ...)` (`--disable-static --enable-shared`, each library's objects of `SHLIBOBJS` linked by zig into `avformat-61.dll`, `avcodec-61.dll` and `avutil-59.dll` beside `rfpc.exe`, which imports them; `cmake/ffmpeg_objs.py`). `licenses/FFmpeg-NOTICE.txt` and `licenses/COPYING.LGPLv2.1` copied beside the exe.
 - `platforms/pc/build_pc.ps1`: the header line (SDL3, zlib and FFmpeg fetched by CMake).
 - No line of the platform or of the renderer: the pictures go through `gfx_tex_face` / `gfx_tex_write_rect` (copy recorded with the frame's uploads, before its draws; the common code writes the frame once the frame has started), the sound through the mixer's SDL output (`TestVolume` applies), the key through the DirectInput keyboard (`plat_keys`).
 
-**Dependency** (§5.3): FFmpeg 7.1.5, `FetchContent` of `https://ffmpeg.org/releases/ffmpeg-7.1.5.tar.xz`, SHA-256 `de668509…558f` (signature `.asc` checked with FFmpeg's release key); only the demuxer `bink` and the decoders `bink`, `binkaudio_rdft`, `binkaudio_dct` (libavformat, libavcodec, libavutil), static, LGPL 2.1 or later. Git for Windows' `sh` (CMake finds it beside `git.exe`) and Python are needed at the first build; `configure` takes 75 s once per build folder. `rfpc.exe` 5,464,576 → 6,171,648 bytes.
+**Dependency** (§5.3): FFmpeg 7.1.5, `FetchContent` of `https://ffmpeg.org/releases/ffmpeg-7.1.5.tar.xz`, SHA-256 `de668509…558f` (signature `.asc` checked with FFmpeg's release key); only the demuxer `bink` and the decoders `bink`, `binkaudio_rdft`, `binkaudio_dct` (libavformat, libavcodec, libavutil), shared libraries beside `rfpc.exe` (static until 8 December 2026), LGPL 2.1 or later. Git for Windows' `sh` (CMake finds it beside `git.exe`) and Python are needed at the first build; `configure` takes 75 s once per build folder. `rfpc.exe` 5,464,576 → 6,171,648 bytes.
 
-**Licence**: `rfpc.exe` links FFmpeg statically; the LGPL asks for the notice and the licence's text with the program (folder `licenses/`), FFmpeg's source (the official archive, named in the notice, unmodified) and the possibility of linking the program again with another FFmpeg (the source of `Open-rFactor` is public: change the archive in `cmake/ffmpeg.cmake` and rebuild). A distribution of `rfpc` keeps `licenses/` beside the exe; since 26 November 2026 it also holds the program's GPL-3.0, `THIRD_PARTY_NOTICES.md` and the notice of every other component the PC links or ships (SDL3, zlib, glslang, zig's runtime pieces, the code of `game/third_party`: `cmake/notices.cmake`).
+**Licence**: since 8 December 2026 `rfpc.exe` loads FFmpeg's three DLLs beside it (before, it linked FFmpeg statically): the LGPL asks for the notice and the licence's text with the program (folder `licenses/`), FFmpeg's source (the official archive, named in the notice, unmodified) and the possibility of using the program with another FFmpeg (replace the DLLs with another build of the same major versions, or build them again: change the archive in `cmake/ffmpeg.cmake`). Linked dynamically, FFmpeg also allows the content bought under a licence that accepts LGPL code only that way (`docs/THIRD_PARTY_CONTENT.md`). A distribution of `rfpc` keeps the DLLs and `licenses/` beside the exe (the release's setup carries them, the launcher copies them into the player's copy with `rfpc.exe`); since 26 November 2026 it also holds the program's licence (the MPL-2.0 since 8 December 2026), `THIRD_PARTY_NOTICES.md` and the notice of every other component the PC links or ships (SDL3, zlib, glslang, zig's runtime pieces, the code of `game/third_party`: `cmake/notices.cmake`).
 
 **Checks** (machine of §11; each run with an `autotest.txt`, sound at 2 %; windows of 1,280 × 720 with `--NoFocusPause 1`; profile of the copy `run/UserData` set on `SRGrandPrix05.rfm`, the installation's not being touched):
 - **Build** Release and Debug without compilation warnings (a CMake warning in SDL3's architecture detection, about the length of the test folder's paths, specific to that folder).
@@ -709,7 +710,7 @@ Two findings of the user on the PC, fixed **in the common code** (`game/`, nothi
 
 The rule is in the common code (`docs/PORTING.md`, "Headlights (the game's rule)"; `docs/specs/spec_phares.md`): the projector `HEADLIGHT` of each car projects its texture onto the track and, with `Headlights On Cars`, onto the other cars, after the transparent objects of each view, as screen (`InvDstColor, One`), `Max Headlights` beams per view. What the PC adds to it (`src/`):
 
-- `gfx_prog_projector` (`gfx_pc.c`, `gfx_pc.h`, `gfx_null.c`): the block `GfxProjParams` of a program of the family `f.proj`, in place of the material's block; `vk_frame.c` stores it in `mp` (24 floats, 96 bytes written into the arena for this family, 80 for the others).
+- `gfx_prog_projector` (`gfx_pc.c`, `gfx_pc.h`, `gfx_null.c`): the block `GfxProjParams` of a program of the family `f.proj`, in place of the material's block; `vk_frame_draw.c` stores it in `mp` (24 floats, 96 bytes written into the arena for this family, 80 for the others).
 - `vk_prog.c`: the family's GLSL (`proj_vertex_glsl`, `proj_fragment_glsl`): the receiver's vertex with the same inputs as its own programs (the pipeline feeds them the same way), the term √max(0 ; N·l), the projected coordinates divided by w at the vertex, the base map at UV 0 and the projected map (clamped sampler: the texture is made without repetition); block `ProjP { mat4 T; vec4 L; vec4 k; }`.
 - PC column of `port.h`: `~Max Beams` 0 and `~No Beams On Cars` 0, the game's rule.
 
@@ -747,7 +748,7 @@ The rule is in the common code (`docs/PORTING.md`, "Shaders of the mods: the gam
 What the PC adds to it (`platforms/pc/src/vulkan`):
 
 - `vk_hlsl.c`: the text given by `hlsl.c` has its conditionals resolved and the port's entry around that of the mod's pixel shader (`HlslShader.ps_entry`, `rfv_ps`); `prepare` and `vk_spirv` take `vs_entry` / `ps_entry`; the vertex registers are filled up to c23 (`place_registers`: 24); the port's two registers (`HLSL_PS_FOG` c32, `HLSL_PS_TEST` c33, beyond those that a `ps_2_0` can name) are placed after the others like the other unfilled registers, their place kept in `GfxProg.port_reg`.
-- `vk_frame.c` `vkg_prog_reg`: a pixel register 32 or 33 goes to that place.
+- `vk_frame_draw.c` `vkg_prog_reg`: a pixel register 32 or 33 goes to that place.
 - `vk_int.h`: `port_reg`.
 - The depth written by the glows' pixel shader (`DEPTH`) stays written by the pixel shader (`~Mod Depth Per Vertex` 0 on PC), like the game.
 
@@ -766,8 +767,8 @@ The rule of each point is in the common code and `PORTING.md` (sections of 16 No
 
 The PC follows the game on all these points (`~Still Track Videos` 0, `~One View` 0: Jacksonville's giant screen plays, `SubViews=2` gives the three views; `PORT_VIEW_NO_CLEAR` 1 as on the Vita). What the PC adds to it (`src/`):
 
-- `vulkan/vk_tex.c`, `vk_frame.c`, `vk_int.h`, `vk_hlsl.c`, `gfx/gfx_pc.c` / `.h`, `gfx/gfx_null.c`: the level bias of each stage (`D3DSAMP_MIPMAPLODBIAS`) through samplers with `mipLodBias` made on demand (`VK_SAMPLERS` 512, binding 2 written), also for the mods' shaders; `gfx_basic_bias` and the new form of `prog_maps`.
-- `vulkan/vk_prog.c`, `vk_frame.c`, `vk_int.h`: the scenes' omni lights in the programs' GLSL (six at most per object, forms DX9 / DX8 / DX7), the material's block raised to 288 bytes.
+- `vulkan/vk_tex.c`, `vk_frame_draw.c`, `vk_int.h`, `vk_hlsl.c`, `gfx/gfx_pc.c` / `.h`, `gfx/gfx_null.c`: the level bias of each stage (`D3DSAMP_MIPMAPLODBIAS`) through samplers with `mipLodBias` made on demand (`VK_SAMPLERS` 512, binding 2 written), also for the mods' shaders; `gfx_basic_bias` and the new form of `prog_maps`.
+- `vulkan/vk_prog.c`, `vk_frame_draw.c`, `vk_int.h`: the scenes' omni lights in the programs' GLSL (six at most per object, forms DX9 / DX8 / DX7), the material's block raised to 288 bytes.
 
 Checked (copy of `rfpc` 5cbd845 + this patch, submodule on the branch `gfx3`; each run through an `autotest.txt`, sound at 2 %, window, `--NoFocusPause 1`): Release and Debug; Jacksonville500 at night (47 omni lit, track lit), Brianza_JR, Targa Florio (RallyWorld's test root, 25,103 meshes, 3,401 Billboards), cockpit views and virtual mirrors, `--SubViews 2 --WidescreenUI 0`, background of the menus read in an archive: `vulkan: validation: 0 errors, 0 warnings` at each Debug test.
 
@@ -782,7 +783,7 @@ Nothing changes in the PC's code (`platforms/pc`): everything is in the common c
 ## 27. Rendering outside the shadows, continued: program families, Ctrl+F, D3DX's encoder, effects, groups, wipers (16 November 2026)
 
 The common code is described in `docs/PORTING.md` ("Program families…", "Loading screen and what remains of the display", "DXT encoder and D3DX's filter", "Remaining effects…", "Groups of the scene…"). PC side:
-- `vk_prog.c`: the programs' text comes from the common code (`shader_vertex_body`, `shader_pixel_body`, CG syntax turned into GLSL by `#define`s: `float4` → `vec4`, `saturate`, `lerp`, `rsqrt`, parameters to `pc.mp.*` / `pc.fp.*`); `vertex_glsl` / `fragment_glsl` now do only the declarations, the maps and what Direct3D does after the pixel shader; `TestAllPrograms=1`: 246 descriptions, 0 failures. `vk_frame.c`: the float of the bump stage (`kz`).
+- `vk_prog.c`: the programs' text comes from the common code (`shader_vertex_body`, `shader_pixel_body`, CG syntax turned into GLSL by `#define`s: `float4` → `vec4`, `saturate`, `lerp`, `rsqrt`, parameters to `pc.mp.*` / `pc.fp.*`); `vertex_glsl` / `fragment_glsl` now do only the declarations, the maps and what Direct3D does after the pixel shader; `TestAllPrograms=1`: 246 descriptions, 0 failures. `vk_frame_draw.c`: the float of the bump stage (`kz`).
 - `plat_pc.c`: `plat_ttf_atlas`, the font of the Ctrl+F counter made by GDI like the engine (Arial 12 bold, `CreateFontA(-MulDiv(points, 96, 72))`, picture of 256 × 64, measures then drawing character by character, `DrawTextA` with `DT_CALCRECT | DT_NOCLIP | DT_SINGLELINE`, spacing 2 × ceil(0.3 × height)); `gdi32` linked (`CMakeLists.txt`).
 - D3DX's encoder (`d3dxdxt.c`, compiled with `-frounding-math`): on PC, the machine's rounding passes the check (`software copy 8a48862f (the PC's: 8a48862f), 0 differ`); Brianza 37 maps, 2.08 Mtexels, 160 to 172 ms.
 - Checked: PC Debug, `walldrive` at Brianza: `vulkan: validation: 0 errors, 0 warnings`; the smoke (`runsmoke`, `walldrive simlog`, `--Headless --QuitAfter 20000`) is identical byte for byte to `log_ref_current.txt` (da678c8) up to the encoder (c9b8732) and no longer is with the remaining effects (order of the grid at step 60: the preparation of the effects' places reads the shared table and `rand()` like the game); the groups and the wipers change nothing in it.
@@ -896,7 +897,7 @@ The loop goes faster after (+25 %: the blocks written by the CPU are now in its 
   Application event 1000). At 13:45 the first loss was made again without a second one, and the crash came at the exit.
 - **The second loss and the crash: what a loss kept** (reproduced at will with `window.txt` `devicelost` during a race in
   the rain at the user's definition; with `Validation=1` the layer names each object):
-  1. **The depth's copy** (`DCOPY`, ~Wet Reflections, the splashes' veil, the beams in the air, §37, since 24 November):
+  1. **The depth's copy** (`vk_depth_copy`, ~Wet Reflections, the splashes' veil, the beams in the air, §37, since 24 November):
      `device_drop` let the picture's copy go but not the depth's. Its image, its two views and its memory, the dead
      device's, stayed, and the next frame's copy used them on the new device (`vkCmdPipelineBarrier2`: invalid
      `VkImage`; `vkCmdBeginRendering`: invalid `resolveImageView`): the resolve wrote to the old device's address (the
@@ -906,7 +907,7 @@ The loop goes faster after (+25 %: the blocks written by the CPU are now in its 
      wrote it, destroyed, into the new table's binding 3 as soon as it was made again (`vkUpdateDescriptorSets`: invalid
      `VkImageView`), before the cascades were made again: the driver read a freed object (the crash during the second
      remake).
-- **Fix** (`vk_frame.c`): `copies_drop` lets both copies go (images, views, memory, their places in the table) at a loss
+- **Fix** (`vk_frame_copies.c`): `copies_drop` lets both copies go (images, views, memory, their places in the table) at a loss
   and at the end; `sun_images_free` makes the table forget the view (`vk_tex_sun_view(0)`). Found beside them: the skin's
   palette address (`GfxProg.bones_addr`) had no epoch, unlike every other block of the arena: it now has the arena's
   (`bones_epoch`), so an address of an arena reset since, or of a lost device's, is never pushed.
@@ -1165,7 +1166,7 @@ The common code is described in `docs/PORTING.md` ("Dynamic reflections, wheels 
 
 End of work item 15 (PC finishing touches). Common code: `docs/PORTING.md`, "PC finishing touches, end (work item 15)". What follows replaces "today only the main thread records" (§8.2) and step E of §14 ("recording of the commands on several threads, loading and compiling the programs in the background").
 
-**Passes recorded by threads** (`vk_frame.c`):
+**Passes recorded by threads** (`vk_frame_record.c`):
 - A pass whose same pass of the previous frame (its rank in the frame) drew at least two chunks is kept as a list on the main thread: each command it would have recorded (pipeline, descriptor set, dynamic states, vertices, indices, push constants, draw, clear), already resolved (pipelines made, parameter blocks written in the frame's arena, sets of the mods made); every `RecordChunk` draws (64), the chunk goes to a worker thread (`jobs.h`), which records it into a secondary buffer of its own pool (one per thread and per frame slot, `VkCommandBufferInheritanceRenderingInfo`), first setting back the state the pass had at its start; the last chunk is recorded by the main thread. At the end of the pass, the primary buffer begins the pass for secondaries (`VK_RENDERING_CONTENTS_SECONDARY_COMMAND_BUFFERS_BIT`) and executes them in their order; afterwards the primary's state is forgotten (the next commands set everything again). Each draw receives the same state, the same pipeline, the same buffers and parameters, in the same order: the same picture. A small pass (interface, dials) stays recorded directly.
 - Options: `RecordThreads` (−1 by default: one worker thread, the useful count measured; 0: everything directly, as before; N), `RecordChunk` (64). Test word `recthreads N` of `window.txt` (the threads used from the next frame, and in the journal the recording time of the period just past).
 - Measures (Release, RTX 4090, 1,280 × 720, scene frozen by `cmd=Pause`, the same frame measured with 0 then N threads in the same race, 3,000 frames per measure):
@@ -1218,7 +1219,7 @@ The user's machine (Windows 11): a Cammus DDWB direct-drive wheel base, Cammus L
 **This is not a feature of the game.** It is the port's feature described in `docs/PORTING.md`, "Animated pit crew (a port feature)": in place of the still instance `STARTBOX.GMT` of the player's car, an animated crew taken from a crew set installed by the player, outside the game and outside the repositories. The PC adds only three things.
 
 - **`PitCrewDir`** (`rfpc.ini`, or `--PitCrewDir`): the folder of the crew sets, absolute or relative to `rfpc.exe` (`plat_pit_crew_dir`, `plat_pc.c`). Each set is a subfolder, with `crew.ini` and its binary glTF models. Without the key (since 23 November 2026), `pitcrew` beside `rfpc.exe`: the pack of `packs/pitcrew` (its licences in `packs/pitcrew/LICENSE.md`), which the build copies there; the key given empty (`PitCrewDir=`): no animated crew, the game's crew. `platforms/pc/build_pc.ps1` names it, commented, in the `rfpc.ini` it writes. The `~Pit Crew Folder` of a profile's `rfvita_options.ini` comes before it. The PC's `port.h` lines: `~Animated Pit Crew` 2, `~Pit Crew Low Model` 0 (the full model), `~Pit Crew CPU Skinning` 0, `~AI Pit Crews` 1, `~Pit Crew Sets The Minimum Stop` 1, `~Pit Crew Open-Wheel Pace` 1.5 (22 November 2026: the AI cars' own crews and the stop never shorter than the crew's gestures, `PORTING.md` "The stop never shorter than the crew, and the AI cars' own crews"), `~Pit Crew Closed-Wheel Pace` 2, `~Pit Crew Stock Cars` 1 and `~Pit Crew Stock-Car Pace` 1.65 (22 November 2026: the stock-car set for the cars whose HDV applies the game's stock car rules, `PORTING.md` "The stock-car set and the stock cars"), `~Pit Crew Team Colours` 1024 (23 November 2026: each car's crew in its livery's colours on one motif, the coloured maps 1024 texels a side at most, `PORTING.md` "Team colours from the car's livery: one motif").
-- **Skin programs** (`GfxProgDesc.skin`, `vk_prog.c` `vertex_glsl`): the vertex program of a crew material first turns the position and the normal by the palette. This body is the same as on the Vita (`shader_skin_body`, read from `game/shaders.c`). The palette holds 64 bones at most, three `vec4` per bone. It is copied into the frame's arena for each man (`gfx_prog_bones` → `vkg_prog_bones`) and read by its address, placed after the other members of the push block (`VkPush.p2`): no other program's block moves. The bones and the weights are the vertex's arrays 9 and 10, read on 4 normalised bytes (`prog_vertices`, `GFX_LAYOUT_ARRAYS` 11). A skin draw without a palette is not made. The null renderer (`Headless`) ignores the palette.
+- **Skin programs** (`GfxProgDesc.skin`, `vk_prog_glsl.c` `vertex_glsl`): the vertex program of a crew material first turns the position and the normal by the palette. This body is the same as on the Vita (`shader_skin_body`, read from `game/shaders.c`). The palette holds 64 bones at most, three `vec4` per bone. It is copied into the frame's arena for each man (`gfx_prog_bones` → `vkg_prog_bones`) and read by its address, placed after the other members of the push block (`VkPush.p2`): no other program's block moves. The bones and the weights are the vertex's arrays 9 and 10, read on 4 normalised bytes (`prog_vertices`, `GFX_LAYOUT_ARRAYS` 11). A skin draw without a palette is not made. The null renderer (`Headless`) ignores the palette.
 - **Licence**: `licenses/cgltf-LICENSE.txt` (MIT, the glTF reader of `game/third_party`) is copied beside `rfpc.exe`, like the notices of FFmpeg.
 - **The pack** (23 November 2026): `platforms/pc/CMakeLists.txt` copies, after the link, every set of `packs/pitcrew` (`RFPC_REPO_DIR`) with its `crew.ini`, `crew.glb`, `crew_low.glb` and `CREDITS.txt`, and the pack's `LICENSE.md`, into `dist/rfpc/pitcrew` (52.2 MB; only the files that changed). The PC reads the full models (`~Pit Crew Low Model` 0). `PORTING.md`, "The crew pack in `pitcrew/`".
 
@@ -1241,7 +1242,7 @@ the clouds' light read at their surface, lit sides and grey bases), `~Sky Scene 
 - **Rendering**: the program `f.sky` (§8.6) on each track's `SKY` dome; the noise atlas (528 × 600 RGBA8, one level,
   clamped and filtered) made by rfvita at the first track.
 - **The weather's sounds**: the build copies `packs/weather/` (its 14 WAV files and `LICENSE.md`: recorded by the
-  project's author, GPL-3.0-or-later) to `dist/rfpc/weather`, the default of `WeatherDir` (`rfpc.ini`, `--WeatherDir`;
+  project's author, MPL-2.0) to `dist/rfpc/weather`, the default of `WeatherDir` (`rfpc.ini`, `--WeatherDir`;
   `plat_weather_dir`, `plat_pc.c`), as `pitcrew/` (§34). The rain's loop plays through the ambient stream, the thunders
   through the ambient bus.
 - **Cost** (RTX 4090, 3,440 × 1,440, 8 samples, Brianza at 13:00, Sunny, the view raised 25°): GPU 1.65 to 1.73 ms a
@@ -1257,13 +1258,13 @@ A function of the port, not of the game: `PORTING.md`, "Dynamic sun shadows, clo
 0.85, `~Dynamic Shadows Fade Lightmaps` 1, `~Cloud Shadows` 1,
 `~Rain Streaks` 1, `~Wet Track Look` 1, `~Raindrops On Screen` 1.
 
-- **The cascades** (`vk_frame.c` `vkg_sun_shadow_make`, `vkg_sun_cascade_begin` / `_end`, `sun_draw_prepare`): one
+- **The cascades** (`vk_frame_shadows.c` `vkg_sun_shadow_make`, `vkg_sun_cascade_begin` / `_end`, `sun_draw_prepare`): one
   `D32_SFLOAT` image of five layers (4,096 × 4,096: 320 MiB; four before 25 November 2026), cleared to the far depth
   when made; each layer drawn at every frame in a pass of its own (dynamic rendering, no colour, cleared), recorded
   straight into the frame's command buffer (never cut for the recording threads), the layer's barrier from the reads of
   the frames before to the depth written and back to the shader's reads; viewport the whole layer, both faces, depth
   "<=", a slope-scaled bias (constant 1, slope 1.75), the depth clamp (`VkCore.depth_clamp`, the device's `depthClamp`
-  asked when it has it). A draw in a cascade's pass takes a depth program (`vk_prog.c` `depth_vertex_glsl`,
+  asked when it has it). A draw in a cascade's pass takes a depth program (`vk_prog_glsl.c` `depth_vertex_glsl`,
   `depth_fragment_glsl`: four vertex variants, tested and with skin; a fragment only to cut by the base map's alpha on
   unit 0), its pipeline key `depth` 2 and `prog` `VK_DEPTH_PROG` | the variant (no colour attachment, one stage when not
   tested; never made ahead), the bound program's model-view and vertex position (a mod's program its model-view too,
@@ -1281,16 +1282,16 @@ A function of the port, not of the game: `PORTING.md`, "Dynamic sun shadows, clo
   macros multiplied by it; a DX7 program lit per vertex takes `mix(vColS, vCol, SUNV)` (location 10 from `shaders.c`
   `shader_vertex_shade_body`) and its eye-space point at location 9; the lightmaps fade (`lightmap_stage`); the wet look
   after the pixel shader's text (`sun_wet`).
-- **The sky's family** (`vk_prog.c` `sky_vertex_glsl`, `sky_fragment_glsl`): kinds 2 (the clouds' shadow map) and 3 (the
+- **The sky's family** (`vk_prog_glsl.c` `sky_vertex_glsl`, `sky_fragment_glsl`): kinds 2 (the clouds' shadow map) and 3 (the
   drops on the screen) draw a quad at its corners (no projection), kind 4 (the rain) a cylinder through the model-view
   and the frame's projection; their pixel text is the common code's (`sky_program_text` parts 2 to 4). `GfxProg.mp` holds the
   block's 24 rows.
 - **The screen's copy** (`vkg_screen_copy`): the screen's pass ended, its picture resolved (8 samples) or copied into a
   single-sample image registered in the table, the screen's next pass loading it again.
 - **The cascades kept** (28 November 2026; `PORTING.md`, "The cascades kept and the reading once a visible pixel"):
-  the image's layers are a sixteenth wider than the cascades' side (`track.c` `SUN_MARGIN`: 4,352 for 4,096, 361 MiB;
+  the image's layers are a sixteenth wider than the cascades' side (`track_sun.c` `SUN_MARGIN`: 4,352 for 4,096, 361 MiB;
   the launcher counts 17/16 of the side, `settings.c` `mem_sun`). `vkg_sun_cascade_begin(k, proj, keep)` loads the
-  layer (`VK_ATTACHMENT_LOAD_OP_LOAD`) when asked and when its last pass drew it (`SUN.held`, cleared when the images
+  layer (`VK_ATTACHMENT_LOAD_OP_LOAD`) when asked and when its last pass drew it (`vk_sun.held`, cleared when the images
   are made again); `vkg_sun_cascade_clear` clears rectangles of it (`vkCmdClearAttachments`, sixteen a call),
   `vkg_sun_cascade_scissor` keeps the next draws in one. The programs read the margin apart: `SunP` `sf.y` the texels a
   cascade's reach spans (a texel is 2 rad / sf.y), `w.y` the map's side (the readings' steps), a mod's rows 34.w
@@ -1299,21 +1300,21 @@ A function of the port, not of the game: `PORTING.md`, "Dynamic sun shadows, clo
   (`GL_EXT_texture_shadow_lod`, declared by the programs' prelude), the image's one level as `textureGrad` with null
   gradients read it (the same texels and weights), three times cheaper: on the 4090 the main view of a driving view
   at Bryce Canyon 0.6 to 0.85 ms in place of 1.8 to 2.4.
-- **The depth prepass** (`vk_frame.c` `PRE`; option `DepthPrepass`, 1 by default, 0 none): with the cascades made and
+- **The depth prepass** (`vk_frame_prepass.c` `vk_prepass`; option `DepthPrepass`, 1 by default, 0 none): with the cascades made and
   the screen at one sample, a screen's pass is kept in the list (`rendering_begin`, even without recording threads: one
   piece played at its end), and from its 3D view on (`vkg_view_3d`, `pre_arm`) its commands are mirrored into a second
   list (`pre_mirror`: the viewport, scissors, faces, depth test, write, function and bias, the buffers, the depth
   clears; for each plain opaque draw writing the depth, `pre_draw`: the depth program of its vertex, key `depth` 3,
   `VK_DEPTH_PROG`, its model-view and frame block, the skin's palette). At the pass's end (`pre_pass`, before
-  `rc_pass_end` begins it) that list is played into an image of the screen's depth format (`PRE.image`, registered in
+  `rc_pass_end` begins it) that list is played into an image of the screen's depth format (`vk_prepass.image`, registered in
   the table: 14 MiB at 2,560 × 1,440), cleared, and the image goes to the shaders' reads. A lit draw of the pass whose
   depth test is "<", "<=" or "==" without bias, before the prepass stopped or was barred, takes a copy of the views'
-  block with the image's word in `w.w` (`PRE.addr`); `sun_term` then compares `gl_FragCoord.z` with the image's depth
+  block with the image's word in `w.w` (`vk_prepass.addr`); `sun_term` then compares `gl_FragCoord.z` with the image's depth
   at its pixel (`texelFetch`) and leaves the cascades unread past it by 2^-20 (`sun_hid`, which `sun_wet` honours too).
-  A blended draw writing the depth stops the prepass (`PRE.stopped`); a depth clear after that, or a draw writing the
-  depth with another function, bars the skip (`PRE.barrier`). The prepass's time is its own zone (`GFX_ZONE_PREPASS`,
+  A blended draw writing the depth stops the prepass (`vk_prepass.stopped`); a depth clear after that, or a draw writing the
+  depth with another function, bars the skip (`vk_prepass.barrier`). The prepass's time is its own zone (`GFX_ZONE_PREPASS`,
   its marks kept at its pass's start).
-- **The probe of the reading** (`vk_prog.c` `vk_probe_pipeline`, `vk_frame.c` `probe_pass`): every 2 s on a frame of the
+- **The probe of the reading** (`vk_prog.c` `vk_probe_pipeline`, `vk_frame_prepass.c` `probe_pass`): every 2 s on a frame of the
   zones' sample, right after the prepass, a triangle over the screen reads the cascades once for each pixel of the
   prepass's image (its point through the projection's inverse `ip`, its normal from the point's derivatives, the views'
   block without the prepass's word), into an R8 image never shown (3.5 MiB); its time is `GFX_ZONE_SUN_READ`, given per
@@ -1332,7 +1333,7 @@ A function of the port, not of the game: `PORTING.md`, "A sky per session: regim
 - **The sky's block** (`GFX_SKY_ROWS` 32, `GfxProg.mp` 128 floats; 48 and 192 since 26 November 2026, §38): rows 24 to
   30 the middle and high layers, their winds' offsets, the high wind's direction, the storm's share, the 2D layers'
   quantiles; the rain's rows 1 to 19 the lamps and the cylinder's axes (rows 32 to 39 a pair's second lamp since §38's
-  lamps' pairs, the splashes' veil's too). A fifth kind of the sky's family (`vk_prog.c` `sky_vertex_glsl` kind 5): the
+  lamps' pairs, the splashes' veil's too). A fifth kind of the sky's family (`vk_prog_glsl.c` `sky_vertex_glsl` kind 5): the
   splashes' and the spray's quads through the model-view; since 25 November 2026 (`game/splash.c`) a vertex of 60 bytes,
   its corner's uv and its time to the pixel, its numbers (the normal's y and z, the uv pairs 1 to 3: four uv sets in the
   program's key) and its light (the colour) passed flat, read `.zyxw` as every vertex colour of `gfx.h` (blue, green,
@@ -1341,13 +1342,13 @@ A function of the port, not of the game: `PORTING.md`, "A sky per session: regim
   rain's splashes: the impacts, the distance and the veil (port choices)"): a quad over the main view, the depth copied just
   before read at the pixel (`SKY_DEPTH_HERE`: `texelFetch` at `gl_FragCoord`, the copy being the whole screen's), the
   water's map (`SKY_WATER`: `sky_water`, the wet look's reading without its edges' noise), `ddx` and `ddy` as `dFdx` and
-  `dFdy`. The drops' quad (kind 3) at the depth of its row 21: a closed car's cabin (`sky.c` `sky_cabin`), the quad
+  `dFdy`. The drops' quad (kind 3) at the depth of its row 21: a closed car's cabin (`sky_weather.c` `sky_cabin`), the quad
   tested against the view's depth so that the drops show only through the glass.
 - **The views' block** (`SunP`, 1,024 bytes, `SUN_BLOCK`; 1,088 since §39; 1,328 since §38's lamps' pairs): after the
   sun's and the clouds' parts, the projection's inverse (`ip`), the reprojection of the last frame (`rp`), the
   reflections' rows (`rf`, `rv`), the puddles' (`pd`), the copies' texture words and the lamps' count (`hw`), the lamps
   (`lp`, `lc`, `ld`; `lq` a pair's second lamp, w 1, since §38). `sun_wet` (`k_sun_funcs`) marches the last frame's
-  depth (`ssr_trace`, `ssr_sky`), reads the puddles (`pd_at`: `sky.c` `sky_puddle_at`, integer hashes) and the lamps.
+  depth (`ssr_trace`, `ssr_sky`), reads the puddles (`wt_at`: `sky_weather.c` `sky_puddle_at`, integer hashes) and the lamps.
 - **The depth's copy** (`vkg_screen_depth_copy`, `gfx.h` `gfx_screen_depth_copy`): an image of the depth's format, one
   sample, sampled and attachment; with 8 samples the screen's depth is resolved into it by an empty pass (dynamic
   rendering, the depth attachment's resolve `VK_RESOLVE_MODE_SAMPLE_ZERO_BIT`), with one it is copied; the barriers take
@@ -1358,14 +1359,14 @@ A function of the port, not of the game: `PORTING.md`, "A sky per session: regim
   bound with the mod's set 0); a mod's pixel text gets the port's declarations (`[[vk::binding(n, 1)]]` cascades,
   comparing sampler, maps, samplers; `rfv_sun`, 30 rows from c34, placed past the mod's registers, `HLSL_PS_SUN`) and an
   entry around its own (`rfv_sun_ps`, the pixel's place `SV_Position`); the globals of its c1 and c3 made statics. At each
-  draw (`vk_hlsl_set`) the rows (`vk_frame.c` `vk_sun_rows`: the views' block and the draw's viewport) go into its pixel
+  draw (`vk_hlsl_set`) the rows (`vk_frame_shadows.c` `vk_sun_rows`: the views' block and the draw's viewport) go into its pixel
   registers when they changed. glslang's HLSL front end in its Direct3D 9 mode takes the Direct3D 10 objects as well.
 - **The white edges** (2 December 2026, `PORTING.md`, "White squares on a map of the ground, white edges at the
   corridor's"): `sun_wet` reads `~Dry Line`'s surface as R / A (`wt_surf`), R now weighted by A in its texels (`water.c`
   `water_surface_texels`: 0 on a cell without a ground) and the reading held to 1; it rose past 1 beside the cells
   without a ground (the corridor's edges, the cells under two levels of a map of the ground), the wet look's mirror
   multiplied by it.
-- **The GLSL writer** (`vk_prog.c` `put`): a text longer than the buffer's spare room (the sun's functions, about 9
+- **The GLSL writer** (`vk_prog_glsl.c` `glsl_put`): a text longer than the buffer's spare room (the sun's functions, about 9
   KiB) makes the buffer grow and is written again (before, it was cut and the lit programs did not compile).
 - **Cost**: `PORTING.md`, the sections above. **Checks**: the Debug build's validation layer, 0 errors (a monsoon by
   day and at night with the lamps, a closed car, RallyWorld's CrimsonRoad at one sample); with the test word
@@ -1377,15 +1378,15 @@ A function of the port, not of the game: `PORTING.md`, "A sky per session: regim
 A choice of the port, not the game's rule: `PORTING.md`, "Headlight beams as light (port choice)". On the PC its
 choices are on: `~Beam Light` 20000 (each lamp's peak, cd), `~Beam In Air` 1.
 
-- **The beam as a light** (`vk_prog.c` `proj_light_prelude`, `proj_light_vertex_glsl`, `proj_light_fragment_glsl`:
+- **The beam as a light** (`vk_prog_glsl.c` `proj_light_prelude`, `proj_light_vertex_glsl`, `proj_light_fragment_glsl`:
   `gfx.h` `GfxProgFeat.proj` 2): the frame's block with the views' block (`SunP`: the wet look's wetness, the puddles,
   the eye's place), the projector's block `ProjP` of 176 bytes (after the game's `T`, `L`, `k`: `lamp`, `up`, `fwd`,
-  `col`, `dif`; `vk_frame.c` `vkg_prog_projector`), 192 since 26 November 2026 (`lamp2`: each side's lamp; the first
+  `col`, `dif`; `vk_frame_draw.c` `vkg_prog_projector`), 192 since 26 November 2026 (`lamp2`: each side's lamp; the first
   lamp's offset in the stencil's coordinates in `fwd.w`, `col.w`; the car's colour in `col`); the vertex gives the
   eye-space point, the normal and the scene's fog fraction (linear on the radial distance, as the materials' programs),
   the stencil's coordinates divided per vertex; the pixel runs the common text (`shader_proj_light_text`, which reads the
   stencil through `PROJ_T1(uv)`, `tex2` on its unit: once for each lamp, at its offset), then, on a wet ground as
-  `sun_wet` finds it (a surface facing up, the wetness, `pd_at`), darkens the light as the wet look darkens the surface
+  `sun_wet` finds it (a surface facing up, the wetness, `wt_at`), darkens the light as the wet look darkens the surface
   and adds the water's reflection of each lamp (Schlick's Fresnel of water, a normalized Blinn-Phong lobe from 60 on
   rough asphalt to 2,000 in a puddle).
   Drawn added (`ONE, ONE`; `SRCALPHA, ONE` on a blended receiver) in the game's pass of the beams.
@@ -1409,13 +1410,13 @@ On the PC its choices are on: `~Standing Water` 0.5 (the map's cell, m), `~Aquap
 - **The views' block** (`SunP`, 1,088 bytes, `SUN_BLOCK`): after the lamps, `wm` (the map's corner x and z, 1 / its
   cell, the atlas's slots a row), `wm2` (the atlas's width and height, the table's width and height in tiles), `wr`
   (the roofs read, their base height, their unit of 5 cm), `ww` (the bindless words of the map's two textures: the
-  table, a texel a tile, and the atlas of the tiles' slots; `vk_frame.c` `vk_sun_rows`, `gfx.h` `GfxSunShadow` `wmap`, `wmap2`, `wroof`, `water_tex`). The textures are
-  the common code's (`track.c` `water_gpu_params`, RGBA8 through `gfx_tex_face` and `gfx_tex_write_rect`); the table and the
+  table, a texel a tile, and the atlas of the tiles' slots; `vk_frame_shadows.c` `vk_sun_rows`, `gfx.h` `GfxSunShadow` `wmap`, `wmap2`, `wroof`, `water_tex`). The textures are
+  the common code's (`track_water.c` `water_gpu_params`, RGBA8 through `gfx_tex_face` and `gfx_tex_write_rect`); the table and the
   roofs' bytes are read unfiltered (`texelFetch`), the depth bilinear within a tile's slot of 18 x 18 texels (its
   border the neighbours').
-- **The water** (`vk_prog.c` `wt_at`, in `k_sun_funcs`): the depth under a point (R, tenths of a millimetre), the
+- **The water** (`vk_prog_glsl.c` `wt_at`, in `k_sun_funcs`): the depth under a point (R, tenths of a millimetre), the
   puddle where it rises above the road's texture (`pd.y`) with its rim moved by the fixed value noise (`pd.z` mm,
-  `pd.w` m; the same integer hashes as `sky.c` `sky_puddle_at`), the film below it as a wetness, the paved cells (G).
+  `pd.w` m; the same integer hashes as `sky_weather.c` `sky_puddle_at`), the film below it as a wetness, the paved cells (G).
   `sun_wet` and the beams' `proj_light_fragment_glsl` take the larger of the game's wetness and the film's, the puddle
   from the map (in place of the noise pattern of §37).
 - **The roofs** (`K_SHELTER`: `wt_open_cell`, `wt_open`): the roof's code of a cell (B and A, 1 + its height over
@@ -1515,8 +1516,8 @@ The part of `Open-rFactor.exe`, the installer and launcher (a closed program): n
 
 The user's wish of 4 December 2026: a mod read from a folder of `Mods` (`Mods\<name>\`), for modders, offline only
 (`PORTING.md`, "A folder of Mods as a mod"; for players and modders `docs/MODS.md`, "A mod as a folder (for modders)").
-The page shows the folders as `rfpc` mounts them and turns a mod from one form into the other (`mods.c`, `settings.c`
-`page_mods`):
+The page shows the folders as `rfpc` mounts them and turns a mod from one form into the other (`mods_folders.c`,
+`settings_pages.c` `page_mods`):
 
 - **What the page reads.** `orf_modview.c` follows `modfs.c`'s rules: a folder at the top of `Mods` is walked as an
   archive's directory (`mv_dir_list`: a folder whose name starts with a dot left out, the folder `Set aside` and
@@ -1535,7 +1536,7 @@ The page shows the folders as `rfpc` mounts them and turns a mod from one form i
     the page), each one's SHA-256 kept as it is written, its date the member's; then every file read back and compared,
     and the folder's content found where the archive's is (the same mounts: `arc_mounts`). Only then is the archive
     moved to `Mods\Set aside` (`aside_path`: `name (2).zip` when the name is taken) and the folder renamed `Mods\<stem>`;
-    if that rename fails, the archive is put back. A failure or a stop removes the `.part` folder, which holds only what
+    if that rename fails, the archive is put back. (Since 8 December 2026 the launcher deletes `Mods\Set aside` once the result is checked, and at each start: MODS.md, "The Mods folder repaired at the start".) A failure or a stop removes the `.part` folder, which holds only what
     the job wrote (a link in it is removed alone, never followed).
   - Repack: the folder's files (a folder starting with a dot left out, as the port does) into `Mods\<name>.zip.tmp`,
     the MAS files stored (read in place by the port), the others deflated; the zip read back whole by the port's reader
@@ -1560,13 +1561,13 @@ series' cars listed once; the series only in the folder: the dedicated page's no
 
 The user's wish of 4 December 2026: showrooms as packs of their own folder, one picked and shown in every series
 (`PORTING.md`, "The showroom picked (port choice)"; for players `docs/MODS.md`, "Showrooms"). The launcher's part
-(`app.c`, `mods.c`, `settings.c` `showrooms_card`):
+(`app.c`, `mods_showrooms.c`, `settings_pages.c` `showrooms_card`):
 
 - **The folder.** At each start (not in the tests without a window) the launcher makes `Mods\Showrooms` in each of its
   copies that is still a copy (`showrooms_make`); never in the player's own installation, where the card's button says
   **Create** greyed as the Mods folder's does. `orf_modview.c` `mv_own_folder` names it with `Set aside` and
   `Downloading`: the page, the copy's view of `rfpc` and the online view never take it for a mod.
-- **The packs** (`mods.c` `rooms_scan`, on the scan's thread after the archives): each folder (a name starting with a dot
+- **The packs** (`mods_showrooms.c` `rooms_scan`, on the scan's thread after the archives): each folder (a name starting with a dot
   left out) and each zip, 7z or RAR of `Mods\Showrooms`, ordered by name without case, a folder before an archive of its
   name (that archive then left, as `rfpc` leaves it). A pack's `Vview.scn` is found as `rfpc` finds it (the shallowest,
   without case; a folder walked at most 16 folders down); none, a RAR, an archive that cannot be read: the row greyed with
@@ -1575,7 +1576,7 @@ The user's wish of 4 December 2026: showrooms as packs of their own folder, one 
   CRC, so that a changed archive gets a new one. Read only.
 - **The card "Showrooms"**, after the Mods folder's card: a note, "The mod's showroom (default)" ("Each series shows its
   own showroom, as rFactor does."), then each pack by its name ("Shown in the menus of every series.") with its picture
-  under it (`RowData.picture`, at most 120 x 320 pixels), one switch ticked at a time; "No showroom in
+  under it (`RowData.picture`, at most 180 x 320 pixels since 8 December 2026), one switch ticked at a time; "No showroom in
   Mods\Showrooms yet." when there is none; a pack ticked that is gone: its note ("... the menus show each mod's own
   showroom until it is back."); the button **Open the folder**. The choice is `rfpc.ini`'s `Showroom=<name>` (no line:
   the default), saved with the page's other settings, one per copy, reset by **Defaults**.
@@ -1594,9 +1595,9 @@ note. Pictures (`--shot`): `page_07` and `page_07_whole`.
 
 The user's wish of 4 December 2026: every card of every page folds and unfolds, remembered from one opening to the next.
 Done once for all the pages, in the common card (`ui/ui/controls.slint` `Card`, `CardHead`) and the C model of the
-pages (`settings.c` `cards_fold`, `app.c`), not card by card:
+pages (`settings_rows.c` `cards_fold`, `app.c`), not card by card:
 
-- **Which cards.** The cards of the pages of settings (`app_rows`: Dedicated server, Display, Graphics, Weather and sky,
+- **Which cards.** The cards of the pages of settings (`app_rows`: Dedicated server, Display, Graphics,
   Controls, Sound, Mods, Tools, Advanced, Debug, PS Vita, About). A page of one card keeps it open, without an arrow. The
   home page's and the copies' page's own panels (a copy's card is the copy) and the windows of the tyres, the steering
   and the installation are not pages of cards.
@@ -1637,16 +1638,42 @@ it links `game/cartool_public.c` (`cmake/sources.cmake` `RFV_SOURCES_CARTOOL_PUB
 `+wipertool` say once in the log that Car Tool comes with the releases, and the game goes on as without them.
 
 
+### 40.18 The Themes page (8 December 2026)
+
+The user's wish of 8 December 2026: "put the themes in a theme section of the launcher, with the settings that change
+or not the menus with the mods', and a preview of each Lua theme we made". The launcher's part (`settings_pages.c`
+`page_themes`, `themes_card`; the menu themes: `docs/MODDING_THEMES.md`):
+
+- **The page** `themes` after Mods (`app.h` `PAGE_THEMES`; its icon a painter's palette, `icons.slint` `theme`): the
+  card "The menus" with `~Mod Menus` ("Mod menus"), then the card "Menu theme": "The game's menus (original)" ("The
+  menus as rFactor draws them.") and each theme of the themes' folder by its name, its author and version and its
+  description, with the picture its `theme.ini`'s `Preview` names (a file of its folder: `theme_preview`) under it, one
+  ticked at a time as the showrooms' (`R_THEME` + 0 the game's menus, + 1 + a theme's index); greyed, with the note
+  "Off while the mod menus are on...", while `~Mod Menus` is 1, since `rfpc` then draws no theme (`game/theme.c`);
+  then `~Theme Screens`. `choices.txt` gives both choices `section = themes`; the Mods page keeps the Mods folder's.
+  The pictures of the rows are at most 180 x 320 pixels (`rows.slint`): a 16:9 preview 320 x 180. `rfpc.ini` is
+  written as before (`themes_save`); `--gui-theme <folder>|0` ticks the same rows.
+- **The pages written once** (`settings.c` `k_page_key`, `app_page_of`, `app_page_count`): the command line's
+  `--gui-cards`, `--gui-card` and `--gui-cards-all`, the start's `--page` (`app.c` `start_page`), the window's numbers
+  (`ui/src/lib.rs` `set_pages`, `page_of`; the Launcher global's `page-*` given at the start) and the pictures of
+  `--shot` (`ui/src/shots.rs`) read the one list. Before, `lib.rs` and `shots.rs` kept numbers of their own, one page off
+  since the Weather page left (7 December 2026): "Your copies" after an update or an installation opened the PS Vita's
+  page, the Mods page's note opened Tools.
+- **Verified** (8 December 2026, a scratch folder with the branch's `distfpc`, its own `Open-rFactor.ini`, no
+  copy): the branch's build, no warning; `--shot` in French: the page `page_07` with its palette in the side bar, the
+  two cards, the seven themes with their pictures; `gen_ui_data --check`: 0 to translate or to update (the 4 new texts
+  and `~Mod Menus`' long description in the 26 languages).
+
 ## 41. The cars' cover map: no rain under a car's own body (26 November 2026)
 
 A choice of the port, not the game's rule: `PORTING.md`, "Puddles, reflections, lamps in the rain and splashes (the
 port's own)", `~Rain Car Shelter` (PC 48: the map's reach about the eye, m).
 
-- **The maps** (`vk_frame.c` `vkg_car_cover_make`, `vkg_car_cover_begin` / `_end`, `vkg_car_cover_tex`; `gfx.h`
+- **The maps** (`vk_frame_shadows.c` `vkg_car_cover_make`, `vkg_car_cover_begin` / `_end`, `vkg_car_cover_tex`; `gfx.h`
   `gfx_car_cover_*`, `GFX_COVER_MAPS`): three since 27 November 2026 (the eye's own and two rings, 4 and 16 times its
   reach and texel), each one `D32_SFLOAT` image of 3,072 × 3,072 (36 MiB; 3.125 cm a texel at 48 m), cleared to the far
   depth when made, registered in the bindless table and read by the programs as a value (`texelFetch`). Its pass is a
-  cascade's (§36: dynamic rendering, no colour, cleared, recorded straight into the frame's command buffer; `SUN.pass`
+  cascade's (§36: dynamic rendering, no colour, cleared, recorded straight into the frame's command buffer; `vk_sun.pass`
   -1 while it is open, so that the draws take the depth programs and nothing flushes inside it), every face, "<=", no
   bias, the depth clamp. A blended draw is cut by its base map's alpha at 10/255 (`sun_draw_prepare`: the tested depth
   variant with a block of its own holding that reference; the basic program's the same way). The device lost: the map
@@ -1830,8 +1857,8 @@ perf monitor: 856.4 fps, a frame 1.17 ms (longest 1.8); the steps 0.00 ms (playe
 - **`sun shadows`**: the cascades one by one (`GFX_ZONE_CASCADE0` + k, the backend's zone of each cascade's pass: a
   cascade drawn whole costs its fixed casters, a kept one only what moved), then the cars' cover maps (`GFX_ZONE_COVER`,
   the rain's);
-- **`the main view`**: its 3D (`race.c` `view_draw`, `GFX_ZONE_VIEW`; its sky goes to the sky) with its depth prepass
-  (`GFX_ZONE_PREPASS`); **`the shadows' reading in it`**: the time of the probe (`vk_frame.c` `probe_pass`, every 2 s on a
+- **`the main view`**: its 3D (`race_draw.c` `view_draw`, `GFX_ZONE_VIEW`; its sky goes to the sky) with its depth prepass
+  (`GFX_ZONE_PREPASS`); **`the shadows' reading in it`**: the time of the probe (`vk_frame_prepass.c` `probe_pass`, every 2 s on a
   frame of the zones' sample: a pass of its own reads the cascades once for each pixel the prepass holds, as the lit
   programs do), per pass, and how many passes the period had (0: none, the prepass not made: multisampled screen,
   `DepthPrepass=0`, the sun under the horizon); the lit programs' own reading costs that and the covered fragments the
@@ -1844,7 +1871,7 @@ perf monitor: 856.4 fps, a frame 1.17 ms (longest 1.8); the steps 0.00 ms (playe
   passes, 2,103 drawn, 156 draws each, none stopped; 596,283 of 602,259 lit draws reading it).
 
 The test tools of these measures (port tools; nothing changes without them):
-- `perfspan=T0,T1,...` and `perfquit` (`main.c` `perf_span_take`): a `perf span` line for the driving and monitor frames
+- `perfspan=T0,T1,...` and `perfquit` (`main_perf.c` `perf_span_take`): a `perf span` line for the driving and monitor frames
   whose session clock is in each span (with `steps=1` the same frames in every run; the zones of every frame with
   rfpc's test option `ZoneEveryFrame=1`), the program ended after the last;
 - `camseq=T:V,...`: the camera V (`camfix`'s numbers) at the session's clock T, in the car or at the monitor
@@ -1854,6 +1881,669 @@ The test tools of these measures (port tools; nothing changes without them):
 
 With `steps=1` the game's time goes 1/60 s a frame whatever the frame rate, so the sun turns as at 60 frames a second
 and the kept cascades are called back as often as for a player at 60 frames a second (more often than at a higher rate).
+
+### 43.3 The measure of the passes (8 December 2026)
+
+The main view's line now names its parts, the card's time of each (the `perf drive`, `perf monitor` and `perf span`
+lines; the zones of `gfx.h`, `GFX_ZONE_V_*`, opened around their draws in `track_draw.c` and `splash.c`, never in the
+mirror, a reflection's view or the wet ground's own view of the scene; the RTX 4090, the bench's rain in the cockpit at
+1,920 × 1,080):
+
+```
+the main view 1.19 (its depth prepass 0.03, its ambient occlusion 0.23; the shadows' reading in it 0.07, its probe's 2 pass(es); its opaque scene 0.33, its cars 0.22, its blended 0.13, the splashes' veil 0.06, the splashes 0.00, the spray 0.07, the rain's streaks 0.11, the drips 0.00, its other draws 0.00)
+```
+
+- **`its opaque scene`**: the track's and the crews' opaque draws (in the rain the wet ground's reflections march in
+  them, `~Wet Reflections`); **`its cars`**: the cars' draws past the scene; **`its blended`**: the scene's blended
+  draws (glass, fences, the track's alpha);
+- **`the splashes' veil`** (`~Rain Splash Veil`: its depth copy and its quad), **`the splashes`** (the crowns and
+  their mist about the camera, `~Rain Splashes`), **`the spray`** (the cars' drops, `~Spray Drops`), **`the rain's
+  streaks`** (`~Rain Streaks`), **`the drips`** (`~Rain Car Drips`);
+- **`its other draws`**: what the main view's zone holds past those (its other passes).
+
+The parts and the main view's prepass, ambient occlusion and other draws add up to `the main view`.
+
+**The bench** (`tools/perf_bench.py`, its docstring): one race at Brianza_JR for each scene (`dry`: `weather=0
+wseed=3`; `rain`: `wsteps=0.88 wseed=7`; `night`: `weather=0 starttime=1320 wseed=3`: the sky's seed fixed, the same
+clouds in every run), each run on a fresh copy of a frozen profile (the port's caches empty: a first visit), `steps=1` (the same frames in every run), the test pilot driving the player's car
+among the series' AI cars, three views in turn (`camseq`: the cockpit, the TV cockpit, the trackside cameras following
+the car closely among the others and their spray), a `perf span` line for each (`perfspan`, `ZoneEveryFrame=1`: the
+zones of every frame), then `perfquit`. The window stays at 1,280 × 720 and the definitions measured are drawn by the
+render scale (§43.4): 1.5 is 1,920 × 1,080, 2 is 2,560 × 1,440, 3 is 3,840 × 2,160; `FSAA` 0, 4 and 8 samples. The
+table gives each run's and view's frames a second, its frame, the processor's part (the frame less its wait for the
+card), the card's time and every pass, then the longest frame of the driving (each `perf drive` block's, the first
+visit's pipelines included) and the `prof vk: pipelines:` line. The copied profile's `Inactive Sleep Time` is `-1`:
+a window without the focus does not sleep 25 ms a frame (the game's rule), and its clocks stay up.
+
+The timestamps are written outside `Headless` too: every bench run is a window, its spans carry the card's zones.
+
+**Test options** (rfpc's, nothing changes without them):
+
+- `ColdShaders=1` (`vk_prog.c`): every shader module carries a word of the run (an `OpSourceExtension` before its
+  debug instructions, SPIR-V's logical layout), which changes nothing it computes: the driver's own cache of compiled
+  shaders then knows none of them, and each pipeline is compiled as on a player's first visit with a new driver
+  (`perf_bench.py --cold`);
+- the processors' mask: `perf_bench.py --affinity 0xF0000` starts rfpc through `start /affinity` (four E-cores of the
+  i9-13900KS); the game's worker threads then count the processors of its mask (`thread_core_count`), not the
+  machine's;
+- `PipelineLog=1` (`vk_prog.c`): each program compiled from its GLSL and each pipeline a draw waited for (made by the
+  draw itself, taken back from the threads' queue, or waited for while a thread made it), with its time, its
+  program's signature and its key, in the log (what a stutter of the first visit was);
+- `perf_bench.py --opt Name=V` (a port choice, `~Name`, through `rfvita_options.ini`), `--ini Name=V` (an rfpc option,
+  `--Name V`), `--shots` (one screenshot of each view at a fixed frame, the test word `shotat=<frame>`, copied beside
+  the results: the pictures of a choice compared at the same instant).
+
+**The cost model** (`tools/perf_model.py`, its docstring: the method, every figure and its source). It takes the
+passes measured on the RTX 4090 and predicts them for an RTX 5070 (4K, 8 samples, from the 4K runs) and for the
+smallest Vulkan 1.3 iGPU, the Intel UHD Graphics 610 of the 15 W Celeron and Pentium of 2018 to 2020 (1,080p at render
+scales 1, 0.75 and 0.5, from the 1,080p runs): each pass has its limiter (compute, fill, texture or bandwidth) and
+the ratio of the two cards' published peaks for it, or the ratio of a published bench's scores (3DMark Time Spy
+Graphics, Time Spy Extreme Graphics) when that is larger, times a written margin (1.10 for the 5070, 1.25 for the
+iGPU). The processor's part is predicted from a run on four E-cores times the published single-thread ratio of the
+target's processor (Celeron 4205U). Its figures are predictions, never measures: `perf_bench.py --out <folder>
+--again --model` prints them after the measures.
+
+### 43.4 The render scale (8 December 2026)
+
+`RenderScale` (rfpc.ini or `--RenderScale`; `plat_pc_input.c` `pc_render_scale`): the surface the game draws on is
+the window's pixels times this scale, 0.25 to 4 (1 by default: the window's pixels, as before; the launcher's
+Graphics page sets it from 0.5 to 2 with its presets, §73); the frame is copied to
+the window with a linear filter when the sizes differ (`vk_frame.c` `swapchain_blit`, nearest when they are equal),
+and the mouse's positions and motions follow the surface's pixels. Above 1 it draws a larger definition than the
+window (the bench's 1,080p, 1,440p and 4K in a window of 1,280 × 720; a supersampled picture for a player); below 1 a
+smaller one, scaled up to the window (a small graphics card at a large screen's definition). The log says the scale
+when it is not 1.
+
+### 43.5 Ambient occlusion at half definition (8 December 2026)
+
+Port choice `~Ambient Occlusion Half` (PC 1, the Vita has no ambient occlusion: `vk_frame_prepass.c`, `vk_prog.c`'s
+two passes): the occlusion's measure, its costly pass (the horizons searched about each pixel, `~Ambient Occlusion`),
+runs over the screen's size halved on each side, each of its pixels measuring at the screen's pixel twice its own;
+its blur, at every pixel of the screen, takes the 4 × 4 measures about its own place, each weighted by how near the
+point it was measured at lies to the pixel's plane (a bilateral upsampling by the depths: Bavoil and Sainz,
+"Image-Space Horizon-Based Ambient Occlusion", ShaderX7, 2009; McGuire, Mara and Luebke, "Scalable Ambient
+Obscurance", HPG 2012). An edge keeps its side: no halo crosses it. At 0 both passes are the screen's, as before.
+
+The RTX 4090, the bench at 1,280 × 720 (`perf_bench.py --shots`, `--opt Ambient_Occlusion_Half=0` then 1): the
+occlusion's time 0.13, 0.12 and 0.10 ms in the dry (cockpit, TV, trackside), 0.04, 0.08 and 0.05 ms at half; in the
+rain 0.11, 0.13, 0.09 ms, then 0.06, 0.06, 0.04 ms; at 1,920 × 1,080 in the rain 0.23 ms, then 0.10 ms. The pictures
+at the same frame differ by 0.3 to 0.8 of 255 on average (the JPEG's own noise), a few pixels of the suspension's arms
+by up to 34: nothing seen side by side, so the PC's value is the new one.
+
+### 43.6 Every pipeline prepared at the load (8 December 2026)
+
+A pipeline (a program with its blending, its depth, its samples, its picture's format and its vertex) is compiled by
+the driver the first time a draw needs it: on the RTX 4090 a track's program takes 300 to 340 ms, the rain's effects
+40 to 100 ms. Before, the background threads (`PipelinesAhead`, §32) made at a load only the keys a former run had
+seen (`run/cache/pipekeys.bin`, by program signature), and wrote those keys only at the program's end. The tester's
+logs of 7 December showed why the first visit of a track or of the rain paid everything during the race: `log_2`
+(Brianza Oval in the rain, first visit) was ended without its shutdown, so its 58 new keys were never written; `log_1`
+(Montréal in the rain) started with 50 keys known, all of programs of other tracks and of the dry look (another
+signature each), so none of them was a program it loaded, and its 67 pipelines (4.9 s) were made by the draws, one
+frame of 4 s. The line's "keys known" counts the file's keys and those learnt during the run.
+
+Now:
+
+- **each material gives its pipelines while it loads** (`shaders.c` `material_prepare`, at its program's resolution;
+  `gfx_prog_prepare`): its program, its program with the omni lights and its headlights' projection when `~Beam Light`
+  draws it, with its layout and its own blending, for the two pictures the world is drawn into (the screen's, with its
+  samples and the HDR format of `~Tone Mapping`; the world's target of one sample, the rear view's and the wet look's
+  view); a car's skinned program likewise (`shader_skin_ready`); the sky's dome too, its dynamic sky's or light sky's
+  program with the dome's arrays (`track_sky.c`, `shaders.c` `shader_sky_dome_prepare`);
+- **the windscreen's water** (`~Rain Windscreen`, `vk_frame_rain.c` `glass_over_prepare`): its programs compiled and
+  its key given for both pictures at each load's end (`vkg_prog_prepared_wait`), before the rain's first glass;
+- **the effects' programs** (the rain, the splashes and spray, the beams in the air, the veil, the drops on the lens,
+  on the mirror and leaving the cars) give theirs with their three blendings (`shaders_effects_prepare`);
+- **the threads are the processor's less one**, eight at most (they were one); the track's load and the field's
+  (`main.c` after the track and its first session, `spin_load.c` after planting the field) wait for them at their end
+  (`gfx_prog_prepared_wait`): the load is a little longer, the race has nothing left to compile;
+- **the keys and the pipeline cache are written during the run**, 2 s after the last pipeline a draw made
+  (`vk_prog_frame_end`): a run ended without its shutdown keeps what it learnt;
+- the line `prof vk: pipelines:` says the pipelines the loads gave, the threads and the time the loads' ends waited.
+
+Nothing drawn changes: the same pipelines, made earlier. The Vita has no pipeline (vitaGL): its `gfx_prog_prepare`
+does nothing.
+
+The bench's first visit (`perf_bench.py`, caches empty, `ColdShaders=1` not needed: each program's SPIR-V was new to
+the driver; `PipelineLog=1`), the longest frame of the driving, RTX 4090 at 1,920 × 1,080: dry 3,223 ms before,
+29.4 ms after; rain 418 ms, 33.6 ms; night 3,832 ms, 24.3 ms. What stays is the race's first frames' own work (the
+steps' first frame, the card's first frame of the lights); the pipelines a draw still makes (13 or 14 in a run,
+57 to 94 ms in all, none above 37 ms: the sun cascades' cut depth, the 2D screens', a few blended materials) are made
+before the driving or inside frames under 50 ms; the loads' ends wait 0.1 to 0.2 s for the threads.
+
+### 43.7 The cards refused, explained (8 December 2026)
+
+A card the renderer cannot use is said in `log.txt` with its name, its Vulkan version and its driver's number, the
+reason, and what to do (`vk_core.c` `card_refused`, `features_needed`):
+
+- its driver gives Vulkan 1.2 or older: update the graphics driver; a card whose maker gives no Vulkan 1.3 driver
+  cannot run the PC version;
+- no `VK_KHR_swapchain`, or no queue that both draws and shows on the window (a screen plugged into another card);
+- a feature the renderer needs, each one it lacks by its Vulkan name (`textureCompressionBC`, `samplerAnisotropy`,
+  `bufferDeviceAddress`, `descriptorIndexing` and its three bindings, `dynamicRendering`, `synchronization2`);
+- no Vulkan loader (`vulkan-1.dll`), or a loader older than 1.3: install or update the graphics driver.
+
+The message box says it in one sentence (`pc_gfx_refusal`), then "Update the graphics driver, then start again.
+run/log.txt says more." (it was "Vulkan could not be initialised (see run/log.txt).").
+
+### 43.8 The track's merged draws grow with the frame (8 December 2026)
+
+The track's visible stretches of the lots of one material are copied one after the other into a list of indices and
+drawn by one draw (`track_draw.c` `run_reserve`; three lists in turn, the card reading the two others). The list had
+the Vita's fixed room, 160 Ki indices, and a stretch past it is drawn on its own. At Brianza_JR with the bench's field
+a frame asks up to 1.23 million indices: on `main` the list was full at every frame (the `prof track` line: "run list
+peak 163839 of 163840"), and 42,000 to 275,000 stretches a measure were drawn one by one.
+
+Port choice `~Lot Run List` (Vita 160: the fixed room, in thousands of indices; PC 0): at 0 the list a frame starts
+with is made as large as the most a frame asked for, a quarter more, in whole 64 Ki indices (`run_room_fit`: the slot
+coming round takes a new block, its old one freed once the card is done with it, three frames back); the `prof track`
+line says what a frame asked at most. The same triangles in the same order, in fewer draws: the bench's pictures at
+the same frame are the same as `main`'s (0 pixels in the dry and at night; the rain's few pixels at one level are its
+own noise, `main` against itself gives as many). On the bench (RTX 4090, 1,280 × 720, FSAA 8, `--shots`) the list
+grows to 1.0 to 1.5 million indices in the first frames and is never full after them; the draw calls a frame fall from
+3,365 to 3,175 in the dry's cockpit (from 5,248 to 4,975 in the rain's), the processor's time a frame from 2.87 to
+2.76 ms (the rain's from 4.77 to 4.72 ms). A growth costs no long frame: the bench's longest frames are the same with
+the list held at 160 (`--opt Lot_Run_List=160`: 41.7 and 40.6 ms in the rain's first seconds, 37.9 and 44.9 ms grown,
+`main` 39.0 and 38.8 ms: the race's first frames' own work).
+
+### 43.9 The sky after the scene (8 December 2026)
+
+The game draws the sky first, under everything. The port's dynamic sky marches its clouds at each of its pixels, so on
+`main` the march ran over the whole view, the cockpit and the cars included: at 3,440 × 1,440 with FSAA 8 its pass
+took 0.9 to 1.4 ms at the PC's values and 2.1 to 2.9 ms at 256 steps (`~Sky Cloud Steps`). Port choice `~Sky After The
+Scene` (PC 1; Vita 0, whose tiles already leave out what their own draws cover): the sky's buckets (the dome, the
+clouds' layers, the horizon's scenery) are drawn after the opaque scene and the cars, in the state the view gave them
+first (no light, no depth written, no culling, no blending, the test "less or equal"), each of their pixels at the far
+plane (`gfx_depth_far`: the viewport's depth range held at 1, `vk_state.depth_far`, the Vita's `glDepthRangef`; the
+next `gfx_view_3d` ends it). They land on the samples nothing covered, where they were seen before; an opaque draw
+never blends with what is under it, so the picture is the same, and the clouds' march runs only where the sky shows
+(`track_draw.c` `sky_after_scene`). At 0 the sky is drawn first, as the game.
+
+The RTX 4090 at 3,440 × 1,440, FSAA 8, the PC's values (`perf_bench.py --window 1280x536 --scales 2.6875`), the sky's
+pass in the dry 0.20, 0.92 and 1.12 ms (cockpit, TV, trackside) before, 0.06, 0.41 and 0.44 ms after; in the rain
+1.40, 1.02 and 1.36 ms, then 0.32, 0.31 and 0.34 ms. The pictures at 1,280 × 720 are the same as `main`'s (0 pixels
+in the dry and at night, the rain's own noise of a level in 0.05 to 0.07 % of its pixels).
+
+### 43.10 The clouds' shadow map prepared at the load (8 December 2026)
+
+After "Every pipeline prepared at the load", the costliest pipeline a draw still made in the bench's races was the
+clouds' shadow map's (`~Cloud Shadows`: the sky's kind 2 drawn into a render target of one sample and no depth, its
+format the target's), 36 to 39 ms on the RTX 4090 in the first second of the driving, a frame of 50 ms in the dry at
+3,440 × 1,440. `gfx_prog_prepare_target` (new in `gfx.h`) gives a program's pipeline for its draws into a render
+target of `gfx_target_create`'s flags (`vkg_prog_prepare_target`: one sample, the target's colour format, its depth or
+none); the track's load gives the map's (`sky_weather.c` `sky_cloud_shadow_prepare`, `shaders.c`
+`shader_sky_target_prepare`) after the dome's. The Vita and the null renderer have no pipeline: theirs does nothing.
+
+The bench's first visit (caches empty) at 3,440 × 1,440, FSAA 8: the pipelines made by the draws 15 (87.5 to 90.7 ms on
+the main thread) before, 14 (43 to 53 ms) after, none above 11 ms; the longest frame of the driving at the PC's
+values 50.1 ms in the dry before, 41.5 ms after. What stays in the first frames is the race's own first work (about
+40 ms at 1,280 × 720 on `main` as on the branch).
+
+### 43.11 The rain's part words kept by the processor (8 December 2026)
+
+The rain over a car's parts (`~Rain Car Wetness`, `~Rain Windscreen`) gives each part a block of twelve words in the
+frame's arena (`vk_frame_rain.c` `vkg_rain_part`, `vkg_rain_part_cover`, `vkg_rain_glass_part`), which the card reads.
+The arena is the card's memory mapped for the processor (resizable BAR, write-combined): written fast, read slowly,
+each read waiting for the bus. The draws after a car's part read the block's flags back (`glass_over_arm`,
+`rain_over_arm`): a sampling of the main thread in the rain found 3.6 to 3.8 % of its time in `glass_over_arm` alone.
+The words are now kept in a copy as they are written (`rain_part_word`) and read there; the card gets the same words.
+
+At Maximum, 3,440 × 1,440, FSAA 8, in the rain (the same build without the copy, then with it): the processor's time
+a frame 5.85 → 5.57 ms in the cockpit, 4.51 → 4.49 ms in the TV cockpit, 3.56 → 3.58 ms trackside. The frames a second
+stay within the runs' own spread (the card's time moves by as much from one run to the next): a small gain, where the
+cars' parts fill the view.
+
+### 43.12 The cheaper versions of the effects (8 December 2026)
+
+Three port choices give the launcher's lower presets cheaper versions of the costliest effects, each from a published
+technique. Their PC value is the full effect, the picture of `main`; the Vita keeps its drawing as it was.
+
+- **`~Sky Cloud Definition`** (1 full, 2 half, 4 a quarter; PC 1, Vita 1: the Vita has no march; `sky_picture.c`):
+  the dynamic sky's march (its program unchanged: the same volumetric clouds, the same atmosphere) made at half or a
+  quarter of the main view's width and height, in a picture of its own drawn before the view (`track_draw.c`
+  `sky_picture_view`: the view's lens, camera and fog, the dome alone), then laid on the dome by the dome's own meshes
+  (the sky's kind 15), each pixel the bilinear mean of the four texels about it. The dome is drawn after the scene
+  (`~Sky After The Scene`), so the scene's edges keep the screen's definition: only the sky inside them is softer
+  (Schneider and Vos, "The real-time volumetric cloudscapes of Horizon: Zero Dawn", SIGGRAPH 2015: clouds at a
+  quarter of the resolution). The picture covers the whole view: in a cockpit the march also runs over sky the scene
+  hides, at a quarter or a sixteenth of the pixels.
+- **`~Rain Splash Definition`** (1 full, 2 half; PC 1, Vita 1: drawn as 1; `splash_half.c`): the splashes, the spray
+  and their veil drawn into a picture of half the main view's width and height with one sample, cleared to nothing,
+  their light premultiplied by their coverage, each quad tested against the screen's depth at the pixel its texel
+  stands for (the sky's kinds 12 and 13), then laid over the view (kind 14): each pixel takes the four texels about it
+  by their bilinear weights when their depths are all near its own (a tenth of its distance), else the one whose depth
+  is nearest, so that a car's or a wall's edge keeps the splashes on its own side (Cantlay, "High-Speed, Off-Screen
+  Particles", GPU Gems 3, 2007, chapter 23; Jansen and Bavoil, "Fast rendering of opacity-mapped particles using
+  DirectX 11 tessellation and mixed resolutions", NVIDIA, 2011).
+- **`~Wet Reflection Steps`** (28 full, 14 half, 7 a quarter, 0 the full march; PC 28, Vita 0: the Vita has no march;
+  `vk_prog_glsl.c` `put_wet_march`): the wet ground's march along the reflected ray in the last picture (`~Wet
+  Reflections`, 28 steps whose length grows by a fixed ratio g) takes every second or fourth of the same steps (the
+  k-th step's place t' = g^k t + a (g^k − 1) / (g − 1)): as far, coarser, its bisection at the hit kept; `~Wet Mirror
+  View`'s 24 steps likewise (12, 6).
+
+Each is a row of the launcher's Graphics page (`choices.txt`, the groups "Sky and clouds", "Splashes" and "Rain on the
+track"), translated in the 26 languages.
+
+What was measured (RTX 4090, `perf_bench.py`, Brianza_JR, the rain, cockpit, TV cockpit and trackside): at the PC's
+values the bench's pictures at 1,280 × 720 are `main`'s (the rain's own noise of one level aside). The presets were
+measured as whole sets, at 3,440 × 1,440 and FSAA 8: the card's time a frame 4.70, 4.22 and 4.62 ms at the PC's values;
+3.71, 3.25 and 3.54 ms with the medium set (render scale 0.85, `~Sky Cloud Definition` 2 and `~Wet Reflection Steps`
+14 among its other values); 2.52, 2.24 and 2.27 ms with the low set (render scale 0.67, the three at 2, 2 and 7). The
+very low set (render scale 0.5, FSAA 0, the three at 4, 2 and 7): 1.54, 1.36 and 1.36 ms, the processor's 4.05, 3.15
+and 2.72 ms then setting the frame. Not measured: each choice's own cost alone (no run of one choice at a time was
+made), and its pictures at 2, 4, 14 or 7 against a reference.
+
+### 43.13 The monsoon, a mixed field and the loads in the bench (8 December 2026)
+
+The author's journal of 8 December (the RTX 4090 at 3,440 × 1,440, FSAA 8, Maximum, the monsoon, 9 AI cars) showed
+115 frames a second where the bench's rain gave 155: the spray up to 7.2 ms of the card a frame (4.2 to 4.5 ms in most
+blocks), the processor's drawing 4.2 ms, and the longest frames of 143 ms to 1.57 s each time an opponent's sounds were
+read during the session (§43.14). The bench (`tools/perf_bench.py`, its docstring) measures that weather and that
+kind of field too:
+
+- the scene **`monsoon`** (`weather=3 wseed=7`: the game's Monsoon from the start, the rain at 0.80, the same clouds in
+  every run);
+- **`--opponents N`** (the race's AI cars), **`--rfm FILE`** (the series), **`--veh FILE`** (the player's car in it):
+  `--rfm ANY_DEV_ONLY.rfm --opponents 19` is a field of 19 cars of 9 sound banks, each with its own models;
+- the table's line **`loads:`**: the track's load, the cars' models' (the `texture cache:` line), the sound banks read
+  before the first driving block and after it, and the frames above 50 ms of the driving;
+- the journal's line **`perf long:`** (`main_drive.c` `drive_long_frame`, three a block at most): a driving frame
+  above 50 ms end to end, with the session's clock and its parts (the time before its steps, the steps, the drawing,
+  the swap), so that a stutter is named where it happened.
+
+The cost model (`tools/perf_model.py`, model version 2) also predicts the **Radeon 780M** of the ROG Ally X at 1,080p,
+from the bench's runs at render scale 1.5 without anti-aliasing (the presets' values run on the RTX 4090): 4.15 TFLOPS,
+86.4 Gpixel/s, 129.6 Gtexel/s, 120 GB/s shared with the processor, Time Spy Graphics 2,800 in the Ally X's
+"Performance" mode, a margin of 1.25 (its docstring: every figure and its source). Its card's part only: the
+processor's is not predicted (no published ratio of the Z1 Extreme to the i9-13900KS was taken).
+
+### 43.14 No load during the race (8 December 2026)
+
+The game reads an AI car's sounds (its bank, `.sfx`, and the WAV files it names) the first time that car sounds: in a
+race on the grid at its first frame, in a practice or a qualifying when it leaves its garage. The files are read and
+decoded on the main thread (`sound.c` `veh_load`, `audio.c` `audio_sample`), each bank tens of MiB: in the author's
+journal a frame of 231 ms for a bank of 37 MiB, 143 ms for 23 MiB, 599 ms for 34 MiB, 1.57 s for another, each in the
+middle of the session.
+
+**`~Opponent Sounds At The Load`** (PC 1, Vita 0; `port.h`): when the session's field is set (`race.c` `start_field`,
+`race_sound.c` `field_sounds_prepare`), each AI car's bank is read as the car's first sound will read it, on copies of
+the game's distance groups and of `default.sfx`'s tables (`sound.c` `sound_other_prepare`: nothing of the run's state
+changes); the files its views name (the inside view's left out with `~Lazy Inside Sounds`), less those already in the
+sound system's cache, are decoded at once on the worker threads (the processor's less one, eight at most:
+`sound_others_read`; `audio.c` `audio_samples_read`), then taken into the cache in the list's order. The banks are
+still made when each car first sounds, in the same order as before, and find their files in the cache: the same
+samples, the same tables, the same voices. With `~Opponent Sound Banks` above 0 (the Vita's one bank) nothing is read
+ahead: that choice keeps only the banks that sound. The line:
+
+```
+sound: the field's sounds read with the session (~Opponent Sounds At The Load): 19 car(s), 178 samples read (77110 KiB, 0 not read) in 10 ms on 9 thread(s)
+```
+
+Measured (the bench's mixed field, 19 AI cars of 9 banks, the files in the system's cache): the 178 samples (75 MiB)
+in 10 ms on 9 threads at the field's load; before, the 9 banks were read on the main thread at the race's first frame,
+one after the other. A race on the grid hid it (every car sounds at once, before the presentation); a practice paid it
+in the middle of the driving, as in the author's journal: there nothing is read any more once the session runs.
+
+What stays above 50 ms in the bench: the first frames of the pre-race presentation at a first visit (the session's
+clock 0.05 to 0.08 s, the drawing 55 to 170 ms on the processor, on `main` as on the branch; no pipeline made there:
+`PipelineLog=1` shows them all in 0.0 ms). Not named yet (ROADMAP, "The drawing's remaining costs").
+
+### 43.15 The splashes in a picture of one sample (8 December 2026)
+
+At FSAA 8 each layer of the splashes, the spray and their veil is blended into the screen's eight samples a pixel. A
+soft mist needs no anti-aliasing: **`~Rain Splash One Sample`** (`splash_half.c`; PC 0, Vita 0: the Vita has one
+sample) draws them, at `~Rain Splash Definition` 1 on a screen of several samples (`gfx_screen_samples`), into the
+picture of `~Rain Splash Definition` 2 (§43.12) at the view's own width and height and one sample, tested against the
+screen's depth, then laid over the view once a pixel (each pixel its own texel: the kind 14's nearest path), the
+technique of the off-screen particles at full definition (Cantlay, "High-Speed, Off-Screen Particles", GPU Gems 3,
+2007, chapter 23).
+
+It is left off on the PC: its picture is not the screen's, nor faster.
+
+- **The picture** (the bench's shots at 1,280 × 720, FSAA 8, Maximum, the same frame of each run; `main` against
+  the choice on; `wt/perf2_work/sbs_onesample`): in the dry 0 to 2 % of the pixels differ by one level of 255; in the
+  rain and the monsoon 23 to 78 %, most by one or two levels (their means 1.05 to 1.74), up to 61 levels in the
+  cockpit's spray of the car ahead and 18 in the TV view's, every difference above 8 levels (0 to 1.4 % of the
+  pixels) brighter. The dense mist is brighter: its many faint layers are summed in the picture's RGBA16F (10 bits of
+  mantissa), in the screen's R11G11B10F (6 bits) without it, where each faint layer's light is rounded away. The same
+  rounding cannot be had in a picture summed from nothing.
+- **The time** (3,440 × 1,440, FSAA 8, Maximum, the monsoon, the card's time a frame, cockpit, TV cockpit, trackside):
+  6.60, 6.35 and 5.57 ms on `main`, 6.71, 6.51 and 5.35 ms with the choice; the spray 0.36, 0.38, 0.69 ms then 0.36,
+  0.41, 0.38 ms, the splashes (with the picture's laying) 0.09, 0.32, 0.00 then 0.21, 0.41, 0.07 ms.
+
+**Tried and left too, the splashes worked out ahead**: the main view's lanes of the splashes' work (`splash.c`) put to
+the worker threads at the view's start, with a copy of what the rain's drawing gives them, while the drawing thread
+draws the scene, merged when the frame is the same. The pictures were `main`'s (0 to 0.08 % of the pixels by one
+level, the rain's own noise from one run to the next), but the processor's time a frame grew (cockpit, TV, trackside:
+5.97, 5.12 and 3.61 ms on `main`, 6.16, 5.45 and 4.01 ms with it): the threads woke later than the drawing reached the
+splashes, which then waited for them.
+
+### 43.16 The rest and its other draws named (8 December 2026)
+
+The `perf drive` line's `the rest` and the main view's `its other draws` held what no zone named. Three zones more
+(`gfx.h`):
+
+- **`its headlights' beams`** (`GFX_ZONE_V_BEAMS`, `track_draw.c` `view_beams`): the headlights' beams on the view's
+  surfaces (`lights.c` `lights_view_pass`), a part of the main view;
+- **`the beams in the air and the copies`** (`GFX_ZONE_COPIES`, `race_draw.c` after the views): the beams in the air
+  (`~Beam In Air`), the view's copies for the next frame's wet reflections and the drops on the screen;
+- **`the interface`** (`GFX_ZONE_HUD`, after the world's picture): the HUD, the virtual mirrors, the dials' 2D, to the
+  frame's end.
+
+`the rest` is now only what a frame draws before its first zone (`vk_frame.c` `frame_open`: each frame starts in it;
+the zone of the frame before stayed open there before): its uploads, the game's shadows' maps, the clears; `its other
+draws`, the view's clear and the occlusion's tests. The rear view's column held the copies before: at Maximum in the
+monsoon's cockpit (3,440 × 1,440, FSAA 8) 0.11 ms before, 0.03 ms now, with the copies 0.15 ms and the interface
+0.07 ms beside it; `the rest` 0.30 ms before, 0.20 ms now.
+
+A zone's mark waits for the work before it (§43.3): in play only one frame in 0.25 s carries marks; the bench's
+`ZoneEveryFrame=1` puts them in every frame, where the three zones more cost the card up to 0.15 ms a frame at
+Maximum. Without them (`--ini ZoneEveryFrame=0`, 3,440 × 1,440, FSAA 8, Maximum, the monsoon) `main` and the branch
+draw alike: 146.2, 152.8 and 173.4 frames a second on `main` (cockpit, TV cockpit, trackside), 145.8, 151.8 and 173.6
+on the branch.
+
+### 43.17 The processor's time by function (8 December 2026)
+
+The `perf` lines say how long the drawing takes on the processor, not where. **`SampleEvery=N`** (an `rfpc.ini` test
+option, milliseconds; off by default; `plat_pc_sample.c`) starts a thread that, every N ms, stops the main thread and
+each thread made by `thread_create` (`SuspendThread`), reads where it is and unwinds the calls that led there with the
+x64 unwind tables every module carries (`RtlLookupFunctionEntry`, `RtlVirtualUnwind`: no frame pointer needed), then
+lets it go on; nothing that takes a lock runs while a thread is stopped. Each sample is counted for the perf span then
+open (`plat.h` `plat_profile_span`, given by `main_perf.c` at each span of the test word `perfspan`) and for the
+thread's name: each function's own samples (the thread was in it), its total (in it or in a function it called) and
+its "charged" samples (the first function of `rfpc.exe` on the stack: a system or driver call charged to the port's
+caller). At the program's end the counts are written to `log.txt` by span and by thread, each address named by the
+build's `rfpc.pdb` through the system's `dbghelp.dll`:
+
+```
+sample: span 13.00-23.00 s, main: 3270 samples (every 1 ms); by function, its total (with its calls) and its own time, in % of the samples:
+sample:   total  24.4  own   0.2  frame_open
+sample:   total  19.2  own   0.2  splash_draw
+```
+
+The bench takes it as `--ini SampleEvery=1`; a sampled run is a little slower (the stops), never used for the frame
+rates. The Vita's `plat_profile_span` does nothing.
+
+What it named in the author's monsoon (GTPC v1 by Virtua LM, Barcelona_GP, 9 AI cars, the RTX 4090 and an i9-13900KS
+at 3,440 × 1,440, FSAA 8, Maximum, the cockpit; `main` 94567ebb, the processor 10.1 ms a frame): `splash_draw` 30 % of
+the main thread, of which 22.7 % waiting in `jobs_run` for the splashes' lanes (§43.18); the cars' drawing 20.5 %; the
+sun's shadows 17.4 %; the headlights' beams on the surfaces 12.8 %; the wait for the card in `frame_open` 11.3 %; own
+time spread thin: the clock `thread_now_us` 5.3 % (§43.20), `memcpy` 6.3 %, the pipelines' table `slot_of` 2.8 %. At
+the race's start (the session's clock 0 to 0.5 s): the safety car's model loaded at the first tick of the race
+(`ai_formation.c` `sc_setup`, `spin_load_body`, with its rain exposure: 38 % of 3.9 s) and the field's vehicles found
+folder by folder (`ai_field.c` `bot_make`, `veh_for`, `fsutil.c` `find_ci`: 16 %), before the presentation.
+
+### 43.18 The splashes' work on every core (8 December 2026)
+
+`~Rain Splash Workers` -1 gave the splashes (`splash.c` `splash_field`) the caller and four workers at most, each a
+fixed share of the field's 128 units (32 bands of diameters, 4 slices of each band's rows: unit k to lane k modulo
+the lanes), the same partition at every frame so that the quads, their order and the caches' notes are the same
+whatever the count. On the author's machine (32 logical processors) the drawing thread waited for its four workers 2.3
+ms a frame in the monsoon's cockpit: the shares are uneven (the units near the camera hold most impacts).
+
+Now the units are **taken as the threads come** (`jobs.c` `jobs_run_lanes`: the items handed out in their order, each
+thread told its lane, so that a thread's items come in increasing order), by the machine's cores but one, twelve at
+most (`SP_LANES`), and their results are put back **in the order of the fixed shares** (the canonical order: the
+units of lane 0, then those of lane 1..., the lanes of the old partition: the caller and, with -1, the cores but one,
+four at most, else the count, eight at most):
+
+- each unit's quads are noted with their lane and place (`SpUnit`) and copied into the frame's buffer in that order,
+  up to the budget (`~Rain Splash Budget`): a lane that reaches the budget misses only units that come after it in
+  that order too;
+- the caches' cells a unit found missing (the ground's and the water's: the lanes read the caches only) are noted per
+  unit, as read (`tc_get`, `pond_near`: the value, not only the place), and kept by the drawing thread after the lanes
+  in the same order, each canonical share's first `SP_MISS` notes, a cell noted twice in a row once (`caches_fill`):
+  the caches hold what the fixed shares left there, so the next frame reads the same cells;
+- the spray's parcels (`spray_drops`) are cut into 64 shares at most, four a thread, taken as they come, each share's
+  quads written at its parcels' place.
+
+The pictures: the bench's shots (1,280 × 720, FSAA 8, Maximum, the same frame of each run) are `main`'s in the
+trackside views of the rain and the monsoon (0 pixels differ), their TV cockpit views within one level on 184 and 412
+pixels (between two runs of `main`: 0 and 412); the cockpit differs where the windscreen's water and an animated
+billboard step with the frame's time (`rainfx_glass_frame`: a faster frame rate, other steps; 1.2 % to 1.9 % of the
+pixels, two runs of `main` 0.4 %), not the splashes. The time, the author's monsoon (3,440 × 1,440, FSAA 8, Maximum, 9
+AI cars; cockpit, TV cockpit, trackside): the processor 10.14, 8.44 and 8.16 ms a frame on `main`, 8.40, 7.56 and 7.72
+ms with this change alone; `splash_draw` 30 % of the main thread before, 19.2 % after (its wait in `jobs_run_lanes`
+9.7 %).
+
+### 43.19 The rain's exposure of a car on every core (8 December 2026)
+
+`~Rain Car Wetness`'s exposure of a car's model (`rainfx_expo.c`: 256 directions, a 2,048² depth map of the occluding
+parts for each, every vertex tried against it; computed at the model's first load, then read from the cache
+`rainexp`) took 2.0 to 2.6 s a model of the author's series: its directions were cut into 8 fixed chunks. Now each
+direction is one item taken as the threads come (`jobs_run_lanes`), by the machine's cores, 16 at most (`RX_LANES`,
+each holding its own map of 16 MiB and its own counts); a vertex's count is a sum over the directions, the same
+whichever thread tried which. A triangle's texel computes its barycentric weights only once the signs of their
+numerators say it is inside (`rx_tri`: a weight is negative exactly when its numerator's sign is the area's opposite,
+none of these quotients being small enough to round to zero): the same texels, the same heights. The caches written
+are the same bytes as `main`'s (compared file by file).
+
+Measured (the author's series, the first load of each model): 2.0 to 2.6 s a model on `main`, 1.3 to 1.7 s now; 22
+models (19 AI cars) 67.3 s on `main`, 50.6 s now. The safety car's, loaded at the race's first tick (§43.17), 2.5 s
+then 1.7 s.
+
+### 43.20 Two small costs of the drawing thread (8 December 2026)
+
+- **The clock** (`plat_pc.c` `thread_now_us`, read thousands of times a frame by the parts' costs of the `prof`
+  lines): at the counter's usual 10 MHz its two divisions by the frequency come to one by 10, the same figure (d = q f
+  + r gives q 10^6 + r / 10), which the compiler makes a multiplication; other frequencies keep the two divisions.
+  Charged to it, 5.3 % of the main thread before, 2.8 % after (the counter's own read stays).
+- **The last pipeline** (`vk_prog.c` `vk_pipeline`): most draws ask for the pipeline the draw before them did; its key
+  and pipeline are kept and compared first (let go of with the pipelines, `prog_free_gpu`), before the table's hash
+  (`slot_of`: 2.8 % of the main thread before, 1.5 % after).
+
+Together with the exposure's divisions (§43.19), the processor's frame in the author's monsoon (9 AI cars; cockpit,
+TV cockpit, trackside) 8.41, 7.41 and 7.41 ms before them, 8.06, 6.99 and 7.20 ms after.
+
+### 43.21 The race's first frame: its passes made at the load (8 December 2026)
+
+§43.6 made each material's pipelines at the load. The bench's first visit of the author's monsoon still made 18
+pipelines in the race's first frames (203 to 208 ms on the main thread), and the sampling (§43.17) named them: passes
+made by their first frame, not by a load:
+
+- **the rain over the parts** of a mod's own shader or of a program lit by no light (`~Rain Car Wetness`,
+  `vk_frame_rain.c` `rain_over_arm`): its key (the rain's program, the part's position and its base map's uv pair)
+  was first asked by the race's first car drawn wet. Now each material's preparation (`vk_frame_draw.c`
+  `vkg_prog_prepare`) gives with its own keys those of the rain over its parts (`rain_over_prepare`: one key for each
+  uv pair of its layout and one without, in both pictures; the keys do not name the part's program, so most materials
+  give keys already made);
+- **the sky's effects** (`~Sky Haze`, `~Lens Flare`, `~Auto Exposure`, `~Sky Grading`, `~Bloom`, `~Glare`): their
+  passes (the air, the measure, the exposure, the bloom's pyramid, the glare, and the tone pass that ends them at the
+  screen's samples) were made by the first frame with the effects. Now the track's load ends with them
+  (`gfx.h` `gfx_post_prepare`, given by `sky_post.c` `sky_post_prepare` with the switches `sky_post_frame` reads;
+  `vk_post.c` `vk_post_prepare`, `vk_tone.c` `vk_tone_post_prepare`; the Vita's backend and the null renderer do
+  nothing);
+- **the windscreen's water** (`~Rain Windscreen`): its passes' programs and pipelines (`vk_glass.c`
+  `vk_glass_prepare`) are made at each load's end with its own key (§43.6); its pictures are still made by the first
+  frame with water on the glass.
+
+The same pipelines, made earlier: nothing drawn changes. Measured (the first visit, caches empty, `PipelineLog=1`):
+the pipelines made by the draws, 18 in 203.5 ms on the main thread before, 12 to 16 in 25.5 to 37.5 ms after (the sun
+cascades' cut depth, the basic program's 2D draws, a blended material: none above 8 ms). What stays: the race's first
+frame at the session's clock 0.05 s varies from one cold run to the next (16.1 ms in one, 175.7 ms in another, both of
+this branch; 127.4 ms on `main`), its drawing waiting for the card's first frames (the card's longest frame of the
+first block 368 to 536 ms, on `main` as on the branch); before it, the safety car's model and the field's vehicles
+found at the race's first tick (§43.17).
+
+### 43.22 The author's monsoon after this pass (8 December 2026)
+
+The author's scene (GTPC v1 by Virtua LM, `VLM_PTC.rfm`, `LM1983_JollyClub63.veh`; the bench's `--rfm`, `--veh`,
+`--pack` on Barcelona_GP, C1_outer apart; 3,440 × 1,440 as a window of 1,280 × 536 at a render scale of 2.6875, FSAA
+8, Maximum with the sun's maps of 4,096; the RTX 4090 and an i9-13900KS), frames a second (cockpit, TV cockpit,
+trackside), the processor and the card a frame:
+
+| | `main` | this pass |
+|---|---|---|
+| 9 AI cars | 88.8, 100.6, 81.8; CPU 10.14, 8.44, 8.16 ms; GPU 10.96, 9.91, 12.21 ms | 94.4, 103.6, 84.0; CPU 7.94, 6.84, 7.09 ms; GPU 10.58, 9.64, 11.89 ms |
+| 19 AI cars | 69.4, 83.1, 65.3; CPU 14.40, 11.13, 13.79 ms | 77.2, 87.9, 69.7; CPU 12.75, 9.67, 12.71 ms |
+| C1_outer, 9 AI cars | 203.8, 216.0, 168.7 | 210.7, 223.8, 173.6 |
+| High | 99.9, 104.6, 88.9 | 105.9, 110.5, 89.1 |
+| Very low | 153.6, 166.7, 159.8 | 170.7, 193.7, 167.7 |
+
+(19 AI cars, C1_outer, High and Very low measured on the branch before §43.21, which changes only the loads' ends.)
+
+The 165 frames a second asked (6.06 ms for the card and the processor) are not reached at Barcelona: the card's main
+view alone takes 6.5 to 9.3 ms there, of which the spray 0.7 to 3.6 ms, the headlights' beams on the surfaces 1.1 to
+1.6 ms, the blended draws 0.9 to 1.2 ms. **Tried and left**:
+
+- **the fragments that change nothing discarded** (a blended fragment whose blending leaves the picture as it was:
+  alpha 0 over, or no light added) in the splashes' mist and spray, the veil, the headlights' beams on the surfaces
+  and in the air, at the programs' end (their derivatives kept): the spray 2.39 then 2.25 ms in the cockpit, 3.62
+  then 3.63 ms trackside, within the runs' noise; the pictures the same; the code back to `main`'s;
+- the spray in a picture of one sample was measured before (§43.15): 2.61, 0.55 and 2.85 ms with it, the same cost
+  as the screen's eight samples: the spray's cost is its program over pixels covered many times, not the samples.
+
+### 43.23 The spray's cost, shape by shape (8 December 2026)
+
+The spray of `~Spray Drops` (`splash.c` `spray_drops`) cost 2.3, 0.7 and 3.6 ms of the card in the author's monsoon
+(cockpit, TV cockpit, trackside; 3,440 × 1,440, FSAA 8, Maximum, 9 AI cars). Each of its three shapes left out in
+turn (a test switch, not kept), the spray's time:
+
+| | cockpit | TV cockpit | trackside |
+|---|---|---|---|
+| all three shapes | 2.27 | 0.67 | 3.63 |
+| without the few drops (8) | 2.41 | 0.68 | 3.76 |
+| without the mist near the eye drawn as streaks (10) | 1.85 | 0.67 | 3.51 |
+| without the even cloud of mist (9) | 0.46 | 0.01 | 0.18 |
+| shape 9 with its coverage without the noise and exponentials | 2.25 | 0.69 | 4.48 |
+| shape 9 with every fragment discarded (nothing covered) | 1.71 | 0.33 | 2.11 |
+
+The mist's even clouds (shape 9) are almost the whole cost, and not by their program: its arithmetic and its four
+reads of the noise taken away change nothing, nor did the spray in a program of its own without the splashes' shapes
+(the sky's kinds 16 and 17 for a run: 2.29, 0.68, 3.64 ms, its registers no longer the splashes'). Half or more is the
+clouds' fragments run and depth tested even with nothing to blend (the discarded line); the rest is the blending of
+those they cover. A fragment left with no coverage costs no more discarded than blended (§43.22), and the
+samples do not count (a picture of one sample cost the same, §43.15): the cost is the fragments the clouds' quads
+cover, layer over layer.
+
+**The faint fragments left out.** Shape 9's fragments discarded when their coverage times the drop's opacity falls below
+1/1,024 (a test switch, not kept): the spray 1.92, 0.45 and 2.17 ms instead of 2.29, 0.68 and 3.69. The picture is
+not the same: at 1,280 × 720 in the monsoon, trackside, where two runs of `main` give the same picture to the pixel,
+14,162 pixels differ (1.5 %), most by one level, 19 by more than eight (15 at most): the faint mist adds up over many
+layers. Left: Maximum keeps every fragment, and the lower presets, with fewer drops (`~Spray Drops`), would gain
+little from a choice of their own.
+
+**The quads cut to the clouds' shape** were estimated, not made: shape 9's fragments run with nothing to blend cost
+1.25, 0.32 and 1.93 ms (the table's discarded line less the spray without shape 9); an octagon around the round
+cloud instead of its square leaves out 17 % of the area, about 0.2 and 0.3 ms at most, for twice the vertices and an
+index buffer beyond 16 bits (16,000 parcels of 8 corners). **The spray at a lower definition** (its own picture at
+half the screen's size, then laid over it) would cut the fragments by four, but the mist's edges against the cars
+would change at Maximum: a lower preset's choice, not made in this pass.
+
+### 43.24 The safety car with the field, the field's folders read once (8 December 2026)
+
+Before the pre-race presentation, the race's first tick loaded the safety car's model (`ai_formation.c` `sc_setup`,
+`spin_load_body`: 1.0 to 1.7 s with its rain exposure in the author's series), and every session's field searched
+the same folders car after car (`ai_field.c` `bot_make`, `veh_for`, `fsutil.c` `find_ci`; §43.17).
+
+- **The safety car's model with the field's.** When a race's field is planted (`ai_start`, under the loading screen;
+  an AI car at least, as the first tick asks), `sc_preload` loads the rFm's safety car's model (`apps_safety_car`,
+  `spin_load_body`) with the field's models; the first tick still makes the car (`sc_setup`: its vehicle, its draws of
+  `game_rand`, at the same moment) and takes that model instead of loading it. The model is the one the first tick
+  loaded, its place among the bodies after the field's; `form_reset` forgets it with the session.
+- **The field's folders read once.** `ai_start` keeps the folders' listings it reads (`fsutil.c` `fs_cache_begin`,
+  unless its caller keeps them already: `fs_cache_on`) until the field is planted: `find_ci`, `veh_ref_find` and the
+  listings answer from them, the same answers (nothing is written into the game's folders meanwhile).
+
+Measured (the sampling of §43.17 over the session's clock 0 to 0.5 s of the race, the first visit, Maximum, 9 AI
+cars): the race's first frames on `main` spent 1.43 s of the main thread in `drive_frame` (46 % of the span's 3.1 s),
+0.98 s of them loading the safety car's model at its first tick (`sc_setup`); on the branch that model loads in
+`ai_start` under the loading screen (`sc_preload`, 0.95 s), and `drive_frame` is no longer among the functions the
+span lists (11 % and more). The field's vehicles found: `find_ci` 0.59 s on `main`, 0.44 s with the listings kept
+(what is left: the first listing of each car's own folders).
+
+### 43.25 The card awake for the first frames (8 December 2026)
+
+What stayed above 50 ms at the race's start (§43.21) was the card's own time: its first frames took 90 to 350 ms on
+the card, each pass slower in the same way, the copies and the beams' blending (the memory) the most. `nvidia-smi`'s
+clocks read beside the bench named it: during a load the card has little to do and its driver lowers its clocks (210
+to 390 MHz for its cores and 405 MHz for its memory, state P8, against 2,610 and 10,501 MHz while racing); the first
+frames after the load ran at those clocks until the driver raised them, a few frames later. A track's load and its
+field take seconds of the processor (the cars' models 33 s in the author's series at a first visit), the card waiting.
+
+**`gfx_warm_up`** (`gfx.h`; `vk_frame.c` `vkg_warm_up`; the Vita's backend and the null renderer do nothing), called
+once the field is planted (`spin_load.c`, after `gfx_prog_prepared_wait`: every session's start, the race's included,
+so that nothing slow comes between it and the first frame): the frame's work so far run first, then rounds of copies
+within a scratch buffer of the device (64 copies of 8 MiB a round, a barrier between two: 1.1 ms of the author's card
+at its working clocks), each round timed by the card's own clock (two timestamps), until the card is awake: a round
+within a quarter of the run's fastest so far (one round when the card was already working), or, at the run's first
+warm-up, a round three times faster than the first and the next as fast again; 300 ms at most. The rounds have their
+own command pool, buffer and timestamps, made and freed with the warm-up: the frame's command buffers are counted (64
+a frame), and the first version, which took one of them a round, used them up at the second session's start, so that
+the next warm-ups did nothing. Nothing is drawn or kept, and the open frame's clock starts again after it (its first
+timestamp, its zones), so that the frames' timings leave it out. The line:
+
+```
+vulkan: the card awake at the load's end: 17 round(s) in 212.7 ms (the first 29.35 ms, the last 1.40 ms, the run's fastest 1.11 ms, the card's clock)
+```
+
+Measured: the frames above 50 ms in the race (the bench's first visit, the author's monsoon, §43.27): on `main`
+the race's first frame took 218 ms at Maximum with 9 AI cars, 218 ms with 19, 62 ms at C1_outer, 192 ms at High,
+84 ms at Very low; at 1,080p, High, 99, 77 and 66 ms in the rain and 137 and 61 ms in the monsoon. On the branch
+none: the longest driving frame 10 to 39 ms. The warm-ups took 0.2 to 0.3 s at a session's start after the card had
+fallen asleep (the first, the second and the fourth of the bench's five), 1.4 to 3.4 ms when it was awake (the
+race's, in every run): about 0.7 s a run. A first version timed the rounds on the processor, the fence's wait
+included: at working clocks its rounds took 2.3 to 3.2 ms by turns against the card's 1.1, and it never stopped
+before its bound; the card's timestamps put them at 1.11 to 1.14 ms.
+
+### 43.26 The port's choices read without the settings' table (8 December 2026)
+
+The drawing reads some port choices thousands of times a frame (`~Beam Light` at every receiver of a beam,
+`shaders.c` `proj_program`; the splashes' and the rain's switches), and each read went through the settings' table
+(`settings_value`: the key's hash, its comparison without the case): 2.5 % of the main thread in the author's monsoon
+(§43.17). `port_value` now keeps each choice's value with the settings' number it was read at (`settings.h`
+`settings_serial`), and reads the table again only when the number has moved: every write of a value (a file read, the
+menus, a season's, a test word's) and every choice replaced for the run (`port_override`) moves it
+(`settings_touch`). One 64-bit word a choice (the number, the value's bits), read and written whole, so that a worker
+thread finds a whole entry or reads the table. The values are the same; the physics harness's stubs (its values from
+the environment, changed during a run) move the number at every read.
+
+Measured (the sampling of §43.17, the author's monsoon at Maximum): `settings_value` charged 2.3, 1.8 and 1.5 % of the
+main thread (cockpit, TV cockpit, trackside) on `main`; on the branch neither it nor `port_value` reaches the list's
+0.4 %.
+
+### 43.27 The author's monsoon after the fifth pass (8 December 2026)
+
+The author's scene as in §43.22 (the bench's first visit, its caches empty), frames a second (cockpit, TV cockpit,
+trackside), the processor and the card a frame, the longest driving frame:
+
+| | `main` 5caf8870 | this pass |
+|---|---|---|
+| 9 AI cars | 93.9, 101.0, 83.0; CPU 8.24, 7.43, 7.40 ms; GPU 10.64, 9.88, 12.04 ms; 218 ms | 93.0, 98.9, 82.4; CPU 8.01, 7.12, 7.40 ms; GPU 10.73, 10.10, 12.12 ms; 17 ms |
+| 19 AI cars | 73.9, 85.1, 69.2; CPU 13.35, 10.38, 12.93 ms; 218 ms | 78.7, 87.0, 70.5; CPU 12.34, 9.75, 12.44 ms; 39 ms |
+| C1_outer, 9 AI cars | 207.2, 221.0, 177.0 (three runs: 205.1 to 208.9, 219.4 to 223.2, 175.3 to 178.6); 62 to 69 ms | 206.1, 221.8, 174.1 (203.0 to 208.5, 220.3 to 222.7, 173.0 to 176.3); 20 to 38 ms |
+| High | 102.5, 106.3, 90.0; 192 ms | 101.9, 105.1, 89.0; 17 ms |
+| Very low | 173.0, 188.6, 182.6; 84 ms | 181.4, 203.7, 185.0; 10 ms |
+| High at 1,080p, no FSAA, rain | 158.8, 188.8, 132.6; 99 ms | 162.8, 195.1, 132.3; 15 ms |
+| High at 1,080p, no FSAA, monsoon | 153.8, 173.2, 155.5; 137 ms | 158.9, 181.8, 161.4; 13 ms |
+
+The card draws the same (the passes' times within 0.1 to 0.2 ms from run to run, the same draws); the processor gains
+where it sets the pace (19 AI cars, Very low, 1,080p: 2 to 8 %), and no frame of the race takes 50 ms any more. The
+pictures (`--shots`, 1,280 × 720, FSAA 8, Maximum: dry, rain, monsoon, night with the headlights): trackside the same
+to the pixel in the rain, the monsoon and the night; in the dry, the TV cockpit's and trackside's differ by one level
+on 0.7 to 2.2 % of their pixels, as two runs of `main` do (the same 20,584 pixels of the TV cockpit between `main`'s
+two runs); the cockpit's differ as two runs of `main` do too (its animations: 20, 32 and 203 levels at most between
+two runs of `main` in the monsoon, the night and the dry; 20, 14 and 80 against the branch).
+
+The cost model's ROG Ally X (`tools/perf_model.py`, High at 1,080p; predictions, never measures, the model known to be
+far from the Ally X's 55 to 60 frames a second: "The drawing's remaining costs"): 12.4, 13.6, 11.7 frames a second in
+the rain and 11.9, 13.0, 11.8 in the monsoon on `main`; 12.5, 13.6, 11.6 and 12.2, 13.0, 12.3 on the branch.
+
+**Tried and left**, with the spray's (§43.23):
+
+- **the headlights' beams on the surfaces in one pass per receiver** (1.1 to 1.6 ms, a pass per beam and receiver):
+  each beam adds its own light through its own projected texture with a response that is not linear
+  (`1 − exp(−b·S)` per beam), so one pass needs every beam's texture and parameters at once and each receiver's
+  program written again for a list of beams; tiled lists of the beams need the receivers' depth and normal
+  first (a G-buffer the forward drawing does not have). Not made in this pass;
+- **the frame recorded on more threads** (`RecordThreads`, §32: one worker by default; 4 or 8 slower, a frame of
+  165 ms): the threads record only Vulkan commands already resolved; the drawing's logic (what is drawn, its program, its states: `glview.c`, `spin*.c`,
+  `track*.c`) stays on the main thread in the common code, and it is that logic, not the commands, that costs the
+  main thread. Recording on the threads needs the drawing's logic itself split by pass, in the common code of both
+  machines: a pass of its own;
+- **instancing and fewer state changes**, not attempted: the track's batches are merged already (§43.8) and a car's
+  parts each have their own material, matrix and deformation (6,700 to 8,800 draws and 2,300 to 2,700 pipeline binds
+  a frame here); the sampling charges the driver's own time to no single call, so their share was not measured.
 
 ## 44. The launcher's limits from the graphics card (28 November 2026)
 
@@ -2228,7 +2918,7 @@ Automatic: every car between 33 and 58 % of the wheel's force at its reference, 
 
 The card's "Wheel force" (`~FFB Wheel Strength`, 10 to 100 %, 100 % by default) replaces "Direct drive wheel torque" (`~FFB Wheel Torque`, 0 to 30 N m, now hidden: the calibration writes it from the makers' table only). It is a share of the wheel's own maximum (100 % its motor and driver's most, never past it): the whole level sent is held under it (`ffb.c`, the level times the strength, clamped to it, before the curve's inverse), whatever the car, the effects level, the minimum force or the friction compensation add. The wheel's newton metres are known only from the calibration (its maker's figure for that very product, `orf_wheel_known_peak`; added: PXN V12 Lite, 6 N m, the figure of PXN's own shop as a search's summary gave it), never from the player: a wrong figure cannot push a wheel past its maximum, it only scales the real force per car. The card says which (its maker's figure, or not known).
 
-The old setting at the launcher's first start (`settings.c`, `ffb_torque_take_over`): `~FFB Wheel Torque` W with a wheel whose maker's figure P is known (`ffb_calibration.ini`'s wheel): the strength min(1, W / P) to 5 %, the torque P (a 15 N m Cammus set at 15: 100 %, nothing changes; set at 10: 65 %); the same as P: nothing; a wheel not known: the setting dropped, the force per car automatic. The card says what was done.
+The old setting at the launcher's first start (`settings_wheel.c`, `ffb_torque_take_over`): `~FFB Wheel Torque` W with a wheel whose maker's figure P is known (`ffb_calibration.ini`'s wheel): the strength min(1, W / P) to 5 %, the torque P (a 15 N m Cammus set at 15: 100 %, nothing changes; set at 10: 65 %); the same as P: nothing; a wheel not known: the setting dropped, the force per car automatic. The card says what was done.
 
 No limit of a long held maximum: the port's force is a share of the wheel's maximum and the strength caps it, the motor's thermal protection is its own firmware's (every direct drive's and most belt wheels' cut or lower their torque when hot), and a held maximum is the car's own (a car parked with the wheel turned): a time limit would change the car's force where the game gives it. Port choice: none, said here.
 
@@ -3072,7 +3762,7 @@ read as `rfpc` reads it: the value rounded) the rows `rfpc` does not read are gr
 control locked, no "Reset", and the line "Not used with Real Feel." under their sentence (the 26 languages). Nothing is
 changed for them nor written: the save writes their `rfpc.ini` lines as they were, and a value set by hand or by the
 calibration stays for the other models. Another model chosen, they are active again at once (the page is read again
-after each change). `settings.c`: `choice_greyed` (the list below), used by the rows and by `app_row_set` and "Reset"
+after each change). `settings_pages.c`: `choice_greyed` (the list below), used by the rows and by `app_row_set` and "Reset"
 (a greyed row's value cannot change); the window: `AppRow.why`, `rows.slint`. A slider that cannot be moved now looks
 it, as the switches, lists and buttons already did (the steering per car's power steering sliders too, when it is off).
 
@@ -3155,9 +3845,9 @@ Fade Start` and `~Tone Mapping Fade End` (0.98, 1.16).
 The screen keeps its RGBA8 picture (the interface's) and gets a second one, R11G11B10F (`B10G11R11_UFLOAT_PACK32`, 4
 bytes a sample as the RGBA8 one; RGBA16F on a GPU that cannot draw it at the screen's samples), at the screen's size and
 FSAA samples. `gfx_world` (`game/gfx.h`; nothing on the Vita and the null renderer) tells the renderer which draws on
-the screen are the 3D world's: `race.c` `race_draw_execute` from its views to the drops on the screen and the scene's
+the screen are the 3D world's: `race_draw.c` `race_draw_execute` from its views to the drops on the screen and the scene's
 copies, then `race_virtual_mirrors`; `spin.c` the showroom. While the world draws, the screen's two pictures are
-swapped (`vk_frame.c` `pic_swap`): every draw, clear, copy and pipeline of "the screen" takes the HDR picture, cleared at
+swapped (`vk_frame_targets.c` `pic_swap`): every draw, clear, copy and pipeline of "the screen" takes the HDR picture, cleared at
 its first pass of the frame; a pipeline's key and a recorded piece carry the pass's colour format. When the world ends,
 its rectangle is owed to the screen: before the next draw of the interface, the frame's end, a read-back or a copy of
 the screen (`world_pass`), its samples are resolved in floating point (FSAA: the edges averaged as light, before the
@@ -3190,7 +3880,7 @@ port opens, and why (only real sources of light):
 
 | Where | In the game's picture | With `~Tone Mapping` |
 |---|---|---|
-| The materials' programs (`vk_prog.c` `fragment_glsl`) | Direct3D's hold of the result to 0..1, then the fog | kept for the material's own colour (the maps lit by the scene's light, c x D x V, the light itself held by the game's `sat()`); what the specular term, DX7's vertex specular and the reflection (the cube map) add, and the light the wet look mirrors from the last picture (its sun, its lamps), pass white; the alpha stays 0..1 |
+| The materials' programs (`vk_prog_glsl.c` `fragment_glsl`) | Direct3D's hold of the result to 0..1, then the fog | kept for the material's own colour (the maps lit by the scene's light, c x D x V, the light itself held by the game's `sat()`); what the specular term, DX7's vertex specular and the reflection (the cube map) add, and the light the wet look mirrors from the last picture (its sun, its lamps), pass white; the alpha stays 0..1 |
 | The dynamic sky (`game/sky.c`, under `RFV_HDR`) | its own curve, Reinhard's x / (1 + x) of its exposed radiance, then its gamma | kept up to where GT7's linear section ends in the game's light (`RFV_HDR_KNEE`: 0.444 at the exposure 2.5); past it the radiance goes on at Reinhard's slope there and GT7's shoulder brings it to white: the sun's disc and the light about it pass white; the lightning bolt too |
 | The light sky (`~Light Sky`) | its table's display value, the sun's and the moon's discs, held | the same, its radiance found again from its table (`sk_hdr_disp`) |
 | The drops on the screen | the picture they bend, held | the HDR picture they bend, as it is |
@@ -3264,11 +3954,11 @@ the pixel's point and normal found from the depth alone.
 
 ### 59.2 The passes
 
-- **The depth**: the main view's depth prepass (§36, `vk_frame.c` `PRE`: the screen pass's plain opaque draws of the
+- **The depth**: the main view's depth prepass (§36, `vk_frame_prepass.c` `vk_prepass`: the screen pass's plain opaque draws of the
   port's programs, their depth only, at one sample a pixel and the screen's size) is made when the choice is on, with
   FSAA too (before, only without FSAA, for the cascades' skips; those still need one sample). Alpha-tested draws (leaves,
   fences), a mod's own shader and what comes after a blended draw that writes the depth are not in it.
-- **The occlusion** (`vk_prog.c` `k_ao_main`, `vk_frame.c` `ao_pass`, after the prepass, before the screen's pass): an
+- **The occlusion** (`vk_prog.c` `k_ao_main`, `vk_frame_prepass.c` `ao_pass`, after the prepass, before the screen's pass): an
   R8 picture of the screen's size. A pixel's point in the eye's space comes from its depth through the view's frustum
   (`gfx_view_3d`), its normal from its neighbours' points (on each axis the side nearer in depth, so an edge's other side
   is left out). Through the eye's ray, 2 slices; in each, on both sides, 6 points of the depth up to the radius (1.5 m;
@@ -3435,7 +4125,7 @@ same words (§61.5).
   sessions' lengths...), its `rfvita_options.ini` (the port's network choices for this server only), loads the first
   circuit of the list and opens the server; its log says each step (`dedicated: ...`, `net: dedicated: ...`). Its AI
   drive the cars of the classes it allows: the series' career's `MultiPlayerFilter`, else the profile's `MULTI Allowed
-  Vehicles` (the program's "Available Opponents"; `apps.c` `pool_fill`). Every server's practice 1, qualifying and
+  Vehicles` (the program's "Available Opponents"; `apps_field.c` `pool_fill`). Every server's practice 1, qualifying and
   warm-up last `Multiplayer.ini`'s `Practice 1 Time`, `Qualifying Time` and `Warmup Time` minutes and qualifying's laps
   are `Qualifying Laps` (0: the GDB's; `spec_seances` §3.1, `race.c` `build_sessions`).
 - **No single instance's lock** (3 December 2026): as `rFactor Dedicated.exe`, which takes none (`spec_multijoueur`
@@ -3469,12 +4159,12 @@ same server:
 | Administration · its name (the shown server, while it is open) | Next session, Restart the race, Restart the weekend, Add an AI driver, Kick (a driver of its list), a message to the drivers | `dedicated.cmd` (§61.1) |
 | Server | name (26 characters), the passwords to join (15), of the administrators and of the super-administrator (26, hidden as typed), the message of the day (95), the room (2 to 104), the game's and the query's ports | `Multiplayer.ini`; the room also the list's `MaxClients=` |
 | Connection | each driver's data (`Max Data Per Client`), the collisions' fade, Nagle, the loading's pause and priority, the drivers not limited (prefix, profile number); no connection type, upload or download since 4 December 2026 (the author's choice: the modern network measures each line, manual, "Multiplayer: the modern network"; the game's three keys are ignored) | `Multiplayer.ini` |
-| Series and cars | the series (every rFm of the copy as `rfpc` sees it: its own and the archives of `Mods`, `~Mods Folder Only` and the Mods page's switches applied; `orf_modview.h`), the classes allowed (the series' vehicles' classes but `NO_AI`, `AI_ONLY` and the pace car's; none ticked: every car of the series), fixed setups (for the AI too), fixed upgrades, the forced driving view, each vehicle once, the files compared and what a driver whose files differ gets | `DedicatedServer.plr` (`Game Description`, `MULTI Allowed Vehicles`, `Fixed Setups`, `Fixed AI Setups`, `Fixed Upgrades`); `Multiplayer.ini`; the series' career file's `MultiPlayerFilter` when it has one |
+| Series and cars | the series (every rFm of the copy as `rfpc` sees it: its own and the archives of `Mods`, the mods installed loose left out and the Mods page's switches applied; `orf_modview.h`), the classes allowed (the series' vehicles' classes but `NO_AI`, `AI_ONLY` and the pace car's; none ticked: every car of the series), fixed setups (for the AI too), fixed upgrades, the forced driving view, each vehicle once, the files compared and what a driver whose files differ gets | `DedicatedServer.plr` (`Game Description`, `MULTI Allowed Vehicles`, `Fixed Setups`, `Fixed AI Setups`, `Fixed Upgrades`); `Multiplayer.ini`; the series' career file's `MultiPlayerFilter` when it has one |
 | Circuits | the series' tracks (its `Track Filter`, as the catalogue lists them) chosen and ordered, one row each (Remove), "Add a circuit"; none: every circuit of the series | `Dedicated<rFm>.ini`, the program's form (`[SETTINGS]`, `[TRACKS]` with each line's `//callvote event` reminder) |
 | Sessions | practice 1 to 4, qualifying, warm-up (on or off), the lengths ("The track's", 1 to 10, 15 to 90 by 5, 105 to 165 by 15 minutes) and qualifying's laps (the track's, 3 to 15, unlimited), each start time (random, random daytime, the track's, by half hours), private and closed qualifying, the race's length (a share of the track's race, laps, time, both), its time scale and weather | `DedicatedServer.plr` (`Run Practice1`... `MULTI ...`); `Multiplayer.ini` |
 | Start and race control, Rules, Aids allowed | the type of start, reconnaissance laps, the walkthrough, the safety car, the flag rules and blue flags; damage, failures, fuel and tyre use, crash recovery, speed compensation, parc fermé and its free settings, stopping before leaving a car, the AI toggle; the highest level of each of the thirteen aids | `DedicatedServer.plr` (`MULTI ...`); `Multiplayer.ini` (`Must Be Stopped`, `Allow AI Toggle`, `Allowed ...`) |
 | AI drivers, Drivers and spectators, Votes, Automatic advance | `Minimum AI`, `Maximum AI`, their strength; spectators, passengers, hot swaps, chats; the votes' percentages, voters, restarts, `Admin Functionality`, `Allow Any Event`; the delays, the laps finished after each session (`Allow Hotlap Completion`'s bits), the pause without players, the server's rate | `Multiplayer.ini`; the strength `MULTI AI Driver Strength` and the career's `MultiPlayerAIStrength` |
-| Open-rFactor's network choices | `~Internet List`, `~Router Port`, `~IPv6`, `~Mod Downloads` (the game's own `Enable Autodownloads` beside it), `~Download Rate Limit`, `~MP Car Hold`, the platforms accepted (`~Accept Platforms`' bits) | the profile's `rfvita_options.ini` (this server's only) |
+| Open-rFactor's network choices | `~Internet List`, `~Router Port`, `~IPv6`, `~Mod Downloads` (the game's own `Enable Autodownloads` beside it), `~Download Rate Limit`, `~MP Car Hold`, the start when every driver is ready and its countdown (`~MP Ready Start`, `~MP Ready Countdown`, 11 December 2026), the platforms accepted (`~Accept Platforms`' bits) | the profile's `rfvita_options.ini` (this server's only) |
 
 - **The dedicated server's profile** is its own, as the game's: the copy's `UserData\DedicatedServer` (in the player's
   own installation, `<rfpc>\dedicated\UserData\DedicatedServer`, the dedicated run's; until that run has profiles the
@@ -3689,11 +4379,11 @@ Vita does not change (both 0 there: its renderer has no such program).
   and turns, the maps' words, the 32 x 32 map's bytes). With the choice at 0 the text is the one before, byte for byte
   (and the programs' cache, keyed by the text, the same).
 - **The calls** (`game/gfx.h`): `gfx_rain_car` (the car's block into the frame's arena, once per car drawn),
-  `gfx_rain_part` (the part's block before a part's draw; `spin.c` `draw_part_tex`, and the blended parts sorted with
+  `gfx_rain_part` (the part's block before a part's draw; `spin_draw.c` `draw_part_tex`, and the blended parts sorted with
   the scene's), `gfx_rain_maps` (the maps, once a frame); no-ops in the null renderer and on the Vita, where
   `gfx_rain_able` answers 0 (Vulkan 1): no model's exposure is made there.
 - **The maps' passes** (`vk_rain.c` `vk_rain_maps`, from `game/rainfx_maps.c` at the start of the shadow passes,
-  `race.c` `shadow_maps_exec`): on the frame's draw command buffer, outside any render pass of a view, in their own zone
+  `race_capture.c` `shadow_maps_exec`): on the frame's draw command buffer, outside any render pass of a view, in their own zone
   (`GFX_ZONE_RAIN`, "the rain's maps" in the perf line, §43). For each 60 Hz step of the frame (four at most): the
   drops' state moved on (a triangle over 1,024 x 1,024, two pictures taken in turn); then the streaks faded by the
   frame's steps (2,048 x 2,048), the frame's landings and runs drawn (instanced quads, nine copies each for the wrap,
@@ -3776,7 +4466,7 @@ Breath Fog` 1 and `~Rain Wipers` 1; the Vita does not change (all 0 there).
   every drop moved on), the water's state (faded, held under 1 - D, the wipers' cover taken off, the drops drawn in),
   the final map (the water's normal from its height, its height, the drops' alpha), the film and the fog, the wipers'
   traces. Nothing while the sky's clock stands; nothing 60 s after the glass dried.
-- **The glass's program** (`vk_prog.c` `glass_fragment_glsl`): a part of that glass (`gfx_rain_glass_part`, its places
+- **The glass's program** (`vk_prog_glsl.c` `glass_fragment_glsl`): a part of that glass (`gfx_rain_glass_part`, its places
   in the atlas by the vertex's index) is drawn a second time over itself by the backend's own program, whatever its
   material's: the water's normal the glass's tilted by the final map's slope, the wet look's mirror and the sun's
   highlight on the drops, the fog, the film and the traces as a veil; from the cockpit, what lies behind the glass bent
@@ -3879,7 +4569,7 @@ between.
 `docs/PORTING.md`, "The race wipes as the tool does, the glass chosen, the blades from the cockpit". Three changes of
 the common code, none of the renderer:
 
-- **The turned pieces' wipers measured at the load** (`spin.c` `rain_own_wipers`, before `upload_parts`): the race
+- **The turned pieces' wipers measured at the load** (`spin_wipers.c` `rain_own_wipers`, before `spin_load.c` `upload_parts`): the race
   freed the pieces' vertices before the first rain frame measured them, so its glass was never wiped. The same work
   (0.28 ms a blade on the 360) moves from the first rain frame to the model's load.
 - **The glass chosen** (a wiper file's `[Glass]`): it changes which parts go into the glass's unwrap at the load
@@ -3904,7 +4594,7 @@ Drips` 2000; the Vita does not change (all 0 there).
   (`~Raindrops On Screen`) on the views it draws.
 - **The mirror** (`rainfx_lens.c` `rainfx_mirror_draw`, the sky's kind 10, in the rear view's zone): after the rear
   view is drawn into its map, the map copied (`gfx.h` `gfx_target_copy`: the bound render target's pass closed, its
-  picture copied into an image of its own at its size and colour, `vk_frame.c` `vkg_target_copy`), then one quad over
+  picture copied into an image of its own at its size and colour, `vk_frame_copies.c` `vkg_target_copy`), then one quad over
   the map reading the copy, 32 samples a pixel where a drop lies; the map's next pass loads what it holds.
 - **The drips** (`game/rainfx_drips.c`, the sky's kind 11): in the main view's last blended bucket, after the rain's
   streaks, the drops and the rings as quads in the world (the view's modelview, the frame's projection), the depth
@@ -3973,7 +4663,7 @@ spec)" ("Every material takes the rain, whatever program draws it"; the wipers' 
 
 ### 66.1 Rendering
 
-- **The rain drawn over a part** (`vk_frame.c` RO, `vk_prog.c` `rain_over_vertex_glsl`, a pipeline key's prog
+- **The rain drawn over a part** (`vk_frame_rain.c` `vk_rain_over`, `vk_prog_glsl.c` `rain_over_vertex_glsl`, a pipeline key's prog
   `VK_RAIN_OVER_PROG`): right after each draw of a car's part whose program does not read the rain (a mod's own HLSL
   shader, a program of the port's lit by no light; `vk_prog_reads_rain` 2), the same vertices and indices again: the
   position and the base map's uv pair from the program's layout, the part's model-view and the view's frame block (a
@@ -4032,11 +4722,11 @@ The Vita does not change: the five choices are 0 there.
 
 ### 67.1 What runs, and where
 
-- The processor, each frame: `sky.c` `sky_post_frame` (the main views' matrices, the air's, the sun's and the lens's
+- The processor, each frame: `sky_post.c` `sky_post_frame` (the main views' matrices, the air's, the sun's and the lens's
   values, the exposure's target, the grade's gains: a few hundred operations). Once: the sky's multiple scattering
   (a table of 32 heights x 32 sun angles for 4 hazes, made with the clouds' atlas, about 0.1 s), the lens's ghosts (10
   pairs of faces at three wavelengths, at the first frame with `~Lens Flare`).
-- The card, in the frame's first world pass (`vk_frame.c` `world_pass`): the depth's copy (one a frame, for the air,
+- The card, in the frame's first world pass (`vk_frame_targets.c` `world_pass`): the depth's copy (one a frame, for the air,
   the measure and the grade), the air at half the screen's size (RGBA16F: 3 to 12 steps of 80 m a texel), the measure
   on 64 x 32 cells (16 readings each) and its histogram in two passes (64 x 32, then 64 x 1), the adaptation in one
   texel (with the share of the sun's disc seen: 32 readings over it, smoothed in time); then one pass at the screen's
@@ -4167,7 +4857,8 @@ The part of `Open-rFactor.exe`, the installer and launcher (a closed program): n
 
 The plan the author accepted on 1 December 2026, made ready on 4 December: the working repository (everything: the
 engine, `Open-rFactor.exe`, the site, the tools) stays private; a public repository holds the engine alone, one commit a
-version, with the programs attached to its Releases. The engine stays GPL-3.0-or-later and can be forked;
+version, with the programs attached to its Releases. The engine stays free and can be forked (GPL-3.0-or-later up to
+0.8.0, MPL-2.0 from 0.8.1 on: `NOTICE`);
 `Open-rFactor.exe`, the installer and launcher, and the site are closed (§69.3).
 
 ### 69.1 The engine alone
@@ -4193,19 +4884,19 @@ The version is the repository's `VERSION` (`MAJOR.MINOR.PATCH`): `platforms/pc/c
 `orf_version.h` at each build (`ORF_VERSION_NUMBER`, `ORF_VERSION_TAG` `v<VERSION>`, the tag of the public repository
 that holds that version's sources, and `ORF_VERSION_TEXT`, the number with the revision in a git checkout:
 `0.1.0 (1a2b3c4d)`, else the number alone). `rfpc` names it first in its log (`rfpc 0.1.0 (1a2b3c4d)`, `plat_pc.c`)
-and in the window's metadata. Then every machine's log names the project's mention the licence's additional terms ask
-for (`NOTICE`, section 7(b)), just after `rfvita start` (`main.c`): `Open-rFactor, by retromodding90,
-https://github.com/retromodding90/Open-rFactor (GPL-3.0-or-later, with the additional terms of its NOTICE)`. Its words
-are `game/project.h`'s. A modified version puts its own name in `PROJECT_MODIFIED` there and keeps the rest: its log
-then starts the line with that name and "modified from" (`NOTICE`, section 7(c)). The smoke's hashes read only the
+and in the window's metadata. Then every machine's log names the project's mention `NOTICE`'s rule on the name asks
+for, just after `rfvita start` (`main.c`): `Open-rFactor, by retromodding90,
+https://github.com/retromodding90/Open-rFactor (MPL-2.0, with the rule on the name of its NOTICE)`. Its words are
+`game/project.h`'s. A modified version puts its own name in `PROJECT_MODIFIED` there and keeps the rest: its log then
+starts the line with that name and "modified from" (`NOTICE`'s rule on the name). The smoke's hashes read only the
 `sim` lines: these two lines change none.
 
 ### 69.3 What stays closed
 
 `Open-rFactor.exe`, the installer and launcher, is a closed program: free to download and to use, its sources are not
 published (its licence goes with it in the release, `licenses/Open-rFactor-launcher-LICENSE.txt`); the `rfpc.exe` it
-carries is this repository's, GPL-3.0-or-later, and its page "About" names it, the link to its sources at the same tag,
-the terms of `NOTICE` and the third parties' notices. The project's site is closed as well (all rights reserved), served
+carries is this repository's, MPL-2.0, and its page "About" names it, the link to its sources at the same tag,
+the rule of `NOTICE` and the third parties' notices. The project's site is closed as well (all rights reserved), served
 from the public repository's `gh-pages` branch. The PS Vita's version is in progress: its sources come later.
 
 
@@ -4216,7 +4907,7 @@ from the public repository's `gh-pages` branch. The PS Vita's version is in prog
 (4 December 2026.) The user's wish of the same day: a camera like a drone, for fine videos, a box of the launcher that
 puts it in place of the spectator cameras on their key, flown with the keyboard's W A S D (Z Q S D) and the mouse, its
 moves very smooth, its speed set with the mouse. It is not the game's: the port choice `~Drone Camera` (`game/port.h`),
-0 on the PC and the Vita; at 0 nothing changes. Code: `game/drone.c` (the drone), `game/race.c` (`press_drone`,
+0 on the PC and the Vita; at 0 nothing changes. Code: `game/drone.c` (the drone), `game/race_cameras.c` (`press_drone`,
 `drone_camera_frame`, its branch of the main view), `game/controls.c` (`controls_mask_keys`, `controls_mask_joy`),
 `game/main.c` (`drone_pad_frame`: where the pad is the drone's), `plat.h` (`plat_mouse_capture`, `PlatMouse.dx` / `dy`,
 `plat_joy_xpad`). Since 5 December 2026 an XInput pad flies it too (70.6).
@@ -4388,3 +5079,282 @@ the flight Steer Left and Right, Accelerate and Brake read 0 with their elements
 (1.000); the left stick held as Driving Cameras left the drone kept the steering at 0 until it was let go, then steered
 the car again (1.000): 13 checks, none failed. The help's third line with the pad fits in the seven languages
 (`porttexts`).
+
+## 71. The crash report and the start's watch (8 December 2026)
+
+(8 December 2026.) A tester's `log.txt` ended in the middle of the start, the window black: nothing said which step the
+program was in, whether it was still working or waiting, or whether it had crashed. Two port tools answer that, not the
+game's, PC only: the start's steps said in `log.txt`, with a watch that says again a step that lasts, and a report of a
+crash written in `log.txt` before Windows ends the program. Code: `game/main.c` (`start_step`),
+`platforms/pc/src/platform/plat_pc_crash.c`, `plat.h` (`plat_watch_step`; on the Vita it does nothing, the console's
+log says each step already).
+
+### 71.1 The start's steps
+
+`start_step` writes a line as each step begins, with the program's clock and the time the step before took; the last
+one when the main loop's second turn begins, a whole frame drawn:
+
+    start: the game's folder and the mods' archives, at 0.11 s
+    start: the window and the renderer, at 0.12 s (the game's folder and the mods' archives: 11.3 ms)
+    start: the menus' file, its pictures and fonts, at 0.13 s (the window and the renderer: 2.4 ms)
+    start: the catalogue: the series, the cars, the tracks, then the profile, at 0.14 s (...)
+    start: the start's pictures, the port's choices and the cars' texture cache, at 0.18 s (...)
+    start: the start's tests and the series' scan, at 0.29 s (...)
+    start: the controls and the sound, at ...
+    start: the menu theme, then the first frame, at ...
+    start: the first frame drawn at ... (the menu theme, then the first frame: ... ms)
+
+A `log.txt` that ends after one of these lines names the step where the start stopped.
+
+### 71.2 The watch
+
+At the first step a small thread (64 KiB of stack) starts and wakes each second. A step that lasts is said again at 10,
+30 and 60 seconds, then each minute, with where the main thread is:
+
+    start: <the step> still under way after 10 s; the main thread at: ntdll.dll+0x..., rfpc.exe+0x..., ...
+
+The main thread is suspended for the instant of reading its registers and the top of its stack (16 KiB at most), then
+resumed: its instruction, then the words of its stack that fall inside `rfpc.exe`'s image (return addresses, a few
+of them stale), 24 at most, each as module+offset. Two such lines alike mean a wait (a driver's call, a lock); lines
+that differ mean a program that works. The thread ends with the start: nothing runs after the first frame.
+
+### 71.3 The crash report
+
+`pc_crash_install` (at `plat_pc.c`'s start) gives the process its filter of the exceptions nothing handled. On the
+first one (an access violation, a division by zero, a stack overflow, a failed check of the C library, a damaged
+heap...), before Windows ends the program, `log.txt` receives:
+
+- `crash: <its kind> (<its code>) at <module+offset>`, and for an access violation whether it read, wrote or ran, at
+  which address;
+- `crash: in the main thread (<its number>)` or `in another thread`, with the start's step when the start was under way,
+  or `after the start`;
+- `crash: calls, the newest first: ...`: the faulting thread's stack unwound by the system's tables of the functions
+  (`RtlVirtualUnwind`), 32 calls at most, each as module+offset;
+- `crash: minidump written: <run>/crash.dmp`: a minidump (the threads, their stacks, the modules: about 100 KB after
+  an access violation, the whole stack after a stack overflow) beside `log.txt`, written by the system's `dbghelp.dll`
+  when it is there;
+- `crash: Open-rFactor ends here; please send log.txt (and crash.dmp when it is there) with what you did`.
+
+Each line is one write appended to `log.txt` by `plat_pc_crash.c` itself, never through `main.c`'s writer (the crash
+may have broken its state, and another thread must not use it), and echoed to the console and the debugger. A stack
+overflow leaves no room on its own stack: its report is written by another thread (256 KiB of stack), the faulting
+thread's number and stack bounds kept first, waited 30 seconds at most. The filter then lets Windows go on: its own
+report and the exit code are as before. An offset of `rfpc.exe` is named by that build's `rfpc.pdb`, which the
+maintainers keep for each release (the package leaves it out).
+
+### 71.4 The test words and the checks
+
+Two test words (`autotest.txt`) show them at work: `startwait=N`, a step of N seconds after the start's tests, and
+`crashtest`, a write at address 0 at the same place (`crashtest=stack`: calls that never return, until the stack
+overflows).
+
+Checks (PC Release, 8 December 2026, `run_quiet.py` keeping Windows' error box away from the test process alone, the
+smoke's words with `Headless 1`):
+
+- `startwait=35`: the steps as in 71.1 up to `the test word startwait, at 0.29 s`, then `still under way after 10 s`
+  and `after 30 s`, the main thread in `ntdll.dll`'s wait under the same `rfpc.exe` calls both times; `the controls
+  and the sound, at 35.29 s (the test word startwait: 35001.0 ms)`; the first frame drawn at 35.75 s.
+- `crashtest`: `crash: an access violation (0xc0000005) at rfpc.exe+0x419390, writing address 0x0`, `in the main
+  thread (...), during the start's step: the start's tests and the series' scan`, 5 calls (three of `rfpc.exe`, then
+  `KERNEL32.DLL` and `ntdll.dll`'s thread start), `crash.dmp` of 101,522 bytes, the last line; the exit code 0xc0000005,
+  as without the report.
+- `crashtest=stack`: `crash: a stack overflow (0xc00000fd) at rfpc.exe+0x...`, `in the main thread (...), during the
+  start's step: the start's tests and the series' scan`, 32 calls (the stack's probe, then the test's own calls), a
+  `crash.dmp` of 16.8 MB (the main thread's stack, full), the last line; the exit code 0xc00000fd. The first run showed,
+  after the probe, two words it had pushed taken for calls: after a function without a table the unwinder now skips the
+  words that fall in no module.
+
+## 72. The Mods folder repaired at the start (8 December 2026)
+The part of `Open-rFactor.exe`, the installer and launcher (a closed program): not in this repository.
+
+## 73. The graphics presets (8 December 2026)
+The part of `Open-rFactor.exe`, the installer and launcher (a closed program): not in this repository.
+
+## 74. The categories of the Mods folder (10 December 2026)
+
+(10 December 2026; the author's wish of the same day: the tracks installed loose zipped into the copy's `Mods`, each
+one's loose files deleted right after its zip is checked, rFactor's own tracks never zipped; the mods sorted into
+category folders.) For players: [MODS.md](MODS.md), "The categories of the Mods folder"; the port's rule:
+`docs/PORTING.md`, "Mod archives (port choice)".
+
+### 74.1 What the port reads
+
+`Mods\Series` and `Mods\Locations` (`game/modplace.h`: `MOD_SERIES`, `MOD_LOCATIONS`, `mod_place`, `mod_is_category`,
+`mod_category`) are read as the top of `Mods`, on the PC and the Vita (`game/modfs.c` `place_found`, for the top, then
+`Series`, then `Locations`): their zips and mods' folders are mods, nothing deeper is. The names of `Mods` are one
+namespace: the order and the conflicts go by the name alone, a name in two places is read in the first of them and the
+others are not mounted (the log names each), so that a mod moved between the places reads the same: its order, its
+conflicts, `DisabledMods`, its cache (keyed by its name). The categories are made, empty, in a marked copy by `rfpc`
+(`main.c` `mods_folder_make`), the launcher (`app.c` `showrooms_make`, at each start) and the installer (`install.c`
+`mods_and_rain_step`).
+
+Everything that reads `Mods` follows:
+
+- the launcher's view of a copy (`platforms/pc/shared/orf_modview.c` `view_open`, `view_list_place`: the same order and
+  the same rule of the first place; `mv_place_dir`, `mv_find`, `mv_folder_has`, `mv_arc_shown`) and so the cars' and
+  the rain tyres' lists, Car Tool's zips of wipers (`orf_wiperarc.c`: a name free in every place) and the tyres
+  manager's texts (`tyres_manager.c`: an archive named with its place);
+- the Mods page (`mods.c` `scan_place`, `scan_dup`, `mods_name_taken`): each place listed, a name another place has
+  not read and said ("Not read: Mods\{0} has the same name and is read..."), the switches by name; Convert, Unpack,
+  Repack and the RAR's conversion write in the archive's own place (`mods_convert.c` `conv_one`, `mods_folders.c`
+  `op_dir`, `mods_rar.c`), a new name free in every place (`mods_pack.c` `zip_name`);
+- the dedicated server's page (`dedicated.c` `series_folder`: a series in a folder of any place);
+- the multiplayer, its protocol unchanged (a server sends names, never paths): the player's own archive of a server's
+  name is found in any place (`game/modfs_folders.c` `modfs_find_archive`; `netdl_client.c` `client_want`, its path
+  under `Mods` kept in `CArc.own`; `netdl_archives.c`; `srvcopy.c`), the server's index lists the zips of every place,
+  a download's copy is `Mods/<name>` only when no place has the name, and a server's copy is known by its folder
+  (`modfs_session_copy`: `Servers/`);
+- the PS Vita page (`vita.c`): it does not copy `Mods`; the console reads the categories as the PC.
+
+The launcher's side, the start's sorting of `Mods` and the tracks installed loose zipped: in `Open-rFactor.exe`, the
+installer and launcher (a closed program), not in this repository.
+
+### 74.3 Checks
+
+(10 December 2026; each run once.) The port's side, on a marked test copy whose rFactor folders are those of an rFactor
+1.255 installation, read only:
+
+- *The catalogue* (`catalog`, the null renderer), before and after the launcher's start: the same 311 vehicles, the
+  same series and the same cars, the 8 lines of the archives' conflicts the same; 38 tracks became 42, the four layouts
+  of the two tracks zipped from `GameData\Locations` (a track installed loose is not read: only rFactor's own content
+  besides `Mods`). The four mods the start had moved put back at the top by hand: the catalogue the same again, but for
+  the line that counts the categories' mounts.
+- *The multiplayer* on the loopback, two `rfpc` without a window: a server on the copy, its track a zip of
+  `Mods\Locations`; a client of another installation, unmarked, the same zip in its own `Mods\Locations`, the
+  downloads refused (`mpdl=refuse`): the client joins ("the server's archive `<name>.zip` is here the same (its size,
+  its directory's SHA-256) as Mods/Locations/`<name>.zip`: read first for the session", "nothing to download") and both
+  machines read the track from that zip.
+- *The branch's checks* (the PC built with the fuel trolley, as the releases): the harness 32 of 32 identical in float
+  and in double, the walls -222.82 and -222.27; the VPK and the PC built without a warning; the smoke's `sim` lines
+  f7f077e0a266 (3,320 lines) at 0 and 2 workers, those of the reference; the rain's smoke 701f7709247f, `main`'s;
+  `check_build.py` 364 compiled and 0 failed (one run of the branch's script said 1 failed without its name; two runs
+  again, 0); `doc_refs.py` 0 broken; `code_quality.py --check` no figure above `main`'s (the long lines 10,787, `main`
+  10,788).
+
+## 75. The start's safety: Vulkan's layers, the exclusive full screen and the safe start (10 December 2026)
+
+(10 December 2026; the repository's issue 6 and the author's wish of the same day: the exclusive full screen and the
+overlays made compatible first, then a safe start as a net.) In issue 6 (0.8.0, Windows 10, an NVIDIA Quadro P1000,
+the exclusive full screen at 1,920 x 1,080 and 100 Hz, no mod) `log.txt` ends right after `rfpc: full screen,
+exclusive (option ExclusiveFullscreen): display mode 1920x1080 at 100.00 Hz ...`, before any `vulkan:` line. Every
+refusal on that path writes a line at once: the program crashed between the display mode's change and the device, in
+the Vulkan loader, the driver or an implicit layer (an overlay's: Steam, Discord, OBS, RivaTuner, ReShade,
+Overwolf...), and 0.8.0 had no crash report (§71) to say which. Code: `platforms/pc/src/platform/plat_pc_vklayers.c`
+(the loader and its layers), `plat_pc_crash.c` (`pc_watch_substep`, the layer named), `plat_pc_input.c`
+(`exclusive_choose`, `pc_window_exclusive_apply`), `platforms/pc/src/vulkan/vk_core.c`, `vk_core_start.c` (the card's
+line, the exclusive full screen's last steps), `vk_frame.c` (`vkg_init`).
+
+### 75.1 What log.txt says now
+
+- Before the instance (`pc_vk_layers_start`): the loader the program uses (`vulkan-1.dll`, its path, its file's
+  version), then each implicit layer, found where the loader looks: `HKEY_LOCAL_MACHINE` and
+  `HKEY_CURRENT_USER\SOFTWARE\Khronos\Vulkan\ImplicitLayers` (read only), the display adapters' own
+  `VulkanImplicitLayers` (the driver's layers: NVIDIA's `VK_LAYER_NV_optimus` and `VK_LAYER_NV_present`),
+  `VK_ADD_IMPLICIT_LAYER_PATH`, or `VK_IMPLICIT_LAYER_PATH` alone when it is set. For each, from its manifest: its
+  name, description, version, `api_version`, library, the variable of its `disable_environment`, and whether the loader
+  loads it (registry value 0, its `enable_environment`, `VK_LOADER_LAYERS_ENABLE` and `VK_LOADER_LAYERS_DISABLE` with
+  `~all~`, `~implicit~` and their `*` patterns, applied in the loader's order). A program run as an administrator reads
+  neither the environment's paths nor `HKEY_CURRENT_USER`, as the loader does not:
+
+      vulkan: the loader C:\WINDOWS\SYSTEM32\vulkan-1.dll, version 1.4.363.1; 8 implicit layers found, 5 loaded
+      vulkan: implicit layer VK_LAYER_OBS_HOOK ("Open Broadcaster Software hook"), version 1, Vulkan 1.3.216, its
+        library C:\ProgramData\obs-studio-hook\graphics-hook64.dll, from HKLM
+        C:\ProgramData\obs-studio-hook\obs-vulkan64.json: loaded (DISABLE_VULKAN_OBS_CAPTURE=1 turns it off)
+      vulkan: the card chosen: NVIDIA GeForce RTX 4090 (discrete, PCI 10de:2684), Vulkan 1.4.341; its driver: NVIDIA
+        610.88 ("NVIDIA", "610.88"; driverVersion 0x98960000)
+
+  (each a single line in `log.txt`).
+
+- The extensions asked of the instance and of the device, each written before it is made.
+- After the card's choice (`vk_core_card_log`): its name, type, PCI identifiers and Vulkan version, its driver's name
+  and information (`VkPhysicalDeviceDriverProperties`) and its version decoded as its maker writes it (NVIDIA: 10 and 8
+  bits, 610.88; Intel on Windows: 18 and 14 bits; the others: Vulkan's major.minor.patch).
+- Each part of the window and the renderer's step is a sub-step of the start (`pc_watch_substep`): the Vulkan layers,
+  the window, the Vulkan instance, the window's Vulkan surface, the graphics card's choice, the Vulkan device, the
+  swapchain, with the exclusive full screen the first picture, its display mode and its swapchain, then the renderer's
+  own objects. Each is written as it begins (`start: the window and the renderer: the Vulkan instance, at 0.65 s (the
+  window: 255.5 ms)`), the watch (§71.2) says it again when it lasts, and a crash names it.
+- The crash report (§71.3) names the layer when the faulting module is a layer's library (`crash: in the Vulkan layer
+  VK_LAYER_... ("its description"), its library <path>`), the loader when it is `vulkan-1.dll`, and a layer whose
+  library is among the calls when the fault is elsewhere (`crash: the calls pass through the Vulkan layer ...`).
+
+### 75.2 The exclusive full screen's order
+
+Before, `pc_window_open` set the display mode (SDL) before anything of Vulkan existed, then made the instance (with
+`VK_KHR_get_surface_capabilities2`) and the device (with `VK_EXT_full_screen_exclusive`). A change of the display mode
+before the loader, the driver and the layers have even started is not what programs do: the Vulkan programs that work
+everywhere make their renderer whole in a window first, and DXVK (2.5.2) and libplacebo stopped asking for the
+exclusive full screen on Windows because drivers and overlays misbehave around it. The order now, the same result for
+the player (the mode closest to `Width` x `Height` at `Refresh` Hz, Alt-Tab, the exclusive mode taken again after its
+loss: §28):
+
+1. the window opens full screen, borderless at the desktop's mode, and the mode is chosen (`exclusive_choose`; the log
+   says `set once Vulkan has shown its first picture`);
+2. Vulkan is made whole: the instance, the surface, the card, the device, the swapchain at the desktop's size;
+3. the first picture: one black picture cleared and presented (`first_picture`);
+4. the display mode is set (`pc_window_exclusive_apply`: `SDL_SetWindowFullscreenMode`, the window synchronised, the
+   surface's size read again); a mode the system refuses leaves the borderless full screen, said in the log;
+5. the swapchain is made again, controlled by the program, and the exclusive mode taken with the focus, as before.
+
+A window (`Fullscreen=0` with the option) takes the mode when it goes full screen, as before. The test setting
+`TestWindowed=1` (with `autotest.txt` only) draws a full screen asked in a window of 1,280 x 720 at most and runs these
+steps without setting the mode: its log shows the order without touching the screen.
+
+### 75.3 What Vulkan is asked, and why
+
+The overlays' known troubles with a Vulkan 1.3 program, from their public notes: a layer written for Vulkan 1.2 that
+crashes a 1.3 program (Overwolf's, whose users are told to set `DISABLE_VULKAN_OW_OVERLAY_LAYER`), layers that make
+`vkCreateDevice` fail (OBS's, Overwolf's and Twitch's in Dolphin's reports), RivaTuner's layer named in device losses
+(`DISABLE_RTSS_LAYER`), OBS's `graphics-hook64.dll` as the faulting module of crashes at the start, and overlays that
+draw their own picture into the swapchain's images at each present. What `make_instance` and `make_device` ask was read
+again with that in mind:
+
+- the instance: Vulkan 1.3, `VK_KHR_surface`, `VK_KHR_win32_surface`, `VK_KHR_get_surface_capabilities2` with the
+  exclusive full screen only, `VK_EXT_debug_utils` and `VK_EXT_validation_features` with `Validation` only;
+- the device: `VK_KHR_swapchain`, and each other extension only when the card announces it (`VK_EXT_memory_budget`,
+  `VK_EXT_full_screen_exclusive` with the exclusive full screen, `VK_EXT_device_fault`, `VK_EXT_external_memory_host`,
+  the diagnostics' own with their options); in the features' chain, Vulkan 1.2's and 1.3's structures and an
+  extension's only when that extension is enabled: nothing to change;
+- changed, the swapchain: its pictures may also be drawn into (`COLOR_ATTACHMENT` beside `TRANSFER_DST`), which every
+  game's swapchain allows and which an overlay that draws into them expects; its format and colour space taken as a
+  pair the surface gives (B8G8R8A8 or R8G8B8A8 UNORM in sRGB's non-linear space, else the surface's first pair), where
+  the colour space was taken for granted; its composite alpha opaque when the surface allows it, else the first it
+  allows, where opaque was taken for granted.
+
+### 75.4 Start without overlays
+
+`NoOverlays=1` (`rfpc.ini` or `--NoOverlays 1`; the launcher's Graphics page, first in the Advanced card, "Start without
+overlays"): before the loader is loaded, the program sets in its own environment `VK_LOADER_LAYERS_DISABLE=~implicit~`
+(the loaders since 1.3.234 read it; a value already there is kept, `~implicit~` added) and each implicit layer's own
+`disable_environment` variable, for the older loaders: every implicit layer is left out of this process alone, the
+registry and the other programs untouched, the overlays not shown in the game. The log says it (`vulkan: NoOverlays 1
+(the launcher's "Start without overlays"): the implicit layers turned off for this program alone: ...`) and marks each
+layer `off (NoOverlays)`. Car Tool (`cartool.exe`) reads the same `rfpc.ini`: it follows the box.
+
+### 75.5 The safe start
+The part of `Open-rFactor.exe`, the installer and launcher (a closed program): not in this repository.
+
+### 75.6 Checks
+
+(10 December 2026; each run once, on the author's machine: Windows 11, an RTX 4090 with NVIDIA's driver 610.88, the
+loader 1.4.363.1, eight implicit layers found, among them OBS's, ReShade's, NVIDIA's two; no full screen at all: the
+full screens asked drawn in a window of 1,280 x 720 by `TestWindowed`.)
+
+- *The order of the exclusive full screen* (`Fullscreen=1`, `ExclusiveFullscreen=1`, 1,280 x 720 at 60 Hz,
+  `TestWindowed=1`, `Validation=1`): the log gives the sub-steps in the order of 75.2, the first picture `VK_SUCCESS`,
+  the display mode `not set (TestWindowed...)`, then the swapchain made again; the validation layers say nothing at the
+  instance, the device and the swapchain (their only messages, 11, come later from `vkCreateShaderModule`, the SPIR-V
+  of the menus' programs: outside this change).
+- *A layer that crashes*: a test layer, `VK_LAYER_SST_crash_test` (a library and its manifest in the test's folder,
+  given to the test's own processes alone by `VK_ADD_IMPLICIT_LAYER_PATH`), writing at address 0 on demand in
+  `vkCreateInstance` or in `vkCreateDevice`. `log.txt`: `crash: in the Vulkan layer VK_LAYER_SST_crash_test (...), its
+  library ...\sst_layer.dll`, `during the start's step: the window and the renderer: the Vulkan instance` (or `the
+  Vulkan device`, the card's line before it), and `crash.dmp`.
+- *The renderer that crashes*: the test word `crashtest=render` (`autotest.txt`) writes at address 0 when the device
+  is made: the step named the same, no layer named.
+- *The branch's checks* (the PC built with the fuel trolley, as the releases): the harness 32 of 32 identical in float
+  and in double, the walls -222.82 and -222.27; the VPK and the PC built without a warning; the smoke's `sim` lines
+  f7f077e0a266 (3,320 lines) at 0 and 2 workers, those of the reference; the rain's smoke 701f7709247f, `main`'s;
+  `check_build.py` 364 compiled and 0 failed; `doc_refs.py` 0 broken; `code_quality.py --check` no figure above
+  `main`'s (the long lines 10,765, `main` 10,772).
+The launcher's checks: in `Open-rFactor.exe`, the installer and launcher (a closed program), not in this repository.

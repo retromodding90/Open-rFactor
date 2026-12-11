@@ -8,9 +8,9 @@ by `Open-rFactor.exe`'s installation and updates).
 
 ## Author and licence
 
-The files were written for Open-rFactor by its contributors and are distributed under the **GNU General Public License,
-version 3 or (at your option) any later version (GPL-3.0-or-later)**, like the rest of the repository (`LICENSE` at its
-root). They hold no file of rFactor or of any other game, no code of any driver and nothing copied from one: only
-figures the makers publish (torques, rotations, drives) and USB identities (numbers), cited from the pages listed in
-`README.md` (facts, in the project's own words). The makers' names and trade marks belong to their owners; they only say
+The files were written for Open-rFactor by its contributors and are distributed under the **Mozilla Public License 2.0
+(MPL-2.0)**, like the engine (`LICENSE` at the repository's root; up to version 0.8.0, the GPL-3.0-or-later). They
+hold no file of rFactor or of any other game, no code of any driver and nothing copied from one: only figures the
+makers publish (torques, rotations, drives) and USB identities (numbers), cited from the pages listed in `README.md`
+(facts, in the project's own words). The makers' names and trade marks belong to their owners; they only say
 which product a line stands for.

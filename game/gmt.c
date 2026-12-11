@@ -1,5 +1,10 @@
-/* SPDX-License-Identifier: GPL-3.0-or-later */
+/* SPDX-License-Identifier: MPL-2.0 */
+/* Copyright (c) 2026 retromodding90 and the Open-rFactor contributors */
+/* The game's GMT models (gmt.h): the meshes of a GMT file, encrypted or plain, read with their materials, stages and
+   levels of detail. */
 #include "gmt.h"
+#include "ascii.h"
+#include "byteorder.h"
 #include "gmtcrypt.h"
 #include "port.h"
 #include "shaders.h"
@@ -92,17 +97,6 @@ static uint8_t *decrypt_copy(const uint8_t *data, size_t size) {
     return plain;
 }
 
-static uint32_t rd32(const uint8_t *p) {
-    return (uint32_t)p[0] | ((uint32_t)p[1] << 8) | ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24);
-}
-
-static float rdf(const uint8_t *p) {
-    uint32_t u = rd32(p);
-    float f;
-    memcpy(&f, &u, sizeof(f));
-    return f;
-}
-
 static void read_cstr(const uint8_t *data, size_t size, size_t off, size_t cap_in_file, char *out, size_t cap) {
     size_t n = 0;
     out[0] = 0;
@@ -114,10 +108,10 @@ static void read_cstr(const uint8_t *data, size_t size, size_t off, size_t cap_i
 }
 
 /* A material's or a stage's texture name as the game keeps it: the file's 64 bytes up to the first NUL, whatever the
-   bytes (sub_5D92A0 reads both blocks as they are; the material registry compares names with strcmp, sub_5D88D0; a
-   texture's name is put in capitals by the C locale's _strupr, ASCII letters only, sub_5D0D80, sub_5D8930). 3ds Max's
-   French names "MAT\xE9RIAU #N" of the rF3's cockpit are three materials, not three "MAT"; F1 2000's safety car's
-   stage "L\xFCFTUNGSGITTER.DDS" is its MAS's member "l\xFCftungsgitter.dds", not "L" (spec_materiaux_textures 1.1). */
+   bytes (the game reads both blocks as they are; the material registry compares names with strcmp; a texture's name is
+   put in capitals by the C locale's _strupr, ASCII letters only). 3ds Max's French names "MAT\xE9RIAU #N" of the rF3's
+   cockpit are three materials, not three "MAT"; F1 2000's safety car's stage "L\xFCFTUNGSGITTER.DDS" is its MAS's
+   member "l\xFCftungsgitter.dds", not "L" (spec_materiaux_textures 1.1). */
 static void read_name(const uint8_t *data, size_t size, size_t off, size_t cap_in_file, char *out, size_t cap) {
     size_t n = 0;
     while (off + n < size && n < cap_in_file && n + 1 < cap && data[off + n] != 0) {
@@ -129,11 +123,6 @@ static void read_name(const uint8_t *data, size_t size, size_t off, size_t cap_i
 
 /* The C locale's _strupr and _stricmp, written out (whatever the machine's C library): the ASCII letters only, every
    other byte as it is (spec_shared 2.3). */
-static void c_upper(char *s) {
-    for (; *s; s++) {
-        if (*s >= 'a' && *s <= 'z') *s = (char)(*s - 'a' + 'A');
-    }
-}
 
 static int c_icmp(const char *a, const char *b) {
     for (;; a++, b++) {
@@ -145,11 +134,11 @@ static int c_icmp(const char *a, const char *b) {
 }
 
 void gmt_mesh_name(GmtMesh *mesh, const char *mesh_file) {
-    char stem[512]; /* sub_5D4A10's copy of the name it loaded: 511 bytes at most (sub_5C9190) */
+    char stem[512]; /* the game's copy of the name it loaded: 511 bytes at most */
     char *dot;
     if (!mesh) return;
     str_copy(stem, sizeof(stem), mesh_file ? mesh_file : "");
-    c_upper(stem);
+    ascii_upper_text(stem);
     dot = strrchr(stem, '.');
     if (dot) *dot = 0;
     if (c_icmp(stem, mesh->name) != 0) str_copy(mesh->name, sizeof(mesh->name), stem);
@@ -157,7 +146,7 @@ void gmt_mesh_name(GmtMesh *mesh, const char *mesh_file) {
 
 static void read_rgba(const uint8_t *p, float out[4]) {
     int k;
-    for (k = 0; k < 4; k++) out[k] = rdf(p + k * 4);
+    for (k = 0; k < 4; k++) out[k] = read_le_float(p + k * 4);
 }
 
 /* Material library (spec_modeles_voiture 4.3, 4.4): name, flags, ambient / diffuse / specular / emissive colours,
@@ -172,11 +161,11 @@ static int read_materials(const uint8_t *data, size_t size, GmtMesh *mesh) {
     if (size < 8) {
         return 0;
     }
-    cursor = (size_t)rd32(data) + 4;
+    cursor = (size_t)read_le32(data) + 4;
     if (cursor + 4 > size) {
         return 0;
     }
-    count = rd32(data + cursor);
+    count = read_le32(data + cursor);
     cursor += 4;
     /* As many as the file has (a material takes 144 bytes at least: a count past that is not a library). */
     if (count > (size - cursor) / 144u) return 0;
@@ -192,14 +181,14 @@ static int read_materials(const uint8_t *data, size_t size, GmtMesh *mesh) {
         }
         if (mat) {
             read_name(data, size, cursor, 64, mat->name, sizeof(mat->name));
-            mat->flags = rd32(data + cursor + 64);
+            mat->flags = read_le32(data + cursor + 64);
             read_rgba(data + cursor + 68, mat->ambient);
             read_rgba(data + cursor + 84, mat->diffuse);
             read_rgba(data + cursor + 100, mat->specular);
             read_rgba(data + cursor + 116, mat->emissive);
-            mat->src_blend = (int)rd32(data + cursor + 132);
-            mat->dst_blend = (int)rd32(data + cursor + 136);
-            mat->power = rdf(data + cursor + 140);
+            mat->src_blend = (int)read_le32(data + cursor + 132);
+            mat->dst_blend = (int)read_le32(data + cursor + 136);
+            mat->power = read_le_float(data + cursor + 140);
             mat->texture[0] = 0;
             mat->uv_set = 0;
             mat->frame = -1;
@@ -213,8 +202,8 @@ static int read_materials(const uint8_t *data, size_t size, GmtMesh *mesh) {
                 return 0;
             }
             if (mat) {
-                mat->levels[level].first = (int)rd32(data + cursor);
-                mat->levels[level].count = (int)rd32(data + cursor + 4);
+                mat->levels[level].first = (int)read_le32(data + cursor);
+                mat->levels[level].count = (int)read_le32(data + cursor + 4);
                 read_cstr(data, size, cursor + 8, 64, mat->levels[level].shader, sizeof(mat->levels[level].shader));
             }
             cursor += 8 + 64 + 8 * 24;
@@ -223,7 +212,7 @@ static int read_materials(const uint8_t *data, size_t size, GmtMesh *mesh) {
         if (cursor + 4 > size) {
             return 0;
         }
-        stages = rd32(data + cursor);
+        stages = read_le32(data + cursor);
         cursor += 4;
         if (stages > 64) {
             return 0;
@@ -236,51 +225,51 @@ static int read_materials(const uint8_t *data, size_t size, GmtMesh *mesh) {
             if (cursor + STAGE_SIZE_MIN > size) {
                 return 0;
             }
-            stage_flags = rd32(data + cursor + 64);
-            frames = rd32(data + cursor + 72);
+            stage_flags = read_le32(data + cursor + 64);
+            frames = read_le32(data + cursor + 72);
             if (st) {
                 memset(st, 0, sizeof(*st));
                 read_name(data, size, start, 64, st->texture, sizeof(st->texture));
                 st->flags = stage_flags;
-                st->mip_levels = (int)rd32(data + cursor + 68);
+                st->mip_levels = (int)read_le32(data + cursor + 68);
                 st->frames = frames > 64 ? 64 : frames < 1 ? 1 : (int)frames;
                 st->rest_frame = -1;
             }
             cursor += 76;
             if (frames > 1) {
-                uint32_t n = rd32(data + cursor);
+                uint32_t n = read_le32(data + cursor);
                 if (n > 4096) {
                     return 0;
                 }
                 if (st && n > 0 && cursor + 4 + (size_t)n * 4 <= size) {
                     uint32_t i;
-                    st->rest_frame = (int)rd32(data + cursor + 4);
+                    st->rest_frame = (int)read_le32(data + cursor + 4);
                     for (i = 0; i < n && i < sizeof(st->seq); i++) {
-                        st->seq[i] = (uint8_t)rd32(data + cursor + 4 + i * 4);
+                        st->seq[i] = (uint8_t)read_le32(data + cursor + 4 + i * 4);
                     }
                     st->seq_count = (int)i;
                 }
                 if (st && cursor + 4 + (size_t)n * 4 + 8 <= size) {
-                    st->anim_type = (int)rd32(data + cursor + 4 + (size_t)n * 4);
-                    st->anim_rate = rdf(data + cursor + 8 + (size_t)n * 4);
+                    st->anim_type = (int)read_le32(data + cursor + 4 + (size_t)n * 4);
+                    st->anim_rate = read_le_float(data + cursor + 8 + (size_t)n * 4);
                 }
                 cursor += 4 + (size_t)n * 4 + 8;
             } else if (stage_flags & GMT_STAGE_ANIM) {
                 if (st && cursor + 8 <= size) {
-                    st->anim_type = (int)rd32(data + cursor);
-                    st->anim_rate = rdf(data + cursor + 4);
+                    st->anim_type = (int)read_le32(data + cursor);
+                    st->anim_rate = read_le_float(data + cursor + 4);
                 }
                 cursor += 8;
             }
             if (st && cursor + 36 <= size) {
-                st->type = (int)rd32(data + cursor);
-                st->op = (int)rd32(data + cursor + 4);
-                st->factor = rdf(data + cursor + 8);
-                st->index = (int)rd32(data + cursor + 12);
-                st->key = rd32(data + cursor + 20);
-                st->alpha_ref = (int)rd32(data + cursor + 24);
-                st->mip_bias = rdf(data + cursor + 28);
-                st->w140 = rdf(data + cursor + 32);
+                st->type = (int)read_le32(data + cursor);
+                st->op = (int)read_le32(data + cursor + 4);
+                st->factor = read_le_float(data + cursor + 8);
+                st->index = (int)read_le32(data + cursor + 12);
+                st->key = read_le32(data + cursor + 20);
+                st->alpha_ref = (int)read_le32(data + cursor + 24);
+                st->mip_bias = read_le_float(data + cursor + 28);
+                st->w140 = read_le_float(data + cursor + 32);
                 if (st->w140 == 0.0f) st->w140 = 1.0f;
             }
             if (mat && s < GMT_MAX_STAGES) {
@@ -321,7 +310,7 @@ static void read_matrix(const uint8_t *data, size_t size, float m[16]) {
     memset(m, 0, sizeof(float) * 16);
     if (size >= 0xf8 + 64) {
         for (i = 0; i < 16; i++) {
-            m[i] = rdf(data + 0xf8 + i * 4);
+            m[i] = read_le_float(data + 0xf8 + i * 4);
             if (m[i] != 0.0f) {
                 zero = 0;
             }
@@ -456,7 +445,7 @@ static uint16_t *copy_list(const uint8_t *src, uint32_t count, uint32_t vc, int 
    the position record, and the bump vectors (+0x14, tag 0x4), turned like the normal. */
 static int read_extra(const uint8_t *data, size_t size, const uint8_t *rec, uint32_t tag, size_t pos, size_t uv,
                       const float m[16], GmtPrim *prim) {
-    size_t bump = (tag & 0x4u) && rd32(rec + 20) ? (size_t)rd32(rec + 20) + 4 : 0;
+    size_t bump = (tag & 0x4u) && read_le32(rec + 20) ? (size_t)read_le32(rec + 20) + 4 : 0;
     size_t vc = (size_t)prim->vcount, i;
     int k;
     if (bump && bump + vc * 24 > size) {
@@ -465,14 +454,14 @@ static int read_extra(const uint8_t *data, size_t size, const uint8_t *rec, uint
     prim->colors = mesh_alloc(vc * 2 * sizeof(uint32_t));
     if (!prim->colors) return 0;
     for (i = 0; i < vc; i++) {
-        prim->colors[i * 2] = rd32(data + pos + i * 32 + 24);
-        prim->colors[i * 2 + 1] = rd32(data + pos + i * 32 + 28);
+        prim->colors[i * 2] = read_le32(data + pos + i * 32 + 24);
+        prim->colors[i * 2 + 1] = read_le32(data + pos + i * 32 + 28);
     }
     if (uv) {
         prim->uv4 = mesh_alloc(vc * 8 * sizeof(float));
         if (!prim->uv4) return 0;
         for (i = 0; i < vc * 8; i++) {
-            prim->uv4[i] = rdf(data + uv + i * 4);
+            prim->uv4[i] = read_le_float(data + uv + i * 4);
         }
     }
     if (bump) {
@@ -480,7 +469,7 @@ static int read_extra(const uint8_t *data, size_t size, const uint8_t *rec, uint
         if (!prim->bump) return 0;
         for (i = 0; i < vc * 2; i++) {
             const uint8_t *src = data + bump + i * 12;
-            float x = rdf(src), y = rdf(src + 4), z = rdf(src + 8);
+            float x = read_le_float(src), y = read_le_float(src + 4), z = read_le_float(src + 8);
             for (k = 0; k < 3; k++) {
                 prim->bump[i * 3 + (size_t)k] = x * m[k] + y * m[4 + k] + z * m[8 + k];
             }
@@ -502,15 +491,15 @@ static void prim_drop(GmtPrim *prim) {
 /* The mesh's own triangle list, for game geometry (GmtMesh.tris). at[k]: the place in prims[] of the file's
    primitive k (-1 left out). Kept only when every triangle names a primitive that was kept and vertices it has. */
 static void read_tris(const uint8_t *data, size_t size, GmtMesh *mesh, const int *at, uint32_t prim_count) {
-    uint32_t n = rd32(data + 0x17c), i;
-    size_t table = (size_t)rd32(data + 0x180) + 4;
+    uint32_t n = read_le32(data + 0x17c), i;
+    size_t table = (size_t)read_le32(data + 0x180) + 4;
     GmtTri *t;
     if (n == 0 || n > 0x400000u || table > size || (size - table) / 32 < n) return;
     t = geo_alloc((size_t)n * sizeof(GmtTri));
     if (!t) return;
     for (i = 0; i < n; i++) {
         const uint8_t *r = data + table + (size_t)i * 32;
-        uint32_t k = rd32(r + 8);
+        uint32_t k = read_le32(r + 8);
         int v;
         if (k >= prim_count || at[k] < 0) break;
         t[i].prim = at[k];
@@ -537,12 +526,12 @@ typedef struct PrimInfo {
 } PrimInfo;
 
 static int prim_check(const uint8_t *data, size_t size, const uint8_t *rec, PrimInfo *pi) {
-    pi->tag = rd32(rec);
-    pi->pos = (size_t)rd32(rec + 4) + 4;
-    pi->uv = rd32(rec + 12) ? (size_t)rd32(rec + 12) + 4 : 0;
-    pi->vc = rd32(rec + 24);
-    pi->ic = rd32(rec + 32);
-    pi->io = (size_t)rd32(rec + 36) + 4;
+    pi->tag = read_le32(rec);
+    pi->pos = (size_t)read_le32(rec + 4) + 4;
+    pi->uv = read_le32(rec + 12) ? (size_t)read_le32(rec + 12) + 4 : 0;
+    pi->vc = read_le32(rec + 24);
+    pi->ic = read_le32(rec + 32);
+    pi->io = (size_t)read_le32(rec + 36) + 4;
     if ((pi->tag & 0x4001u) != 0x4001u || pi->vc == 0 || pi->vc > 65535 || pi->ic < 3) return 0;
     if (pi->pos + (size_t)pi->vc * 32 > size || pi->io + (size_t)pi->ic * 2 > size) return 0;
     if (pi->uv && pi->uv + (size_t)pi->vc * 32 > size) pi->uv = 0;
@@ -557,7 +546,7 @@ static int prim_read(const uint8_t *data, size_t size, const uint8_t *rec, const
     size_t pos = pi->pos, uv = pi->uv;
     int uv_set = 0;
     memset(prim, 0, sizeof(*prim));
-    prim->material = (int)rd32(rec + 56);
+    prim->material = (int)read_le32(rec + 56);
     prim->tag = pi->tag;
     if (prim->material >= 0 && prim->material < mesh->material_count) {
         uv_set = mesh->materials[prim->material].uv_set;
@@ -584,8 +573,8 @@ static int prim_read(const uint8_t *data, size_t size, const uint8_t *rec, const
     for (i = 0; i < vc; i++) {
         const uint8_t *src = data + pos + (size_t)i * 32;
         float *dst = prim->verts + (size_t)i * 8;
-        float x = rdf(src), y = rdf(src + 4), z = rdf(src + 8);
-        float nx = rdf(src + 12), ny = rdf(src + 16), nz = rdf(src + 20);
+        float x = read_le_float(src), y = read_le_float(src + 4), z = read_le_float(src + 8);
+        float nx = read_le_float(src + 12), ny = read_le_float(src + 16), nz = read_le_float(src + 20);
         float len;
         dst[0] = x * m[0] + y * m[4] + z * m[8] + m[12];
         dst[1] = x * m[1] + y * m[5] + z * m[9] + m[13];
@@ -600,8 +589,8 @@ static int prim_read(const uint8_t *data, size_t size, const uint8_t *rec, const
             dst[5] = 0;
         }
         if (uv) {
-            dst[6] = rdf(data + uv + (size_t)i * 32 + (size_t)uv_set * 8);
-            dst[7] = rdf(data + uv + (size_t)i * 32 + (size_t)uv_set * 8 + 4);
+            dst[6] = read_le_float(data + uv + (size_t)i * 32 + (size_t)uv_set * 8);
+            dst[7] = read_le_float(data + uv + (size_t)i * 32 + (size_t)uv_set * 8 + 4);
         } else {
             dst[6] = dst[7] = 0;
         }
@@ -628,7 +617,7 @@ static int prim_read(const uint8_t *data, size_t size, const uint8_t *rec, const
 /* The bytes of the file a primitive reads (prim_read, read_extra), from its first to past its last. */
 static void prim_span(const uint8_t *rec, const PrimInfo *pi, size_t size, int full, size_t *lo, size_t *hi) {
     size_t a = pi->pos, b = pi->pos + (size_t)pi->vc * 32;
-    size_t bump = full && (pi->tag & 0x4u) && rd32(rec + 20) ? (size_t)rd32(rec + 20) + 4 : 0;
+    size_t bump = full && (pi->tag & 0x4u) && read_le32(rec + 20) ? (size_t)read_le32(rec + 20) + 4 : 0;
     if (pi->uv) {
         if (pi->uv < a) a = pi->uv;
         if (pi->uv + (size_t)pi->vc * 32 > b) b = pi->uv + (size_t)pi->vc * 32;
@@ -690,8 +679,8 @@ static int parse_reversed(const uint8_t *data, size_t size, GmtMesh *mesh, int f
     }
     /* What every primitive's reading leaves: the header and the table, and the mesh's own triangle list (game geometry). */
     if (g_gmt_need) {
-        uint32_t tn = rd32(data + 0x17c);
-        size_t tt = (size_t)rd32(data + 0x180) + 4;
+        uint32_t tn = read_le32(data + 0x17c);
+        size_t tt = (size_t)read_le32(data + 0x180) + 4;
         if (tn && tn <= 0x400000u && tt <= size && (size - tt) / 32 >= tn && tt + (size_t)tn * 32 > keep_min) keep_min = tt + (size_t)tn * 32;
     }
     if (keep_min < 0x2e4) keep_min = 0x2e4;
@@ -747,25 +736,25 @@ static int parse_plain_owned(const uint8_t *data, size_t size, GmtMesh *mesh, in
     }
     /* Header: mesh flags at 4, its own LODIn / LODOut at 0xE4 / 0xE8 (0 and 10 000 m in the installed cars),
        its name at 0x194 (spec_modeles_voiture 4.1). */
-    mesh->flags = rd32(data + 4);
+    mesh->flags = read_le32(data + 4);
     {
         /* The mesh's sphere as the game keeps it (spec_eclairage 2.1: radius at 8, centre at 0xCC), the centre put where
            the vertices are (the object matrix, as below). */
-        float cx = rdf(data + 0xcc), cy = rdf(data + 0xd0), cz = rdf(data + 0xd4);
+        float cx = read_le_float(data + 0xcc), cy = read_le_float(data + 0xd0), cz = read_le_float(data + 0xd4);
         mesh->sphere[0] = cx * m[0] + cy * m[4] + cz * m[8] + m[12];
         mesh->sphere[1] = cx * m[1] + cy * m[5] + cz * m[9] + m[13];
         mesh->sphere[2] = cx * m[2] + cy * m[6] + cz * m[10] + m[14];
-        mesh->sphere[3] = rdf(data + 8);
+        mesh->sphere[3] = read_le_float(data + 8);
     }
-    mesh->lod_in = rdf(data + 0xe4);
-    mesh->lod_out = rdf(data + 0xe8);
+    mesh->lod_in = read_le_float(data + 0xe4);
+    mesh->lod_out = read_le_float(data + 0xe8);
     /* The mesh's name (spec_modeles_voiture 4.1): the field's 64 bytes up to the first NUL, whatever the bytes (the
-       loader reads the file whole, sub_5D4A10), put in capitals by the C locale's _strupr when the mesh is set up
-       (sub_5DB570). The MeshFile line that loads it renames it after its file (gmt_mesh_name). */
+       loader reads the file whole), put in capitals by the C locale's _strupr when the mesh is set up. The MeshFile
+       line that loads it renames it after its file (gmt_mesh_name). */
     read_name(data, size, 0x194, 64, mesh->name, sizeof(mesh->name));
-    c_upper(mesh->name);
-    prim_count = rd32(data + 0x174);
-    table = (size_t)rd32(data + 0x178) + 4;
+    ascii_upper_text(mesh->name);
+    prim_count = read_le32(data + 0x174);
+    table = (size_t)read_le32(data + 0x178) + 4;
     /* The file's primitives, as many as it has (the records that fit in the file). */
     if (table >= size) return 0;
     if (prim_count > (size - table) / REC_SIZE) prim_count = (uint32_t)((size - table) / REC_SIZE);
@@ -880,8 +869,8 @@ int gmt_parse_full_heap(uint8_t **data, size_t size, GmtMesh *mesh) {
     return parsed(mesh, parse_plain_owned(*data, size, mesh, 1, kib > 0.0f ? &sc : 0));
 }
 
-/* The game's yaw-pitch-roll turn (sub_5C7EC0, row vectors: v' = v Rz(z) Rx(x) Ry(y), the angles reduced modulo 2 pi)
-   and the place: an instance's pose as sub_5D2F00 sets it (spec_scene_reflets 2). */
+/* The game's yaw-pitch-roll turn (row vectors: v' = v Rz(z) Rx(x) Ry(y), the angles reduced modulo 2 pi) and the place:
+   an instance's pose as the game sets it (spec_scene_reflets 2). */
 void gmt_pose_rows(const float pos[3], const float ori[3], float pose[12]) {
     float x = fmodf(ori[0], 6.283185482f), y = fmodf(ori[1], 6.283185482f), z = fmodf(ori[2], 6.283185482f);
     /* (simmath's functions: the pose may reach a car's collision hull, the same on both machines) */
@@ -924,16 +913,16 @@ int gmt_head_pose(const uint8_t *head, size_t got, size_t full, float pose[12]) 
         crypt_apply_to(probe, n, crypt_key(head + 8), want);
         if (!version_ok(probe + (VERSION_AT - (CRYPT_START - CRYPT_PREFIX)))) return 0;
         for (k = 0; k < 3; k++) {
-            pos[k] = rdf(probe + 0x13c - 4 + (size_t)k * 4);
-            ori[k] = rdf(probe + 0x148 - 4 + (size_t)k * 4);
+            pos[k] = read_le_float(probe + 0x13c - 4 + (size_t)k * 4);
+            ori[k] = read_le_float(probe + 0x148 - 4 + (size_t)k * 4);
         }
         gmt_pose_rows(pos, ori, pose);
         return 1;
     }
     if (!plain) return 0;
     for (k = 0; k < 3; k++) {
-        pos[k] = rdf(plain + 0x13c + (size_t)k * 4);
-        ori[k] = rdf(plain + 0x148 + (size_t)k * 4);
+        pos[k] = read_le_float(plain + 0x13c + (size_t)k * 4);
+        ori[k] = read_le_float(plain + 0x148 + (size_t)k * 4);
     }
     gmt_pose_rows(pos, ori, pose);
     return 1;
@@ -983,19 +972,6 @@ void gmt_free(GmtMesh *mesh) {
 
 /* ---- The wiper tool's export (gmt.h): a GMT's bytes edited in place ---- */
 
-static void wr32(uint8_t *p, uint32_t v) {
-    p[0] = (uint8_t)v;
-    p[1] = (uint8_t)(v >> 8);
-    p[2] = (uint8_t)(v >> 16);
-    p[3] = (uint8_t)(v >> 24);
-}
-
-static void wrf(uint8_t *p, float f) {
-    uint32_t u;
-    memcpy(&u, &f, 4);
-    wr32(p, u);
-}
-
 /* The records of the primitives the parse keeps (prim_check), in their order: rank r is the file's record at[r]. */
 static int kept_records(const uint8_t *data, size_t size, uint32_t **at) {
     uint32_t count, k;
@@ -1003,8 +979,8 @@ static int kept_records(const uint8_t *data, size_t size, uint32_t **at) {
     int n = 0;
     *at = 0;
     if (size < 0x2e4) return 0;
-    count = rd32(data + 0x174);
-    table = (size_t)rd32(data + 0x178) + 4;
+    count = read_le32(data + 0x174);
+    table = (size_t)read_le32(data + 0x178) + 4;
     if (table >= size) return 0;
     if (count > (size - table) / REC_SIZE) count = (uint32_t)((size - table) / REC_SIZE);
     *at = malloc(sizeof(uint32_t) * (count ? count : 1));
@@ -1030,7 +1006,7 @@ static int face_listed(const uint32_t *face, int n, uint32_t f) {
 int gmt_edit_faces(uint8_t *plain, size_t size, const uint32_t *face, int n, int keep_listed, int *slivers) {
     uint32_t *at;
     int kept = kept_records(plain, size, &at), r, gone = 0;
-    size_t table = kept > 0 ? (size_t)rd32(plain + 0x178) + 4 : 0;
+    size_t table = kept > 0 ? (size_t)read_le32(plain + 0x178) + 4 : 0;
     if (slivers) *slivers = 0;
     for (r = 0; r < kept; r++) {
         uint8_t *rec = plain + table + (size_t)at[r] * REC_SIZE;
@@ -1071,12 +1047,12 @@ int gmt_edit_faces(uint8_t *plain, size_t size, const uint32_t *face, int n, int
                 uint8_t *v = plain + pi.pos + (size_t)i * 32;
                 if (use[i] != 2) continue;
                 if (!have) {
-                    px = rdf(v), py = rdf(v + 4), pz = rdf(v + 8);
+                    px = read_le_float(v), py = read_le_float(v + 4), pz = read_le_float(v + 8);
                     have = 1;
                 }
-                wrf(v, px);
-                wrf(v + 4, py);
-                wrf(v + 8, pz);
+                write_le_float(v, px);
+                write_le_float(v + 4, py);
+                write_le_float(v + 8, pz);
             }
             /* the triangles taken out with two vertices or more that others keep keep an area */
             t = 0;
@@ -1116,7 +1092,7 @@ int gmt_edit_repivot_placed(uint8_t *plain, size_t size, const float pivot[3], c
     float m[16], a[9], place[3], c[3], cw[3];
     uint32_t *at;
     int kept = kept_records(plain, size, &at), r, i, j, k;
-    size_t table = kept > 0 ? (size_t)rd32(plain + 0x178) + 4 : 0;
+    size_t table = kept > 0 ? (size_t)read_le32(plain + 0x178) + 4 : 0;
     if (kept <= 0) {
         free(at);
         return 0;
@@ -1132,34 +1108,44 @@ int gmt_edit_repivot_placed(uint8_t *plain, size_t size, const float pivot[3], c
         PrimInfo pi;
         size_t bump;
         prim_check(plain, size, rec, &pi);
-        bump = (pi.tag & 0x4u) && rd32(rec + 20) ? (size_t)rd32(rec + 20) + 4 : 0;
+        bump = (pi.tag & 0x4u) && read_le32(rec + 20) ? (size_t)read_le32(rec + 20) + 4 : 0;
         if (bump && bump + (size_t)pi.vc * 24 > size) bump = 0;
         for (i = 0; i < (int)pi.vc; i++) {
             uint8_t *v = plain + pi.pos + (size_t)i * 32;
-            float p[3] = {rdf(v), rdf(v + 4), rdf(v + 8)}, nv[3] = {rdf(v + 12), rdf(v + 16), rdf(v + 20)}, w[3], q[3];
+            float p[3] = {read_le_float(v), read_le_float(v + 4), read_le_float(v + 8)},
+                nv[3] = {read_le_float(v + 12), read_le_float(v + 16), read_le_float(v + 20)}, w[3], q[3];
             for (k = 0; k < 3; k++) q[k] = p[0] * m[k] + p[1] * m[4 + k] + p[2] * m[8 + k] + m[12 + k];
             pre_place(pre, q, 1.0f, w);
             for (k = 0; k < 3; k++) w[k] -= pivot[k];
-            for (k = 0; k < 3; k++) wrf(v + k * 4, w[0] * rows[k * 3] + w[1] * rows[k * 3 + 1] + w[2] * rows[k * 3 + 2]);
+            for (k = 0; k < 3; k++) write_le_float(v + k * 4,
+                                                   w[0] * rows[k * 3] + w[1] * rows[k * 3 + 1] +
+                                                   w[2] * rows[k * 3 + 2]);
             if (pre) {
                 /* a way: into the car (M), placed (pre), into the new frame (rows) */
                 for (k = 0; k < 3; k++) q[k] = nv[0] * m[k] + nv[1] * m[4 + k] + nv[2] * m[8 + k];
                 pre_place(pre, q, 0.0f, w);
-                for (k = 0; k < 3; k++) wrf(v + 12 + k * 4, w[0] * rows[k * 3] + w[1] * rows[k * 3 + 1] + w[2] * rows[k * 3 + 2]);
+                for (k = 0; k < 3; k++) write_le_float(v + 12 + k * 4,
+                                                       w[0] * rows[k * 3] + w[1] * rows[k * 3 + 1] +
+                                                       w[2] * rows[k * 3 + 2]);
             } else {
-                for (k = 0; k < 3; k++) wrf(v + 12 + k * 4, nv[0] * a[k] + nv[1] * a[3 + k] + nv[2] * a[6 + k]);
+                for (k = 0; k < 3; k++) write_le_float(v + 12 + k * 4,
+                                                       nv[0] * a[k] + nv[1] * a[3 + k] + nv[2] * a[6 + k]);
             }
             if (bump) {
                 uint8_t *b = plain + bump + (size_t)i * 24;
                 int h;
                 for (h = 0; h < 2; h++) {
-                    float t[3] = {rdf(b + h * 12), rdf(b + h * 12 + 4), rdf(b + h * 12 + 8)};
+                    float t[3] = {read_le_float(b + h * 12), read_le_float(b + h * 12 + 4),
+                                  read_le_float(b + h * 12 + 8)};
                     if (pre) {
                         for (k = 0; k < 3; k++) q[k] = t[0] * m[k] + t[1] * m[4 + k] + t[2] * m[8 + k];
                         pre_place(pre, q, 0.0f, w);
-                        for (k = 0; k < 3; k++) wrf(b + h * 12 + k * 4, w[0] * rows[k * 3] + w[1] * rows[k * 3 + 1] + w[2] * rows[k * 3 + 2]);
+                        for (k = 0; k < 3; k++) write_le_float(b + h * 12 + k * 4,
+                                                               w[0] * rows[k * 3] + w[1] * rows[k * 3 + 1] +
+                                                               w[2] * rows[k * 3 + 2]);
                     } else {
-                        for (k = 0; k < 3; k++) wrf(b + h * 12 + k * 4, t[0] * a[k] + t[1] * a[3 + k] + t[2] * a[6 + k]);
+                        for (k = 0; k < 3; k++) write_le_float(b + h * 12 + k * 4,
+                                                               t[0] * a[k] + t[1] * a[3 + k] + t[2] * a[6 + k]);
                     }
                 }
             }
@@ -1167,20 +1153,21 @@ int gmt_edit_repivot_placed(uint8_t *plain, size_t size, const float pivot[3], c
     }
     free(at);
     /* its sphere's centre where its vertices are */
-    for (k = 0; k < 3; k++) c[k] = rdf(plain + 0xcc + (size_t)k * 4);
+    for (k = 0; k < 3; k++) c[k] = read_le_float(plain + 0xcc + (size_t)k * 4);
     {
         float q[3];
         for (k = 0; k < 3; k++) q[k] = c[0] * m[k] + c[1] * m[4 + k] + c[2] * m[8 + k] + m[12 + k];
         pre_place(pre, q, 1.0f, cw);
         for (k = 0; k < 3; k++) cw[k] -= pivot[k];
     }
-    for (k = 0; k < 3; k++) wrf(plain + 0xcc + (size_t)k * 4, cw[0] * rows[k * 3] + cw[1] * rows[k * 3 + 1] + cw[2] * rows[k * 3 + 2]);
+    for (k = 0; k < 3; k++) write_le_float(plain + 0xcc + (size_t)k * 4,
+                                           cw[0] * rows[k * 3] + cw[1] * rows[k * 3 + 1] + cw[2] * rows[k * 3 + 2]);
     /* its pose: the place, no turn (the game's turn of the blade is its heading, spec_retros_cockpit 5) */
-    for (i = 0; i < 16; i++) wrf(plain + 0xf8 + (size_t)i * 4, (i % 5) == 0 ? 1.0f : 0.0f);
+    for (i = 0; i < 16; i++) write_le_float(plain + 0xf8 + (size_t)i * 4, (i % 5) == 0 ? 1.0f : 0.0f);
     for (k = 0; k < 3; k++) {
-        wrf(plain + 0xf8 + 48 + (size_t)k * 4, place[k]);
-        wrf(plain + 0x13c + (size_t)k * 4, place[k]);
-        wrf(plain + 0x148 + (size_t)k * 4, 0.0f);
+        write_le_float(plain + 0xf8 + 48 + (size_t)k * 4, place[k]);
+        write_le_float(plain + 0x13c + (size_t)k * 4, place[k]);
+        write_le_float(plain + 0x148 + (size_t)k * 4, 0.0f);
     }
     return 1;
 }

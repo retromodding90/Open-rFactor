@@ -1,4 +1,5 @@
-# SPDX-License-Identifier: GPL-3.0-or-later
+# SPDX-License-Identifier: MPL-2.0
+# Copyright (c) 2026 retromodding90 and the Open-rFactor contributors
 # The menu themes shipped with the program (themes/, docs/MODDING_THEMES.md; port choice ~Menu Theme): every file of each
 # theme's folder, and the fonts its FONTS.txt names, each fetched once at a fixed address and checked by its SHA-256
 # ("<file name> <SHA-256> <URL>" a line; their licence files are fetched the same way), into the build's folder.

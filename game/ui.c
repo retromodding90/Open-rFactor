@@ -1,4 +1,7 @@
-/* SPDX-License-Identifier: GPL-3.0-or-later */
+/* SPDX-License-Identifier: MPL-2.0 */
+/* Copyright (c) 2026 retromodding90 and the Open-rFactor contributors */
+/* The menus' drawing (ui.h): the 800x600 menu space put on the screen, its pictures, its fonts and the text capture of
+   the themes. */
 #include "ui.h"
 
 #include "display.h"
@@ -25,8 +28,8 @@ typedef struct TexNode {
     struct TexNode *next;
 } TexNode;
 
-/* A menu font is an ISI bitmap font sheet (sub_5E3370, sub_5E30F0; PORTING "Fonts of the menus (ISI bitmap)"): a grid of
-   cells from the space in code page 850 order, each cell's width given by a marker pixel on its top row. */
+/* A menu font is an ISI bitmap font sheet (PORTING "Fonts of the menus (ISI bitmap)"): a grid of cells from the space
+   in code page 850 order, each cell's width given by a marker pixel on its top row. */
 typedef struct FontSheet {
     char file[48];
     unsigned tex;
@@ -79,8 +82,8 @@ void ui_to_screen(float x, float y, float *sx, float *sy) {
     *sy = g_oy + y * g_sy;
 }
 
-/* A menu point's pixel as the game places a 2D line's ends (sub_4DE920): x times the zone's width, times 1/800 (a
-   float), plus the zone's left, truncated; the same with the height and 1/600. */
+/* A menu point's pixel as the game places a 2D line's ends: x times the zone's width, times 1/800 (a float), plus the
+   zone's left, truncated; the same with the height and 1/600. */
 void ui_menu_to_px(int x, int y, int *px, int *py) {
     int zw = (int)lroundf(g_sx * 800.0f), zh = (int)lroundf(g_sy * 600.0f);
     *px = (int)((double)(x * zw) * (double)0.00125f + (double)(int)lroundf(g_ox));
@@ -368,9 +371,9 @@ void ui_rectf(float x, float y, float w, float h, unsigned color) {
     glview_rect(sx, sy, w * g_sx, h * g_sy, color);
 }
 
-/* A line between two screen pixels, one pixel thick, as the game's 2D line list draws it (sub_4C5790, sub_510480): one
-   pixel per step along the longer axis, from the first point's pixel up to the last one's, which is left out. Drawn
-   as a quad one pixel wide across the shorter axis. */
+/* A line between two screen pixels, one pixel thick, as the game's 2D line list draws it: one pixel per step along the
+   longer axis, from the first point's pixel up to the last one's, which is left out. Drawn as a quad one pixel wide
+   across the shorter axis. */
 void ui_line_px(int x0, int y0, int x1, int y1, unsigned color) {
     float xy[8], ax, ay, bx, by, ux, uy, ox, oy;
     int dx = x1 - x0, dy = y1 - y0;
@@ -413,24 +416,19 @@ void ui_unclip(void) {
 
 /* ---- fonts ---- */
 
-/* The game's fonts take no code page (sub_5E2E70, sub_5E2980; spec_langue 3.1): byte c is the sheet's cell c - 32, from
-   the space; a byte under the space or past the sheet's last cell has no glyph and no width. The sheets are drawn in
-   the order of the code page 850, the dictionaries' (spec_langue 1.9). -1: none. */
+/* The game's fonts take no code page (spec_langue 3.1): byte c is the sheet's cell c - 32, from the space; a byte under
+   the space or past the sheet's last cell has no glyph and no width. The sheets are drawn in the order of the code page
+   850, the dictionaries' (spec_langue 1.9). -1: none. */
 static int glyph_index(const FontSheet *sheet, unsigned char c) {
     return c >= 32 && c - 32 < sheet->glyphs ? c - 32 : -1;
 }
 
-static uint32_t sheet_px(const Image *im, int x, int y) {
-    const uint8_t *p = &im->rgba[((size_t)y * (size_t)im->width + (size_t)x) * 4];
-    return (uint32_t)p[0] | ((uint32_t)p[1] << 8) | ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24);
-}
-
-/* The game's reading of a font sheet (sub_5E3370 for 32-bit texels, sub_5E30F0 for 16-bit ones), the same as the HUD's
-   and the cockpit's: the three key colours on the last row but one (from the right: grid line, background, end of
-   glyph); the cell width is where row 1 meets the grid colour from x = 1, the cell height where column 1 meets it from
-   y = 1; columns and rows are the sheet's size over these. Glyph g sits at (g % cols * cell_w + 1, g / cols * cell_h +
-   1); its width is the x of the first end-of-glyph pixel on its top row (cell_w - 1 without one). The three key
-   colours become transparent black; every other texel is kept as the file gives it. */
+/* The game's reading of a font sheet (for 32-bit texels and for 16-bit ones), the same as the HUD's and the cockpit's:
+   the three key colours on the last row but one (from the right: grid line, background, end of glyph); the cell width
+   is where row 1 meets the grid colour from x = 1, the cell height where column 1 meets it from y = 1; columns and rows
+   are the sheet's size over these. Glyph g sits at (g % cols * cell_w + 1, g / cols * cell_h + 1); its width is the x
+   of the first end-of-glyph pixel on its top row (cell_w - 1 without one). The three key colours become transparent
+   black; every other texel is kept as the file gives it. */
 static FontSheet *load_sheet(const char *file) {
     static const char *const exts[] = {".tga", ".bmp", ".dds"};
     FontSheet *sheet;
@@ -465,12 +463,12 @@ static FontSheet *load_sheet(const char *file) {
         image_free(&image);
         return 0;
     }
-    grid = sheet_px(&image, image.width - 1, image.height - 2);
-    back = sheet_px(&image, image.width - 2, image.height - 2);
-    mark = sheet_px(&image, image.width - 3, image.height - 2);
-    for (x = 1; x < image.width && sheet_px(&image, x, 1) != grid; x++) {
+    grid = image_rgba_at(&image, image.width - 1, image.height - 2);
+    back = image_rgba_at(&image, image.width - 2, image.height - 2);
+    mark = image_rgba_at(&image, image.width - 3, image.height - 2);
+    for (x = 1; x < image.width && image_rgba_at(&image, x, 1) != grid; x++) {
     }
-    for (y = 1; y < image.height && sheet_px(&image, 1, y) != grid; y++) {
+    for (y = 1; y < image.height && image_rgba_at(&image, 1, y) != grid; y++) {
     }
     sheet->cell_w = x;
     sheet->cell_h = y;
@@ -487,14 +485,14 @@ static FontSheet *load_sheet(const char *file) {
         int x0 = (g % sheet->cols) * sheet->cell_w + 1, y0 = (g / sheet->cols) * sheet->cell_h + 1;
         sheet->advance[g] = (unsigned char)(sheet->cell_w - 1);
         for (x = 0; x < sheet->cell_w - 1 && x0 + x < image.width; x++) {
-            if (sheet_px(&image, x0 + x, y0) == mark) {
+            if (image_rgba_at(&image, x0 + x, y0) == mark) {
                 sheet->advance[g] = (unsigned char)x;
                 break;
             }
         }
     }
     for (i = 0; i < image.width * image.height; i++) {
-        uint32_t c = sheet_px(&image, i % image.width, i / image.width);
+        uint32_t c = image_rgba_at(&image, i % image.width, i / image.width);
         if (c == grid || c == back || c == mark) memset(&image.rgba[(size_t)i * 4], 0, 4);
     }
     {
@@ -509,7 +507,7 @@ static FontSheet *load_sheet(const char *file) {
     return sheet->loaded ? sheet : 0;
 }
 
-/* The texels of glyph g: from its cell's corner inside the grid line, cell - 1 wide and high (sub_5E3370). */
+/* The texels of glyph g: from its cell's corner inside the grid line, cell - 1 wide and high. */
 static void glyph_uv(const FontSheet *sheet, int g, float *u0, float *v0, float *u1, float *v1) {
     int x0 = (g % sheet->cols) * sheet->cell_w + 1, y0 = (g / sheet->cols) * sheet->cell_h + 1;
     *u0 = (float)x0 / (float)sheet->tex_w;
@@ -578,7 +576,7 @@ int ui_text_fit(const char *font, const char *text, float max_w) {
 }
 
 /* A line of a sheet at x, y (menu units) with the total scales sx, sy (the font's times the menus'): each glyph's quad
-   is its cell (cell_w x cell_h at the scales) over its cell - 1 texels, set at the pen (sub_5E2980). In the game's zone
+   is its cell (cell_w x cell_h at the scales) over its cell - 1 texels, set at the pen. In the game's zone
    (spec_pc_video 9.1) the start is at fraction x size + 0.5 truncated and each glyph advances by its width x scale
    rounded the same way, the pen staying on whole pixels. */
 static void sheet_draw(const FontSheet *sheet, float x, float y, float sx, float sy, unsigned color, const char *text) {
@@ -667,11 +665,11 @@ void ui_text_place(const char *font, int x0, int y0, int x1, int y1, int just, u
     if (!text || !text[0]) return;
     ui_text_measure(font, text, &w, &h);
     if (just == 'c') {
-        /* sub_513260: centred both ways, whatever the box's height. */
+        /* Centred both ways, whatever the box's height. */
         x = x0 + (x1 - x0) / 2 - w / 2;
         y = y0 + (y1 - y0) / 2 - h / 2;
     } else {
-        /* sub_513320 (left) and sub_5133C0 (right): centred vertically only in a box taller than the line. */
+        /* Left and right: centred vertically only in a box taller than the line. */
         x = just == 'r' ? x1 - w : x0;
         y = y1 - y0 <= h ? y0 : y0 + (y1 - y0) / 2 - h / 2;
     }
@@ -682,11 +680,11 @@ void ui_caption_text(const Attribute *attr, const char *font, int x, int y, int 
     int x0 = x, y0 = y, x1 = x + w, y1 = y + h, tw, th, pass;
     if (!text || !text[0]) return;
     ui_text_measure(font, text, &tw, &th);
-    /* A box narrower or lower than its text is set again around it (sub_4FDED0, each frame, the widget keeping the new
-       rectangle): the text's width, from the left edge (left), the right edge (right) or about the middle (centred);
-       its top kept when the box is lower than the line, else moved down by half the difference; its bottom at the old
-       top plus the line. The second pass settles it (the width then fits; a lowered top leaves a box lower than the
-       line, whose top stays), as the game's rectangle is after two frames. */
+    /* A box narrower or lower than its text is set again around it (each frame, the widget keeping the new rectangle):
+       the text's width, from the left edge (left), the right edge (right) or about the middle (centred); its top kept
+       when the box is lower than the line, else moved down by half the difference; its bottom at the old top plus the
+       line. The second pass settles it (the width then fits; a lowered top leaves a box lower than the line, whose top
+       stays), as the game's rectangle is after two frames. */
     for (pass = 0; pass < 2 && (x1 - x0 < tw || y1 - y0 < th); pass++) {
         int bw = x1 - x0, bh = y1 - y0, ny0;
         if (just == 'c') {

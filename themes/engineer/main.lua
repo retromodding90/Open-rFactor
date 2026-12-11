@@ -379,6 +379,7 @@ local function download_box()
       style.button(bx, by, bw, bh, lang.upper(label), { hot = hot, size = 15 })
     end
     dl_buttons[#dl_buttons + 1] = { x = bx, y = by, w = bw, h = bh, yes = yes }
+    ui.region(yes and "dl:yes" or "dl:no", bx, by, bw, bh)
   end
   if d.yes ~= "" then button(d.yes, x + w / 2 - bw - px(12), true) end
   if d.no ~= "" then button(d.no, d.yes ~= "" and x + w / 2 + px(12) or x + (w - bw) / 2, false) end

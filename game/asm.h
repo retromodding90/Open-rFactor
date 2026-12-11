@@ -1,8 +1,5 @@
-/* SPDX-License-Identifier: GPL-3.0-or-later */
-#pragma once
-
-#include "common.h"
-
+/* SPDX-License-Identifier: MPL-2.0 */
+/* Copyright (c) 2026 retromodding90 and the Open-rFactor contributors */
 /*
  * A shader written in Direct3D's assembler (spec_shaders_restes 5): the game assembles vs.1.1 and ps.1.1 to ps.1.4 with
  * D3DXAssembleShader, after the GFX's defines and conditionals. The port turns the text (its conditionals already
@@ -21,4 +18,8 @@
  * sampler is declared as the stage's texture is. Returns the text (malloc'ed) or 0 with the reason in err (an
  * instruction the port does not translate: the material then takes its lower level, PORT_REFUSED_SHADER_DOWN).
  */
+#pragma once
+
+#include "common.h"
+
 char *asm_to_hlsl(const char *text, const char *entry, const int8_t stage_type[8], char *err, size_t errcap);

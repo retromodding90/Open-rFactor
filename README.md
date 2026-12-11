@@ -176,6 +176,8 @@ empty `PitCrewDir=` brings back the game's still crew.
 
 ### Checks
 
+- `python -I tools/check_all.py`: every check below in one command, each one skipped with its reason where this machine
+  cannot run it ([docs/ARCHITECTURE.md](docs/ARCHITECTURE.md), "The checks in one command").
 - `tools/simtest/`: the physics test bench, run on PC against your installation (`RFACTOR_ROOT`); see its README.
 - `python -I tools/check_build.py --zlib <zlib source>`: compiles the common code and the test bench with zig cc,
   without any file of the game.
@@ -189,6 +191,7 @@ empty `PitCrewDir=` brings back the game's still crew.
 |---|---|
 | [docs/PORTING.md](docs/PORTING.md) | the manual: every part of the game, what the original does, how the port was checked |
 | [docs/PORTING_PC.md](docs/PORTING_PC.md) | the PC manual: Windows, the Vulkan renderer, wheels and pads |
+| [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | the code's map: the folders, how the parts talk, where to change what |
 | [docs/specs/](docs/specs/) | plain-language descriptions of how the game behaves |
 | [docs/MULTIPLAYER.md](docs/MULTIPLAYER.md) | the multiplayer, step by step, its security model and its protocol |
 | [docs/MODS.md](docs/MODS.md) | for players: mods as archives in the game's `Mods` folder |
@@ -210,6 +213,8 @@ empty `PitCrewDir=` brings back the game's still crew.
 | `packs/wheels/` | the steering wheel bases the port recognises and what their makers publish: torque, rotation, drive (`packs/wheels/README.md`) |
 | `docs/` | the manuals and the specifications |
 | `tools/` | the physics test bench, the build check, the smoke run, analysis scripts, the telemetry plugin for the real game |
+
+The code's own map, family by family: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 
 ## A problem? Open an issue
 
@@ -240,28 +245,37 @@ payment, and it gives the project more time.
 
 ## Licence
 
-The game engine, `rfpc.exe` and everything in this repository unless a file says otherwise, is free software:
-GPL-3.0-or-later ([LICENSE](LICENSE)), with the additional terms of [NOTICE](NOTICE) (GPL section 7): keep the mention
-"Open-rFactor, by retromodding90" and the address of this repository in the notices a copy shows and in its
-documentation, and mark a modified version as different from the original. Third-party components and their licences:
+The game engine, `rfpc.exe` and everything in this repository unless a file says otherwise, is free software under
+the Mozilla Public License 2.0 (MPL-2.0, [LICENSE](LICENSE)) from version 0.8.1 on; the versions up to 0.8.0 stay
+under the GPL-3.0-or-later they were published with. Every file of the engine, changed or not, stays under the MPL-2.0
+with its source. The licence gives no right to the project's name ([NOTICE](NOTICE)): a copy keeps the mention
+"Open-rFactor, by retromodding90" and the address of this repository in its notices, and a modified version says that
+it is modified and by whom, and is not presented as Open-rFactor. Third-party components and their licences:
 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md); the builds carry them in `licenses/`. The packs keep their own
 licences: [packs/pitcrew/LICENSE.md](packs/pitcrew/LICENSE.md) (CC0 1.0 and CC-BY),
-[packs/weather/LICENSE.md](packs/weather/LICENSE.md) (GPL-3.0-or-later),
-[packs/steering/LICENSE.md](packs/steering/LICENSE.md) (GPL-3.0-or-later) and
-[packs/wheels/LICENSE.md](packs/wheels/LICENSE.md) (GPL-3.0-or-later).
+[packs/weather/LICENSE.md](packs/weather/LICENSE.md) (MPL-2.0),
+[packs/steering/LICENSE.md](packs/steering/LICENSE.md) (MPL-2.0) and
+[packs/wheels/LICENSE.md](packs/wheels/LICENSE.md) (MPL-2.0).
 
 The launcher, `Open-rFactor.exe`, Car Tool, `cartool.exe`, and the dedicated server, `dedicated.exe`, are closed
 software, free to use and to share unchanged (their licence is in the release's
 `licenses\Open-rFactor-launcher-LICENSE.txt`). The website, its logo and its screenshots are not under the
-GPL: their author keeps every right to them (each picture is named in
+MPL: their author keeps every right to them (each picture is named in
 [media/LICENSE.md](https://retromodding90.github.io/Open-rFactor/media/LICENSE.md)).
 
 ## Credits
 
 - **Pit crew** (`packs/pitcrew/`): a mechanic made of MakeHuman assets (MakeHuman Team, Joel Palmius, culturalibre
-  after kveidem), CC0 1.0; coveralls "Elvs Male Coveralls 1" by Elvaerwyn (MakeHuman community), CC-BY. The crew sets,
-  their fitting and animation: the Open-rFactor contributors.
-- **Rain and thunder** (`packs/weather/`): recorded by retromodding90, GPL-3.0-or-later.
+  after kveidem), CC0 1.0; coveralls "Elvs Male Coveralls 1" by Elvaerwyn (MakeHuman community), CC-BY; the wheel gun,
+  "[Impact Wrench](https://sketchfab.com/3d-models/impact-wrench-6693cde3a0fc424dbacedf85e474eab3)" by Wilbruh,
+  [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) (converted, scaled and fitted to the hand, in the car's
+  colours). The crew sets, their fitting and animation: the Open-rFactor contributors. Some of the `gt` crew's
+  movements are retargeted from motion capture (the capture data is not in the sources): "The 100STYLE Dataset" by
+  Ian Mason, Sebastian Starke and Taku Komura ([zenodo.org/records/8127870](https://zenodo.org/records/8127870),
+  [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/); Neutral_FW, Neutral_FR, Neutral_ID; retargeted to the
+  mechanic, feet planted, retimed, cut and blended) and the CMU Graphics Lab Motion Capture Database (the data used in
+  this project was obtained from mocap.cs.cmu.edu; the database was created with funding from NSF EIA-0196217).
+- **Rain and thunder** (`packs/weather/`): recorded by retromodding90, MPL-2.0.
 - **The cars' steering** (`packs/steering/`): figures of the real cars, cited from the pages its README lists.
 - **The wheel bases** (`packs/wheels/`): their makers' figures and USB identities, cited from the pages its README lists.
 - **Logo and screenshots**: retromodding90 (the screenshots come from the trailer of the port, and from a PS Vita).

@@ -1,4 +1,5 @@
-# SPDX-License-Identifier: GPL-3.0-or-later
+# SPDX-License-Identifier: MPL-2.0
+# Copyright (c) 2026 retromodding90 and the Open-rFactor contributors
 """Checks that a translated part of a document kept what a translation must not change.
 
     python -I tools/translation_check.py OLD NEW [--chapters 1-10] [--range A-B] [--old-range A-B --new-range C-D]

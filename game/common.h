@@ -1,13 +1,19 @@
-/* SPDX-License-Identifier: GPL-3.0-or-later */
+/* SPDX-License-Identifier: MPL-2.0 */
+/* Copyright (c) 2026 retromodding90 and the Open-rFactor contributors */
+/* The helpers every file of the port shares (common.c): the room for a path, the heap and its allocations, the texts'
+   and names' helpers, the units the game converts with. */
 #pragma once
 
 #include <ctype.h>
 #include <limits.h>
+#include <stdarg.h>
 #include <stddef.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+
+#include "textspan.h"
 
 /* The room for a path the port keeps or builds (bytes, the final 0 included): a game folder deep in a PC's disk and a
    mod's longest relative path both fit (Windows names a path in up to 260 UTF-16 units, which UTF-8 may write longer).
@@ -17,7 +23,7 @@
 
 /* A number read from a file as a float, made an int as the game's x86 code makes it (its truncating conversion): the
    value truncated toward zero, and for a NaN or a value outside int's range the processor's "integer indefinite",
-   INT_MIN, where C leaves the conversion undefined (found by the CI's fuzzing of the AIW reader, 4 December 2026). */
+   INT_MIN, where C leaves the conversion undefined (found by the CI's fuzzing of the AIW reader). */
 static inline int file_ftoi(float f) {
     return f >= -2147483648.0f && f < 2147483648.0f ? (int)f : INT_MIN;
 }
@@ -35,6 +41,11 @@ static inline int file_ftoi(float f) {
    or mem_try and its refusal handled by the caller (PORTING "The newlib heap, decoding and raising the textures"). */
 void *xmalloc(size_t size);
 void *xrealloc(void *ptr, size_t size);
+/* A list that grows: room for `need` items of `size` bytes, its capacity doubled (from 16) in one block, the new items
+   zeroed. The list as it was when the heap has no room (*cap unchanged). */
+void *list_grow(void *items, int *cap, int need, size_t size);
+/* 1 when the list p (capacity cap) holds `need` items, growing it if needed; 0 when the heap has no room. */
+#define LIST_ROOM(p, cap, need) ((need) <= (cap) || ((p) = list_grow((p), &(cap), (need), sizeof(*(p))), (need) <= (cap)))
 /* malloc for what a load can do without: 0, and the refusal noted under `what` (mem_fail), when the heap has no such
    block or when a block of 64 KiB or more would leave the heap less than its floor (mem_floor, 4 MiB on the console:
    what xmalloc's callers still need). mem_room: the same test without taking the block. */
@@ -68,14 +79,53 @@ void mem_set_log(void (*fn)(const char *what, size_t bytes, int kind));
 void mem_reserve(size_t bytes);
 unsigned mem_fail_count(void);
 char *xstrdup(const char *text);
+/* A copy of a text in a block of its own (malloc): "" for no text, 0 when the heap has no room. */
+char *str_dup(const char *text);
 void str_tolower(char *text);
 void str_copy(char *dst, size_t dst_size, const char *src);
-/* A speed of the rules in km/h as the game keeps it in m/s (sub_489470: the lane's limit Vp, flt_9D4B6C): the km/h
-   times 0.2777777777777778 in double, stored as a float. 80 km/h gives 22.222221 m/s, one float under 80 / 3.6f
-   (22.222223). spec_commandes 23.4. */
+/* A speed of the rules in km/h as the game keeps it in m/s (the lane's limit Vp): the km/h times 0.2777777777777778 in
+   double, stored as a float. 80 km/h gives 22.222221 m/s, one float under 80 / 3.6f (22.222223). spec_commandes
+   23.4. */
 float game_kph_ms(float kph);
 int str_eq(const char *a, const char *b);
 char *str_trim(char *text);
+/* Texts. str_ends_ci: 1 when s ends with tail, case aside (tail may be all of s). str_has_ext: 1 when name ends with
+   ext, case aside, with something before it. str_contains_ci: 1 when needle is in hay, case aside (0 for no hay).
+   str_copy_n and str_eq_n_ci: textspan.h. str_unquote: a value trimmed, then within its first pair of double quotes
+   when it opens with one (its first 255 bytes read). skip_blanks: past spaces and tabs. text_next_line: the line at p
+   into out (cut to cap, its end "\r\n", "\r", "\n" or none left out), and where the next one starts. text_appendf:
+   printf at out + at within cap, the new end; cap once the text is full (what does not fit is lost). */
+int str_ends_ci(const char *s, const char *tail);
+int str_has_ext(const char *name, const char *ext);
+int str_contains_ci(const char *hay, const char *needle);
+void str_unquote(char *dst, size_t cap, const char *src);
+const char *skip_blanks(const char *p);
+const char *text_next_line(const char *p, char *out, size_t cap);
+size_t text_appendf(char *out, size_t cap, size_t at, const char *fmt, ...);
+/* v with a comma every three digits, as the game writes its revs and its setup's values (8500 is "8,500"), cut to
+   cap. */
+void format_thousands(char *out, size_t cap, int v);
+/* A module's line for its log (the va_list of its own say(fmt, ...)): the text of fmt and its arguments, cut to cap
+   bytes (the final 0 included, at most LOG_LINE_MAX), handed to sink; nothing when the module has no log. */
+enum { LOG_LINE_MAX = 1024 };
+static inline void log_vline(void (*sink)(const char *line), size_t cap, const char *fmt, va_list ap) {
+    char line[LOG_LINE_MAX];
+    if (!sink) return;
+    vsnprintf(line, cap < sizeof(line) ? cap : sizeof(line), fmt, ap);
+    sink(line);
+}
+/* qsort's comparisons: of char arrays (texts) without case, of pointers to texts without case, of uint64_t, of the
+   first float of each element. */
+int cmp_text_ci(const void *a, const void *b);
+int cmp_text_pointer_ci(const void *a, const void *b);
+int cmp_u64(const void *a, const void *b);
+int cmp_first_float(const void *a, const void *b);
+/* 1 when (x, y) is in the rectangle at (rx, ry) of rw x rh (an empty rectangle holds nothing) */
+int point_in_rect(int x, int y, int rx, int ry, int rw, int rh);
+/* the same for a rectangle of floats (as drawn; an empty one holds nothing either) */
+int point_in_rect_float(int x, int y, float rx, float ry, float rw, float rh);
+/* 1 when the n bytes at p are all zero (a key, a tag or a secret never set); every byte is read, whatever it finds */
+int bytes_all_zero(const uint8_t *p, size_t n);
 /* Names at the file systems' boundary (spec_langue 3.3). The game's paths are ANSI bytes (Windows page 1252: a GDB's or
    a dictionary's text, a name typed in its code page 850 and handed to Windows as it is); the port's file systems take
    UTF-8 (the Vita's, the PC's). str_ansi_to_utf8: page 1252 to UTF-8. path_to_system: a path as the platform hands it

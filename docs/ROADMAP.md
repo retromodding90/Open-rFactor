@@ -224,6 +224,7 @@ The port draws an animated crew from the crew sets it ships in `packs/pitcrew/` 
 crew (a port feature)"): the game has none, so each item below is the port's own work, with the game's rule where the
 game has one. A change to the pack of `packs/pitcrew/` keeps its licences and credits (`packs/pitcrew/LICENSE.md`).
 
+
 ### The animated crew's cost on the console
 
 Labels: Vita
@@ -234,11 +235,55 @@ GPU per crew in view: manual, "Animated pit crew (a port feature)", its "Cost").
 lines on a console with the player's crew, then with `~AI Pit Crews` 1 while a full field stops, and choose the Vita's
 values of both lines from the figures.
 
+### The wheel gun's memory in the launcher
+
+The wheel gun of 7 December 2026 (manual, "The wheel gun: a cordless impact wrench in the team's colours"): on the
+PC its own material adds a third coloured map a car (1024 a side with its levels, 5.3 MiB), which the launcher's
+estimate of `~Pit Crew Team Colours` (two maps a car, `platforms/pc/launcher/settings.c` `mem_crew`) does not count
+yet. On the Vita the gun is 2,175 triangles (its socket kept whole), against 249 for the old one.
+
+### The GT crew: what is left
+
+Labels: pit crew
+
+The census of 11 December 2026 (manual, "The sixth review (11 December 2026)") counts, at Brianza and Le Mans and on
+the author's GTPC stop at Brianza_ItalianGP, no man against another and no object against a man deeper than 2 cm, no
+two men nearer than 0.6 m and no man against his own car; no foot on the fast lane at Brianza and Le Mans. Left: two
+contacts at that line at Brianza (the old front wheel lying by the far gun man's shin once he is done, 20 mm a frame;
+the board's pole and the near gun man's arm on his way to his second wheel, 19 mm); on the author's stop the box's
+lane edge is 2.25 m from the car's middle: the men are kept off it at their wheels and in their waits (manual, "The
+fast lane's edge kept (11 December 2026)"), but the far side's wheel men's arms still reach 0.18 m past it as they
+come round the car's tail on their walk out (129 frames), their way along that strip to be made again nearer the car.
+Through a long repair the wheel men stand by the car once their wheels are done: their walk home with the old wheels
+is made for the stall empty (the far side's crosses it), so going home early as the jack and fuel men do needs their
+walks made again for the car still there, and coming out again for the release. The
+damage crew's rounds on the pieces, the board man's guide and hold and the men's work at the wheels are still the
+generator's own keyed poses over the captures' walks and idles (a third of the author's stop's frames, measured on
+the clips); remaking them from captures of such work under a licence the set may carry (CMU's, CC0 or CC-BY) is the
+next step against their stiffness. The windscreen man has no window on 16 GTPC cars whose screen the port measures
+narrower than 0.8 m (Group C cars): a rule down to 0.7 m and 0.45 m² would take them all, once its cloth on them is
+looked at. Each needs its clips made again, then a new census.
+
 ### More crew sets
 
-A historic crew, and a stock-car stop whose two changers cross from the right side to the left one (the clips the
-current sets were made from have none). A new set needs only its folder, `crew.ini` and its models (their format:
-manual, "Animated pit crew (a port feature)"); a new step or role kind needs `crew.c`.
+Since 11 December 2026 the pack holds the `gt` set alone, which serves every car (manual, "One crew set for every
+car"): the open-wheel and stock-car sets of 23 November were taken out, and the generator of `tools/pitcrew/` is to make
+their own again (an open-wheel stop with its lollipop man and the tyres changed during the refuelling, a stock-car stop
+whose two changers cross from the right side to the left one), then a historic crew. What the `gt` set does on the
+other kinds meanwhile (measured on 11 December 2026, Brianza_JR, the player's stop with fuel and four tyres; the
+author kept it for 0.8.1):
+- the stops are longer than with the old sets, by the GT order (`TyresAfterFuel`): an open-wheeler (FormulaIS) 22.5 s
+  against 12.9 s, a stock car (NSCRS) 25.0 s against 17.6 s;
+- on an open-wheeler the air-jack man's place, behind a GT's long rear overhang, falls on the near rear carrier's
+  (up to 136 mm through each other), and he stands idle with his lance on the ground through the fuelling;
+- on an open-wheeler the fuel man's way out of the garage crosses the near gun man who waits there (230 mm);
+- on every kind, GT included: the near gun's socket stops 130 to 185 mm short of the nut, and with `TyresAfterFuel`
+  the windscreen man never wipes (his window in `crew_jobs.c` `screen_segments` closes when the far wheel men come
+  out during the fuelling);
+- in the crew's close test views (`crewpics=`) the FormulaIS's rear and the NSCRS's body are not drawn, with the old
+  sets too: to find (the camera or the car's parts). A new set needs only its folder,
+`crew.ini` and its models (their format: manual, "Animated pit crew (a port feature)"); a new step or role kind needs
+`crew.c`.
 
 ## Sessions
 
@@ -341,7 +386,7 @@ not widths, so they are for both machines (the Vita's float code was kept to the
   first object's distance stored as a float (the port: from the car's origin, `race.c`'s direction).
 - **Autopit's pull towards the stall**: the nearest waypoint's perpendicular alone (the port interpolates it with the
   neighbour's as the half offset).
-- **The lane worker's wave** (`race.c` `aid_context`): the game tests its float time + the float 0.1 against the
+- **The lane worker's wave** (`race_control.c` `aid_context`): the game tests its float time + the float 0.1 against the
   clock's float, the port counts the time since; the stall's heading from its matrix (`sub_60BE80`), the port's from
   its yaw.
 - **Brake Help's V_ref**: the game interpolates whatever the neighbour's speed (the port's profile gives -1 where it
@@ -510,6 +555,38 @@ rule (125 to 142 s instead of 115 s). Decide whether the port's profile (manual,
 an AIW without the slots' branches: the real game and the port's choice", `park_speed`) should also stop a car behind
 a car standing in its way, and check how the real game's AI behaves there on a track whose slots have their branches.
 
+### The queue under a caution: what the real game does with a car out of the pits and a broken car
+
+Left by the places kept in the queue (11 December 2026, below in "Done"; manual, "The places kept in the formation's
+queue and behind the safety car"). The port now gives a car out of the pits under a caution the safety car's counter
+and, with `~Queue Places Kept`, its place in its file by its place on the track and its next crossing; the spec's rule
+(`spec_safetycar.md` §3.5.1) puts it at the tail without the status 10 and takes its next crossing back, so the cars it
+came out ahead of pass it (`spec_peloton.md` §4.13, the state 22) and then it runs at 2 Vf through the queue. Record the
+real game in the same case (Mills_Long, F1 2000, a car stopping during a caution) to tell whether the choice should be
+a plain correction. Record also a car broken in the queue (ai12 at 6 m/s held four cars for 75 s in the port): whether
+the game's t* (`spec_tick.md` §4.3, Vf for 2 s after a car joins the queue) lets the cars behind it pass each other as
+in the port (ai13 past ai14 at 20.6 against 5.2 m/s), and whether they ever pass the broken car.
+
+### Online: a client's own rules of the queue
+
+Since protocol 24 a client's "Stay Behind" message, its reminders and the guide's chevron name the car the server's race
+control gives its driver (manual, "The places kept in the formation's queue and behind the safety car"). Its own rules
+of the queue (`race_stewards.c` `queue_judge`: "Warning: Driving Too Slow", "Driving Too Slow Under Yellow", the move to
+the tail, the passes' penalties) still judge its car against its own queue, which holds its car alone behind the safety
+car: in the tries, "Warning: Driving Too Slow" while it kept its place behind its car. Judge them against the server's
+car (its gap along the lap; no lap counter of the client compared with the server's), and decide with the real game
+where a client's tail move and penalties are decided (the server's queue moves no car on a client's word).
+
+Seen again on 11 December 2026 (a hosted server, 5 AI cars, two clients at the back): the guide right in the formation
+lap and under the safety car in single file, a client behind the other client included, while the clients still read
+"You Are Ahead Of The Car You Should Be Following", "Driving Too Slow" or "Moved To End Of Line" from their own
+rules. Two more points from those tries:
+- a client whose car stood still from 313 s on stayed in the server's queue, and the client behind it was told to
+  stay behind it, so stopped too: check with the real game whether a car that stops leaves the queue;
+- on a dedicated server a passed vote to add AI cars (`/callvote add5ai`, the practice) added none (the field kept
+  the two clients): `race_results.c` `race_can_add_ai` asks `cars - 1 < ai_capacity()`, and the dedicated server's
+  AI capacity is probably set at the track's load without AI cars (not confirmed).
+
 ### The port's force feedback: what a wheel must confirm (PC)
 
 Labels: PC, code
@@ -563,6 +640,17 @@ horn does not sound; the monitor can be paused after the green and even before i
 "Suspended" ("Suspendu", picture of a practice); the limiter never switches off by itself, but with the Autopit aid the
 AI drives the car in the pit lane only and, out of it, gives it back to the player with the limiter switched off.
 
+### A MAS not found: the game stops reading the scene
+
+Read on 7 December 2026 (manual, "The scene's window without a bound, and its keys as the game reads them";
+`spec_shared.md` §2.2): when a `MASFile=` line of a scene (a car's GEN, a track's SCN) names an archive the game cannot
+open, `sub_5D0470` fails and `sub_5E0AF0` returns at once: nothing after that line is read, and the scene file's load
+fails (`sub_5E0FF0`); the game's log says "Could not locate MAS file" and "Error opening MAS file". The port still reads
+the scene without that archive (the log names it, one line a car). To do: what the game shows then (a car without its
+model, a track that does not load, a box), seen in the real game with a GEN or SCN whose `MASFile` names a missing
+archive, then the same in the port. Also left there: `Instance=` and a few other keys of a GEN are still found anywhere
+in the line (`spin_gen.c` `parse_gen`); `MASFile` and `MeshFile` are read as the game (`gen_key`).
+
 ## Menus
 
 Labels: menus
@@ -574,7 +662,7 @@ Labels: menus
 The rows' "Custom" (Perso) and the first drag: done (27 November 2026, below in "Done"). Left: the estimates' model.
 The user's pictures of the real game (27 November 2026, Brianza_JR, the car not named): 250 km/h, 1.15 g and 10.62 s
 from 0 to 150 km/h at the page's opening, 266 km/h, 1.15 g and 11.32 s once the gear bias is at its far right. The
-port's texts come from its own estimate on the prepared car (`physics.c` `phys_estimate`; the rF3: 193 km/h, 1.34 g,
+port's texts come from its own estimate on the prepared car (`physics_ai_caps.c` `phys_estimate`; the rF3: 193 km/h, 1.34 g,
 11.31 s, then 228 km/h, 1.34 g, 11.38 s). The game's procedure is read (`spec_garage_moniteur.md` §5.5: the midpoint
 integration, the 0.135 m/s steps, the lateral g on a 100 m radius); port its model of the car on the garage's current
 settings (`sub_5B4910`: the driving force of the best gear, the engine's table `sub_5A9E80`, the wings, fenders and
@@ -602,7 +690,7 @@ every view's (the game's rule)"). Left:
 Labels: menus, game difference
 
 The port's showroom draws a car part when its LOD range holds the turntable's distance (5 m, 0.5 to 20 m with the
-mouse), the view's `LODMultiplier` left out (`spin.c` `draw_pass`). The game's formula multiplies LODIn and LODOut by
+mouse), the view's `LODMultiplier` left out (`spin_showroom.c` `draw_pass`). The game's formula multiplies LODIn and LODOut by
 the view's multiplier (`spec_modeles_voiture` 3.8.4, item 3: LODIn·g·m < d ≤ LODOut·g·m; the turbine pack's view has 10) and
 measures d from its own showroom camera. The test word `partsurvey` (5 December 2026) finds 24 parts of 20 Shift Street
 GEN outside their range at 5 m with no other level of their instance drawn: steering wheels (`SLR_SWHEEL.GMT`,
@@ -857,6 +945,26 @@ cars, and the sun drying the track (port choices)"; "Done" below). Remain:
 - the user's look and feel: a drying race at Brianza_JR and Sardian Heights from the cockpit and the TV cameras, the
   dry line's place, width and timing, and the shade drying later; the AI's back to its dry tyres in a long race.
 
+### The AI in the rain: the puddles and the wetter patches ahead (not measured)
+
+The author's report (5 December 2026): the AI does not seem more careful in the rain; there is a lot of understeer and
+many cars off the track. Read in the code, nothing measured or changed yet (the author's notes of 7 December 2026):
+- the AI's tyres feel the water under each wheel (`physics.c` `ai_tyre`: `~Standing Water`'s depth, `~Aquaplaning`,
+  `~Dry Line`'s wetness per wheel);
+- its speed tables (made again every 5.5 + 2r s, `phys_ai_second`) read only a mean wetness: what its wheels met over
+  its last lap (`ai.c` `line_wet_of`, `phys_ai_line_wet`); the rain line's place per point (`wet_k_at`) reads the dry
+  line's and the rain line's cells, not the water's depth;
+- the guess: the AI comes too fast to a puddle or a patch wetter than its mean, hence the understeer, the aquaplaning
+  and the exit. A port choice that read the water on its line was tried and not kept (manual, "Standing water, puddles
+  and aquaplaning (port choices)", its AI over the race); the game's own reference: the AI about 14 % slower in the
+  corners and its laps about 7 % slower in the rain (rF3, Brianza_JR; manual, "AI: rain tyres at a stop (the port's
+  choice ~AI Weather Tyre Stops)").
+
+To do, in this order: measure first (a race in the rain with 10 to 20 AIs over 10 laps, Brianza_JR or Mills_Long,
+`weather=6`: the exits, the spins, the front's slip angle against its aim), with the port's choices on and against the
+game's rules (`~Standing Water` 0, `~Aquaplaning` 0, `~Dry Line` 0); then, only if the measures call for it, the water
+ahead in the AI's tables. Left until after 0.8.1 (the author's decision, 11 December 2026).
+
 ### Telemetry for SimHub and other tools: the wheels' LEDs, dashboards, motion (PC)
 
 Labels: PC
@@ -922,6 +1030,39 @@ tables are made most often. What it lacks before it can be the Vita's value: the
 painted clouds and, at night, its stars: a cheap cloud layer (the dynamic sky's flat middle and high layers of
 `~Sky Cloud Layers` 0, without the march) and the stars.
 
+## PC renderer
+
+Labels: PC
+
+### A Direct3D 11 renderer for the PCs without Vulkan 1.3
+
+Labels: PC
+
+Many players write that the port does not start on their PC, and many of them still play the real game because they
+cannot change their computer. The PC build needs Vulkan 1.3 (the launcher checks it: `platforms/pc/launcher/gpu.c`),
+which older graphics cards and drivers never got (NVIDIA's GTX 400 and 500 and AMD's HD 5000 and 6000 never had
+Vulkan; Intel's graphics before 2015 have none on Windows). A Direct3D 11 renderer beside the Vulkan one, behind the
+same `game/gfx.h`, would let them play: Windows 7 and later, feature level 11_0 first. Direct3D 12 would not help: it
+needs Windows 10 and the same generation of cards as Vulkan 1.3.
+
+What it needs (the author's request of 10 December 2026):
+
+- First, the figures: the launcher's start log names the card, its driver and the Vulkan version found, so that the
+  players who cannot start the port are counted. `rfpc`'s `log.txt` names them since 10 December 2026, with the
+  loader and its layers (PC manual, "The start's safety: Vulkan's layers, the exclusive full screen and the safe
+  start"), once the instance is made; the launcher's own log, for a PC where it is not, is still to do.
+- The textures: the Vulkan renderer reads its maps through one bindless table (the sun's cascades, the clouds' map,
+  the mods' set 1: `platforms/pc/src/vulkan`); Direct3D 11 has none, so its textures are bound to each draw (or
+  gathered in arrays), with the same pictures.
+- The programs: the port's own programs are GLSL written at run time (`vk_prog_glsl.c`, from the common program text
+  of `shaders.c`): the same text written as HLSL through its `#define`s; the mods' Direct3D 9 shaders (`.VSH`, `.PSH`,
+  read by `hlsl.c`) compiled by Direct3D's own compiler in its Direct3D 9 compatibility mode, with the game's
+  downgrade when one is refused.
+- The choice: Vulkan when the card has 1.3, else Direct3D 11, said in the start log and on the launcher's Graphics
+  page; the simulation lines identical with either renderer.
+- The same picture as Vulkan where the feature level allows it, measured on the smallest card it aims at; what a
+  feature level cannot draw named in the PC manual.
+
 ## Installer and launcher
 
 Labels: PC, tools
@@ -963,6 +1104,50 @@ writes the last session's time of the card by zone (`perf drive:`, PC manual "Th
 with the settings and the frame's target to a small file of its folder at the session's end, and the launcher shows it
 beside those settings and proposes the next lower step when the card's frame was longer than the target. Waiting for
 the user's choice (the target: the screen's rate or Max Framerate; the file `rfpc` would write).
+
+### The drawing's remaining costs
+
+Labels: PC
+
+Five performance passes are done (below in "Done"; PC manual, "The measure of the passes" to "The author's monsoon
+after the fifth pass"): the sky's march only where the sky shows, the track's merged draws grown to the frame, every
+pipeline made at the load, three cheaper versions for the low presets (`~Sky Cloud Definition`, `~Rain Splash
+Definition`, `~Wet Reflection Steps`), the opponents' sounds read with the session, the processor's time by function,
+the splashes and the rain's exposure on every core, the card awake for the first frames, the safety car loaded with
+the field, the port's choices read without the settings' table. What they left:
+- **The card in the author's monsoon** (his series on Barcelona_GP in the bench, 3,440 × 1,440, FSAA 8, Maximum, 9 AI
+  cars): 10.1 to 12.1 ms a frame, the 6.06 ms of 165 frames a second far off. The main view 6.8 to 9.5 ms, of which the
+  spray 0.7 to 3.6 ms (its even clouds of mist, shape 9, almost all of it: the fragments their quads cover layer over
+  layer, half of them with nothing to blend; PC manual, "The spray's cost, shape by shape"), the headlights' beams on
+  the surfaces 1.2 to 1.6 ms, the blended draws 1.0 to 1.3 ms; the beams in the air and the copies 0.8 to 1.1 ms. To
+  do: the spray in a picture of its own at a lower definition as a lower preset's choice (it changes the mist's edges:
+  never Maximum's), the beams on the surfaces in one pass per receiver (every beam's texture and response at once).
+- **The processor in the author's monsoon**: 7.1 to 8.0 ms a frame with 9 AI cars, 9.8 to 12.4 ms with 19 (the cars'
+  drawing, the sun's shadows, the beams on the surfaces, the splashes); the 6.06 ms asked are not reached. To do: the
+  drawing's logic split by pass so that the threads record it (`RecordThreads` records only commands already
+  resolved: PC manual, "The author's monsoon after the fifth pass").
+- **A session's start**: no frame of the race above 50 ms any more in the bench's runs; the card's warm-up costs 0.2
+  to 0.3 s at a session's start after the card fell asleep (PC manual, "The card awake for the first frames"), and the
+  field's vehicles are still found folder by folder at their first listing (`find_ci`, 0.44 s for the author's
+  series).
+- **The cars' models' load**: the author's journal, 10 models in 15.6 s at a first visit; the rain's exposure is now
+  made on every core (1.3 to 1.7 s a model of his series). To do: the models read on the worker threads.
+- **The cost model's Radeon 780M** (`tools/perf_model.py`, the ROG Ally X at 1,080p): 19 to 22 frames a second
+  predicted at High in the rain and the monsoon, where the author's Ally X shows 55 to 60 at High: the model scales the
+  RTX 4090's times at 1,080p, far from its peaks, by the ratios of the peaks. To do: the model compared with a measure
+  of the Ally X (its `perf drive` lines in a known scene) before any preset's value is changed from it.
+- **Not measured:** the menus, the showroom, a full grid (40 cars), the replays, a multiplayer race on the machine
+  itself; each cheaper version's cost alone (only the presets' whole sets were measured); the cost model's
+  predictions (`tools/perf_model.py`: an RTX 5070 at 4K, the Intel UHD Graphics 610 at 1080p) with the new choices.
+- **The loads:** a track's load takes about 1.3 s at Brianza_JR, as before; its reading 299 ms, of which zlib's
+  inflating 278 ms on one thread, then the programs about 206 ms and the waits for the pipelines' threads about 213 ms.
+- **Tried and left:** the frame recorded by 4 or 8 threads (`RecordThreads`: slower, a frame of 165 ms), the splashes'
+  work spread over every core in fixed shares (slower in the rain: −5 to −16 % at the lowest preset, −1.5 to −2.7 % at
+  Maximum; taken as they come it is faster: PC manual, "The splashes' work on every core"), the splashes in a picture
+  of one sample and worked out ahead on the threads (PC manual, "The splashes in a picture of one sample"), the
+  fragments that change nothing discarded in the mist, the spray and the beams (PC manual, "The author's monsoon after
+  this pass"), the spray's faint fragments left out (−0.4 to −1.5 ms, the picture changed) and its program of its own
+  (no gain: PC manual, "The spray's cost, shape by shape").
 ### Mod archives: what remains
 
 Labels: PC, tools
@@ -973,24 +1158,30 @@ archive does not get yet:
 - **The PS Vita page** (PC manual §40.9) copies the copy's folders, not its `Mods`: an archived series or track is
   neither listed nor taken to the console. To do: list the archives' series and tracks, copy the `.zip` files (the
   Vita reads zip only) into the folder's `rfvita/Mods`.
-- **The menus of a series' archive at a change of series** (manual, "Mod archives (port choice)", its conflicts, and
-  "Change of series (port choice)"): the series' archive is chosen at the start with the profile's series, before the
-  menus read `UI.OSC` and its MAS files; a series chosen later in the menus reads again the catalogue, the sounds, the
-  models, the MAS directories and, with `~Series Refresh`, the shaders (see "Done"), not the menus, which the game reads
-  once: with `~Mod Menus` 1 the menus of the start's series' archive stay for the run (the player's choice of 28
-  November being the game's menus, 0).
 - **A mod's `OptionsDir` read by the port before the game reads it** (manual, "Mod archives (port choice)", the menus):
   the game shows `LegalNotice.jpg` while it reads its menus, before the profile's mod is loaded, from `Config.ini`'s
   `OptionsDir`; the port shows it after, from the rFm's (SSTR's `UIData\Shift_Street\`). The player decides later
   what the port should do with a mod's `OptionsDir` (its credits, pictures, dictionary). The rFm files are read once too: an archive whose rFm would
   replace another archive's rFm file of the same path is not read again either. To do, if the player wants it: the
   menus made again at a change of series (the shaders are, `~Series Refresh`).
-- **A VEH's `.sfx` and `.cam` found 8 folders up at most** (`fsutil.c` `walk_find`, `sound.c` `car_sfx`, `race.c`
+- **A VEH's `.sfx` and `.cam` found 8 folders up at most** (`fsutil.c` `walk_find`, `sound.c` `car_sfx`, `race_cameras.c`
   `load_vehicle_cams`): the game finds them from the VEH's folder up to `VehiclesDir`, without a limit. No car of the
   installations at hand needs more (SSTR's deepest VEH lies 11 folders down, its files 4 above it), as the race model's
   10 did before ("A mod's cars surveyed one by one", manual).
 - **The choice in a profile**: `~Mod Archives` is read at the start, before a profile (its `rfvita_options.ini` comes
   too late): on the Vita only the machine's value counts.
+
+### Mod menus: names the game does not know
+
+Labels: menus
+
+A gizmo whose class name the game does not have (Shift Street's `APP_SLIDER_GAMEOPT_CH_AIDRIVERAGGRESSION`) is left out
+of its page in the game ("undefined gizmo type", spec_pages_osc 1.6); the port gives an unknown slider or check box a
+generic entry that does nothing (`settings.c` `settings_find`). Before leaving such names out, the game's 25 sliders and
+check boxes the port still reads generically need their rules (the driving aids' boxes, `FreeDrivingViews`,
+`RaceCast_Authenticated`, the force feedback's springs, damper saturation and input max, the race length sliders, the
+replay's position), or the port must know every class name. The other mods' menus (GTPC, RallyWorld, OrF_Historic,
+F1 2000) may name more.
 
 ### Car Tool: create a car
 
@@ -1021,6 +1212,373 @@ the version the build uses, checked by its SHA-256 as the other dependencies are
 
 Items closed since the roadmap was written, with where their evidence is, so that no one opens them again.
 
+- **The water on the track the same at every Track Detail** (11 December 2026, the author's notes of 7 December 2026;
+  manual, "Standing water, puddles and aquaplaning (port choices)", its roofs). `~Rain Shelter`'s roofs and
+  `~Sun Drying`'s shade come from every instance of the scene, whatever the profile's Track Detail (an instance the
+  setting leaves out is read for the water map alone), so the grip never depends on a graphics setting; before, the
+  map kept the Track Detail of the track's first load. Mills_Long: the map's file byte-identical at Track Detail 0 and
+  3. `WATER_VERSION` 7.
+- **The places kept in the formation's queue and behind the safety car, and the guide to the car to follow** (11
+  December 2026, the author's notes of 7 December 2026; manual, "The places kept in the formation's queue and behind the
+  safety car"). The formation and the safety car keep the mod's pace (the author's decision: `FormationSpeedKPH`, the
+  game's rule); a car far behind its place speeds up by the game's law (0.2 m/s a metre of gap). New port choices (PC
+  and Vita 1, hidden in the launcher): `~Queue Places Kept` (in the formation no car of a later grid place ahead of its
+  row partner, the player's car included: with the player on pole 0 passes and 0 rows against 2 by the game's rule),
+  `~Safety Car Pickup` (the safety car out of its lane picks the queue up at once, 21 to 25 m ahead of the head, where
+  the head crawled at 17 km/h for some 125 s reading it a lap behind) and `~Formation Guide` (a green chevron over the
+  car the player must follow). A port bug corrected: a car's place in the queue a lap low for the rest of the tick of
+  its line crossing (its followers at the law's floor for a tick). A car out of the pits under a caution takes the
+  safety car's counter and, with `~Queue Places Kept`, its place in its file by its place on the track (it ran at 2 Vf
+  through the queue: 8 passes in the first races, none since). Online (protocol 24): the server's race control tells
+  each driver the car he follows, which a client's message and chevron name; the server had left every remote
+  driver's car out of the formation's files (corrected).
+- **Online: the server's weather for a race's joiner, and the start when every driver is ready** (11 December 2026,
+  the author's notes of 7 December 2026; `docs/MULTIPLAYER.md`, "The time of day and the weather: always the
+  server's (11 December 2026)" and "The start when every driver is ready (11 December 2026)"; manual, "Multiplayer:
+  the race's joiner and the start when every driver is ready"; protocol 23). A driver joining during a race was
+  refused a car, as in the game, and then sent nothing: he watched an empty track under his own weather (the server
+  raining, his sky dry); he now gets the cars and the server's weather (81 s to 561 s compared, 0 different). The
+  dedicated server began a race's procedure at its load (its lights at 3 s): it follows the game's 32 or 35 s. New port
+  choices `~MP Ready Start` and `~MP Ready Countdown` (PC and Vita 1 and 90 s): a READY button on the monitor and grid
+  pages (in the title bar's middle: the track's name and LEAVE TRACK kept), the start when every driver is ready, a countdown set on the host's page and the launcher's Dedicated page,
+  the late ones disqualified in their garages; a joiner during the countdown gets a car; the wait survives a host
+  migration; tried game-hosted, dedicated and with the server passed during the countdown.
+- **The GT pit crew's sixth review: his own repair stop** (11 December 2026, the author's review; manual, "The GT
+  set's windscreen, air jack and damage crews", its part "The sixth review (11 December 2026)"). On his GTPC stop at
+  Brianza_ItalianGP (a repair of 79.26 s): the board over the mark before the car stands, the new pieces held by their
+  edges, the old ones off and away first, the men at work through the game's whole repair time and home before the
+  release, a piece hanging half torn off taken off, the windscreen man only on a glass measured beyond doubt, every
+  man breathing, his waits alive, his head on his work and turned to a man of his crew coming by or to his car coming
+  in or leaving, the corner men out of the wheel men's ways. The game's repair length is read and never changed; the
+  minimum stop is main's (no stop longer: Brianza, Le Mans and his stop's lengths as before). By the census no man in
+  another and no object in a man deeper than 2 cm in any crew of Brianza and Le Mans nor on his stop (5 and 8 there on
+  main, 174 and 160 mm), no two men nearer than 0.6 m (5), the far side's men 0.18 m past his box's lane edge at most
+  (0.77 m), frozen frames in the men's work as drawn 0.3 % (1.9 %).
+- **The GT pit crew's fifth review: no man in another, never on the fast lane, every crew measured** (11 December
+  2026, the author's review; manual, "The GT set's windscreen, air jack and damage crews", its part "The fifth review
+  (11 December 2026)"). By places, ways and who waits for whom (the far side's gun man first, the board man farther
+  out, the windscreen man's way ahead of the others', the fuel man farther back, the near carrier's rear wheel 8 cm
+  farther behind its hub) and the port's steps out of a car's way: in every crew of Brianza and Le Mans no man against
+  another and no object against a man deeper than 2 cm (4 and 17 lines at Brianza, 2 and 41 at Le Mans before), no two
+  men nearer than 0.6 m (16 and 14), no frame on the fast lane (85 at Le Mans); Le Mans's crews 2 to 5, which had not
+  been posed, measured; and no man against his own car (the board man of Le Mans's crew 2, 284 mm before: a car
+  coming in too fast to stop at its mark is looked at as far as 1.5 g stops it, the men stepping out of its way at
+  a run and keeping to the place they chose). The stops' lengths, the lift, the wheel's pace and the walks
+  unchanged; the men's sheets of three stops, each man alone every 0.5 s, seen from where nothing stands between the
+  view and him.
+- **The start's safety: the exclusive full screen, the overlays and a safe start** (10 December 2026, the repository's
+  issue 6; PC manual, "The start's safety: Vulkan's layers, the exclusive full screen and the safe start"). A player's
+  0.8.0 closed right after setting the exclusive full screen's display mode, before Vulkan wrote a line: a crash in the
+  loader, the driver or an overlay's layer. `log.txt` now names the loader, each implicit layer, the card and its
+  driver, and each Vulkan step of the start, and the crash report names a layer at fault. The exclusive full screen
+  sets its display mode once Vulkan has shown its first picture (the same mode, Alt-Tab and its return as before), and
+  the swapchain is asked as the overlays expect it. A game that crashes at its start is started once more by the
+  launcher without the overlays (and borderless), which keeps that when it works and says why ("Start without
+  overlays", the Graphics page); never a loop.
+- **What's new: every change of a version, unfolded in the launcher** (10 December 2026, the author's wish; PC manual,
+  "The launcher's signed updates"). The window of a new version showed 12 lines at most per version. A version now also
+  carries its full list under its groups' titles (lines a launcher of 0.8.0 reads as comments, so it shows the same
+  file's 12 lines without a fix); "Show all changes" unfolds it in the window, "Show fewer" folds it back. The signing
+  tool refuses a news file either launcher would have to fix and keeps the newest full lists while the file has room;
+  the release's page shows the English full list. 0.8.1's news carry 12 lines and a full list of 51 changes in 10
+  groups, in English and French.
+- **Every series listed, and the multiplayer's pages as the game's** (10 December 2026, the repository's issue 5; manual,
+  "Multiplayer: the pages' options as the game's (issue 5)"; `spec_multijoueur` §3.9). The port listed 32 series at
+  most: the game's list has no bound, and the port's (`RfmList`, the additional seasons, the launcher's Dedicated page)
+  now grows with the player's files. The rules page's three RaceCast rows edit `Multiplayer.ini` as the game (the
+  server says them in its log and refuses no one: RaceCast is gone), and the launcher's Dedicated page has them; the
+  server's monitor shows Next Session, Boot (a row chosen) and Add AI (under `Maximum AI`); the server list says the
+  picked server's session, laps, time, flags and series in the game's words and its twelve aid boxes show what that
+  server allows; the client's RACE SETTINGS gives the server's rules; SPECTATE edits `Spectator Mode`. The chat has no
+  `/addai` or `/bootai`, as the game's. Left open: the list's data rate and upgrade credits (not in the port's server
+  information), the pages the port does not open (`MPLOBBY_EXPANDED`, `MPLOBBY_ADVANCED_TAB`, `AUTOJOIN WAIT PAGE`) and
+  the closed services (RaceCast, matchmaker, friends).
+- **The categories of the Mods folder, and the tracks installed loose zipped** (10 December 2026, the author's wish;
+  `docs/MODS.md`, "The categories of the Mods folder"; manual, "Mod archives (port choice)"; PC manual, "The categories
+  of the Mods folder"). `Mods\Series` (a series or cars) and `Mods\Locations` (tracks only) are read as the top of
+  `Mods`, on the PC and the Vita: a name is one mod wherever it lies, so the order, the conflicts, the turned-off
+  archives and the cache do not change when a mod moves; a name in two places is read in the first of the top,
+  `Series`, `Locations`. In an Open-rFactor copy the launcher's start zips each track installed loose in
+  `GameData\Locations` that is not rFactor's own into `Mods\Locations` (checked file by file, then its loose files
+  deleted, track by track), and moves the zips and folders of the top of `Mods` into their category. The launcher's
+  pages, the dedicated server's, the multiplayer (its protocol unchanged), the installer and the Vita's folder follow.
+  The cars and series installed loose are left to the page's manual Tidy.
+- **The safety car in every session, parked at its place** (10 December 2026, the author's report: it appeared only in
+  the race; manual, "The safety car in every session (the game's rule)"; `spec_safetycar` §3.3.10). The game loads it
+  with the track in every game mode but the test day and parks it on `[AUX]` 1 at each session's start outside a race;
+  the port made it at the race only. It now stands at its place in practice, qualifying and warm-up, solid as in the
+  race, its lights off, the same car from the first practice to the race; a multiplayer server sends its states in
+  every session. It is there whatever the number of AI cars (the player alone, a server without AI: the AI's ticks run
+  for it alone, and a race alone gets its caution and its safety car), its nose exactly on `[AUX]` 1 as the game places
+  it (the car's origin stands behind by the nose's length: the 1.6 m seen). GTPC's safety car stays the rFm's Porsche
+  956 (`LM1982_pAG1.veh`), the game's choice.
+- **The safety car the game chooses: the mod's own pace car** (10 December 2026, the author's report on F1 (2000) v1.1
+  by RVR; manual, "Catalogue of the cars and tracks (13 November 2026)"; `spec_safetycar` §3.3.1, `spec_shared` §1.1.6).
+  The game's scan adds `|PACECAR` to the rFm's `Vehicle Filter`, so a mod's pace car is in its own list even outside
+  the filter, and sorts that list by "Category,Team"; the safety car is the rFm's `SafetyCar` in that list, else its
+  first. F1 2000, whose `AMG_SLK55.veh` is not installed, now has its Mercedes (`safety.veh`, Category `Pace Car`) as
+  in the real game, where the port took another mod's car; every other installed series keeps its safety car but the
+  Flat6 Series (its `EnduranceSeries_PC.veh` missing), which takes its own list's first instead of the catalogue's;
+  the cars each series shows are unchanged.
+- **The safety car's wheels follow its suspension** (10 December 2026, the author's report: it seemed to float over the
+  road; manual, "The safety car's wheels follow its suspension (the game's rule)"; `spec_safetycar` §3.3.2). Its
+  physics was an AI car's, but the port drew its wheels where its model has them, fixed to a body that moved on its
+  suspension. The game places every AI or remote car's wheels from its suspension, never testing the slot: the port
+  now draws the safety car's wheels as an AI car's, in a session, in a replay and online (its samples carry its
+  suspension), and its replay entry names the VEH it loaded.
+- **The GT pit crew's fourth review: the whole car lifted as one, the new wheel on as the old one is off, the walks
+  steady** (10 December 2026, the author's review of the same evening; manual, "The GT set's windscreen, air jack and
+  damage crews", its parts "The whole car lifted as one", "The wheel's pace: the new one on as the old one is off" and
+  "Evidence of 10 December"). The air-jack lance lifts the four wheels together and the car stays up until it is
+  unplugged (`ai.h` `jacks_one_lift`, `jacks_one_window`), the release never later than the game's law: at Brianza the
+  four hubs went up within 0.12 s of each other and came down in the same frame, 6 to 8 mm apart while up. A corner: the
+  nut off in 0.65 s, the new wheel on 0.46 s after the old one is off, screwed in 1.07 s, 2.9 s in all (about 9 s
+  before); the GT tyres-only stop 19.3 s with the crew (32.1 s before), the player's with fuel 20.2 s (33.0 s). Every
+  exported walk is the motion capture's, the set's two-man walks included (the solver's processes had not read the
+  captures: every walk was `gait.py`'s), the trunk keeping 35 % of the capture's roll, the solver's hip pops eased
+  (`gt_set.py` `body_despike`). The census at Brianza: 5 lines of men against men (17 before) and 15 of objects against
+  men (34), none against another car (one before).
+- **The GT pit crew's third review: a cloth on the windscreen, the hands on the wheels, the old wheels rolled clear,
+  the walk, the men apart** (10 December 2026, the author's review of the same day; manual, "The GT set's windscreen,
+  air jack and damage crews", its part "The author's third review"). The windscreen man rubs the glass in circles
+  with a cloth under his palm, his other hand on the A-pillar; in the game the cloth's face is laid on the real glass
+  as the squeegee's edge was. A hand on a wheel lies on the rubber and its fingers never go into it
+  (`tools/pitcrew/contact.py`, the last pass of every clip); the men take a standing wheel by the top half of its
+  tread and wait bent over it with both hands on its top; the gun man pulls the old wheel off with one hand, lets it
+  down and pushes it off along the car, where it rolls on and turns out to stand clear of the car's way out (the far
+  side's 2.45 m from its middle, the near front one behind the nose's line); the carried wheel higher and further
+  out, the steps shorter with it. The walk's swinging foot is highest early in its swing and low as the heel comes
+  down (D. A. Winter, 1992), each footprint turned to his facing over its step (no foot twisted round on a bend), a
+  sharp bend of his way taken as a crew man does, a stop and a turn on the spot in open steps (no legs crossed). The
+  men 0.6 m apart at least or one waiting for the other (the journal's `nearest men`, `men too near` and `plan` lines;
+  the set's places laid out again, the air-jack man at his post until the lift needs him, the rear's damage crew's
+  walks behind the car around his, the old wing's man first and the new one's men after him, an end's rounds waiting
+  for the men's ways); an elbow or a knee never turned round in a frame, nor through the body (`swing_despike`). No
+  motion capture was downloaded.
+- **The GT pit crew's second review: two repairs at once, an end's pieces one after the other, the men within their
+  joints' ranges** (9 December 2026, night, the author's rules of the same evening; manual, "The GT set's windscreen,
+  air jack and damage crews", its part "The author's second review"). A piece of the front and one of the rear are
+  replaced together, each end's crew from the call; an end's several pieces one after the other, each trip whole
+  (taken off, laid in the garage, the new one fetched, fitted, screwed), as many rounds as end within the game's repair
+  time: the stop's time stays the game's. The new piece's men wait and walk where the clips have them whatever the
+  car, only their work goes where the real piece is. Every solved clip goes through a last pass that brings each joint
+  back within its human range and each limb out of the others (`tools/pitcrew/ranges.py`); the windscreen man's hand
+  stays below his shoulder, his feet outside the car's side, the squeegee in line with his forearm; a kneeling man's
+  foot lifts as he turns on his knee; the far side's old wheels are shoved clear of the car's way out. In the game the
+  windscreen man's arm is kept within its ranges on a glass higher or steeper than the clips' (the squeegee's turn in
+  his hand and his hand's move capped, his trunk bent towards the squeegee only), and he lifts the squeegee over the
+  wing instead of jumping it out of the body. No motion capture was downloaded (the author is asked first).
+- **The GT pit crew reviewed by the author: the windscreen, the pit box kept clear, the turns and the fuel trolley**
+  (9 December 2026, evening, the author's review of the set; manual, "The GT set's windscreen, air jack and damage
+  crews", its part "The author's review of the set"). The windscreen man's squeegee is held in his fist and laid on
+  the outside of the real glass of every GT car, his body, arms and tool never in the car or through the glass
+  (checked in the game frame by frame, `game/crew_checks.c`); a piece the car lost has no removal man, its stop the
+  fitting alone; an old piece is carried into the garage and laid behind the car's way out; nobody stands in the car's
+  way in until it stops, and no man, prop or piece is ever in the fast lane (checked on Brianza_JR and Mills_Short
+  from above, cars passing); two damaged ends were served by their crews one after the other when the game's repair
+  time left room (since the second review above: together, an end's pieces one after the other); the men turn in
+  steps, eased, slower when carrying, with their arms swinging and their body leaning
+  (`tools/pitcrew/check_motion.py`: their turns' speeds and accelerations, their feet's slips); the GT fuel man takes
+  the nozzle from the bought fuel trolley in every PC build that has it, his own rig otherwise.
+- **The GT pit crew made whole by the port's own generator, with its windscreen, air-jack and damage crews**
+  (9 December 2026, the author's request of 8 December; manual, "The GT set's windscreen, air jack and damage crews").
+  The `gt` set of `packs/pitcrew/` is now computed by `tools/pitcrew/` (Python, MPL-2.0) from the MakeHuman mechanic and
+  the wheel gun alone: every clip, the props and `crew.ini`; nothing of another game is in it. Sixteen men, each his
+  own way of moving: the board man, the fuel man (fuel first and alone), a windscreen man who cleans the real
+  windscreen from its left during the fuel, an air-jack man whose lance goes in as the game's jacks lift the car, two
+  men a side for the wheels; when the game's repair puts pieces back, a damage crew at each end (the car's own new
+  piece brought from the garage by two men, the old one taken off by a third and brought home, the new one shown on
+  the car as they fit it) and a corner man a side for the suspension. The game's repair and its times are unchanged;
+  the crew writes nothing to the simulation. In the clips (before the author's review: the entry above) the planted
+  feet slip 6.3 mm at most, 99.9 % of the hands are within 1 cm of what they hold, no man is more than 9 mm inside the
+  car, no two men's walks cross less than 1 s apart; the fuel man's nozzle reaches the real car's filler at its height;
+  the PC draws the whole crew in 0.083 ms a frame. What it left is at that section's end.
+- **The author's copyright line in every file** (9 December 2026, the author's decision; NOTICE). Each file of the
+  project's own licences carries, right after its SPDX line, "Copyright (c) 2026 retromodding90 and the Open-rFactor
+  contributors" (the launcher's and the site's closed files: "Copyright (c) 2026 retromodding90"), which the MPL's
+  section 3.4 keeps in every copy of the sources; the three tools that write a source file write it too
+  (`tools/helpers.py` `ENGINE_COPYRIGHT`), and `tools/code_quality.py` counts a file without it in `missing_headers`.
+- **The fifth performance pass: the first frames at the card's speed, the safety car with the field** (8 December
+  2026, the author's monsoon; PC manual, "The spray's cost, shape by shape" to "The author's monsoon after the fifth
+  pass"). At each session's start the card is brought out of the idle clocks its driver gave it during the load
+  (`gfx_warm_up`: copies timed by the card until it runs at its working speed); the race's safety car's model is
+  loaded with the field under the loading screen, the field's folders listed once; the port's choices are read
+  without the settings' table until a value changes. No frame of the race above 50 ms in any of the bench's runs
+  (on `main` the race's first frame took 62 to 218 ms); the processor up to 8 % faster where it sets the pace (19 AI
+  cars 73.9, 85.1, 69.2 then 78.7, 87.0, 70.5 frames a second; Very low 173.0, 188.6, 182.6 then 181.4, 203.7,
+  185.0); the card's drawing and the pictures the same. What it left: "The drawing's remaining costs".
+
+- **The wiper tool's tabs Outside and Cockpit** (8 December 2026, the user's report; manual, "A blade's cockpit
+  version"). Each wiper has two tabs, its blade from outside and its cockpit version from the driver's eye; the
+  cockpit's own copy of the wiper is found by itself (a piece of the cockpit's model named for a wiper, else the one
+  lying where the outside blade lies) and **Set the cockpit's wiper** makes its version with the outside blade's
+  motion; the link is the wiper file's `OutsideBlade=` (`docs/MODDING_WIPERS.md`, "A wiper of the cockpit's own
+  model").
+
+- **The fourth performance pass: the processor's time by function, the splashes and the exposure on every core**
+  (8 December 2026, the author's monsoon; PC manual, "The processor's time by function" to "The author's monsoon after
+  this pass"). `SampleEvery=N` samples every thread's calls and names the processor's time by function and perf span.
+  The splashes' units and the spray's shares are taken by the cores as they come and drawn in the order of the fixed
+  shares (the same splashes); a car's rain exposure is made on every core (the same caches, 1.3 to 1.7 s a model
+  instead of 2.0 to 2.6); the clock and the last pipeline cost less; the rain over the parts, the sky's effects' passes
+  and the windscreen's are made at the load. The author's monsoon at 3,440 × 1,440, FSAA 8, Maximum: 88.8, 100.6 and
+  81.8 frames a second before (cockpit, TV cockpit, trackside), 94.4, 103.6 and 84.0 after, the processor 10.1, 8.4
+  and 8.2 ms then 7.9, 6.8 and 7.1 ms; 19 AI cars 69.4, 83.1, 65.3 then 77.2, 87.9, 69.7. What it left: "The drawing's
+  remaining costs".
+
+- **The launcher's Themes page** (8 December 2026, the user's wish; PC manual, "The Themes page"). The mod menus'
+  switch and the menu themes have a page of their own, each theme with its picture (`theme.ini`'s `Preview`); the
+  window's and the command line's numbers of the pages come from the one list of the pages (they had gone one page off
+  since the Weather page left).
+
+- **The cockpit's own wiper** (8 December 2026, the user's report: two wipers from the cockpit, one turning; manual,
+  "The wiper tool (the port's own)", its paragraph "The cockpit's own wiper"). A blade is seen from both views, outside only or the cockpit only; the wiper tool takes
+  the cockpit's own copy of a wiper as a blade of its own, its camera leaves the driver's eye.
+
+- **The series' music at once** (8 December 2026, the user's report: "at a change of series there is still something
+  we do not refresh: the music"; manual, "Change of series (port choice)"). With `~Series Refresh` the track of the
+  series left goes out over a second and one of the new `MusicDir`'s comes in; the rest of the inventory checked again
+  (the menus, their sounds and videos, the showroom, the shaders, the helmets, the talents, the commentary, the
+  dictionary: read again).
+
+- **Every mod's own menus** (8 December 2026, the user's report: GTPC's menus were not applied; manual, "Change of
+  series (port choice)"). With `~Mod Menus` 1 the menus are the file the series' rFm names (`OptionsDir`, `OSCFile`
+  of its `ConfigOverrides`: GTPC's `UIData\PTC\UI.osc`) as well as an archive's own `UIData/UI.OSC` (Shift Street),
+  at the start and at each change of series, their MAS files beside them.
+
+- **No load during the race, the monsoon in the bench** (8 December 2026, the author's journal of the monsoon; PC
+  manual, "The monsoon, a mixed field and the loads in the bench", "No load during the race", "The splashes in a
+  picture of one sample", "The rest and its other draws named"). The opponents' sound files are read with the
+  session's field on the worker threads (`~Opponent Sounds At The Load`, PC 1: the same banks, made when each car first
+  sounds): the frames of 0.14 to 1.57 s the author's journal showed at each opponent's first sound are gone (19 cars of
+  9 banks read in 10 ms on 9 threads at the load). The bench runs the monsoon and a mixed field, says the loads and
+  each frame above 50 ms (`perf long:`); the card's time names the headlights' beams, the copies after the views and
+  the interface, and `the rest` is the frame's start alone. The splashes in a picture of one sample were measured and
+  left off (`~Rain Splash One Sample`, PC 0: a brighter mist, no faster). The cost model predicts the ROG Ally X's
+  Radeon 780M. What it left: "The drawing's remaining costs".
+
+- **The graphics presets** (8 December 2026, the user's request; PC manual, "The graphics presets"). The launcher's
+  Graphics page has one preset under the anti-aliasing and the shaders' level (Very low, Low, Medium, High, Ultra,
+  Maximum, and Custom when the settings make none) that sets every graphics setting at once; every setting by hand,
+  the weather's and the sky's too (the page "Weather and sky" is gone), is in its Advanced card with the render scale.
+  Every preset keeps every effect of the port: only what they cost goes down (the render scale, the shadows' maps, the
+  clouds' steps and definition, the splashes' definition and counts, the spray's and drips' counts, the wet
+  reflections' steps, the crew's maps); High is the PC's values.
+
+- **RAR archives and showrooms repaired at the launcher's start** (8 December 2026, the author's request; PC manual,
+  "The Mods folder repaired at the start"; MODS.md). In an Open-rFactor copy a RAR becomes a zip by itself: Windows'
+  own `tar` unpacks it (or 7-Zip or WinRAR when installed, for an old solid RAR4), its folder is packed and checked
+  file by file. The 7z and RAR packs of `Mods\Showrooms` are converted too, their names kept, and the card Showrooms
+  says when the chosen pack is there but not read; its default row is greyed while ticked.
+
+- **The drawing faster without changing its picture, cheaper effects for the low presets** (8 December 2026, the
+  author's performance request; PC manual, "The track's merged draws grow with the frame", "The sky after the scene",
+  "The clouds' shadow map prepared at the load", "The rain's part words kept by the processor", "The cheaper versions
+  of the effects"). At the PC's values the bench's pictures are `main`'s. The RTX 4090 at 3,440 × 1,440, FSAA 8, at
+  Maximum (cockpit, TV, trackside): the dry 287, 186 and 181 frames a second before, 305, 263 and 299 after; the rain
+  124, 142 and 129, then 155, 170 and 175; the night 276, 192 and 191, then 286, 270 and 316. At the PC's values the
+  rain 169, 199 and 171, then 207, 236 and 216. Three port choices in the launcher's Graphics page give the low
+  presets cheaper clouds, splashes and wet reflections. What it left: "The drawing's remaining costs".
+
+- **The start said step by step, a crash reported** (8 December 2026, after a tester's start that stayed black; PC
+  manual, "The crash report and the start's watch"). `log.txt` names each step of the start with its time; a step that
+  lasts is said again at 10, 30 and 60 s, then each minute, with where the main thread is; a crash writes its kind, its
+  thread, the start's step and its calls in `log.txt`, and `crash.dmp` beside it. Test words `startwait=N`,
+  `crashtest`, `crashtest=stack`.
+
+- **Only zips read, the Mods folder repaired at the launcher's start** (8 December 2026, the author's decision; manual,
+  "Mod archives (port choice)"; PC manual, "The Mods folder repaired at the start"; MODS.md). `~Mod Archives` 1 on the
+  PC too: a 7z is no longer mounted (its block unpacked whole before any of its files could be read, minutes at a
+  first start). In an Open-rFactor copy the launcher converts by itself, at each start, every 7z and every zip whose MAS
+  files are compressed into a zip read in place, checked file by file; it says what it cannot repair (a RAR, members
+  it cannot read) and deletes `Mods\Set aside` once each replacement is checked.
+
+- **The GT stop: the tyres after the fuel** (8 December 2026, the user's choice from a real GT stop; manual, "The stop
+  never shorter than the crew, and the AI cars' own crews"). A crew set's `TyresAfterFuel=1` (the GT set's) keeps the
+  car on its wheels while it is fuelled: with `~Pit Crew Sets The Minimum Stop`, the jacks' law starts once the fuel
+  man's nozzle is out, for the player's car and the AI's (`crew_steps.c` `min_stop_lift_delay`); the stop lasts its
+  fuel and its tyres one after the other.
+
+- **The drawing measured by pass, its first stutters gone** (8 December 2026, the author's performance file of 7
+  December; PC manual, "The measure of the passes", "The render scale", "Ambient occlusion at half definition", "Every
+  pipeline prepared at the load", "The cards refused, explained"). A bench (`tools/perf_bench.py`: fixed scenes dry,
+  rain and night, cockpit, TV and trackside, 1080p to 4K by `RenderScale`, FSAA 0 to 8) gives the card's time of every
+  pass, the main view split into its parts; a written cost model (`tools/perf_model.py`) predicts an RTX 5070 and the
+  smallest Vulkan 1.3 iGPU (Intel UHD Graphics 610), always called predictions. Every material's pipelines are made
+  while it loads, from a track's or the rain's first visit (the longest frame of the bench's first race: 3,223 ms
+  before, 29 ms after in the dry; 418 and 34 ms in the rain), the keys kept during the run; the ambient occlusion is
+  measured at half definition and brought back by the depths (`~Ambient Occlusion Half`, PC 1: a third to a half of
+  its time, nothing seen); a card refused says why and what to do. What it left: "The drawing's remaining costs".
+
+- **Mod menus read again at a change of series** (8 December 2026, the user's request; manual, "Change of series (port
+  choice)"): with `~Mod Menus` 1, a series whose archive changes files under `UIData` brings its menus at once, without a
+  restart (`main.c` `menus_reload`): the new `UI.OSC`, its archives and cursors read, what pointed into the old menus
+  let go of, the player back on the same pages (`nav_path_save`, `nav_path_restore`).
+- **Mod menus: the game's gizmos the installed UI.OSC does not use** (8 December 2026; manual, "Mod menus: a quote
+  left open, more layers and fonts"; spec_pages_osc 1.6). Shift Street's menu's 17 gizmos of the game's own classes
+  work: the practices' boxes 2 to 4, the force feedback's sliders (the twelve of their class), the championship's
+  formation lap, the quick messages 7 to 12, the garage's water, oil and speed unit, the career's totals.
+
+- **Mod menus: a quote left open, more layers and fonts** (8 December 2026; manual, "Mod menus: a quote left open, more
+  layers and fonts"). A quoted value of a menu file ends at its line's end when its closing quote is missing (`osc.c`):
+  Shift Street's, GTPC's, OrF_Historic's and RallyWorld's menus hold such a caption, and every page after it fell into
+  the layer above, among them Shift Street's track selection and race pages, whose buttons did nothing. The menu's
+  layers and fonts are lists as long as the file's (`menu.c`; 16 and 48 before: Shift Street's 36 layers and 50 fonts,
+  OrF_Historic's 34 layers). The game's `UI.OSC` is read as before.
+
+- **Mods folder only, always** (8 December 2026, the author's decision for version 0.8.1; the manual's "Mods folder only
+  (port choice)"; PC manual §40.12; `docs/MODS.md`). The option `~Mods Folder Only` and its switch on the launcher's Mods
+  page are gone: under `rFm`, `GameData\Vehicles`, `GameData\Locations` and `GameData\Talent` the port always reads only
+  rFactor's own content and the mods of `Mods` (`PORT_MODS_FOLDER_ONLY`, a line of `game/port.h` without a key, 1 on the
+  PC and the Vita). An old `~Mods Folder Only=...` line of `rfpc.ini` is no longer read, and the log says so. The Mods
+  page names the mods installed loose in a card of their own and says how to play one: its archive in `Mods`, or a
+  folder of `Mods` read offline.
+
+- **The engine under the Mozilla Public License 2.0** (8 December 2026, the author's decision; `NOTICE`,
+  `THIRD_PARTY_NOTICES.md`, `docs/THIRD_PARTY_CONTENT.md`). From version 0.8.1 on the engine is under the MPL-2.0; the
+  versions up to 0.8.0 stay under the GPL-3.0-or-later they were published with. `LICENSE` is the MPL's text, every
+  file of the engine says `SPDX-License-Identifier: MPL-2.0`, and `NOTICE` adds the rule on the project's name (the MPL
+  gives no right to it): a copy keeps the mention "Open-rFactor, by retromodding90" and the project's address, a
+  modified version says that it is modified and by whom and is not presented as Open-rFactor (`game/project.h`). The
+  texts follow: the README, the manuals, the packs' and themes' licences, the site, the launcher's page About in its 27
+  languages. Content bought for the project has a written rule (never in the public sources, sealed in a release, the
+  PC only, a free fallback), and a PC release may show the pit crew's fuel trolley (`build_pc.ps1 -Public
+  -FuelTrolley`, off by default; `docs/RELEASING.md`). The private files keep the launcher's and the site's closed
+  licences. On the PC, FFmpeg is linked as three shared libraries beside `rfpc.exe` (`avformat-61.dll`,
+  `avcodec-61.dll`, `avutil-59.dll`; `docs/PORTING_PC.md`, "Bink videos"): the intro's videos play as before.
+- **The scene's window without a bound, and the GEN's keys as the game reads them** (7 December 2026; manual, "The
+  scene's window without a bound, and its keys as the game reads them"; `spec_shared.md` §2.2). The game keeps a
+  scene's `SearchPath` folders and `MASFile` archives in lists without a bound; the port kept 16 of each. And a key
+  behind a token the car does not define is another key for the game (`unknown_token_IF_AR2MASFile=`), where the port
+  found `MASFILE=` anywhere in the line. Virtua_LM's GTPC names every model's archives and meshes in one GEN behind such
+  tokens: 168 of its 233 models had no part. The window's lists now grow, and `MASFile` and `MeshFile` are read as the
+  game reads them: all 233 models load with their parts (`partsurvey`), each opening only its own archives. The log
+  names a car's folder or archive not found, one line a car. The network's identity is unchanged.
+
+- **The multiplayer's wait before the download box** (7 December 2026, a tester's real trial of 5 December;
+  `docs/MULTIPLAYER.md`, "The wait before the box (7 December 2026)"). A client whose `Mods` held a large archive
+  (47 GiB) hashed it whole before showing the box, minutes with nothing on screen: it now reads only its members of a
+  compressed size the server's archives have (0.0 s instead of 134.3 s with 24 GiB more). A line says what the join
+  waits for, a server that stops sending ends the join with the reason, and the box answers the keyboard and the pad
+  under the seven themes. Protocol 22 and the network's identity unchanged.
+- **A wheel on the ground stays where it lies** (7 December 2026, the author's look; manual, "A wheel on the ground
+  stays where it lies"). A wheel the crew put down kept being placed again from the clips every frame, so it moved as
+  the car came down off its jack (the men's delta and their fix follow the real hubs): its place in the world is now
+  noted as it lands and kept until a hand takes it again, from there (`crew_frame.c` `ground_keep`; test word `crewground`).
+- **A tyre off its hub does not turn** (7 December 2026, the author's look; manual, "A tyre off its hub does not
+  turn"). A wheel in a man's hands or on the ground was drawn with the image of the car's wheel's band of spin, so it
+  flickered blurred and sharp as the car came in fast: it now always takes band 0's image (and its compound's), the
+  car's own wheel keeping its band, an AI car's kept images too (`spin_car.c` `spin_draw_car`).
+- **The pit crew's wheel gun: a cordless impact wrench in the team's colours** (7 December 2026, the author's request
+  of the same day; manual, "The wheel gun: a cordless impact wrench in the team's colours"). The three sets' gun
+  `pit_prop_airgun` is now "Impact Wrench" by Wilbruh (Sketchfab, CC BY 4.0, credited with the pack), on the old gun's
+  nodes and clips: one solid on `props_airgun_root`, scaled by 2 for the crew's glove, its socket on the nut and its
+  handle in the right hand, unpitched, nothing of it lengthened or added (a first socket extension, seen as the socket
+  stretched, removed the same day: the wheel men's eight unscrew and screw clips of each set lean and reach 102 mm
+  further instead); its shade and relief baked into one map (PC 1024; the Vita's atlas, its gun cell only); PC 4,699
+  triangles (the old gun 4,694), Vita 2,178 (249), its socket kept whole. Its dark body and red trim take the car's
+  first and second colours (`crew.ini` `TeamTool=`, a mask its material names; `~Pit Crew Team Colours` 0: its own
+  colours). The network's identity is unchanged.
 - **A PC's gamepad acts only through the player's bindings** (6 December 2026, the author's rule; `docs/PORTING_PC.md`
   6.9.5.1, its inventory). Apart from the menus' navigation and the drone camera, a gamepad on the PC (an XInput pad or
   any gamepad SDL sees) does only what the commands the player set give it, as in the game: its Start no longer opens
@@ -1117,7 +1675,7 @@ Items closed since the roadmap was written, with where their evidence is, so tha
   `<name><ext>` (`sub_5D1B20`, `sub_5D0FD0`, `sub_5DE270`), and its `SPECULAR.DDS`, a 16 x 16 2D DXT5, took the place
   of the Mustang's own cube `SPECULAR.TGA`: the game's filled cube (`spec_materiaux_textures` 9.2), magenta of alpha 0,
   which its program `L2CmapAddAlphaReflectT0` adds to the car. The pack's MAS of another folder now come last for both
-  names of a texture (`spin.c` `texture_files`). The survey of the series' 1,159 GEN: 14 textures of 14 GEN taken from
+  names of a texture (`spin_textures.c` `texture_files`). The survey of the series' 1,159 GEN: 14 textures of 14 GEN taken from
   that `.DDS` before (the Mustang's cube, the one magenta car; the specular map of 11 PMC cars; two brake discs), none
   after. The real game with the pack copied by hand into its `Shift_Street` folder should show the Mustang magenta: to
   be looked at there; the series' own showroom and the tracks never had it.
@@ -1287,7 +1845,7 @@ Items closed since the roadmap was written, with where their evidence is, so tha
   "The wiped surface follows the blades"; `docs/PORTING_PC.md` §64.5; `docs/MODDING_WIPERS.md`). The surface the rain
   wipes is tested on the graphics card every frame against the wipers as they are (no map of it fixed when the glass's
   maps were made: a change of pivot, axis, angles or reach in the wiper tool wiped only within the old sweep), and its
-  edges follow the blade's own line, not a radius from the pivot: one rule (`spin.c` `wiper_line`, the blade's
+  edges follow the blade's own line, not a radius from the pivot: one rule (`spin_wipers.c` `wiper_line`, the blade's
   vertices within its reach, nearest the glass, where the piece is drawn) for the cockpit's glass, the other cars'
   glass and the tool's blue surface (which took the piece's box before, the rain the mean of every vertex of the body
   the blade was cut from). The port's drawn blades stay along their radius. Tried in a marked test copy on the 360
@@ -1433,7 +1991,7 @@ Items closed since the roadmap was written, with where their evidence is, so tha
   Bentley Arnage, Aston Martin DB5 and others took no wiper and showed the lens's drops in their cabin: the roof test's
   five rays rose from 0.3 m above the middle of the cockpit view's parts, which lies ahead of the driver under the
   windscreen (the dashboard's vertices), so they started above the glass and ahead of the roof. Now the sky is sought
-  over the driver's eye (the cockpit camera's at rest, `race.c` `race_vehicle_eye`): closed when three quarters of 61
+  over the driver's eye (the cockpit camera's at rest, `race_cameras.c` `race_vehicle_eye`): closed when three quarters of 61
   directions within 30 degrees of the vertical meet the model, a head's shell around the eye looked through. Survey
   (`matsurvey matrainonly`): Shift Street 150 open before, 116 after (66 cars closed, 32 opened: convertibles, roadsters,
   pre-war cars); RallyWorld 261, 79 (186 closed, the 918 Spyder opened); rFactor 72, 73 (its pace car, a roadster).
@@ -1599,7 +2157,8 @@ Items closed since the roadmap was written, with where their evidence is, so tha
 - **Mods folder only: rFactor's own content and the archives of `Mods`** (3 December 2026, the user's wish of the same
   day: only the mods of the `Mods` folder count, offline, online and on the dedicated server, rFactor's own content
   staying; the manual's "Mods folder only (port choice)"; PC manual §40.12; `docs/MODS.md`; `docs/MULTIPLAYER.md`,
-  "Mods folder only: what a host offers"; port choice `~Mods Folder Only`, PC 1, Vita 1). The game's own content is a
+  "Mods folder only: what a host offers"; port choice `~Mods Folder Only`, PC 1, Vita 1, without a switch since
+  8 December 2026: above). The game's own content is a
   clean rFactor 1.255's names (290 folders and 2,063 files under `rFm`, `GameData\Vehicles`, `GameData\Locations` and
   `GameData\Talent`: `game/stocklist.h`, written by `tools/stocklist.py`; names only, no byte of a game file); a mod
   installed loose there is left out of every file call (`modfs.c`), one line of the log each, and no longer comes
@@ -2089,7 +2648,7 @@ Items closed since the roadmap was written, with where their evidence is, so tha
   against a start on the new series for F1 2000 and Shift Street both ways, OWChallenge06 to RallyWorld 4 and the SSTR
   archive against F1 2000's 7z: the showroom the same to the pixel, the race's pictures apart only by the frame they
   take, the same shaders, programs, textures and materials in the logs, and four round trips with the same GPU figures
-  at each return (no leak). Left: the menus of a series' archive with `~Mod Menus` 1 (above).
+  at each return (no leak). The menus of a series' archive with `~Mod Menus` 1: done on 8 December 2026 (below).
 - **The wheels' makers, the half turn taken by a button** (30 November 2026, the user's requests; PC manual §51,
   `packs/wheels/README.md`): the wheels pack, 64 models of 12 makers (the makers' torques, rotations and drives, USB
   identities from Linux's drivers or the port's logs, every value with its source; the old table of torques moved there,
@@ -2402,7 +2961,7 @@ Items closed since the roadmap was written, with where their evidence is, so tha
 - **The mod of the series chosen wins its conflicts** (28 November 2026, the player's rule: "the mod selected should
   win; it changes when the series changes"; manual "Mod archives (port choice)", its conflicts; PC manual §40.10;
   `docs/MODS.md`): the archive that holds the rFm of the series in use is read before the game's folder and the other
-  archives (`modfs.c` `modfs_select`: at the start with the profile's series, before the menus, the shaders and the
+  archives (`modfs_rules.c` `modfs_select`: at the start with the profile's series, before the menus, the shaders and the
   catalogue read their files, then at each `open_mod`), the launcher's rain tyres still above the file they were made
   over; a change reads again the catalogue, the sounds, the models and physics kept and the MAS directories (`apps.c`
   `series_files`, `mas.c` `index_fresh`): 0.4 to 0.9 ms for the choice and about 210 ms for the catalogue with SSTR.
@@ -2414,7 +2973,7 @@ Items closed since the roadmap was written, with where their evidence is, so tha
   `carsurvey`, 28 November 2026)"): test word `carsurvey`, every car of every series loaded as for a session without a
   texel or a sample, its files, lamps, mirrors, cameras, sounds and log lines, a block a car. SSTR's 1,687 cars: two
   causes were the port's, a car folder 11 deep where the race model's loader climbed 10 to find the game's folder
-  (`spin.c` `find_root`, the port's game root first since the shaders' work: 2 cars without a model, then 0) and the
+  (`spin_showroom.c` `find_root`, the port's game root first since the shaders' work: 2 cars without a model, then 0) and the
   projector's head lamps behind the car's centre when a
   glow mesh holds the other end's lamps too (`lamp_faces`: 165 cars, then 14 that are not lamps at the front); the rest
   are the mod's own files, as missing in the game (7,923 samples, 6 GMT, 2 texture images, 78 liveries in 1,330 cars).
@@ -2479,8 +3038,8 @@ Items closed since the roadmap was written, with where their evidence is, so tha
   distance of the track's SCN"): a vehicle camera's far plane is the SCN's `View=mainview` one, which `CamMan::Init`
   copies into the cameras of every vehicle and of the camera set before the first frame (`sub_475FD0`, `sub_434370`),
   the `.cam` giving only the near plane; the port took the `.cam`'s (500 m for the rTrainer, 700 m for the AE86's
-  cockpit, 10,000 m for 90 RallyWorld 4.0 `.cam`), the reading of 12 November having missed the copy. `track.c`
-  `track_main_view_far`, `race.c` `vehicle_cam_far`; the track cameras, the rear view and the showroom keep their
+  cockpit, 10,000 m for 90 RallyWorld 4.0 `.cam`), the reading of 12 November having missed the copy. `track_aiw.c`
+  `track_main_view_far`, `race_cameras.c` `vehicle_cam_far`; the track cameras, the rear view and the showroom keep their
   planes. The 37 tracks checked at run time (the `view planes` lines: 1,500 m at 30, 1,000 m at 3, 800 m at 3, 700 m at
   Joesville); the rTrainer at Brianza_JR draws 27 to 30 % more triangles in the main view (+36,000, GPU +0.02 ms on the
   PC, about 1.2 ms of the Vita's GPU by its 33 ms per million).
@@ -2526,8 +3085,8 @@ Items closed since the roadmap was written, with where their evidence is, so tha
   (27 November 2026, both machines; `spec_multicorps.md` §30, `spec_collisions_joueur.md` §26): the scoring times a
   line at the vehicle's step instant less the part of the tick before it (`sub_595580`: the larger of the times since
   the cut segment's end and since the point R crossed the plane at their velocity of the pass, held to 0.025 s, the
-  line's first cut in the game's order, `sub_5DC880`); the port took its tick's clock. `track.c` `track_trigger_cuts`,
-  `physics.c` `trig_part_of`, `ai.c` `cross_t`, `race.c` `timing`; an hour's race at Brianza_JR: the simulation
+  line's first cut in the game's order, `sub_5DC880`); the port took its tick's clock. `track_ground.c` `track_trigger_cuts`,
+  `physics_collision.c` `trig_part_of`, `ai.c` `cross_t`, `race_results.c` `timing`; an hour's race at Brianza_JR: the simulation
   identical to the byte, the 1,944 crossings spread over the tick (five bins of 5 ms: 381, 391, 412, 387, 373; main
   all on a tick), as the real game's 024 (12, 7, 11, 7, 7). The formation's and the caution's functions of `ai.c`
   (`sub_486690`, `sub_48B200`, `sub_4863B0`, `sub_48A3B0`, `sub_488180`) take the tick's double, each operation on it
@@ -2562,7 +3121,7 @@ Items closed since the roadmap was written, with where their evidence is, so tha
   `ai.c`, the placement's grace) is above. Manual, "Multibody in double precision on the PC", fourteenth part.
 - **The AI's dry weight as its preparation makes it** (27 November 2026, the PC): the game's double 9.81 (`sub_5A1630`)
   with the HDV's Mass and the CG settings in double, the shares kept in the register (the rear left's from its float);
-  the port took the float `GRAVITY` and the float shares (`physics.c` `AI_PREP_GRAVITY`, `simreal.h` `AI_D`; in float
+  the port took the float `GRAVITY` and the float shares (`physics_internal.h` `AI_PREP_GRAVITY`, `simreal.h` `AI_D`; in float
   the port's to the bit). Harness with the PC's definitions: `aispin_ae` in its last digits; smoke 8dbc545ff42e (from
   17 s), in the rain efac0b44e23c. The double's two other users (`sub_5B45D0`, `sub_5B4910`) are the garage's
   estimates, a model the port does not port. Manual, "Multibody in double precision on the PC", fifteenth part.
@@ -2591,7 +3150,7 @@ Items closed since the roadmap was written, with where their evidence is, so tha
   branch, the front-wheel drive's cut and the front predictor while its clock is at or below the deadline the last tick
   with a wheel under 50 N set (that tick's clock + 5 dt, `sub_426D90`): the detecting tick and the five after it, its
   test made in the placement's second too, the deadline −1 at a placement (`sub_4304B0`). The port froze the detecting
-  tick and the four after it, and tested only after the placement's second. `ai.c` `slip_freeze_mark`; smoke
+  tick and the four after it, and tested only after the placement's second. `ai_reactions.c` `slip_freeze_mark`; smoke
   e6a11666b168 (from step 780, an AI car on its way out of the lane); at Montreal within the runs' spread (turns 8-9's
   late laps 146.3 km/h on the PC and 146.2 in float against 145.8 and 146.0, the game's 146.6; its laps 5 to 7 147.5 and
   147.5 against 146.5 and 147.0, the game's 146.4); `spec_speed.md` §9.2; manual, "Player's car under the AI compared
@@ -2670,7 +3229,7 @@ Items closed since the roadmap was written, with where their evidence is, so tha
 - **A car waiting in its garage at a short session's end: none goes out** (27 November 2026, the user's check of
   `spec_stands.md` §12.3 point 1): a car that has not left its garage when the session ends cancels its outing and does
   not move. The reading of the value 0 of `~Session End Like A Race` let it go out once; the port now holds it at both
-  values (`ai.c` `end_holds_garage`): in a 10 minutes' practice with 12 AIs, five cars went out after the end at 0,
+  values (`ai_pits.c` `end_holds_garage`): in a 10 minutes' practice with 12 AIs, five cars went out after the end at 0,
   none now, the journal the value 1's. The guard itself is still to find (above, "Sessions"). Manual, "AI: the end of a
   session outside a race like a race's end, the port's choice"; `spec_stands.md` §12.8.
 - **The limiter and the Autopit aid against the real game** (27 November 2026, the user's check): without Autopit the
@@ -2844,7 +3403,7 @@ Items closed since the roadmap was written, with where their evidence is, so tha
   `Open-rFactor.exe --check-fit <log>` walks Slint's items on every screen of `--shot`, every "Learn more" open, in the
   27 languages at 100 % and 150 %, and reports a text wider than its place, cut short, out of the box around it or, on
   several lines, taller than its place: Slint's own measure of each text, by the renderer and the fonts that draw it,
-  against its place once laid out (`ui/src/lib.rs` `shots::fit`). Found on its first run: the pit board's "%" plate
+  against its place once laid out (`ui/src/shots.rs` `fit`). Found on its first run: the pit board's "%" plate
   (its character wider than a figure's plate, in every language) and a slider's value in Arabic ("20000 شمعة", cut
   short); fixed without changing the design (a plate as wide as its character, a slider's value as wide as its text).
   Then, the long descriptions translated, 0 of 58,104 texts out of their box on 1,350 screens; a run with long words
@@ -2899,7 +3458,7 @@ Items closed since the roadmap was written, with where their evidence is, so tha
   The far plane is now Atlas's V (the drawn fog is linear: an object keeps 5.5 % of its contrast just before it), the
   beams' mist keeping the rain's extinction. Manual, "Weather outside the physics", the rain's visibility.
 - **The menus damaged after a race on the console; Vita3K stopping at the return to the menus** (26 November 2026,
-  "Corrupted textures and slow menu after a race"): each block of a race model's pulled suspension (`spin.c`
+  "Corrupted textures and slow menu after a race"): each block of a race model's pulled suspension (`spin_body.c`
   `susp_vbo`, since 16 November) was the storage of a vitaGL buffer, and vitaGL's `glDeleteBuffers` frees a buffer's
   data pointer itself: the block was freed twice when its model went (the opponents at the session's end, the player's
   when the showroom took its car back), and vitaGL's heap gave the same memory to two owners. The Vita's backend now
@@ -3007,7 +3566,7 @@ Items closed since the roadmap was written, with where their evidence is, so tha
   `ShadowReceiver=True`. The game lists only the scene's top instances as receivers, each with its own receiving meshes
   and its children's; a child's receiving mesh is reached only when its parent is a top instance with a receiving mesh
   of its own (read again in `sub_5D66C0`, `sub_5D6610`, `sub_5E7A60` / `sub_5E7BD0`; `spec_ombres` §1.3, §2.4, §6.2
-  corrected, the Hammer's roll cage included). `spin.c` `receivers_by_top` keeps the receivers so, in the showroom and
+  corrected, the Hammer's roll cage included). `spin_meshes.c` `receivers_by_top` keeps the receivers so, in the showroom and
   the race: 129 of the 133 spinner GENs that mark parts so now draw them unshadowed, the floor keeps the car's shadow.
   Manual, "Shadows (the game's rule)"; pictures kept outside the repository, `captures/cockpit_rain_showroom/fix/`.
 

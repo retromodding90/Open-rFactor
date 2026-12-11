@@ -201,7 +201,7 @@ Read again to resolve uncertainties 2 and 3 of §7. Landmarks: `sub_4625A0`, `su
 - This list is filled by `sub_45F700` with slots 0 to 103 only (from `unk_756CA0` to `byte_9C21E0`, step of 24,392 bytes; the table has 104 entries). The safety car occupies slot 104, just beyond: it never enters it.
 - Consequences: no stillness timer, no retirement event, no mechanical state 2, no placing on `[AUX]` 1 by this rule; no putting back on its wheels or return to a sound pose either. Turned over or out of the ground mesh, it stays there.
 - What becomes of a broken-down safety car under yellow: `spec_safetycar.md` §3.8.
-- **Current port** (16 November 2026; Corrected on 22 November 2026: the port now excludes the safety car from both `crash_recovery` and `bot_removal`, as the game, `ai.c`, the line numbers below no longer match): `ai.c:8305` excludes the safety car from `bot_removal` (conforming); `ai.c:8304` applies `crash_recovery` to it (difference: the game does not).
+- **Current port** (16 November 2026; Corrected on 22 November 2026: the port now excludes the safety car from both `crash_recovery` and `bot_removal`, as the game, `ai.c`, the line numbers below no longer match): `ai_traffic.c:8305` excludes the safety car from `bot_removal` (conforming); `ai_traffic.c:8304` applies `crash_recovery` to it (difference: the game does not).
 
 ### 8.2 The state `dword_AB8AE0` = 2 of the player: return to the monitor [H unless stated]
 
@@ -233,7 +233,7 @@ Read again to resolve uncertainties 2 and 3 of §7. Landmarks: `sub_4625A0`, `su
 - far from the track (more than 7 m beyond the edge, on a clear side): return to the monitor and retirement all the same, without mechanical state 2 or placing in the garage;
 - end of the state: `sub_4BD0B0` sets it back to 0 just after the return.
 
-**Current port** (16 November 2026; Corrected on 22 November 2026: today `race.c` `player_removal` puts the car out near the track (mechanical state 2) and, near or far, sets the interface state 2: back to the monitor at the next frame, retired in a race after the green, the car reloaded in its garage through `race_stop_drive`; the case of `sub_563750` was not compared again): `race.c:1834–1876` (`player_removal`) places the car in the garage and the driving goes on: no retirement, no return to the monitor; far from the track (`race.c:1861`), nothing at all. Difference: after VR s, set mechanical state 2 near the track, then call `race_stop_drive()` (`race.c:3921`), which already does the game's return to the monitor (retirement after the green). The case of `sub_563750` (stall without an allowed stop) has not been compared.
+**Current port** (16 November 2026; Corrected on 22 November 2026: today `race_start.c` `player_removal` puts the car out near the track (mechanical state 2) and, near or far, sets the interface state 2: back to the monitor at the next frame, retired in a race after the green, the car reloaded in its garage through `race_stop_drive`; the case of `sub_563750` was not compared again): `race_start.c:1834–1876` (`player_removal`) places the car in the garage and the driving goes on: no retirement, no return to the monitor; far from the track (`race.c:1861`), nothing at all. Difference: after VR s, set mechanical state 2 near the track, then call `race_stop_drive()` (`race.c:3921`), which already does the game's return to the monitor (retirement after the green). The case of `sub_563750` (stall without an allowed stop) has not been compared.
 
 ### 8.3 AI finished or disqualified, still for 15 s: the driver leaves the car [H unless stated]
 
@@ -250,7 +250,7 @@ Read again to resolve uncertainties 2 and 3 of §7. Landmarks: `sub_4625A0`, `su
 - Its headlights go off as soon as its engine rpm is exactly 0, wherever it is (`spec_phares.md` §3.1, point 5: "the driver is not in the car" is enough, without the condition of place).
 - The replay playback keeps it (second word of the sample, bit 0x200000, `spec_phares.md` §7).
 
-**Current port** (16 November 2026; Corrected on 22 November 2026: today a finished AI parked 15 s has its engine smoke put out and, in a race, its driver out (`ai.c`, the parked branch included), `ai_driver_out` is read by the drawing (`race.c`, `driver_out` of the drawn car) and by the headlights (`car_ai_head`); the disqualified AI and the replay's byte were not checked again):
+**Current port** (16 November 2026; Corrected on 22 November 2026: today a finished AI parked 15 s has its engine smoke put out and, in a race, its driver out (`ai.c`, the parked branch included), `ai_driver_out` is read by the drawing (`race_capture.c`, `driver_out` of the drawn car) and by the headlights (`car_ai_head`); the disqualified AI and the replay's byte were not checked again):
 - `ai.c:6338–6349` (car still on its physics) and `ai.c:7951–7956` (parked car) set `driver_out`, but nothing reads it: `ai_driver_out` (`ai.c:8802`) has no caller. The driver stays drawn.
 - The branch of the parked cars (`ai.c:7953`) does not put out the smoke.
 - The headlights of an AI go off with the engine stopped only in the garage (`race.c:5125`), not when the driver is absent.

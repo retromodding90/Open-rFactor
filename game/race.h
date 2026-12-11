@@ -1,4 +1,7 @@
-/* SPDX-License-Identifier: GPL-3.0-or-later */
+/* SPDX-License-Identifier: MPL-2.0 */
+/* Copyright (c) 2026 retromodding90 and the Open-rFactor contributors */
+/* The race (race*.c): the session as the game runs it, its cars and their commands, the start, the pits, the flags and
+   the hooks the menus and the multiplayer give it. */
 #pragma once
 
 #include "track.h"
@@ -68,7 +71,7 @@ typedef struct RaceWeekend {
        Run Practice1 and Run Warmup are not read, the qualifying and the warm-up always run; 0 outside. */
     int first_kind;
     /* The grid of the weekend's cars (0-based, slot 0 the player, 1 + d the AI entry d), 0 none: the season's
-       CurrentGridPosition (sub_46D930). Read by race_load only. */
+       CurrentGridPosition. Read by race_load only. */
     const int *grid_of_slot;
     int grid_n;
 } RaceWeekend;
@@ -77,13 +80,13 @@ typedef struct RaceWeekend {
    season.h) and returns the count. */
 struct SeasonCar;
 int race_season_cars(struct SeasonCar *cars, int *ai_of_car, int cap);
-/* The session's "half done" mark (byte_9D4B82, spec_championnat 13 No. 5): a car at the line with half the session's laps
-   (the first crossing without a lap limit), half the race's time after the green, the normal end, or the end simulated. */
+/* The session's "half done" mark (spec_championnat 13 No. 5): a car at the line with half the session's laps (the first
+   crossing without a lap limit), half the race's time after the green, the normal end, or the end simulated. */
 int race_mid_session(void);
 /* The kind of the session (RaceHud.session: 0 test day, 1-4 practice, 5 qualifying, 6 warm-up, 7 race). */
 int race_session_kind(void);
-/* Leaving a race of the championship (sub_4BDA30): while a car still runs, the rest of the race is simulated (before the
-   green too: the whole race for the AI), then the player's car, never simulated, is marked finished. */
+/* Leaving a race of the championship: while a car still runs, the rest of the race is simulated (before the green too:
+   the whole race for the AI), then the player's car, never simulated, is marked finished. */
 void race_leave_simulate(void);
 /* The championship's and the career's hooks (apps.c): a session about to be left by Next Session for the next one
    (kinds as race_session_kind; the session's standings still readable). */
@@ -151,16 +154,19 @@ void race_net_hand_car(void);
    outside a race, the car in its garage is first put standing on grid slot S (race_test_grid_put) 2 s after getting in,
    out of the pit lane. 1 when it drove this frame. A line every second in the log. */
 int race_test_pilot(float vmax_kmh, int grid_slot, RaceInput *in);
+/* "pilotgap=G" (port tool): that pilot holds its place G m behind the car it follows in a queue (race_net.c). */
+void race_test_pilot_gap(float gap_m);
 /* The car's drivers on the network (spec_multijoueur 6.2: the vehicle's drivers are its participant's and its
-   passengers', sub_532CE0): the pit menu's DRIVER line offers them; the first at the wheel. */
+   passengers'): the pit menu's DRIVER line offers them; the first at the wheel. */
 void race_net_drivers(const char (*names)[64], int n);
-/* A stop's DRIVER line on a co-driver riding the car (sub_560670): the swap asked at the stop's end, read once by net.c
-   (the co-driver's name and the session's clock of the swap); 0 none. */
+/* A stop's DRIVER line on a co-driver riding the car: the swap asked at the stop's end, read once by net.c (the
+   co-driver's name and the session's clock of the swap); 0 none. */
 int race_net_pit_swap(char *name, size_t cap, double *at);
-/* The co-driver's machine loads the slot's car before it takes it (spec_multijoueur 6.2: sub_581220 makes the player's
-   physics again from the slot's vehicle with that vehicle's own upgrade list): its VEH with the record's upgrade code in
-   every reading (the physics, the race model and its cockpit, the sounds), its cameras, head and steering, the pieces
-   that come off; the car in its garage, the player out of it. Main thread, at the monitor. 1 loaded or already loaded. */
+/* The co-driver's machine loads the slot's car before it takes it (spec_multijoueur 6.2: the take-over makes the
+   player's physics again from the slot's vehicle with that vehicle's own upgrade list): its VEH with the record's
+   upgrade code in every reading (the physics, the race model and its cockpit, the sounds), its cameras, head and
+   steering, the pieces that come off; the car in its garage, the player out of it. Main thread, at the monitor. 1
+   loaded or already loaded. */
 int race_net_vehicle(const char *veh_path, const unsigned char code[8]);
 /* A driver swap's scoring (spec_multijoueur 6.2, the game's class 5 subtype 4): the player's car's laps, lap open and its
    start, sector times, best and last laps, read on the driver's machine and given on the co-driver's (ai.h AiNetScore). */
@@ -179,9 +185,9 @@ void race_update(const RaceInput *in, float dt);
 void race_run_steps(const RaceInput *first, int steps);
 /* This frame's steps may run beside the drawing (simthread.h). */
 int race_parallel_ok(const RaceInput *in);
-/* The game draws every vehicle carried to the frame's game clock (sub_5A6500): lead is that clock past the end of the
-   steps whose state is about to be read (the time not yet stepped). Set by the main loop before the views are prepared
-   and before the steps (their effects read it too). */
+/* The game draws every vehicle carried to the frame's game clock: lead is that clock past the end of the steps whose
+   state is about to be read (the time not yet stepped). Set by the main loop before the views are prepared and before
+   the steps (their effects read it too). */
 void race_set_display_lead(float lead);
 /* Test word "showlog": a line a frame on AI car 0's move as drawn and as the port carried it before. */
 void race_test_showlog(int on);
@@ -202,7 +208,7 @@ void race_test_camera_frame(float real);
    monitor's session time). race_frame_scale: this frame's game time per real second: 0 paused, 1 in an instant replay
    (it plays on real time), the scale otherwise; a file played back sets the scale back to 1. */
 void race_pause_command(void);
-/* 0 where the game's Pause command does nothing: at the monitor in a race from the green to the end (sub_48F620). */
+/* 0 where the game's Pause command does nothing: at the monitor in a race from the green to the end. */
 int race_pause_command_ok(void);
 int race_paused(void);
 void race_pause_frame(void);
@@ -214,35 +220,39 @@ void race_pause_frame(void);
    game's world loop (Pit Request, Speed Limiter, bias, boost, Ignition, Starter, seat, Toggle AI Control...). */
 void race_commands_frame(const RaceInput *in, float dt);
 /* 1 for a command race_commands_frame takes at every frame (the aids, the camera manager's presses): the main loop keeps
-   it for no later frame (main.c step_commands). */
+   it for no later frame (main_cmdtest.c step_commands). */
 int race_frame_command(int cmd);
 /* At the monitor, once a frame (the session loaded, the player out of the car; port choice ~Monitor Pad Menus off): the
    game's commands that act there too (spec_commandes 1.4): the camera manager's (the five camera commands, View Next /
    Previous / Original Vehicle on the monitor's watched car, Push To change camera view, the swingman's adjustments, the
-   free view and its Cam commands, the looks) and Toggle use of hardware plugins (sub_539CC0). Instant Replay is
+   free view and its Cam commands, the looks) and Toggle use of hardware plugins. Instant Replay is
    race_instant_replay. */
 void race_monitor_commands(const RaceInput *in, float dt);
-/* Display Vehicle Labels (spec_commandes 12.1; sub_4BA630): the labels of the view prepared last, at most cap (3): the
-   cars present that the player does not drive, more than 3 m from the camera and within 175 m (400 m on the track's
-   cameras), a car parked in its garage only when watched, each at its place plus its height + 0.25 m along its up axis,
-   on the screen's w x h pixels and inside its margins, the nearest first (the car to follow first in a formation or
-   behind the safety car); x, y the text's centre bottom, size 0.55 - 0.275 x distance / range, the driver's name ("Safety
-   Car"). */
+/* Display Vehicle Labels (spec_commandes 12.1): the labels of the view prepared last, at most cap (3): the cars present
+   that the player does not drive, more than 3 m from the camera and within 175 m (400 m on the track's cameras), a car
+   parked in its garage only when watched, each at its place plus its height + 0.25 m along its up axis, on the screen's
+   w x h pixels and inside its margins, the nearest first (the car to follow first in a formation or behind the safety
+   car); x, y the text's centre bottom, size 0.55 - 0.275 x distance / range, the driver's name ("Safety Car"). */
 typedef struct RaceLabel {
     float x, y, size, dist;
     char text[64];
-    int laggy; /* a remote car whose node lags (Display Laggy Labels, sub_4BA630) */
+    int laggy; /* a remote car whose node lags (Display Laggy Labels) */
 } RaceLabel;
-/* only_laggy: the labels are off, Display Laggy Labels on: the laggy remote cars only (sub_4BA630). A remote car's label
-   ends with its latency in ms, " [n]". */
+/* only_laggy: the labels are off, Display Laggy Labels on: the laggy remote cars only. A remote car's label ends with
+   its latency in ms, " [n]". */
 int race_labels(RaceLabel *out, int cap, float w, float h, int only_laggy);
-/* Show Seating (sub_51E260): the seats of the car the cameras show: its drivers, this machine's seat in it (-1 none), this
-   machine's role on the network (3 driver, 2 passenger, 0 spectator; -1 off line). */
+/* ~Formation Guide: in the formation or a caution, while the player drives in the queue, the screen's point over the
+   car he must follow (the safety car when he heads the queue behind it), at its place plus its height + 0.25 m along its
+   up axis (a vehicle label's point), on the w x h pixels of the view prepared last and inside its margins, from 3 to 400 m from the camera;
+   size 0.55 - 0.275 x distance / 400 as a label's. 0 when there is none. */
+int race_follow_mark(float w, float h, float *x, float *y, float *size);
+/* Show Seating: the seats of the car the cameras show: its drivers, this machine's seat in it (-1 none), this machine's
+   role on the network (3 driver, 2 passenger, 0 spectator; -1 off line). */
 void race_seating(int *count, int *own, int *role);
-/* Delay Vehicle Graphics (spec_multijoueur 2): the multiplayer's temporary vehicle, <VehiclesDir>MultiplayerVehicle.SCN,
-   as a body (loaded once a track, 0 none); a remote car added now that this machine's player drives outside a race is
-   shown with it until the player is back at the monitor or the next session begins (sub_480B90, sub_4BC7C0, sub_461680).
-   race_net_delay_graphics: 1 when a car added now is to be so delayed. */
+/* Delay Vehicle Graphics (spec_multijoueur 2): the multiplayer's temporary vehicle,
+   <VehiclesDir>MultiplayerVehicle.SCN, as a body (loaded once a track, 0 none); a remote car added now that this
+   machine's player drives outside a race is shown with it until the player is back at the monitor or the next session
+   begins. race_net_delay_graphics: 1 when a car added now is to be so delayed. */
 int race_net_temp_body(void);
 int race_net_delay_graphics(void);
 /* Port tool: the cameras' state for the test lines (watched car, free view, swingman). */
@@ -331,15 +341,15 @@ int race_exit_request(void);
    the way back to the monitor (1 once: leave the car as Exit To Monitor does). */
 float race_letterbox(void);
 /* The TV channel's module 0 on show (a cinematic script's walk along the grid): its background 2, a band of 50 % black
-   over the lower two thirds of the picture (sub_517930, spec_mods_seuls 7). */
+   over the lower two thirds of the picture (spec_mods_seuls 7). */
 int race_tv_band(void);
 /* The kiosk ([AUTOLAUNCH] QuickRace, spec_petits_systemes 9): race_set_no_player before race_load makes a session
-   without the local player's car (the game's byte_73476D = 0: the field alone in the order, the results and the
-   pictures, nothing to drive, the cameras on the field's cars), kept until set back. race_kiosk_begin at the
-   session's first frame (the TV channel's module 1, the black bars closing over 3 s), race_kiosk_end at the way back
-   (the bars opening in 0.1 s); race_monitor_letterbox: those bars over the monitor's picture, 0 open .. 1 closed. */
-/* A line typed in the chat's box (sub_4C3BB0, spec_petits_systemes 2): sent ("<name>: <text>" to the message centre,
-   the results, the replay and the cars the AI drives) only while the AI learns; 1 when sent. */
+   without the local player's car (the game's player flag cleared: the field alone in the order, the results and the
+   pictures, nothing to drive, the cameras on the field's cars), kept until set back. race_kiosk_begin at the session's
+   first frame (the TV channel's module 1, the black bars closing over 3 s), race_kiosk_end at the way back (the bars
+   opening in 0.1 s); race_monitor_letterbox: those bars over the monitor's picture, 0 open .. 1 closed. */
+/* A line typed in the chat's box (spec_petits_systemes 2): sent ("<name>: <text>" to the message centre, the results,
+   the replay and the cars the AI drives) only while the AI learns; 1 when sent. */
 int race_chat_typed(const char *text);
 /* The multiplayer (net.c): a car's state as the replay's recorder samples it (car 0 the player's, 1 + i the AI car i)
    and its gear; a client's session clock moved by d s to the server's; a chat line or a system message shown (the chat
@@ -361,11 +371,11 @@ void race_fx_remote(int ai, int kind, double t, const uint8_t *state, int n, con
 struct NetDamage;
 void race_damage_remote(int ai, const struct NetDamage *d);
 int race_net_hubs(int car, struct NetDamage *d);
-/* The multiplayer's part of race.c (spec_multijoueur 8, 12): race_net_mode 0 offline, 1 the server (its steward decides the
-   session; its start runs on the session's clock, not on its player getting in), 2 a client (the server's race control,
-   race_net_control_set, applied at each step: the start's phases and times, the caution, the local yellows; no incident,
-   no caution cycle, no skip of its own; no simulated end of the qualifying). The sessions' serial (a restart is a new
-   session) and how the current one began (0 the next, 1 the race again, 2 the weekend again). */
+/* The multiplayer's part of race_net.c (spec_multijoueur 8, 12): race_net_mode 0 offline, 1 the server (its steward
+   decides the session; its start runs on the session's clock, not on its player getting in), 2 a client (the server's
+   race control, race_net_control_set, applied at each step: the start's phases and times, the caution, the local
+   yellows; no incident, no caution cycle, no skip of its own; no simulated end of the qualifying). The sessions' serial
+   (a restart is a new session) and how the current one began (0 the next, 1 the race again, 2 the weekend again). */
 struct NetControl;
 void race_net_mode(int mode);
 unsigned race_session_serial(int *how);
@@ -373,6 +383,11 @@ unsigned race_session_serial(int *how);
 void race_net_serial(unsigned serial);
 void race_net_control_get(struct NetControl *c);
 void race_net_control_set(const struct NetControl *c);
+/* Protocol 24, race control for one driver (the server's): the car the AI car ai (a remote driver's) follows while a
+   queue holds the field (the race's formation, a caution), as the steward would announce it to its driver: 0 none (no
+   queue, the car out of it, a head with no safety car leading), 1 a car (*follow: its AI index, -1 the local player's),
+   2 the safety car; *file its file (1 the single file's), *file0 the first file in use. */
+int race_net_follow_of(int ai, int *follow, int *file, int *file0);
 /* The weekend's sessions as made (kind, seconds, lap limit; the server's information) and a client's weekend made from the
    server's at its next race_load (n 0: its own again). */
 int race_session_table(int *kind, float *seconds, int *laps, int cap);
@@ -400,6 +415,14 @@ void race_net_laps(int delta);
 /* The session of that kind begun from its start (a client following the server's change of session or restart; the
    server's /restartwarmup): 0 when the weekend has none. */
 int race_goto_session(int kind);
+/* The port's start when every driver is ready (~MP Ready Start, net_ready.c): 1 while the race's start may still wait
+   (a race whose start's procedure has not begun, without reconnaissance laps: those are driven from the garage); a
+   driver not ready at the countdown's end disqualified (why: the reason's text, translated), his car in its garage. */
+int race_start_waitable(void);
+void race_net_not_ready(const char *why);
+/* The session clock the game's own online start waits for (spec_multijoueur 8.9): 0 with the walkthrough (its
+   presentation at once), 32 s a standing start's lights, 35 s a formation or a rolling start. */
+double race_start_clock(void);
 /* The server's standings on a client: the cars' ids in its order (-1 the player, else the AI index); n 0: its own order. */
 void race_net_order(const int *id, int n);
 /* The server's administrator (spec_multijoueur 4.3): /throwyellow (laps over 1 its length; Flag Rules 2, a race under
@@ -415,8 +438,8 @@ int race_no_player(void);
 void race_kiosk_begin(void);
 void race_kiosk_end(void);
 float race_monitor_letterbox(void);
-/* No AI Control 0 with the kiosk's session (sub_4BCF20 -> sub_4BCE50): 1 when the field's first car has finished or
-   is disqualified and the TV channel is empty, the game's way back to the main menu. */
+/* No AI Control 0 with the kiosk's session: 1 when the field's first car has finished or is disqualified and the TV
+   channel is empty, the game's way back to the main menu. */
 int race_kiosk_field_done(void);
 /* Port tool, log.txt: phase 2's frames and their time, the hostesses' placing (PORTING "Pre-race presentation…"). */
 void race_cinema_prof_line(char *out, size_t cap, int frames);
@@ -462,40 +485,37 @@ int race_field_n(void);
 /* Monitor: watch this row of race_standings. The picture is that car's cockpit. */
 void race_watch_row(int row);
 int race_watched_ai(void);
-/* The car the cameras follow, the one the HUD and the instruments show (dword_756A64): -1 the player's. */
+/* The car the cameras follow, the one the HUD and the instruments show: -1 the player's. */
 int race_follow_ai(void);
-/* The HUD's gap from car a (ahead) to car b (sub_4B8A60; ai -1 the player): seconds on the same lap (reference times, or
-   with Realtime Splits off the crossings of the timing point b last crossed), else whole laps. 0: no gap. */
+/* The HUD's gap from car a (ahead) to car b (ai -1 the player): seconds on the same lap (reference times, or with
+   Realtime Splits off the crossings of the timing point b last crossed), else whole laps. 0: no gap. */
 int race_hud_gap(int a, int b, float *secs, int *laps);
 /* The player's lap distance cut on the line (m). */
 float race_player_lap_dist(void);
 /* The Automap's lane offset of a car (ai -1 the player's): -1 up, +1 down (0.005 of the zone's height), 0 none. */
 int race_map_lane(int ai);
 int race_place(void);
-float race_sector(int index); /* last sector 1/2 split of this lap, 0 if not crossed */
 int race_in_pits(void);
 int race_limiter(void);
 float race_pit_limit_kph(void);
-/* The lane's limit Vp in m/s as the game keeps it (flt_9D4B6C: game_kph_ms of race_pit_limit_kph). */
+/* The lane's limit Vp in m/s as the game keeps it (game_kph_ms of race_pit_limit_kph). */
 float race_pit_vp(void);
-int race_headlights(void);
 /* The headlights the player's car shows (spec_phares 2, 4): its switch, or lit by the steward while the game drives it. */
 int race_headlights_shown(void);
 /* The last message, 4 s (the HUD's message centre shows them all, see hud.h). */
 const char *race_message(void);
 /* Start lights: 0 hidden, 1 red countdown (lit of count), 2 green. */
 int race_start_lights(int *count, int *lit);
-/* The pit menu of the MFD's pit page (spec_hud 8, sub_55DA90 / sub_55F620): every visible line in the game's order,
-   label and value as the game writes them; selectable is 0 for a line with a single option. */
+/* The pit menu of the MFD's pit page (spec_hud 8): every visible line in the game's order, label and value as the game
+   writes them; selectable is 0 for a line with a single option. */
 typedef struct RacePitLine {
     char label[24];
     char value[48];
     int selectable;
 } RacePitLine;
 int race_pit_lines(RacePitLine *out, int cap, int *selected);
-/* Pit Menu Up / Down / Inc / Dec while the pit page is shown (sub_4B7430, sub_55F570 / sub_55F5D0). */
+/* Pit Menu Up / Down / Inc / Dec while the pit page is shown. */
 void race_pit_key(int up, int down, int inc, int dec);
-const char *race_penalty(void);
 /* What the HUD shows of the player's car and session (spec_hud 5 to 7). */
 typedef struct RaceHud {
     int session;          /* the exe's numbering: 0 test day, 1-4 practice, 5 qualifying, 6 warm-up, 7 race */
@@ -523,27 +543,26 @@ typedef struct RaceHud {
     float fuel_k;         /* laps per litre estimate of the setup, 0 unknown */
     float lap_dist;       /* metres along the lap */
     int in_pits;
-    int dent[8];          /* dent severity 0..2 of the eight places round the body (sub_58FB40): 0 front, 1 front left,
-                             2 left, 3 rear left, 4 rear, 5 rear right, 6 right, 7 front right */
+    int dent[8];          /* dent severity 0..2 of the eight places round the body: 0 front, 1 front left, 2 left, 3
+                             rear left, 4 rear, 5 rear right, 6 right, 7 front right */
     int wing_gone[2];     /* front, rear wing knocked off */
     /* What the HUD reads of the watched car besides (spec_hud 5, 7.8, 9, 11): */
     int watched_ai;       /* -1 the player's car, else that AI car */
-    int control;          /* its control type (sub_51E260): 0 the player, 1 the AI (the player's car under Toggle AI
-                             Control too) */
+    int control;          /* its control type: 0 the player, 1 the AI (the player's car under Toggle AI Control too) */
     int ignition;         /* the player's ignition switch */
     float rpm, speed;     /* rpm, m/s */
     int gear;             /* -1 reverse, 0 neutral */
-    float up_rpm;         /* its upshift point: the gear turns red above it (sub_51C120) */
-    float full_rpm;       /* the tachometer's full scale: the rev limit of the factory setting (sub_5A1630), 0 none */
+    float up_rpm;         /* its upshift point: the gear turns red above it */
+    float full_rpm;       /* the tachometer's full scale: the rev limit of the factory setting, 0 none */
     float fuel_frac;      /* its fuel over its tank */
-    int overheat;         /* the player's engine overheats (sub_4B8CC0: oil above H0 + 3 H1 with failures on, the watched
-                             car the player's) */
-    int fuel_low;         /* fuel under 0.05 x Fuel Consumption Multiplier of the tank (sub_4B8D30) */
-    int yellow_lit;       /* the yellow icon and LEDFY now (sub_4B60D0: a local yellow where it is; under a caution its
-                             first half of each second, or lit in the queue with the caution pending or the safety car out) */
-    int engine_state;     /* the damage picture's engine (sub_4B7170, part 11): 0, 1 overheating, 2 broken and smoking,
-                             3 broken without smoke (blinks) */
-    int follow;           /* the Automap's car to follow (sub_4822F0): AI index, -2 the safety car, -1 none */
+    int overheat;         /* the player's engine overheats (oil above H0 + 3 H1 with failures on, the watched car the
+                             player's) */
+    int fuel_low;         /* fuel under 0.05 x Fuel Consumption Multiplier of the tank */
+    int yellow_lit;       /* the yellow icon and LEDFY now (a local yellow where it is; under a caution its first half
+                             of each second, or lit in the queue with the caution pending or the safety car out) */
+    int engine_state;     /* the damage picture's engine (part 11): 0, 1 overheating, 2 broken and smoking, 3 broken
+                             without smoke (blinks) */
+    int follow;           /* the Automap's car to follow: AI index, -2 the safety car, -1 none */
 } RaceHud;
 void race_hud(RaceHud *out);
 /* The same for the watched car: ai -1 the player (race_hud), else that AI car's laps, sector, lap times and splits
@@ -578,12 +597,6 @@ void race_test_look(float pitch, float heading);
 void race_test_view(const float v[6]);
 /* Test word "viewworld=EX,EY,EZ,TX,TY,TZ" (port tool): the view's eye and target in the world, held. */
 void race_test_view_world(const float v[6]);
-/* The wiper tool (wipertool.c): "viewat=" let go (the camera's own view again), and the ray of the main view's pixel
-   (px, py) (pixels of the surface) in the watched car's space: its origin the eye, its direction unit; 0 without a view. */
-void race_test_view_off(void);
-/* The player's race model loaded again for the wiper tool (spin_wipers_reload), between two batches of steps. */
-int race_wiper_reload(void);
-int race_view_ray(float px, float py, float o[3], float d[3]);
 /* Test word "campath=FILE" (port tool, the trailer's moving cameras): the keys of FILE (race.c); returns their count. */
 int race_test_campath(const char *path);
 /* Test word "carsolo" (port tool, the site's pictures of a car): the main view draws the cars alone, over black and
@@ -598,23 +611,27 @@ void race_test_drymap_times(const char *text);
 /* Test word "drylog" (port tool, ~Dry Line): the journal's "dryline:" line every 10 s of the session (a pass over every
    cell of the surface). */
 void race_test_drylog(int on);
-/* Test words "watchcar=N" (the cameras follow AI car N) and "carlog" (every quarter of a second each car's speed and
-   place, and the pieces knocked off; race_test_carlog_frame once a frame): port tools, the trailer's pictures. */
+/* Test words "watchcar=N" (the cameras follow AI car N; "watchcar=sc" the safety car) and "carlog" (every quarter of a
+   second each car's speed and place, and the pieces knocked off; race_test_carlog_frame once a frame): port tools, the
+   trailer's pictures. "wheelgap" (port tool, the safety car's wheels against the field's): every second of a session
+   the safety car and the AI cars drawn near it, their bodies' and their tyres' heights over the ground. */
 void race_test_watch(int ai);
-/* Test word "softrerun" (main.c, PORTING "Soft pieces in the replays and at the monitor (port choice)"): the replays run
-   the soft pieces again instead of drawing their records (the way before 25 November 2026). */
+/* Test word "softrerun" (main.c, PORTING "Soft pieces in the replays and at the monitor (port choice)"): the replays
+   run the soft pieces again instead of drawing their records (the port's former way). */
 void race_test_soft_rerun(int on);
-/* Port tool ("carsurvey", apps.c apps_car_survey): a vehicle's cameras as its load reads them (its Cameras= and Cockpit=
-   files found, the cameras parsed, the eye point, the mirror's keys), one line. The length written. */
+/* Port tool ("carsurvey", apps_surveys.c apps_car_survey): a vehicle's cameras as its load reads them (its Cameras= and
+   Cockpit= files found, the cameras parsed, the eye point, the mirror's keys), one line. The length written. */
 size_t race_survey_cams(const char *veh_path, char *out, size_t cap);
 /* The driver's eye at rest in the car's frame, as the cockpit camera places it (spec_cameras 4.1, 4.2: the cockpit
    info's Eyepoint plus the vehicle's COCKPIT camera's PositionOffset; no seat setting, no head movement, no vibration),
    the vehicle's cameras and cockpit info read as its load reads them (ai: an AI car's upgrade levels). 1 when the vehicle
-   gives one or the other; 0 (out untouched) when it gives neither. The port's rain on the cars (spin.c
+   gives one or the other; 0 (out untouched) when it gives neither. The port's rain on the cars (spin_rain.c
    rain_roof_over_cockpit: a roof over the driver). */
 int race_vehicle_eye(const char *veh_path, int ai, float out[3]);
 void race_test_carlog(int on);
 void race_test_carlog_frame(void);
+void race_test_wheelgap(int on);
+void race_test_wheelgap_frame(void);
 /* Emulator test only ("pittest"): the player's car, its stop requested, low on fuel and with worn tyres, is put on its
    pit box as if it had come down the lane (lane entry messages included); the crew then serves it. The log gets the
    stop every second (race_test_pit_line). */
@@ -655,7 +672,7 @@ int race_flag_debug(char *out, size_t cap);
 int race_instant_replay(void);
 void race_instant_replay_stop(void);
 int race_instant_active(void);
-/* At the monitor during an instant replay (Auto Monitor Replay): its delay behind the session, s (sub_4C96A0); 0 live. */
+/* At the monitor during an instant replay (Auto Monitor Replay): its delay behind the session, s; 0 live. */
 int race_tape_delay(void);
 /* A .Vcr played back: set before race_load (no recording, the session stays frozen), then the slots of the file for
    our car and the AI cars loaded in its order. */
@@ -664,7 +681,7 @@ int race_replay_mode_on(void);
 void race_replay_map(int player_slot, const int *ai_slots, int n);
 /* REPLAYCHANGEVEHICLE: the next car for the camera. */
 void race_watch_next(void);
-/* In a file's studio, then: the active camera becomes the current clip's (sub_44B5F0). */
+/* In a file's studio, then: the active camera becomes the current clip's. */
 void race_studio_camera_to_clip(void);
 /* The active camera as the studio keeps it (studio.h: group, name, watched car's slot). */
 struct StudioCamera;

@@ -1,4 +1,7 @@
-/* SPDX-License-Identifier: GPL-3.0-or-later */
+/* SPDX-License-Identifier: MPL-2.0 */
+/* Copyright (c) 2026 retromodding90 and the Open-rFactor contributors */
+/* The game's trace (trace.h; spec_finitions_pc 2.2): a level, the time of the last line or below 0 without "+logtime",
+   trace.txt and tracedyn.txt in the log folder. Written from the main thread only, as the game's. */
 #include "trace.h"
 
 #include "common.h"
@@ -11,8 +14,6 @@
 #include <stdlib.h>
 #include <string.h>
 
-/* The game's trace (trace.h; spec_finitions_pc 2.2): a level, the time of the last line or below 0 without "+logtime",
-   trace.txt and tracedyn.txt in the log folder. Written from the main thread only, as the game's. */
 static struct {
     int level;
     float time;
@@ -43,7 +44,7 @@ static void log_dir(const char *root) {
 void trace_init(const char *game_root, const char *command_line) {
     const char *w;
     if (!command_line) command_line = "";
-    /* "trace=N" anywhere in the line (sub_5BD5A0), then "+logtime": the time of each line from now on. */
+    /* "trace=N" anywhere in the line, then "+logtime": the time of each line from now on. */
     w = strstr(command_line, "trace=");
     if (w) g_tr.level = atoi(w + 6);
     if (strstr(command_line, "+logtime")) g_tr.time = (float)tick_seconds();
@@ -54,7 +55,7 @@ void trace_init(const char *game_root, const char *command_line) {
         snprintf(path, sizeof(path), "%s/trace.txt", g_tr.dir);
         g_tr.file = fopen(path, "w");
     }
-    /* No file: no trace (the level back to 0, as sub_5BD410). */
+    /* No file: no trace (the level back to 0). */
     if (!g_tr.file) {
         g_tr.level = 0;
         return;

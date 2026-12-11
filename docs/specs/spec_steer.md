@@ -250,7 +250,7 @@ At the tick where the car goes under AI control:
 
 Line numbers taken on 10 November 2026 (file of 3,499 lines). The function names are authoritative.
 
-| Line(s) ai.c | PC | Port | Exact correction |
+| Line(s) ai_drive.c | PC | Port | Exact correction |
 |---|---|---|---|
 | **2041–2050** (`aim_steer`, arc tangent) | `t = ((P − A)·n)/(n·perp)`, n = u × h: latitude of **the nose's line** on the aimed perpendicular; D = ‖A + perp·t − P‖ | `t = (P − A)·perp`: latitude of **the car itself**. The law no longer depends on the heading: ÿ + (v²/(Lw·D))·y = 0, **ζ = 0**, sustained oscillation, then diverging with the tyre's lag | Take `n = (fz, 0, −fx)` (fx, fz = `heading_fwd`, or normal × heading), `den = n·(px, py, pz)` of the aimed waypoint, `t = ((P − A)·n)/den`, `X = A + perp·t`, `D = ‖X − P‖`, `α = atan2(λ_A − t, D)`, steering = α/(0.98·L). **Main cause of the zigzag** |
 | 2038–2040 | condition `(u × h)·wp_perp(W_c) > 0,1` | `heading·segment > 0,1` | Equivalent; replace by `den > 0,1` (same quantity as above) |
@@ -279,7 +279,7 @@ Line numbers taken on 10 November 2026 (file of 3,499 lines). The function names
 | `catch_up` 1683–1690, `reacquire` 1694–1711 | reacquisition beyond 3200 m² (horizontal, point E), nearest of the branch then next if passed | identical, multi-step | Conforms |
 | `car_lat` 1713–1720 | `(P − E)·(dir_z, −dir_x)` from E | from wp_pos along perp | Conforms (frame shifted by `dry`) |
 | `line_lat` 456–462 | 0/1 = recovery edge, 2–4 = line; 5, 11, 12 exist; inner/outer by default **relative to E** | 1 → inner, 2 → outer; 5/11/12 absent | No effect with `drivinglines` = 1 (line 8); to be corrected for the ovals |
-| `track.c` `resolve_line` 1296–1320 | inner default = `max(−wl' ; S ≥ wr' ? wr' − S : 0)` **from E** | same formula **from wp_pos** | Compute in the frame of E then add `dry` (ovals only) |
+| `track_aiw.c` `resolve_line` 1296–1320 | inner default = `max(−wl' ; S ≥ wr' ? wr' − S : 0)` **from E** | same formula **from wp_pos** | Compute in the frame of E then add `dry` (ovals only) |
 | `traffic_step` 2546–2549 | start `λ_max = R⁺ + 2` and `λ_min = R⁻ − 2` (reachable range), then ∩ [R_min; R_max] and [B⁻; B⁺] | edge ± 2 m | Add the range (§3.5) and the bands (§3.4) |
 | 3141–3152 | 100 m counted in lengths of waypoints passed during the green, then −0.02 **per tick of 1/40 s** | `speed·dt` then −0.02 **per call (60 Hz)** | Step of 40 Hz |
 | 3265 | ρ += 0.025 per tick | ρ += dt | Conforms in value (1 s) |

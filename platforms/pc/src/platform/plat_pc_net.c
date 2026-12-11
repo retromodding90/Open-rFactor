@@ -1,16 +1,5 @@
-/* SPDX-License-Identifier: GPL-3.0-or-later */
-#include "plat.h"
-
-#define WIN32_LEAN_AND_MEAN
-#include <winsock2.h>
-#include <ws2tcpip.h>
-#include <windows.h>
-#include <bcrypt.h>
-#include <iphlpapi.h>
-
-#include <stdlib.h>
-#include <string.h>
-
+/* SPDX-License-Identifier: MPL-2.0 */
+/* Copyright (c) 2026 retromodding90 and the Open-rFactor contributors */
 /* The network on the PC (plat.h, "the network"): Winsock 2's UDP sockets, never blocking, for the multiplayer (net.c;
    docs/MULTIPLAYER.md). The common code knows only the handles below; nothing else of Winsock leaves this file.
    docs/PORTING_PC.md, "The network (multiplayer)".
@@ -20,6 +9,19 @@
    test run binds 127.0.0.1 and ::1 side by side, which one dual-stack socket cannot); a datagram leaves by the socket of
    its destination's family, and both are read. A machine without IPv6 (none installed, no global address) keeps IPv4
    alone. */
+#include "plat.h"
+
+#define WIN32_LEAN_AND_MEAN
+#include <winsock2.h>
+#include <ws2tcpip.h>
+#include <windows.h>
+#include <bcrypt.h>
+#include <iphlpapi.h>
+
+#include "plat_pc_sockaddr.h"
+
+#include <stdlib.h>
+#include <string.h>
 
 #ifndef SIO_UDP_CONNRESET
 #define SIO_UDP_CONNRESET _WSAIOW(IOC_VENDOR, 12)
@@ -40,45 +42,6 @@ static int wsa_up(void) {
 
 int plat_net_available(void) {
     return wsa_up();
-}
-
-static int to_sa(const PlatAddr *a, struct sockaddr_storage *ss) {
-    memset(ss, 0, sizeof(*ss));
-    if (a->v6) {
-        struct sockaddr_in6 *s6 = (struct sockaddr_in6 *)ss;
-        s6->sin6_family = AF_INET6;
-        s6->sin6_port = htons(a->port);
-        memcpy(&s6->sin6_addr, a->ip, 16);
-        s6->sin6_scope_id = a->scope;
-        return (int)sizeof(*s6);
-    } else {
-        struct sockaddr_in *s4 = (struct sockaddr_in *)ss;
-        s4->sin_family = AF_INET;
-        s4->sin_port = htons(a->port);
-        memcpy(&s4->sin_addr.s_addr, a->ip, 4);
-        return (int)sizeof(*s4);
-    }
-}
-
-static void from_sa(const struct sockaddr_storage *ss, PlatAddr *a) {
-    memset(a, 0, sizeof(*a));
-    if (ss->ss_family == AF_INET6) {
-        const struct sockaddr_in6 *s6 = (const struct sockaddr_in6 *)ss;
-        static const unsigned char mapped[12] = {0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0xFF, 0xFF};
-        a->port = ntohs(s6->sin6_port);
-        if (memcmp(&s6->sin6_addr, mapped, 12) == 0) {
-            /* (an IPv4 peer through a dual-stack socket: never ours, said as IPv4 all the same) */
-            memcpy(a->ip, (const unsigned char *)&s6->sin6_addr + 12, 4);
-            return;
-        }
-        memcpy(a->ip, &s6->sin6_addr, 16);
-        a->v6 = 1;
-        a->scope = s6->sin6_scope_id;
-    } else {
-        const struct sockaddr_in *s4 = (const struct sockaddr_in *)ss;
-        memcpy(a->ip, &s4->sin_addr.s_addr, 4);
-        a->port = ntohs(s4->sin_port);
-    }
 }
 
 /* One socket of a family bound to *at (its own family), never blocking; INVALID_SOCKET when it cannot be. */
@@ -105,7 +68,7 @@ static SOCKET udp_one(const PlatAddr *at, int broadcast) {
         setsockopt(s, SOL_SOCKET, SO_RCVBUF, (const char *)&rcv, sizeof(rcv));
         setsockopt(s, SOL_SOCKET, SO_SNDBUF, (const char *)&snd, sizeof(snd));
     }
-    len = to_sa(at, &ss);
+    len = sockaddr_from_plat_addr(at, &ss);
     if (bind(s, (struct sockaddr *)&ss, len) != 0 || ioctlsocket(s, FIONBIO, &nb) != 0) {
         closesocket(s);
         return INVALID_SOCKET;
@@ -118,7 +81,7 @@ static unsigned short sock_port(SOCKET s) {
     int len = sizeof(ss);
     PlatAddr a;
     if (getsockname(s, (struct sockaddr *)&ss, &len) != 0) return 0;
-    from_sa(&ss, &a);
+    plat_addr_from_sockaddr(&ss, &a);
     return a.port;
 }
 
@@ -198,7 +161,7 @@ int plat_udp_local(int sock, PlatAddr *out) {
     if (!handle_ok(sock) || !out) return -1;
     f = g_udp[sock].s[0] != INVALID_SOCKET ? 0 : 1;
     if (getsockname(g_udp[sock].s[f], (struct sockaddr *)&ss, &len) != 0) return -1;
-    from_sa(&ss, out);
+    plat_addr_from_sockaddr(&ss, out);
     return 0;
 }
 
@@ -214,7 +177,7 @@ int plat_udp_send(int sock, const PlatAddr *to, const void *data, int size) {
     if (!handle_ok(sock) || !to || !data || size < 0 || size > 1400) return -1;
     s = g_udp[sock].s[to->v6 ? 1 : 0];
     if (s == INVALID_SOCKET) return -1;
-    len = to_sa(to, &ss);
+    len = sockaddr_from_plat_addr(to, &ss);
     r = sendto(s, (const char *)data, size, 0, (struct sockaddr *)&ss, len);
     return r == SOCKET_ERROR ? -1 : r;
 }
@@ -234,7 +197,7 @@ static int recv_one(SOCKET s, PlatAddr *from, void *buf, int cap) {
         if (e == WSAECONNRESET || e == WSAENETRESET) continue;
         return -1;
     }
-    if (from) from_sa(&ss, from);
+    if (from) plat_addr_from_sockaddr(&ss, from);
     return r;
 }
 
@@ -290,7 +253,7 @@ int plat_net_resolve_family(const char *host, int v6, PlatAddr *out) {
         unsigned short port = out->port;
         memset(&ss, 0, sizeof(ss));
         memcpy(&ss, pick->ai_addr, pick->ai_addrlen < sizeof(ss) ? pick->ai_addrlen : sizeof(ss));
-        from_sa(&ss, out);
+        plat_addr_from_sockaddr(&ss, out);
         out->port = port;
     }
     if (res) freeaddrinfo(res);
@@ -425,7 +388,7 @@ int plat_tcp_connect(const PlatAddr *to) {
         closesocket(s);
         return -1;
     }
-    len = to_sa(to, &ss);
+    len = sockaddr_from_plat_addr(to, &ss);
     r = connect(s, (struct sockaddr *)&ss, len);
     if (r != 0 && WSAGetLastError() != WSAEWOULDBLOCK) {
         closesocket(s);

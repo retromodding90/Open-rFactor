@@ -1,14 +1,14 @@
-/* SPDX-License-Identifier: GPL-3.0-or-later */
+/* SPDX-License-Identifier: MPL-2.0 */
+/* Copyright (c) 2026 retromodding90 and the Open-rFactor contributors */
+/* Cockpit instruments from the VEH's cockpitinfo file: analog gauges and digital readouts composited into
+   their background texture, LED materials switched between their 00 (off) and 01 (on) frames, and the scene's
+   texture MIRROR fed by the rear view. */
 #pragma once
 
 #include "glview.h"
 #include "gmt.h"
 #include "hud.h"
 #include "race.h"
-
-/* Cockpit instruments from the VEH's cockpitinfo file: analog gauges and digital readouts composited into
-   their background texture, LED materials switched between their 00 (off) and 01 (on) frames, and the scene's
-   texture MIRROR fed by the rear view. */
 
 typedef struct CockpitValues {
     float speed;                /* m/s */
@@ -21,12 +21,12 @@ typedef struct CockpitValues {
                                    rpm > 0 in a replay; off leaves the readouts on their background, every LED at frame 0 */
     int status_leds;            /* the status LEDs are run (the player, or an AI car on page 0, 1 or 6) */
     int place_laps;             /* the place and laps readouts are written (not in a replay) */
-    int pit_lights;             /* pit request lit (pit state 1..3): LEDPSY; LEDPSR never lights (sub_5668A0) */
-    /* The status LEDs' rules (sub_5668A0, spec_aiguilles 5.3): LEDSL blinks while the engine overheats (sub_4B8CC0), LEDLF
-       while the fuel is low (sub_4B8D30), LEDFR blinks for a disqualified car (2) or is lit with a stop/go or
-       drive-through owed (1), LEDFY as the yellow icon (sub_4B60D0, its blinking resolved), LEDFB the blue flag. */
+    int pit_lights;             /* pit request lit (pit state 1..3): LEDPSY; LEDPSR never lights */
+    /* The status LEDs' rules (spec_aiguilles 5.3): LEDSL blinks while the engine overheats, LEDLF while the fuel is
+       low, LEDFR blinks for a disqualified car (2) or is lit with a stop/go or drive-through owed (1), LEDFY as the
+       yellow icon (its blinking resolved), LEDFB the blue flag. */
     int overheat, fuel_low, led_fr, led_fy, flag_blue;
-    /* The RPM LEDs chase (sub_4B80B0): the watched car is the player's and its launch control is not off. */
+    /* The RPM LEDs chase: the watched car is the player's and its launch control is not off. */
     int chaser;
     float clock;                /* seconds, for blinking */
     int gear;                   /* -1 reverse, 0 neutral */
@@ -93,12 +93,10 @@ int cockpit_lcd_trace(char *out, size_t cap);
 /* One line for the log: the displays bound for this car (readouts, LCD, their font, scale and size). */
 int cockpit_report(char *out, size_t cap);
 
-/* A gauge handle (the dial material). The face texture stays the settled background. */
-int cockpit_is_gauge(int handle);
-/* ~Lit Instruments (spin.c lit_class): a handle of a face the port draws into (a gauge's dial, whatever the name that
-   found it, a readout, the LCD); cockpit_names, a material the current set's cockpit info names as an instrument though
-   it is not bound (a gauge's Background texture, given or the game's default and fallbacks, a readout's Background
-   material: their file's picture). */
+/* ~Lit Instruments (spin_meshes.c lit_class): a handle of a face the port draws into (a gauge's dial, whatever the name
+   that found it, a readout, the LCD); cockpit_names, a material the current set's cockpit info names as an instrument
+   though it is not bound (a gauge's Background texture, given or the game's default and fallbacks, a readout's
+   Background material: their file's picture). */
 int cockpit_is_face(int handle);
 int cockpit_names(const char *material, const char *texture);
 /* Peak needle, then the value needle. uv[] is the dial texture coordinate of each corner
@@ -123,8 +121,8 @@ int cockpit_mirror_stage(const GmtStage *g);
 int cockpit_bind_mirror(void);
 void cockpit_mirror_drawing(int on);
 unsigned cockpit_mirror_shown(unsigned tex);
-/* The rear view exists (the texture MIRROR.BMP a render target and the REARVIEW view, sub_43A380): 1, with the render
-   target and the car-space mirror position of the player's cockpit info. */
+/* The rear view exists (the texture MIRROR.BMP a render target and the REARVIEW view): 1, with the render target and
+   the car-space mirror position of the player's cockpit info. */
 int cockpit_mirror(GlTarget **target, float pos[3]);
 /* The rear view exists; cockpit_mirror_clear: its picture cleared once (Rearview turned off, the game's rule: then no
    longer drawn). Main thread, at the drawing. */

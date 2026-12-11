@@ -1,12 +1,13 @@
-/* SPDX-License-Identifier: GPL-3.0-or-later */
-#pragma once
-
-#include <stddef.h>
-
+/* SPDX-License-Identifier: MPL-2.0 */
+/* Copyright (c) 2026 retromodding90 and the Open-rFactor contributors */
 /* The game's language (spec_langue ; PORTING "Language of the game (the game's rule)"). Every text the game passes
    through its dictionary goes through lang_tr at the same point: the dictionary's text for `key`, else `key` itself (an
    English text kept as it is). The pointer stays valid until the next lang_load. A program without lang.c (the physics
    harness) gets `key`: lang_tr lives in common.c, lang.c only installs the dictionary's lookup. */
+#pragma once
+
+#include <stddef.h>
+
 const char *lang_tr(const char *key);
 void lang_set_lookup(const char *(*lookup)(const char *key));
 /* A compound's name as the garage and the pit menu show it: lang_tr, but the game's rain compound ("Wet Compound") by one
@@ -29,8 +30,6 @@ int lang_load_file(const char *path);
 /* Port's test word of autotest.txt "langdic=<file of the game folder>": that file stands for LanguagesDir +
    LanguagesFile in this load and every later one (an emulator's data without Config.ini); read again now. */
 void lang_test_words(const char *autotest_text, const char *root, void (*log)(const char *line));
-/* __OSC_LOCALE_STRING (spec_langue 1.7): its text when the dictionary gives a non-empty one, else "". */
-const char *lang_locale(void);
 /* The game's test of APP_Button_SeasonPreview: the key's text (or the key itself) is "American", case ignored. */
 int lang_locale_american(void);
 /* The C library's capitals under the dictionary's locale (LC_CTYPE): ASCII always; the bytes 128 to 255 by the code

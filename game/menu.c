@@ -1,4 +1,7 @@
-/* SPDX-License-Identifier: GPL-3.0-or-later */
+/* SPDX-License-Identifier: MPL-2.0 */
+/* Copyright (c) 2026 retromodding90 and the Open-rFactor contributors */
+/* The game's menu files (menu.h): an OSC file's pages, their gizmos, attributes, fonts and actions, as the game loads
+   them. */
 #include "menu.h"
 
 #include "lang.h"
@@ -63,7 +66,7 @@ static int action_trigger(const char *value) {
     return GIZMO_ON_OTHER;
 }
 
-/* A widget's key read without case, as the game's widget reader compares them (sub_50E980). */
+/* A widget's key read without case, as the game's widget reader compares them. */
 static const char *prop_nocase(const OscNode *node, const char *key) {
     const OscNode *child;
     for (child = node ? node->child : 0; child; child = child->next) {
@@ -85,8 +88,8 @@ static unsigned tip_argb(const char *value, unsigned def) {
     return ((unsigned)(v[0] & 255) << 24) | ((unsigned)(v[3] & 255) << 16) | ((unsigned)(v[2] & 255) << 8) | (unsigned)(v[1] & 255);
 }
 
-/* TOOLTIP2, TOOLTIP3 and the ToolTip... style keys (spec_interface_restante 4.1): a TipStyle of the menu when the widget
-   gives any, else 0 (the defaults of sub_4FC8E0). */
+/* TOOLTIP2, TOOLTIP3 and the ToolTip... style keys (spec_interface_restante 4.1): a TipStyle of the menu when the
+   widget gives any, else 0 (the game's defaults). */
 static int read_tip(Menu *menu, const OscNode *node) {
     static const char *const keys[] = {"TOOLTIP2", "TOOLTIP3", "ToolTipBGColorARGB", "ToolTipBGMap", "ToolTipTextJustification",
                                        "ToolTipFont", "ToolTipFontScale", "ToolTipFontColorARGB"};
@@ -133,15 +136,15 @@ static void read_gizmo(Menu *menu, const OscNode *node, Gizmo *gizmo) {
     str_copy(gizmo->kind, sizeof(gizmo->kind), node->value);
     str_copy(gizmo->name, sizeof(gizmo->name), osc_prop(node, "Name"));
     str_copy(gizmo->attribute, sizeof(gizmo->attribute), osc_prop(node, "AttributeSet"));
-    /* Caption1 and ToolTip in the language of the dictionary read at the OSC's reading (sub_50E980, spec_langue 2.2);
-       Caption2 and Caption3 never. */
+    /* Caption1 and ToolTip in the language of the dictionary read at the OSC's reading (spec_langue 2.2); Caption2 and
+       Caption3 never. */
     str_copy(gizmo->caption, sizeof(gizmo->caption), lang_tr(osc_prop(node, "Caption1")));
     str_copy(gizmo->caption2, sizeof(gizmo->caption2), osc_prop(node, "Caption2"));
     str_copy(gizmo->caption3, sizeof(gizmo->caption3), osc_prop(node, "Caption3"));
     str_copy(gizmo->tooltip, sizeof(gizmo->tooltip), lang_tr(prop_nocase(node, "TOOLTIP")));
     gizmo->tip = read_tip(menu, node);
-    /* Caption2's first letter, C, L or R without case, sets a text widget's justification (sub_4FDED0); any other
-       Caption2 (columns, a toggle's caption, nothing) leaves the class's own (align 0). */
+    /* Caption2's first letter, C, L or R without case, sets a text widget's justification; any other Caption2 (columns,
+       a toggle's caption, nothing) leaves the class's own (align 0). */
     gizmo->align = 0;
     if (osc_prop(node, "Caption2") && osc_prop(node, "Caption2")[0]) {
         char c = (char)tolower((unsigned char)osc_prop(node, "Caption2")[0]);
@@ -155,8 +158,8 @@ static void read_gizmo(Menu *menu, const OscNode *node, Gizmo *gizmo) {
         gizmo->w = size[0];
         gizmo->h = size[1];
     }
-    /* The widget's own Offset=(x,y) keys, in the file's order (sub_50E980 adds each to the widget's list; the garage's
-       basic sliders carry four), kept until the end of the reading (own_offsets). */
+    /* The widget's own Offset=(x,y) keys, in the file's order (each added to the widget's list; the garage's basic
+       sliders carry four), kept until the end of the reading (own_offsets). */
     {
         OwnOffsets own;
         memset(&own, 0, sizeof(own));
@@ -310,7 +313,7 @@ static void collect_tabs(const OscNode *node, Tab *out, int *count) {
         if (label[0] && *count < 8) {
             Tab *tab = &out[*count];
             memset(tab, 0, sizeof(*tab));
-            /* The name as written ("  PLAYER"): the dictionary's key at each draw (sub_504850). */
+            /* The name as written ("  PLAYER"): the dictionary's key at each draw. */
             str_copy(tab->label, sizeof(tab->label), child->value);
             for (item = child->child; item; item = item->next) {
                 if (str_eq(item->key, "Do page") && item->value) {
@@ -348,8 +351,8 @@ static void read_navbar(const OscNode *gizmo, Navbar *navbar) {
     navbar->tab_gap = custom && osc_prop(custom, "TabSpaceVertical") ? atoi(osc_prop(custom, "TabSpaceVertical")) : 40;
     str_copy(navbar->texture, sizeof(navbar->texture), osc_prop(custom, "Texture"));
     str_copy(navbar->attribute, sizeof(navbar->attribute), osc_prop(gizmo, "AttributeSet"));
-    /* The CUSTOMDATA keys of the tabs' text (sub_50A250 reads them; defaults of the vertical navbar's constructor,
-       sub_50A180: scale 1, white text, a pulse of 0.75 s). */
+    /* The CUSTOMDATA keys of the tabs' text (defaults of the vertical navbar's constructor, scale 1, white text, a
+       pulse of 0.75 s). */
     navbar->tab_font_scale = osc_prop(custom, "TabFontScale") ? (float)atof(osc_prop(custom, "TabFontScale")) : 1.0f;
     navbar->tab_font_color[0] = tip_argb(osc_prop(custom, "TabFontColorNotSelected"), 0xFFFFFFFFu);
     navbar->tab_font_color[1] = tip_argb(osc_prop(custom, "TabFontColorSelected"), 0xFFFFFFFFu);
@@ -411,7 +414,8 @@ static void read_layer(Menu *menu, const OscNode *node) {
     Layer *layer;
     const OscNode *child;
     int p;
-    if (menu->layer_count >= 16) {
+    /* A layer the heap has no room for is left out. */
+    if (!LIST_ROOM(menu->layers, menu->layer_cap, menu->layer_count + 1)) {
         return;
     }
     layer = &menu->layers[menu->layer_count++];
@@ -479,8 +483,8 @@ static void inherit_sounds(const Menu *menu, Gizmo *items, int count) {
     }
 }
 
-/* A widget with its own Offset keys reads them before its set's pairs (sub_4FD0C0: the own pair k while k is below
-   their count, else the set's pair k): a copy of the set with those pairs over its first ones, at the end of the list
+/* A widget with its own Offset keys reads them before its set's pairs (the own pair k while k is below their count,
+   else the set's pair k): a copy of the set with those pairs over its first ones, at the end of the list
    (menu_attribute finds the set itself by its name first). */
 static void own_offsets(Menu *menu, Gizmo *items, int count) {
     int i, k;
@@ -533,8 +537,11 @@ int menu_load(Menu *menu, const char *text) {
             read_attribute(menu, node);
         } else if (str_eq(node->key, "SystemFont") && node->value) {
             str_copy(menu->system_font, sizeof(menu->system_font), node->value);
-        } else if (str_eq(node->key, "OptionsFont") && node->value && menu->font_count < 48) {
-            read_font(&menu->fonts[menu->font_count++], node);
+        } else if (str_eq(node->key, "OptionsFont") && node->value) {
+            /* A font the heap has no room for is left out. */
+            if (LIST_ROOM(menu->fonts, menu->font_cap, menu->font_count + 1)) {
+                read_font(&menu->fonts[menu->font_count++], node);
+            }
         } else if (str_eq(node->key, "Layer")) {
             read_layer(menu, node);
         }
@@ -553,8 +560,8 @@ int menu_load(Menu *menu, const char *text) {
     menu->own_count = menu->own_cap = 0;
     for (i = 0; i < menu->layer_count; i++) {
         for (p = 0; p < menu->layers[i].page_count; p++) {
-            /* A PAGE_POINTER page takes the widgets of the page of that name (the last one of the menus' order,
-               sub_511950): the game draws, updates and searches those in its place (sub_5122F0). */
+            /* A PAGE_POINTER page takes the widgets of the page of that name (the last one of the menus' order): the
+               game draws, updates and searches those in its place. */
             Page *page = &menu->layers[i].pages[p], *target = 0;
             int j, q;
             if (!page->pointer[0]) continue;
@@ -584,6 +591,8 @@ void menu_free(Menu *menu) {
         }
         free(menu->layers[i].pages);
     }
+    free(menu->layers);
+    free(menu->fonts);
     memset(menu, 0, sizeof(*menu));
 }
 

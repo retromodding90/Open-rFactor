@@ -1,18 +1,13 @@
-/* SPDX-License-Identifier: GPL-3.0-or-later */
+/* SPDX-License-Identifier: MPL-2.0 */
+/* Copyright (c) 2026 retromodding90 and the Open-rFactor contributors */
+/* The game's sound files (sndfmt.h): WAV samples decoded, the vehicles' .sfx files and the sound scripts parsed. */
 #include "sndfmt.h"
 
+#include "byteorder.h"
 #include "common.h"
 
 #include <math.h>
 #include <strings.h>
-
-static unsigned rd16(const uint8_t *p) {
-    return (unsigned)p[0] | ((unsigned)p[1] << 8);
-}
-
-static uint32_t rd32(const uint8_t *p) {
-    return (uint32_t)p[0] | ((uint32_t)p[1] << 8) | ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24);
-}
 
 static int16_t clamp16(int v) {
     return (int16_t)(v < -32768 ? -32768 : v > 32767 ? 32767 : v);
@@ -57,7 +52,7 @@ static int decode_ima(const uint8_t *src, size_t size, int ch, int align, Pcm *o
         const uint8_t *blk = src + (size_t)b * (size_t)align;
         int16_t *dst = out->data + (size_t)b * (size_t)per_block * (size_t)ch;
         for (c = 0; c < ch; c++) {
-            int pred = (int16_t)rd16(blk + c * 4);
+            int pred = (int16_t)read_le16(blk + c * 4);
             int index = blk[c * 4 + 2] > 88 ? 88 : blk[c * 4 + 2];
             const uint8_t *p = blk + 4 * ch + c * 4;
             int n = 1;
@@ -104,11 +99,11 @@ static int decode_msadpcm(const uint8_t *src, size_t size, int ch, int align, Pc
             coef[c][1] = k_ms_coef[pi][1];
         }
         p += ch;
-        for (c = 0; c < ch; c++) delta[c] = (int16_t)rd16(p + c * 2);
+        for (c = 0; c < ch; c++) delta[c] = (int16_t)read_le16(p + c * 2);
         p += 2 * ch;
-        for (c = 0; c < ch; c++) s1[c] = (int16_t)rd16(p + c * 2);
+        for (c = 0; c < ch; c++) s1[c] = (int16_t)read_le16(p + c * 2);
         p += 2 * ch;
-        for (c = 0; c < ch; c++) s2[c] = (int16_t)rd16(p + c * 2);
+        for (c = 0; c < ch; c++) s2[c] = (int16_t)read_le16(p + c * 2);
         p += 2 * ch;
         for (c = 0; c < ch; c++) {
             dst[c] = (int16_t)s2[c];
@@ -147,7 +142,7 @@ int wav_decode(const uint8_t *data, size_t size, Pcm *out) {
         return 0;
     }
     while (i + 8 <= size) {
-        uint32_t len = rd32(data + i + 4);
+        uint32_t len = read_le32(data + i + 4);
         const uint8_t *chunk = data + i + 8;
         size_t avail = size - (i + 8);
         if (len > avail) len = (uint32_t)avail;
@@ -157,22 +152,22 @@ int wav_decode(const uint8_t *data, size_t size, Pcm *out) {
         } else if (memcmp(data + i, "data", 4) == 0) {
             body = chunk;
             body_size = len;
-        } else if (memcmp(data + i, "smpl", 4) == 0 && len >= 52 && rd32(chunk + 28) > 0) {
-            loop_start = (int)rd32(chunk + 44);
-            loop_end = (int)rd32(chunk + 48) + 1;
+        } else if (memcmp(data + i, "smpl", 4) == 0 && len >= 52 && read_le32(chunk + 28) > 0) {
+            loop_start = (int)read_le32(chunk + 44);
+            loop_end = (int)read_le32(chunk + 48) + 1;
         }
         i += 8 + (size_t)len + (len & 1);
     }
     if (!fmt || fmt_size < 16 || !body) {
         return 0;
     }
-    tag = rd16(fmt);
-    ch = rd16(fmt + 2);
-    rate = rd32(fmt + 4);
-    align = rd16(fmt + 12);
-    bits = rd16(fmt + 14);
+    tag = read_le16(fmt);
+    ch = read_le16(fmt + 2);
+    rate = read_le32(fmt + 4);
+    align = read_le16(fmt + 12);
+    bits = read_le16(fmt + 14);
     if (tag == 0xFFFE && fmt_size >= 26) {
-        tag = rd16(fmt + 24);
+        tag = read_le16(fmt + 24);
     }
     if (ch < 1 || ch > 2 || rate < 1000 || rate > 192000) {
         return 0;
@@ -187,8 +182,8 @@ int wav_decode(const uint8_t *data, size_t size, Pcm *out) {
         for (k = 0; k < n * ch; k++) {
             const uint8_t *s = body + k * bytes;
             if (bytes == 1) out->data[k] = (int16_t)(((int)s[0] - 128) * 256); /* (a product: a negative value shifted is undefined) */
-            else if (bytes == 2) out->data[k] = (int16_t)rd16(s);
-            else out->data[k] = (int16_t)rd16(s + bytes - 2);
+            else if (bytes == 2) out->data[k] = (int16_t)read_le16(s);
+            else out->data[k] = (int16_t)read_le16(s + bytes - 2);
         }
         out->frames = (int)n;
     } else if (tag == 3 && bits == 32) {
@@ -197,7 +192,7 @@ int wav_decode(const uint8_t *data, size_t size, Pcm *out) {
         if (!out->data) return 0;
         for (k = 0; k < n * ch; k++) {
             float f;
-            uint32_t u = rd32(body + k * 4);
+            uint32_t u = read_le32(body + k * 4);
             memcpy(&f, &u, 4);
             out->data[k] = clamp16(file_ftoi(f * 32767.0f));
         }
@@ -229,11 +224,10 @@ void pcm_free(Pcm *pcm) {
 
 /* ---- .sfx ---- */
 
-/* A sample's value as the game reads it (sub_5AF040, spec_son 1): sscanf "%f, %s" (a gain, a comma right after it, then
-   the name) sets both; else "%s" sets the name alone and the gain stays as it was; the name stops at its first blank.
-   A value without a word (an empty value: "VS_INSIDE_HORN=") matches neither: the sound stays as it was, default.sfx's
-   or a line's read before (until 30 November 2026 the port emptied it: a car whose .sfx leaves a sound empty went
-   silent where the game plays default.sfx's). */
+/* A sample's value as the game reads it (spec_son 1): sscanf "%f, %s" (a gain, a comma right after it, then the name)
+   sets both; else "%s" sets the name alone and the gain stays as it was; the name stops at its first blank. A value
+   without a word (an empty value: "VS_INSIDE_HORN=") matches neither: the sound stays as it was, default.sfx's or a
+   line's read before. */
 static void set_sample(SfxSample *s, const char *value) {
     char buf[SFX_PATH + 16];
     char *path;
@@ -252,7 +246,7 @@ static void set_sample(SfxSample *s, const char *value) {
         }
     }
     {
-        /* The game reads the name with "%s" (sub_5AF040, spec_son 1): it stops at its first blank. */
+        /* The game reads the name with "%s" (spec_son 1): it stops at its first blank. */
         char *b = path;
         while (*b && !isspace((unsigned char)*b)) b++;
         *b = 0;
@@ -475,7 +469,7 @@ static void parse_pair(Sfx *sfx, const char *key, const char *value, int *pend_v
     else if (strcasecmp(key, "BrakeFadeSpeeds") == 0) tuple(value, sfx->brake_fade, 2);
 }
 
-/* Every sample of a view, for the gain's start (the game's entry starts with gain 1 and no name, sub_484960). */
+/* Every sample of a view, for the gain's start (the game's entry starts with gain 1 and no name). */
 static void view_gain_one(SfxView *v) {
     SfxSample *one[] = {&v->starter, &v->starting, &v->scrub, &v->scraping, &v->hit_cone, &v->brakes_low, &v->brakes_high, &v->limiter,
                         &v->launch, &v->wind, &v->fire, &v->horn, &v->traction, &v->seat, &v->mirror};
@@ -580,75 +574,6 @@ void sfx_parse(Sfx *sfx, const char *text) {
                 block_view = pend_view;
                 block_layer = pend_layer;
                 block_index = pend_index;
-            }
-        }
-    }
-}
-
-static void fill(SfxSample *dst, const SfxSample *src) {
-    if (!dst->path[0] && src->path[0]) *dst = *src;
-}
-
-static void fill_list(SfxSample *dst, int *count, const SfxSample *src, int src_count) {
-    int i;
-    if (*count > 0) return;
-    for (i = 0; i < src_count; i++) dst[i] = src[i];
-    *count = src_count;
-}
-
-void sfx_fill_missing(Sfx *sfx, const Sfx *base) {
-    int v, i;
-    for (v = 0; v < SFX_VIEWS; v++) {
-        SfxView *d = &sfx->view[v];
-        const SfxView *s = &base->view[v];
-        fill(&d->starter, &s->starter);
-        fill(&d->starting, &s->starting);
-        fill_list(d->shift_up, &d->shift_up_count, s->shift_up, s->shift_up_count);
-        fill_list(d->shift_down, &d->shift_down_count, s->shift_down, s->shift_down_count);
-        fill_list(d->backfire, &d->backfire_count, s->backfire, s->backfire_count);
-        fill_list(d->hit_wall, &d->hit_wall_count, s->hit_wall, s->hit_wall_count);
-        fill_list(d->hit_car, &d->hit_car_count, s->hit_car, s->hit_car_count);
-        for (i = 0; i < SFX_SURFACES; i++) {
-            fill(&d->road[i], &s->road[i]);
-            fill(&d->skid[i], &s->skid[i]);
-        }
-        fill(&d->scrub, &s->scrub);
-        fill(&d->scraping, &s->scraping);
-        fill(&d->hit_cone, &s->hit_cone);
-        fill(&d->brakes_low, &s->brakes_low);
-        fill(&d->brakes_high, &s->brakes_high);
-        fill(&d->limiter, &s->limiter);
-        fill(&d->launch, &s->launch);
-        fill(&d->wind, &s->wind);
-        fill(&d->fire, &s->fire);
-        fill(&d->horn, &s->horn);
-        fill(&d->traction, &s->traction);
-        fill(&d->seat, &s->seat);
-        fill(&d->mirror, &s->mirror);
-    }
-}
-
-void sfx_infer_rpm(Sfx *sfx, float idle_rpm, float max_rpm) {
-    int v, l, i;
-    if (idle_rpm < 300.0f) idle_rpm = 800.0f;
-    if (max_rpm < idle_rpm + 1000.0f) max_rpm = idle_rpm + 6000.0f;
-    for (v = 0; v < SFX_VIEWS; v++) {
-        for (l = 0; l < 2; l++) {
-            SfxView *view = &sfx->view[v];
-            int n = view->engine_count[l];
-            int complete = n > 0;
-            float spacing;
-            for (i = 0; i < n; i++) {
-                if (view->rpm[l][i].set != 7) complete = 0;
-            }
-            if (complete || n == 0) continue;
-            spacing = n > 1 ? (max_rpm - idle_rpm) / (float)(n - 1) : max_rpm - idle_rpm;
-            for (i = 0; i < n; i++) {
-                SfxRpm *r = &view->rpm[l][i];
-                r->natural = n > 1 ? idle_rpm + spacing * (float)i : idle_rpm;
-                r->min = i == 0 ? 1.0f : r->natural - 0.75f * spacing;
-                r->max = i == n - 1 ? 30000.0f : r->natural + 0.75f * spacing;
-                r->set = 7;
             }
         }
     }

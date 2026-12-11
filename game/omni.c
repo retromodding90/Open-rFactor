@@ -1,4 +1,7 @@
-/* SPDX-License-Identifier: GPL-3.0-or-later */
+/* SPDX-License-Identifier: MPL-2.0 */
+/* Copyright (c) 2026 retromodding90 and the Open-rFactor contributors */
+/* The scene's lights as the game keeps them (omni.h): every Light= block of the SCN in its order, the live ones taken
+   by the drawing, the sun's intensity. */
 #include "omni.h"
 
 #include "common.h"
@@ -80,7 +83,7 @@ void omni_scene_light(const char *name, int type, const float pos[3], const floa
     l->type = type;
     for (k = 0; k < 3; k++) {
         l->pos[k] = pos ? pos[k] : 0.0f;
-        /* The colour already x its intensity, then once more (sub_5EE120, sub_5EE1D0). */
+        /* The colour already x its intensity, then once more. */
         l->col[k] = (color ? color[k] : 0.0f) * intensity * intensity;
     }
     l->range = range;
@@ -260,7 +263,7 @@ int omni_registers(const OmniList *list, float pos[][4], float col[][4]) {
     return n;
 }
 
-/* ---- the night lamps (spec 5, sub_5C3C80 as a landmark) ---- */
+/* ---- the night lamps (spec 5) ---- */
 
 void omni_session_start(float threshold) {
     g_night_state = -1;

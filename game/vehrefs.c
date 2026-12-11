@@ -1,7 +1,11 @@
-/* SPDX-License-Identifier: GPL-3.0-or-later */
+/* SPDX-License-Identifier: MPL-2.0 */
+/* Copyright (c) 2026 retromodding90 and the Open-rFactor contributors */
+/* The files a VEH and its HDV name (vehrefs.h): found as the game finds them, by its recursive listing of the vehicles'
+   folder. */
 #include "vehrefs.h"
 
 #include "common.h"
+#include "hash.h"
 
 #include <strings.h>
 
@@ -263,15 +267,6 @@ static int *g_memo_slots; /* index + 1, 0 empty */
 static int g_memo_slot_cap;
 static int g_memo_kind[3];
 
-static unsigned memo_hash(const char *s) {
-    unsigned h = 2166136261u;
-    while (*s) {
-        h ^= (unsigned char)*s++;
-        h *= 16777619u;
-    }
-    return h;
-}
-
 static void memo_rehash(int cap) {
     int i;
     free(g_memo_slots);
@@ -279,7 +274,7 @@ static void memo_rehash(int cap) {
     memset(g_memo_slots, 0, (size_t)cap * sizeof(int));
     g_memo_slot_cap = cap;
     for (i = 0; i < g_memo_n; i++) {
-        unsigned h = memo_hash(g_memo[i].path) & (unsigned)(cap - 1);
+        unsigned h = fnv1a32_text(g_memo[i].path) & (unsigned)(cap - 1);
         while (g_memo_slots[h]) h = (h + 1) & (unsigned)(cap - 1);
         g_memo_slots[h] = i + 1;
     }
@@ -288,7 +283,7 @@ static void memo_rehash(int cap) {
 static VrefMemo *memo_find(const char *path) {
     unsigned h;
     if (!g_memo_slot_cap) return 0;
-    h = memo_hash(path) & (unsigned)(g_memo_slot_cap - 1);
+    h = fnv1a32_text(path) & (unsigned)(g_memo_slot_cap - 1);
     while (g_memo_slots[h]) {
         VrefMemo *m = &g_memo[g_memo_slots[h] - 1];
         if (strcmp(m->path, path) == 0) return m;
@@ -310,7 +305,7 @@ static VrefMemo *memo_add(const char *path, int ok, size_t need, const char *why
     m->why = xstrdup(why ? why : "");
     m->need = need;
     m->ok = ok;
-    h = memo_hash(path) & (unsigned)(g_memo_slot_cap - 1);
+    h = fnv1a32_text(path) & (unsigned)(g_memo_slot_cap - 1);
     while (g_memo_slots[h]) h = (h + 1) & (unsigned)(g_memo_slot_cap - 1);
     g_memo_slots[h] = ++g_memo_n;
     return m;

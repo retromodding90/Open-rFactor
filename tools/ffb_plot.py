@@ -1,4 +1,5 @@
-# SPDX-License-Identifier: GPL-3.0-or-later
+# SPDX-License-Identifier: MPL-2.0
+# Copyright (c) 2026 retromodding90 and the Open-rFactor contributors
 """The port's force feedback as curves (PORTING "Force feedback: the port's model"): a PNG from a CSV of the physics
 harness's ffb mode (tools/simtest: sim ffb <veh> <scenario> <csv>) or from the "ffbm:" lines of a log.txt (test word
 "ffblog"), every step of 1/360 s.

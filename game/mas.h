@@ -1,4 +1,6 @@
-/* SPDX-License-Identifier: GPL-3.0-or-later */
+/* SPDX-License-Identifier: MPL-2.0 */
+/* Copyright (c) 2026 retromodding90 and the Open-rFactor contributors */
+/* The game's MAS archives (mas.c): an archive's directory held, its members found by name and extracted on demand. */
 #pragma once
 
 #include "common.h"
@@ -25,12 +27,12 @@ typedef struct MasLibrary {
 /* An archive left on disk: only its directory is held, members are read and inflated on demand.
    Directory records (256 bytes from file offset 0x1C): flags, name, then the member's offset from the end of the
    directory, its unpacked size and its stored size. Flag 0x10: zlib member; without it the member is stored as is. */
-/* A member's name as the game keeps it: the directory record's bytes up to the first NUL, whatever they are (sub_5CFB00
-   reads the 256-byte records as they are; sub_5CF9B0, the file search's, and sub_547900, the spotter's, compare the
-   wanted name with each record's name by the C locale's _stricmp: ASCII letters without case, every other byte as it
-   is; spec_shared 2.4). F1 2000's safety car's "l\xFCftungsgitter.dds" is found by its stage's "L\xFCFTUNGSGITTER.DDS",
-   not cut to "l". field: the record's name (4 bytes in), 0xEC bytes up to the member's offset and sizes; lower: the
-   ASCII letters lowered (the index's keys). Its length (0 for none). */
+/* A member's name as the game keeps it: the directory record's bytes up to the first NUL, whatever they are (the game
+   reads the 256-byte records as they are; its file search and its spotter compare the wanted name with each record's
+   name by the C locale's _stricmp: ASCII letters without case, every other byte as it is; spec_shared 2.4). F1 2000's
+   safety car's "l\xFCftungsgitter.dds" is found by its stage's "L\xFCFTUNGSGITTER.DDS", not cut to "l". field: the
+   record's name (4 bytes in), 0xEC bytes up to the member's offset and sizes; lower: the ASCII letters lowered (the
+   index's keys). Its length (0 for none). */
 size_t mas_member_name(const uint8_t *field, char *out, size_t cap, int lower);
 
 typedef struct MasEntry {
@@ -57,7 +59,6 @@ int mas_index_open(MasIndex *index, const char *path);
    stays open between extracts (port measure: one open per archive and load instead of one per member); a read that
    fails on it opens it again once. */
 int mas_index_extract(const MasIndex *index, const char *name, uint8_t **out, size_t *out_size);
-int mas_index_has(const MasIndex *index, const char *name);
 /* Closes the archive kept open (the index stays usable: the next extract opens it again). */
 void mas_index_close(MasIndex *index);
 /* Port measure, totals since start: time reading archive members (opens included), time inflating them, archives
@@ -65,12 +66,10 @@ void mas_index_close(MasIndex *index);
 void mas_stats(uint64_t *io_us, uint64_t *zlib_us, unsigned *opens);
 void mas_index_free(MasIndex *index);
 
-/* The file window of one scene file, a track SCN or a vehicle's expanded GEN (spec_shared.md 2): its SearchPath
-   folders and MASFile archives, in file order. A name is looked up relative to the game folder, then in each
-   SearchPath folder, then in each MAS (base name). Folder listings are read once and kept. */
-#define MAS_SEARCH_PATHS 16
-#define MAS_SEARCH_MAS 16
-
+/* The file window of one scene file, a track SCN or a vehicle's expanded GEN (spec_shared.md 2): its SearchPath folders
+   and MASFile archives, in file order. A name is looked up relative to the game folder, then in each SearchPath folder,
+   then in each MAS (base name): the first that holds it gives it. Folder listings are read once and kept. The game
+   keeps both as lists without a bound; so does the window: its two lists grow with the lines. */
 typedef struct MasDir {
     char path[PATH_CAP];
     char *names; /* NUL-separated listing, read on the first lookup */
@@ -78,18 +77,22 @@ typedef struct MasDir {
 } MasDir;
 
 typedef struct MasSearch {
-    char base[PATH_CAP];                       /* where a relative SearchPath falls back to, "." too; may be empty */
-    MasDir dirs[1 + MAS_SEARCH_PATHS];    /* [0] the game folder, then the SearchPath folders */
-    int dir_count;
-    MasIndex mas[MAS_SEARCH_MAS];
-    int mas_count;
+    char base[PATH_CAP]; /* where a relative SearchPath falls back to, "." too; may be empty */
+    MasDir *dirs;        /* [0] the game folder, then the SearchPath folders (dir_cap allocated) */
+    int dir_count, dir_cap;
+    MasIndex *mas;       /* the MASFile archives (mas_cap allocated) */
+    int mas_count, mas_cap;
 } MasSearch;
 
+/* The window's lists are its own: a MasSearch moves whole (copied, then the source cleared), never shared. */
 void mas_search_init(MasSearch *s, const char *root, const char *base);
-/* SearchPath=: relative to the game folder, else to the base folder. A missing or repeated folder is ignored. */
+/* SearchPath=: relative to the game folder, else to the base folder. A missing or repeated folder is ignored: 1 the
+   folder added, 0 none there, -1 already in the window. */
 int mas_search_path(MasSearch *s, const char *value);
 /* MASFile=: relative to the game folder, else to each SearchPath so far. */
 int mas_search_mas(MasSearch *s, const char *name);
+/* An archive by its full path, opened after the window's others (the track's LOGOMAP.MAS, which no line names). */
+int mas_search_archive(MasSearch *s, const char *path);
 /* A loose file in the window (game folder, then the SearchPath folders). */
 int mas_search_file(MasSearch *s, const char *name, char *path, size_t cap);
 int mas_search_read(MasSearch *s, const char *name, uint8_t **out, size_t *out_size);

@@ -1,12 +1,16 @@
-/* SPDX-License-Identifier: GPL-3.0-or-later */
+/* SPDX-License-Identifier: MPL-2.0 */
+/* Copyright (c) 2026 retromodding90 and the Open-rFactor contributors */
+/* The server's plausibility checks of its clients' cars (netcheat.h): the bounds, then each state judged against the
+   last (jumps, speed, motion, hover, clock) and the laps' crossings. */
 #include "netcheat.h"
+#include "vec3.h"
 
 #include <math.h>
 #include <stdio.h>
 #include <string.h>
 
 /* The bounds (port choices of the checks, docs/MULTIPLAYER.md "Cheating"; each one wide enough that an honest car is
-   never past it, the margins measured in the trials of 3 December 2026 and logged at each session's end). */
+   never past it, the margins measured in the trials and logged at each session's end). */
 #define SPEED_MULT 1.5f    /* the speed cap: 1.5 times the gearing's top speed, plus 10 m/s (slipstream, downhill, setup) */
 #define SPEED_ADD 10.0f
 #define SPEED_ANY 160.0f   /* the cap of a car whose top speed is unknown */
@@ -36,15 +40,6 @@
 
 void netcheat_reset(NetCheatCar *c) {
     memset(c, 0, sizeof(*c));
-}
-
-static float len3(const float a[3]) {
-    return sqrtf(a[0] * a[0] + a[1] * a[1] + a[2] * a[2]);
-}
-
-static float dist3(const float a[3], const float b[3]) {
-    float d[3] = {a[0] - b[0], a[1] - b[1], a[2] - b[2]};
-    return len3(d);
 }
 
 static float speed_cap(const NetCheatWorld *w) {
@@ -96,7 +91,7 @@ static int ring_at(const NetCheatCar *c, double t, float p[3], float *speed) {
             if (tb - ta > 0.5 || tb <= ta) return 0;
             f = (float)((t - ta) / (tb - ta));
             for (i = 0; i < 3; i++) p[i] = c->r_p[a][i] + (c->r_p[b][i] - c->r_p[a][i]) * f;
-            *speed = dist3(c->r_p[b], c->r_p[a]) / (float)(tb - ta);
+            *speed = v3_dist(c->r_p[b], c->r_p[a]) / (float)(tb - ta);
             return 1;
         }
         if (tb < t) return 0;
@@ -111,7 +106,7 @@ static float ring_path_after(const NetCheatCar *c, double t) {
     for (k = 1; k < c->r_n; k++) {
         int b = (c->r_head - k + NETCHEAT_RING) % NETCHEAT_RING, a = (b - 1 + NETCHEAT_RING) % NETCHEAT_RING;
         if (c->r_t[a] < t) break;
-        s += dist3(c->r_p[b], c->r_p[a]);
+        s += v3_dist(c->r_p[b], c->r_p[a]);
     }
     return s;
 }
@@ -158,6 +153,61 @@ static void judge_cross(NetCheatCar *c, const NetCheatWorld *w, int line, double
     c->lap_t0 = t;
     c->lap_path = ring_path_after(c, t);
     c->lap_gap = 0;
+}
+
+/* Its positions against its speeds: over a window of states close together, the displacement the speeds give
+   (trapezoids) and the one the positions show agree within the stamps' jitter; a contact or a landing in the window
+   (a change of speed no tyre gives) leaves it unjudged, and so does a state in the pits at a place of the game (the
+   game places a car in its stall, at rest: the AI's stop of a player's car moved it 6.7 m at 0 m/s in the trials). */
+static void check_motion(NetCheatCar *c, const NetCheatWorld *w, double stamp, double dt, double dwall, const float p[3],
+                         const float v[3], unsigned flags, NetCheatReport *out, int cap, int *n) {
+    int k;
+    if (dt > W_GAP || dwall > 1.0) {
+        window_start(c, stamp, p);
+    } else {
+        float dv[3] = {v[0] - c->v[0], v[1] - c->v[1], v[2] - c->v[2]}, m[3];
+        for (k = 0; k < 3; k++) m[k] = 0.5f * (v[k] + c->v[k]);
+        if (v3_len(dv) > W_HIT_A * (float)dt + W_HIT_DV) c->w_hit = 1;
+        if ((flags & NETCHEAT_F_PITS) && !c->w_hit && w->place && w->place(w->ctx, p)) c->w_hit = 1;
+        for (k = 0; k < 3; k++) c->w_s[k] += m[k] * (float)dt;
+        c->w_path += v3_len(m) * (float)dt;
+        if (stamp - c->w_t0 >= W_SPAN) {
+            float r[3], res, tol = W_TOL + W_TOL_PATH * c->w_path;
+            for (k = 0; k < 3; k++) r[k] = p[k] - c->w_p0[k] - c->w_s[k];
+            res = v3_len(r);
+            if (!c->w_hit) {
+                worst(c, NETCHEAT_MOTION, res, tol);
+                if (res > tol) {
+                    c->w_past++;
+                    c->w_past_t = stamp;
+                    c->w_past_res = res;
+                    c->w_past_tol = tol;
+                    if (++c->w_bad >= W_RUN && report(c, NETCHEAT_MOTION, stamp, res, tol, (float)(stamp - c->w_t0), out, cap, n)) c->w_bad = 0;
+                } else {
+                    c->w_bad = 0;
+                }
+            }
+            window_start(c, stamp, p);
+        }
+    }
+}
+
+/* Over the ground: a car high over it (or over none) without falling. */
+static void check_hover(NetCheatCar *c, const NetCheatWorld *w, double stamp, const float p[3], const float v[3],
+                        NetCheatReport *out, int cap, int *n) {
+    float h = -1.0f;
+    int on = w->ground(w->ctx, p, &h), high = !on || h > AIR_H;
+    if (high && v[1] > AIR_VY) {
+        if (!c->air) {
+            c->air = 1;
+            c->air_t0 = stamp;
+        } else if (stamp - c->air_t0 >= AIR_T) {
+            if (report(c, NETCHEAT_HOVER, stamp, on ? h : -1.0f, AIR_H, (float)(stamp - c->air_t0), out, cap, n)) c->air_t0 = stamp;
+        }
+    } else {
+        c->air = 0;
+    }
+    if (on) worst(c, NETCHEAT_HOVER, h, AIR_H);
 }
 
 int netcheat_state(NetCheatCar *c, const NetCheatWorld *w, double wall, double now, double stamp, const float p[3], const float v[3],
@@ -207,9 +257,9 @@ int netcheat_state(NetCheatCar *c, const NetCheatWorld *w, double wall, double n
     dwall = wall - c->wall;
     span = dt > dwall ? dt : dwall;
     if (span < 0.02) span = 0.02;
-    d = dist3(p, c->p);
+    d = v3_dist(p, c->p);
     /* A move: at most what its larger speed (bounded by the cap) and 30 m/s more allow over its time. */
-    vref = len3(v) > len3(c->v) ? len3(v) : len3(c->v);
+    vref = v3_len(v) > v3_len(c->v) ? v3_len(v) : v3_len(c->v);
     if (vref > vcap) vref = vcap;
     allowed = (vref + JUMP_DV) * (float)span * JUMP_MULT + JUMP_ADD;
     if (d > allowed) {
@@ -245,54 +295,8 @@ int netcheat_state(NetCheatCar *c, const NetCheatWorld *w, double wall, double n
             c->fast = 0;
         }
     }
-    /* Its positions against its speeds: over a window of states close together, the displacement the speeds give
-       (trapezoids) and the one the positions show agree within the stamps' jitter; a contact or a landing in the window
-       (a change of speed no tyre gives) leaves it unjudged, and so does a state in the pits at a place of the game (the
-       game places a car in its stall, at rest: the AI's stop of a player's car moved it 6.7 m at 0 m/s in the trials). */
-    if (dt > W_GAP || dwall > 1.0) {
-        window_start(c, stamp, p);
-    } else {
-        float dv[3] = {v[0] - c->v[0], v[1] - c->v[1], v[2] - c->v[2]}, m[3];
-        for (k = 0; k < 3; k++) m[k] = 0.5f * (v[k] + c->v[k]);
-        if (len3(dv) > W_HIT_A * (float)dt + W_HIT_DV) c->w_hit = 1;
-        if ((flags & NETCHEAT_F_PITS) && !c->w_hit && w->place && w->place(w->ctx, p)) c->w_hit = 1;
-        for (k = 0; k < 3; k++) c->w_s[k] += m[k] * (float)dt;
-        c->w_path += len3(m) * (float)dt;
-        if (stamp - c->w_t0 >= W_SPAN) {
-            float r[3], res, tol = W_TOL + W_TOL_PATH * c->w_path;
-            for (k = 0; k < 3; k++) r[k] = p[k] - c->w_p0[k] - c->w_s[k];
-            res = len3(r);
-            if (!c->w_hit) {
-                worst(c, NETCHEAT_MOTION, res, tol);
-                if (res > tol) {
-                    c->w_past++;
-                    c->w_past_t = stamp;
-                    c->w_past_res = res;
-                    c->w_past_tol = tol;
-                    if (++c->w_bad >= W_RUN && report(c, NETCHEAT_MOTION, stamp, res, tol, (float)(stamp - c->w_t0), out, cap, &n)) c->w_bad = 0;
-                } else {
-                    c->w_bad = 0;
-                }
-            }
-            window_start(c, stamp, p);
-        }
-    }
-    /* Over the ground: a car high over it (or over none) without falling. */
-    if (w->ground) {
-        float h = -1.0f;
-        int on = w->ground(w->ctx, p, &h), high = !on || h > AIR_H;
-        if (high && v[1] > AIR_VY) {
-            if (!c->air) {
-                c->air = 1;
-                c->air_t0 = stamp;
-            } else if (stamp - c->air_t0 >= AIR_T) {
-                if (report(c, NETCHEAT_HOVER, stamp, on ? h : -1.0f, AIR_H, (float)(stamp - c->air_t0), out, cap, &n)) c->air_t0 = stamp;
-            }
-        } else {
-            c->air = 0;
-        }
-        if (on) worst(c, NETCHEAT_HOVER, h, AIR_H);
-    }
+    check_motion(c, w, stamp, dt, dwall, p, v, flags, out, cap, &n);
+    if (w->ground) check_hover(c, w, stamp, p, v, out, cap, &n);
     if (c->lap_on) {
         c->lap_path += d;
         if ((float)span > c->lap_gap) c->lap_gap = (float)span;

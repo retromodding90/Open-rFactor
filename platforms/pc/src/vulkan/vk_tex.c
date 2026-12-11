@@ -1,4 +1,5 @@
-/* SPDX-License-Identifier: GPL-3.0-or-later */
+/* SPDX-License-Identifier: MPL-2.0 */
+/* Copyright (c) 2026 retromodding90 and the Open-rFactor contributors */
 /*
  * Textures of the Vulkan renderer (gfx.h "textures"; docs/PORTING_PC.md "Rendering (step C)"), in the formats of the
  * game's files, as the game keeps them:
@@ -18,6 +19,7 @@
 
 #include "glview.h"
 #include "image.h"
+#include "scalar.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -29,8 +31,8 @@ static VkDescriptorSetLayout g_layout;
 static VkDescriptorPool g_pool;
 static VkDescriptorSet g_set;
 static VkSampler g_samplers[VK_SAMPLERS];
-/* The port's sun cascades (game/gfx.h gfx_sun_*): their maps' view (binding 3, set by vk_frame.c) and the comparing
-   sampler that reads them (binding 4: linear, the depth "<=", white beyond the edges). */
+/* The port's sun cascades (game/gfx.h gfx_sun_*): their maps' view (binding 3, set by vk_frame_shadows.c) and the
+   comparing sampler that reads them (binding 4: linear, the depth "<=", white beyond the edges). */
 static VkSampler g_cmp;
 static VkImageView g_sun_view;
 /* Samplers past the VK_SAMPLER_BASE first: a base sampler with a level bias (spec_materiaux_textures 5: the
@@ -80,8 +82,8 @@ static int slot_take(void) {
     return -1;
 }
 
-/* The diagnostic option Checkpoints (vk_frame.c): the name each place's texture was made from (its file, a render
-   target's role), for the journal at a device's loss. Kept only with the option. */
+/* The diagnostic option Checkpoints (vk_frame_checkpoints.c): the name each place's texture was made from (its file, a
+   render target's role), for the journal at a device's loss. Kept only with the option. */
 static char (*g_names)[32];
 /* Each place's writes (its descriptor written, the place given back): a draw's places compared at its submission and
    once its frame is done tell a place written over while a frame in flight could read it. */
@@ -377,29 +379,109 @@ static unsigned tex_make(VkFormat fmt, int w, int h, int nlevels, int cube, cons
     return tex;
 }
 
-/* An RGBA picture halved (2x2 box, edges clamped), as the console's port makes its levels. */
-static uint8_t *halve_rgba(const uint8_t *src, int w, int h, int *ow, int *oh) {
-    int nw = w > 1 ? w / 2 : 1, nh = h > 1 ? h / 2 : 1, x, y, k;
-    uint8_t *dst = malloc((size_t)nw * (size_t)nh * 4);
-    if (!dst) return 0;
-    for (y = 0; y < nh; y++) {
-        for (x = 0; x < nw; x++) {
-            int x0 = x * 2 < w ? x * 2 : w - 1, x1 = x * 2 + 1 < w ? x * 2 + 1 : w - 1;
-            int y0 = y * 2 < h ? y * 2 : h - 1, y1 = y * 2 + 1 < h ? y * 2 + 1 : h - 1;
-            for (k = 0; k < 4; k++) {
-                int s = src[((size_t)y0 * (size_t)w + (size_t)x0) * 4 + (size_t)k] + src[((size_t)y0 * (size_t)w + (size_t)x1) * 4 + (size_t)k] +
-                        src[((size_t)y1 * (size_t)w + (size_t)x0) * 4 + (size_t)k] + src[((size_t)y1 * (size_t)w + (size_t)x1) * 4 + (size_t)k];
-                dst[((size_t)y * (size_t)nw + (size_t)x) * 4 + (size_t)k] = (uint8_t)((s + 2) / 4);
-            }
-        }
+int vk_tex_levels(int side) {
+    int n = 1;
+    while (side > 1) {
+        side >>= 1;
+        n++;
     }
-    *ow = nw;
-    *oh = nh;
-    return dst;
+    return n;
 }
 
-static int is_pow2(int v) {
-    return v > 0 && (v & (v - 1)) == 0;
+int vk_color_image_make(VkColorImage *m, int w, int h, int levels, VkImageUsageFlags usage, VkFormat format,
+                        const char *what, const char *name, const char *note) {
+    VkImageCreateInfo ci;
+    VkImageViewCreateInfo vi;
+    VkMemoryRequirements req;
+    memset(m, 0, sizeof(*m));
+    memset(&ci, 0, sizeof(ci));
+    ci.sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO;
+    ci.imageType = VK_IMAGE_TYPE_2D;
+    ci.format = format;
+    ci.extent.width = (uint32_t)w;
+    ci.extent.height = (uint32_t)h;
+    ci.extent.depth = 1;
+    ci.mipLevels = (uint32_t)levels;
+    ci.arrayLayers = 1;
+    ci.samples = VK_SAMPLE_COUNT_1_BIT;
+    ci.tiling = VK_IMAGE_TILING_OPTIMAL;
+    ci.usage = usage;
+    if (vkCreateImage(VC.device, &ci, 0, &m->image) != VK_SUCCESS) {
+        m->image = 0;
+        return 0;
+    }
+    vk_core_name(VK_OBJECT_TYPE_IMAGE, (uint64_t)(uintptr_t)m->image, "%s: %s %dx%d", what, name, w, h);
+    vkGetImageMemoryRequirements(VC.device, m->image, &req);
+    if (!vk_mem_image(&req, &m->mem)) {
+        vk_color_image_free(m);
+        return 0;
+    }
+    vkBindImageMemory(VC.device, m->image, m->mem.memory, m->mem.offset);
+    memset(&vi, 0, sizeof(vi));
+    vi.sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO;
+    vi.image = m->image;
+    vi.viewType = VK_IMAGE_VIEW_TYPE_2D;
+    vi.format = format;
+    vi.subresourceRange.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
+    vi.subresourceRange.levelCount = (uint32_t)levels;
+    vi.subresourceRange.layerCount = 1;
+    if (vkCreateImageView(VC.device, &vi, 0, &m->view) != VK_SUCCESS) {
+        m->view = 0;
+        vk_color_image_free(m);
+        return 0;
+    }
+    if (levels > 1) {
+        vi.subresourceRange.levelCount = 1;
+        if (vkCreateImageView(VC.device, &vi, 0, &m->view0) != VK_SUCCESS) {
+            m->view0 = 0;
+            vk_color_image_free(m);
+            return 0;
+        }
+    } else {
+        m->view0 = m->view;
+    }
+    m->w = w;
+    m->h = h;
+    m->levels = levels;
+    m->format = format;
+    m->layout = VK_IMAGE_LAYOUT_UNDEFINED;
+    m->tex = vk_tex_register(m->image, m->view, w, h, 0, 1);
+    if (!m->tex) {
+        vk_color_image_free(m);
+        return 0;
+    }
+    vk_tex_note(m->tex, note);
+    return 1;
+}
+
+void vk_color_image_free(VkColorImage *m) {
+    if (m->tex) vk_tex_unregister(m->tex);
+    if (VC.device) {
+        if (m->view0 && m->view0 != m->view) vkDestroyImageView(VC.device, m->view0, 0);
+        if (m->view) vkDestroyImageView(VC.device, m->view, 0);
+        if (m->image) vkDestroyImage(VC.device, m->image, 0);
+    }
+    vk_mem_free_now(&m->mem);
+    memset(m, 0, sizeof(*m));
+}
+
+void vk_color_image_clear(VkCommandBuffer cb, VkColorImage *m, VkPipelineStageFlags2 before,
+                          VkPipelineStageFlags2 after) {
+    VkClearColorValue c;
+    VkImageSubresourceRange r;
+    memset(&c, 0, sizeof(c));
+    memset(&r, 0, sizeof(r));
+    r.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
+    r.levelCount = (uint32_t)m->levels;
+    r.layerCount = 1;
+    vk_barrier_levels(cb, m->image, 0, (uint32_t)m->levels, VK_IMAGE_LAYOUT_UNDEFINED,
+                      VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, before, 0, VK_PIPELINE_STAGE_2_CLEAR_BIT,
+                      VK_ACCESS_2_TRANSFER_WRITE_BIT);
+    vkCmdClearColorImage(cb, m->image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, &c, 1, &r);
+    vk_barrier_levels(cb, m->image, 0, (uint32_t)m->levels, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+                      VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_PIPELINE_STAGE_2_CLEAR_BIT,
+                      VK_ACCESS_2_TRANSFER_WRITE_BIT, after, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT);
+    m->layout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
 }
 
 /* RGBA8 with its levels made by halving (all of them down to 1 x 1) or one level. */
@@ -419,7 +501,7 @@ static unsigned rgba_make(const uint8_t *rgba, int w, int h, int with_mips, int 
     n = 1;
     while (with_mips && (cw > 1 || ch > 1) && n < 16) {
         int nw, nh;
-        uint8_t *half = halve_rgba(lv[n - 1].data, cw, ch, &nw, &nh);
+        uint8_t *half = image_halved(lv[n - 1].data, cw, ch, &nw, &nh);
         if (!half) break;
         own[n] = half;
         lv[n].data = half;
@@ -772,10 +854,6 @@ static void sampler_addr(VkSamplerCreateInfo *si, unsigned addr) {
     si->addressModeW = k[GFX_ADDR_W(addr)];
 }
 
-int vk_tex_sampler_bias(int base, float bias) {
-    return vk_tex_sampler_addr(base, bias, 0);
-}
-
 int vk_tex_sampler_addr(int base, float bias, unsigned addr) {
     static int said_full, said_clamp;
     float most = VC.props.limits.maxSamplerLodBias;
@@ -941,8 +1019,8 @@ static int table_make(int n) {
 /* Places first .. first + count - 1 of the table's two bindings: the place's own view where it holds a texture of that
    kind, else the default (white 2D, black cube). Every place a draw could name, a word gone wrong included (the
    programs bound the index to the table, vk_prog.c TIX), so holds a live view: never a destroyed one, never an
-   unwritten descriptor (the 25 November loss: a map's place read outside the written table gives the driver a
-   handle that is not one, and the GPU reads at an address no memory has). */
+   unwritten descriptor (else a device loss: a map's place read outside the written table gives the driver a handle that
+   is not one, and the GPU reads at an address no memory has). */
 static void table_fill(int first, int count) {
     VkDescriptorImageInfo *ii;
     VkWriteDescriptorSet w[2];
@@ -1061,7 +1139,7 @@ void vk_tex_drop(void) {
             continue;
         }
         if (t->target >= 0) {
-            /* a render target's images are vk_frame.c's: only the table forgets them */
+            /* a render target's images are vk_frame_targets.c's: only the table forgets them */
             t->image = 0;
             t->view = 0;
             continue;

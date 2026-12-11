@@ -1,4 +1,5 @@
-# SPDX-License-Identifier: GPL-3.0-or-later
+# SPDX-License-Identifier: MPL-2.0
+# Copyright (c) 2026 retromodding90 and the Open-rFactor contributors
 # The licences and notices shipped with the program: licenses/ beside rfpc.exe (platforms/pc/CMakeLists.txt) and
 # app0:licenses/ in the VPK (platforms/vita/CMakeLists.txt). THIRD_PARTY_NOTICES.md lists every component; this folder
 # carries, for each one linked into the program or shipped beside it, its notice and its licence's text, taken from the
@@ -47,9 +48,9 @@ function(rfv_license_notes name)
   set(RFV_LICENSES ${RFV_LICENSES} "${name}" "${out}" PARENT_SCOPE)
 endfunction()
 
-# What both versions ship: the program's own licence (GPL-3.0, also the text the LGPL-3.0 builds on) and its additional
-# terms (NOTICE), the list of every component, and the notices of the code kept in this repository (game/third_party;
-# game/simmath.c from musl).
+# What both versions ship: the program's own licence (MPL-2.0) and its notice (NOTICE: the licence from 0.8.1 on, the
+# rule on the project's name), the list of every component, and the notices of the code kept in this repository
+# (game/third_party; game/simmath.c from musl).
 rfv_license(Open-rFactor-LICENSE.txt "${RFV_NOTICES_REPO}/LICENSE")
 rfv_license(Open-rFactor-NOTICE.txt "${RFV_NOTICES_REPO}/NOTICE")
 rfv_license(THIRD_PARTY_NOTICES.md "${RFV_NOTICES_REPO}/THIRD_PARTY_NOTICES.md")

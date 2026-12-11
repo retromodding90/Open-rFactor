@@ -1,13 +1,14 @@
-/* SPDX-License-Identifier: GPL-3.0-or-later */
+/* SPDX-License-Identifier: MPL-2.0 */
+/* Copyright (c) 2026 retromodding90 and the Open-rFactor contributors */
+/* Other cars. Each Graphics file is its own GEN (one slot per file, the player's mesh when it is
+   the same file). Each one rebinds its own DefaultLivery. They follow the AIW dry line and are
+   stepped with the player's vehicle solver. */
 #pragma once
 
 #include "common.h"
 
 #include <stddef.h>
 
-/* Other cars. Each Graphics file is its own GEN (one slot per file, the player's mesh when it is
-   the same file). Each one rebinds its own DefaultLivery. They follow the AIW dry line and are
-   stepped with the player's vehicle solver. */
 void ai_reset(void);
 /* The track's GDB (its .aiw beside it): the season plan of the event (PitWindow, PitStopStrategies) and the AIW keys
    the AI reads itself. Set before ai_start. */
@@ -17,7 +18,7 @@ void ai_set_track_files(const char *gdb_path);
    spots 0, 2, 1 as many as share it, then every pit in three rounds; none left: no pit), the player's taken first
    (ai_player_garage). The field is the weekend's: the opponents drawn at its first session, plus Add AI, less Boot. */
 void ai_start(int player_grid, int on_grid);
-/* A session without the local player's car (the kiosk, [AUTOLAUNCH] QuickRace; the game's byte_73476D = 0): set before
+/* A session without the local player's car (the kiosk, [AUTOLAUNCH] QuickRace; the game's player flag at 0): set before
    ai_start; no grid slot, garage or search-grid cell for the player, and the field's count is the AI's alone. */
 void ai_set_no_player(int on);
 /* Autocalibrate AI Mode (spec_petits_systemes 2): race.c's hook for what the learning says (what: 1 started, 2 a lap
@@ -31,7 +32,7 @@ int ai_learning(void);
    steps since its last lap and their mean time, its tolerance and lap error (the "learn:" line; hook's what 7 and 8). */
 const char *ai_learn_file(void);
 void ai_learn_stats(unsigned *steps, double *us_each, float *tol, float *err);
-/* The <scene>.ini files the field's cars read since the last call (sub_430000), the last one's path (test log). */
+/* The <scene>.ini files the field's cars read since the last call, the last one's path (test log). */
 int ai_learn_read_take(char *path, size_t cap);
 /* The player's garage for the weekend: searched at its first placement (group: its VEH's PitGroup, else Team; race and
    grid: a race session and its 0-based grid slot, for PitOrderByQualifying), then kept; searched again while it has
@@ -41,8 +42,8 @@ int ai_player_garage(const char *group, int race, int grid, int *pit, int *spot)
    index; -1/-1 none), and set from the server's (the car's home and stall with it). 1 known. */
 int ai_garage(int index, int *pit, int *spot);
 void ai_set_garage(int index, int pit, int spot);
-/* The server's race in multiplayer (sub_4647E0): every car's garage searched again in the slots' order, the player's car
-   first (its group and 0-based grid slot), each seeing the others' as they stand. */
+/* The server's race in multiplayer: every car's garage searched again in the slots' order, the player's car first (its
+   group and 0-based grid slot), each seeing the others' as they stand. */
 void ai_garages_again(const char *player_group, int player_grid);
 /* Test log: the player's and each car's pit / garage spot (-1/-1 none), by vehicle slot. */
 int ai_garage_line(char *out, size_t cap);
@@ -71,11 +72,9 @@ typedef struct AiSim {
     float fuel;                 /* fraction of its tank */
     int wheels_off, mech, booted;
     float skill;                /* talent Speed kept (0..1, 1 without a block) */
-    float base;                 /* 1.05 x its vehicle profile's lap (sub_428730), 0 unknown */
-    int plan_lap;               /* the lap of its current planned stop (sub_422C30) */
+    float base;                 /* 1.05 x its vehicle profile's lap, 0 unknown */
+    int plan_lap;               /* the lap of its current planned stop */
 } AiSim;
-/* Expected lap time of the car (its vehicle's speed profile at its running pace), 0 unknown. */
-float ai_lap_estimate(int index);
 /* A car's maximum power over its mass (W/kg) at the last build of its tables, the vehicle's +14332 (index -1 the
    player); 0 when unknown. */
 float ai_power_weight(int index);
@@ -108,10 +107,9 @@ typedef struct AiRace {
                             that crossing after the end (spec_seances 4.3) */
     int player_laps;   /* the player's laps (the leader test of a timed race's end) */
     int flag_rules;    /* Flag Rules: an AI car out of the pits under the exit's red light in a race is disqualified */
-    int phase;         /* the session's phase (the steward's, sub_464AE0): 0 before the start, 1 the reconnaissance's
-                          open pit, 2 the start's presentation, 3 the formation, 4 the lights, 5 green, 6 the caution,
-                          8 over */
-    int form_type;     /* the race's start (dword_9D4B3C): 0 standing, 1 formation then standing, 2 rolling */
+    int phase;         /* the session's phase (the steward's): 0 before the start, 1 the reconnaissance's open pit, 2
+                          the start's presentation, 3 the formation, 4 the lights, 5 green, 6 the caution, 8 over */
+    int form_type;     /* the race's start: 0 standing, 1 formation then standing, 2 rolling */
     int player_status; /* the player's car's scoring status (the vehicle's +0x3D24): 0 running, 1 finished,
                           2 retired, 3 disqualified */
     int player_stop;   /* the player's car's stop state (its pit object's +0x279C, spec_stands 0): 0 none, 1 asked,
@@ -142,7 +140,7 @@ typedef struct AiRemote {
     float fade;                         /* a contact's impulse factor, max(0, 1 - age / Collision Fade Thresh) */
     float pos[3], rot[9], vel[3], w[3]; /* world; w the angular velocity */
     float cvel[3], cw[3];               /* the velocities the drawing carries the pose by between ticks (the game's: the
-                                           target's, sub_5BF780; ~MP Smooth Cars: the shown car's own) */
+                                           target's; ~MP Smooth Cars: the shown car's own) */
     float susp[4], wheel[4];            /* each hub's height from its modelled place (m), each wheel's spin (rad/s) */
     float steer, throttle, brake, rpm;  /* steer -1..1, rpm rev/min */
     int gear, headlights, in_pits;
@@ -163,10 +161,12 @@ void ai_set_remote_kick(AiRemoteKickFn kick);
    the head, going in, parked); on the server its state for the race control and its crossings (the hook, on the steps'
    thread: the line 0..2 and its time). */
 void ai_set_sc_remote(int on);
-int ai_sc_remote(void);
 void ai_net_sc(int bits);
 int ai_sc_bits(void);
 void ai_set_sc_cross_hook(void (*hook)(int line, double crossing));
+/* Test word "formwatch" (ai_formwatch.c): the formation's and the caution's queue watched, its lines given to hook (0
+   none: off). */
+void ai_set_formwatch(void (*hook)(const char *line));
 /* The share of a contact's impulse a remote car cuts (1 - its fade; 0 for every other car). */
 float ai_rival_fade_cut(int index);
 /* A field car becomes (on) or stops being a remote car; 1 when it is one. */
@@ -192,19 +192,19 @@ int ai_net_gear(int index);
 /* A returning driver's laps given back to his remote car (spec_multijoueur 8.8). */
 void ai_remote_laps(int index, int laps);
 /* A car's scoring as a driver swap hands it over (spec_multijoueur 6.2: the game's class 5 subtype 4, the car's scoring
-   record, follows the swap's state, sub_528670 -> sub_469E00): its laps, its lap open and that lap's start (the
-   crossing's time, the session's clock), the lap's sector times so far, its best lap and that lap's sectors, its last
-   lap, the race's mark of the line (1 past sector 1 since the green, 2 past the line). Read from a field car or given to
-   one (the machine that shows it after the swap, the game's same vehicle there). */
+   record, follows the swap's state): its laps, its lap open and that lap's start (the crossing's time, the session's
+   clock), the lap's sector times so far, its best lap and that lap's sectors, its last lap, the race's mark of the line
+   (1 past sector 1 since the green, 2 past the line). Read from a field car or given to one (the machine that shows it
+   after the swap, the game's same vehicle there). */
 typedef struct AiNetScore {
     int laps, lap_open, s1;
     float lap_start, split[2], best, best_split[2], last;
 } AiNetScore;
 int ai_net_score_get(int index, AiNetScore *o);
 void ai_net_score_set(int index, const AiNetScore *s);
-/* Delay Vehicle Graphics (spec_multijoueur 2, sub_480B90, sub_47FB20, sub_590CB0, sub_481640): a remote car shown with the
-   temporary vehicle's model (body; 0 its own again); ai_body gives it to the drawing, the effects, the sounds and the
-   crews meanwhile. ai_temp_bodies_off gives every car its own again and returns how many changed. */
+/* Delay Vehicle Graphics (spec_multijoueur 2): a remote car shown with the temporary vehicle's model (body; 0 its own
+   again); ai_body gives it to the drawing, the effects, the sounds and the crews meanwhile. ai_temp_bodies_off gives
+   every car its own again and returns how many changed. */
 void ai_net_temp_body(int index, int body);
 int ai_temp_bodies_off(void);
 /* A remote car's finish status from its own machine (1 the flag at finish_t, 2 retired for why, 3 disqualified;
@@ -243,9 +243,9 @@ int ai_session_done(int index);
 void ai_result(int index, float *finish_t, int *dnf_why);
 /* Toggle AI Control (spec_controle_ia): the player's car driven by the AI controller (the bot of vehicle slot 0, run
    after the safety car and before the field; its car the player's AI copy, phys_player_to_ai).
-   ai_player_take: the switch to the AI (spec 3.1): with reset (the command, sub_47F710), the AI's reset by the
+   ai_player_take: the switch to the AI (spec 3.1): with reset (the command), the AI's reset by the
    session's phase and where the car stands (servicing: the player's service at the stall is under way), the line 8;
-   without (the type alone, sub_59F670: AI Controls Driver, the finish, the classification), the placement's state 0
+   without (the type alone, AI Controls Driver, the finish, the classification), the placement's state 0
    becomes the race's 6 where the car stands; the transition at its first tick. 0 when it cannot.
    ai_player_give: the switch back (spec 3.2): the full model posed in motion (phys_player_from_ai); limiter: the AI's
    limiter as it hands over; service_left: the time left of its service at the stall (0 none), the brakes held by the
@@ -253,9 +253,9 @@ void ai_result(int index, float *finish_t, int *dnf_why);
    The drawing's pose between ticks, the AI's commands of its last tick, the player's laps (the pit decision 2 s after
    the line), the player's pit menu (fuel to, tyre wheels, repair level) for its stops, its stops and retirement.
    pit_state: the player's pit object's state (0 none, 1 asked, 2 in the lane for the stall, 3 the service, 4 done);
-   approach: the car's AI approach flag (0x57A0: set by the lane's entry line whoever drives, sub_4292C0 event 4;
+   approach: the car's AI approach flag (0x57A0: set by the lane's entry line whoever drives, its event 4;
    cleared by its exit line and the placements); svc: the player's service under way at the stall (pit_state 3), else
-   0. The reset (sub_42D560(-1)) finds the car's point R within 1.75 m of its stall with the stop under way (the state
+   0. The reset finds the car's point R within 1.75 m of its stall with the stop under way (the state
    neither 0 nor 4): the AI holds the car there (the game's state 2) and, with svc, the service goes on as it began
    (ai_player_serving); elsewhere in the lane, racing, with the flag and the stop asked or coming in, it goes on to its
    stall and is served there (its state 9 with the flag). */
@@ -265,7 +265,9 @@ typedef struct AiPlayerService {
     int mask;                      /* the wheels changed (LF RF LR RR) */
     float tyres;                   /* the jacks' time from t0 (the tyres' part, its draw and the preparation) */
     float hold[4], down0[4];       /* ~Pit Crew Sets The Minimum Stop: each wheel's jacks held up until, the law's drop */
+    float jack_delay;              /* and the law's start delayed by (the tyres after the fuel) */
     int lifted[4];                 /* the law lifts that wheel */
+    int one_lift;                  /* the whole car lifted as one (an air-jack crew: AiStopTimes.one_lift) */
     int flow;                      /* the fuel flows */
     float from, to, flow_t0;       /* the tank at the start, the target, the flow's start */
     int repair;                    /* the repair's level (0 none) */
@@ -274,7 +276,7 @@ int ai_player_take(int pit_state, int approach, const AiPlayerService *svc, doub
 /* The AI holds the player's car at its stall for the player's service it took over (ai_player_take's svc): its jacks
    and its fuel's flow go on in the AI's car, the release is the service's; race.c's pit object ends the service. */
 int ai_player_serving(void);
-/* The getting in of the player's car while the AI drives it: its starter armed (sub_4BC3B0 -> sub_595480 with 0). */
+/* The getting in of the player's car while the AI drives it: its starter armed. */
 void ai_player_starter(void);
 /* A race's start (the phase's placing) with the AI driving the player's car: the car put as the AI's onto its grid
    slot, engine running, waiting for the green. 0 when the AI does not drive it or it has no slot. */
@@ -290,14 +292,15 @@ void ai_player_lap(int laps, float clock);
 void ai_player_pit_plan(float fuel_to, int mask, int repair);
 int ai_player_stops(void);
 /* The AI's stop of the player's car, for its pit object (race.c: the crew, the stop's information; the game's
-   pitcrew.cpp runs it whatever the car's type): asked (the AI's request, sub_4277C0, up until the stall), stop (served
-   at its stall), the service's start and end clocks, the fuel's flow (on, tank at the start, target, its start clock
-   and FuelTime[0]), the fuel's, tyres' and repair's times (0 not done) and their concurrent shares. 0 when the AI
-   does not drive the car. */
+   pitcrew.cpp runs it whatever the car's type): asked (the AI's request, up until the stall), stop (served at its
+   stall), the service's start and end clocks, the fuel's flow (on, tank at the start, target, its start clock and
+   FuelTime[0]), the fuel's, tyres' and repair's times (0 not done) and their concurrent shares. 0 when the AI does not
+   drive the car. */
 typedef struct AiPlayerStop {
     int asked, stop, flow;
     float t0, until, from, to, flow_t0, rate;
     float be, bp, bd, fuel_conc, tire_conc, dmg_conc;
+    int repair; /* the service's repair (0 none, 1 the body, 2 all), from its start */
 } AiPlayerStop;
 int ai_player_stop_view(AiPlayerStop *s);
 /* The animated pit crew (a port feature): each wheel's jacks of the AI's service of the player's car (lift full, drop;
@@ -310,16 +313,51 @@ int ai_player_crew_jacks(float up[4], float down[4]);
 typedef struct AiStopTimes {
     int index;               /* the AI car (0 .. ai_count() - 1), -1 the player's car under the AI */
     float t0, until;         /* the service's start and release */
-    float up[4], down[4];    /* each wheel's lifted window (LF RF LR RR); down <= up: its tyre not changed */
+    float up[4], down[4];    /* each wheel's lifted window (LF RF LR RR); down <= up: its tyre not changed; out: moved
+                                later by lift_delay */
     int lifted[4];           /* the jacks' law lifts that wheel (only such a wheel is held up) */
     float flow_t0, flow_end; /* the fuel's flow; flow_end <= flow_t0: none */
     float call, app;         /* its crew's call and the car's approach (AiCrewStop), < 0 none */
     float stall[3], stall_yaw, home[3];
+    int repair;              /* the service's repair (the DAMAGE line: 1 the body, 2 with the suspension), its time */
+    float repair_t;
+    unsigned parts;          /* the car's pieces knocked off before the service put them back (PHYS_GONE_* bits) */
     float hold[4];           /* out: each wheel's jacks up until (0 or <= down: the law's) */
+    float lift_delay;        /* out: the jacks' law started that much later (crew.h CrewStop) */
+    int one_lift;            /* out: an air-jack crew's stop (crew.h CrewStop): the whole car lifted as one */
 } AiStopTimes;
+
+/* An air-jack crew's stop (CrewStop.one_lift: the GT set's man plugs a lance into the car's back): the whole car goes
+   up as the first wheel the jacks' law lifts goes up, stays up while any wheel is held up, and comes down at once with
+   the last one; each wheel's lift is the highest of the four. */
+static inline void jacks_one_lift(float lift[4]) {
+    float m = lift[0];
+    int w;
+    for (w = 1; w < 4; w++) {
+        if (lift[w] > m) m = lift[w];
+    }
+    for (w = 0; w < 4; w++) lift[w] = m;
+}
+
+/* The same for the lifted windows of the wheels whose tyres are changed (down > up; the others kept): each one from
+   the first of them up to the last of them down. */
+static inline void jacks_one_window(float up[4], float down[4]) {
+    float u = 1e9f, d = -1e9f;
+    int w;
+    for (w = 0; w < 4; w++) {
+        if (!(down[w] > up[w])) continue;
+        if (up[w] < u) u = up[w];
+        if (down[w] > d) d = down[w];
+    }
+    for (w = 0; w < 4; w++) {
+        if (!(down[w] > up[w])) continue;
+        up[w] = u;
+        down[w] = d;
+    }
+}
 typedef void (*AiStopHook)(AiStopTimes *t);
 void ai_stop_hook(AiStopHook fn);
-/* An AI car's stop as its own animated crew reads it (~AI Pit Crews, race.c capture_crew). 0 past the field. */
+/* An AI car's stop as its own animated crew reads it (~AI Pit Crews, race_capture.c capture_crew). 0 past the field. */
 typedef struct AiCrewStop {
     int heading;             /* in the lane for its stall, not served yet (the crew's state 2) */
     int stop;                /* served at its stall (state 3) */
@@ -330,6 +368,9 @@ typedef struct AiCrewStop {
     float flow_t0, flow_end; /* its fuel's flow; flow_end <= flow_t0: none */
     int plan;                /* the tyres its stop changes (bit per wheel): the service's, or before it its plan */
     int stopgo;              /* a stop/go penalty served alone (the lollipop man only): a remote car's, from its machine */
+    int repair;              /* its repair (1 the body, 2 with the suspension): the service's, or before it its plan;
+                                0 a remote car's */
+    float repair_t, susp;    /* that service's repair time and the suspension's share of it (the damage's severity) */
     float stall[3], stall_yaw, home[3], home_yaw;
     float wheel[4][3];       /* its physics' wheel centres from its point R, car axes (x left, z back) */
     float front_z;           /* its model's front (its point R's place) */
@@ -341,8 +382,8 @@ int ai_crew_stop(int index, AiCrewStop *s);
    times, jacks, fuel's flow, tyres and stop/go; its stall, garage and wheels stay this machine's (ai_crew_stop). call < 0:
    no stop. */
 void ai_remote_stop(int index, const AiCrewStop *s);
-/* 1 once (then 0) when the AI has put the player's car in its garage at the end of a stop with the car's scoring
-   status not 0 (sub_4292C0 event 6 -> sub_480D90): race.c gives the car back to the player there. */
+/* 1 once (then 0) when the AI has put the player's car in its garage at the end of a stop with the car's scoring status
+   not 0: race.c gives the car back to the player there. */
 int ai_player_home(void);
 int ai_player_retired(int *why);
 int ai_player_debug_line(char *out, size_t cap);
@@ -438,10 +479,10 @@ void ai_pose(int index, float pos[3], float rot[9]);
 /* A car's place at that pose: its 40 Hz object's position (its CG), what the readers of a car's place take (lap
    distances, flags, steward); index -1 the player's car while the AI drives it. */
 void ai_point(int index, float out[3]);
-/* The pose drawn (the game's frame update of the vehicles, sub_5A6500): the state of its last tick carried to the
-   frame's game clock by its velocity and spin (ai_pose_carry): AI car index, the safety car (0 when not shown), the
-   player's car while the AI drives it. lead: the frame's game clock past the end of the steps the state comes from
-   (main.c, the time not yet stepped). Display only: nothing of the simulation reads them. */
+/* The pose drawn (the game's frame update of the vehicles): the state of its last tick carried to the frame's game
+   clock by its velocity and spin (ai_pose_carry): AI car index, the safety car (0 when not shown), the player's car
+   while the AI drives it. lead: the frame's game clock past the end of the steps the state comes from (main.c, the time
+   not yet stepped). Display only: nothing of the simulation reads them. */
 void ai_pose_shown(int index, float pos[3], float rot[9]);
 int ai_sc_pose_shown(float pos[3], float rot[9]);
 void ai_player_pose_shown(float pos[3], float rot[9]);
@@ -471,15 +512,15 @@ void ai_telem_names(const char *veh, const char *track);
 /* A pose carried dt seconds on: origin + v dt, the axes turned exactly by w dt (world spin), dt held to [-1, 1] s. */
 void ai_pose_carry(const float pos[3], const float rot[9], const float v[3], const float w[3], float dt, float out_pos[3],
                    float out_rot[9]);
-/* progress: the lap distance cut on the timing line (spec_classement 1.2, sub_595A30 as a landmark): the AIW's wp_score
-   and the projection, moved by L with the timing sector, negative on a slot before the line. */
+/* progress: the lap distance cut on the timing line (spec_classement 1.2): the AIW's wp_score and the projection, moved
+   by L with the timing sector, negative on a slot before the line. */
 void ai_timing(int index, int *laps, float *best, float *progress, float *speed);
 /* Where a car stands for the order and the gaps (spec_classement). */
 typedef struct AiScore {
     int tsec;   /* timing sector: 0 past the line, 1 past sector 1, 2 past sector 2 */
     int mark;   /* lap open: 0 not yet (race), 1 past sector 1, 2 past the line; 1 outside a race */
     float dist; /* lap distance cut on the line (as ai_timing's progress) */
-    float hold; /* scoring distance: held at L or 0 where the timing and AIW sectors differ (sub_4840F0) */
+    float hold; /* scoring distance: held at L or 0 where the timing and AIW sectors differ */
     int grid;   /* grid slot, 1-based (0 none) */
 } AiScore;
 int ai_score(int index, AiScore *o);
@@ -487,10 +528,10 @@ int ai_score(int index, AiScore *o);
 int ai_sc_score(AiScore *o);
 /* The same for the player's car at pos (timing sector and mark kept by the AI ticks). */
 int ai_player_score(const float pos[3], AiScore *o);
-/* A standing start's lights are set: every car's timing sector to 0 and its lap-open mark to 2 (sub_484560). */
+/* A standing start's lights are set: every car's timing sector to 0 and its lap-open mark to 2. */
 void ai_lights(void);
 /* A race's formation or lights begin (the placings of the phases 3 and 4): every car's engine of the AI's type started
-   at once, under its idle at its idle (sub_595480 with 1). */
+   at once, under its idle at its idle. */
 void ai_engines_start(void);
 /* The player's car while it is driven, pit lane included (NULL when not): its timing sector follows the trigger lines
    its collision passes met (met: TRIGGER_* bits, phys_trigger_take or ai_player_trig_take), its lap distance is
@@ -498,7 +539,7 @@ void ai_engines_start(void);
 void ai_player_timing(const float pos[3], const float place[3], int met);
 /* The trigger lines the AI's passes of the player's car met since the last call (then cleared); cross (an array of
    TRIGGER_N, by TRIGGER_* bit k): the time of each one's first crossing, its tick's clock less the part of the tick
-   before the line (sub_595580). */
+   before the line. */
 int ai_player_trig_take(double *cross);
 /* The splits of the car's best lap: [0] the lap, [1] sector 1, [2] sector 2 (cumulative), 0 if none (HUD). */
 void ai_best_splits(int index, float out[3]);
@@ -533,20 +574,19 @@ int ai_sc_body(void);
 int ai_rival(int index, float pos[3], float rot[9], float vel[3]);
 /* The AI car's own feeler box and CG (car space) for car contacts; 0 when unknown. */
 int ai_rival_box(int index, float lo[3], float hi[3], float cg[3]);
-/* The driver has left the car: an AI car that finished a race and has stood still 15 s (sub_5A0DA0 and sub_5A6500 as
-   landmarks: the game then hides the car's driver). For the drawing; the port draws no driver apart yet. */
+/* The driver has left the car: an AI car that finished a race and has stood still 15 s (the game then hides the car's
+   driver). For the drawing; the port draws no driver apart yet. */
 int ai_driver_out(int index);
 /* 1 when the AI car is parked within 2 m of its garage spot. */
 int ai_in_garage(int index);
-/* Tyre rotation, radians, from the solver. */
-float ai_wheel_roll(int index);
 /* Front steer, radians, from the solver. */
 float ai_steer(int index);
 /* Steering command of the last AI tick, -1 left .. 1 right (what turns its steering wheel). */
 float ai_steer_input(int index);
 /* Brake pedal 0..1 from the last step. Brake lights use this, not the player's pedal. */
 float ai_brake(int index);
-/* Suspension and steer of all four wheels, same layout as phys_wheels. */
+/* Suspension and steer of all four wheels at the car's last tick, same layout as phys_wheels; index -1: the safety car
+   (a vehicle of the AI's physics as the others, its wheels drawn the same way: spec_safetycar 3.3.2). */
 void ai_wheels(int index, float steer[4], float roll[4], float offset[4][3]);
 /* Each wheel's spin (rad/s) and the image of its TREAD materials at the car's last tick (spec_objets_etat 2, 3): the
    car's on the four wheels, each wheel's own with ~Tread Per Wheel (port.h); index -1: the safety car. */
@@ -557,9 +597,9 @@ void ai_disc_temps(int index, float t[4]);
 /* Formation lap. type 1: formation then standing start, 2: rolling start. vf the formation speed and vp the
    pit lane limit (m/s), rolling_loc RollingStartLoc, player_grid the player's 0-based slot (-1 none). */
 void ai_form_begin(int type, float vf, float vp, int rolling_loc, int player_grid, double clock);
-/* The race's loading (sub_486800): the two files of a formation (type 1) or a rolling start (2) with every car of the
-   field, in its garage too, before the formation (the reconnaissance's states 17 and 25 of the player's car under the
-   AI read them); vf, vp and player_grid as for ai_form_begin. Nothing for type 0. */
+/* The race's loading: the two files of a formation (type 1) or a rolling start (2) with every car of the field, in its
+   garage too, before the formation (the reconnaissance's states 17 and 25 of the player's car under the AI read them);
+   vf, vp and player_grid as for ai_form_begin. Nothing for type 0. */
 void ai_files_load(int type, float vf, float vp, int player_grid);
 /* ArcadeSupport of the PLR for the session (spec_petits_systemes 1): not 0, a rolling start's files get no upkeep. */
 void ai_set_arcade(int on);
@@ -584,6 +624,9 @@ int ai_rolling_ready(double clock);
 /* The safety car while it is shown (leading, in the lane or parked at its place): pose (between two ticks the
    pose carries on like the AI cars'), wheel turn, front wheel steer (rad), body, paint. */
 int ai_safety_car(float pos[3], float rot[9], float *roll, float *steer, int *body, char *dir, size_t dcap, char *livery, size_t lcap);
+/* The safety car's reference point (the point the game puts on a place: on its CG's axis at the front of its body,
+   spec_placement 3.3) and its place ([AUX] 1); 0 when it is not shown, place 0 without an [AUX] 1. */
+int ai_safety_car_place(float ref[3], float place[3]);
 /* The safety car as a car the player can hit (Safety Car Collidable): immovable (fixed), id -2. 0 when not solid. */
 struct PhysRival;
 int ai_sc_rival(struct PhysRival *r);
@@ -647,10 +690,10 @@ typedef struct AiIncident {
 int ai_incident(int index, AiIncident *out);
 /* The same for any pose (the player's car). */
 int ai_incident_at(const float pos[3], const float rot[9], const float vel[3], AiIncident *out);
-/* The blue flag's look at the field for the player (spec_penalites 3.4, race.c holds the rest): the player's car (pos,
-   |v|, the length of its box), its race order (place, laps, timing sector) or its lap-open mark, the radius R, tau, the
-   flag shown at the last pass, the reference profile's speed at its point and one hysteresis bit per AI car. Returns
-   the nearest AI car showing the flag, -1 none. */
+/* The blue flag's look at the field for the player (spec_penalites 3.4, race_results.c holds the rest): the player's
+   car (pos, |v|, the length of its box), its race order (place, laps, timing sector) or its lap-open mark, the radius
+   R, tau, the flag shown at the last pass, the reference profile's speed at its point and one hysteresis bit per AI
+   car. Returns the nearest AI car showing the flag, -1 none. */
 typedef struct AiBlue {
     float pos[3], speed, len;
     int race, place, laps, tsec, mark;
@@ -682,7 +725,7 @@ void ai_frozen_adjust(int who);
 void ai_player_followable(int on);
 /* The player's place in the formation or caution files for the steward's rules (spec_drapeaux_joueur 1.1). force -9:
    the car the player follows in its file; else that car (AI index, -2 the safety car), kept by race.c once the files
-   are gone at the green. Distances: s the lap distance cut on the line (sub_595A30), r the raw one (sub_595920). */
+   are gone at the green. Distances: s the lap distance cut on the line, r the raw one. */
 typedef struct AiQueueView {
     int in, file, last, file0;  /* in a file, which (1 the game's +0x348, 0 its +4), last of it, the first file in use */
     int follow, have_f;         /* F: AI index, -2 the head (no safety car leading), -1 none; F's data are known */
@@ -702,6 +745,16 @@ typedef struct AiQueueView {
     float L;                    /* the lap the files count */
 } AiQueueView;
 int ai_queue_view(int force, AiQueueView *out);
+/* An AI car's place in the files, as the steward would announce it to its driver ("Stay Behind ..."): the server's
+   for a remote driver's car (protocol 24, race control). 0 when the car is in no file. */
+#define AI_FOLLOW_PLAYER (-3)
+typedef struct AiQueueFollow {
+    int follow;      /* the car before it: an AI index, AI_FOLLOW_PLAYER the local player's car, -2 the head (behind the
+                        safety car when it leads) */
+    int file, file0; /* its file (1 the single file's, the game's +0x348), the first file in use */
+    int sc_on;       /* the safety car leads */
+} AiQueueFollow;
+int ai_queue_follow(int index, AiQueueFollow *out);
 /* The player's lap-open mark (0, 1, 2 a timed lap) and its spoiling: any 1 sets a non-zero mark to 1 (a cut), any 0
    only a timed lap (the pits entered outside a race). */
 int ai_player_mark(void);

@@ -557,7 +557,7 @@ This paragraph describes what can be ported only with a wheel body. It completes
 
 ## 7. The port today and what must change
 
-### 7.1 What `physics.c` does (read on 12 November 2026)
+### 7.1 What `physics_files.c` does (read on 12 November 2026)
 
 - **Reading** (`default_tyre`, `tyre_key`, `load_tyres`): conforming since phase 0 (per-corner blocks, constructor defaults, `MinSpeed` 13). Not read: `Width`, `PneumaticTrail`, `Rim`, `WetLatLong`, `OptimumPressureBase/Mult`, `TempAndPressGrip`.
 - **Curves** (`finish_curve`, `curve_at`, `curve_peak_slip`):

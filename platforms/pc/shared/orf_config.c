@@ -1,10 +1,11 @@
-/* SPDX-License-Identifier: GPL-3.0-or-later */
+/* SPDX-License-Identifier: MPL-2.0 */
+/* Copyright (c) 2026 retromodding90 and the Open-rFactor contributors */
 /* The Config.ini rFactor.exe writes when it starts and cannot open one (orf_config.h; spec_pc_video 1.9). At its start
-   (sub_495250, called by WinMain before anything else, and again at each mod's load) the game opens Config.ini in its
-   folder; when it cannot, it writes one with the values it holds, its defaults (sub_4941E0, the defaults of the
-   configuration's constructor sub_493780), opens it again and reads it, and never writes it again. It reads no
-   registry key and no system language for it: its dictionary is GAME.DIC of Support\Languages, which no installation
-   holds, so such a game is in English. Written from the spec's prose; the landmarks only name where it was read. */
+   (called by WinMain before anything else, and again at each mod's load) the game opens Config.ini in its folder; when
+   it cannot, it writes one with the values it holds, its defaults (the defaults of the configuration's constructor),
+   opens it again and reads it, and never writes it again. It reads no registry key and no system language for it: its
+   dictionary is GAME.DIC of Support\Languages, which no installation holds, so such a game is in English. Written from
+   the spec's prose; the game's routines it follows: docs/specs/exe_map.md. */
 #include "orf_config.h"
 
 #include <string.h>

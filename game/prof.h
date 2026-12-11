@@ -1,11 +1,12 @@
-/* SPDX-License-Identifier: GPL-3.0-or-later */
+/* SPDX-License-Identifier: MPL-2.0 */
+/* Copyright (c) 2026 retromodding90 and the Open-rFactor contributors */
+/* Frame cost accounting for the "prof:" line of log.txt (port tool, not in the game): time in each part of the
+   60 Hz steps and of the drawing, summed over the frames since the last line, and a few counts. */
 #pragma once
 
 #include <stddef.h>
 #include <stdint.h>
 
-/* Frame cost accounting for the "prof:" line of log.txt (port tool, not in the game): time in each part of the
-   60 Hz steps and of the drawing, summed over the frames since the last line, and a few counts. */
 enum {
     PROF_PLAYER,      /* the player's physics step */
     PROF_AI,          /* the whole AI update (all its 40 Hz ticks) */

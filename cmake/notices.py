@@ -1,4 +1,5 @@
-# SPDX-License-Identifier: GPL-3.0-or-later
+# SPDX-License-Identifier: MPL-2.0
+# Copyright (c) 2026 retromodding90 and the Open-rFactor contributors
 """Writes one notice file of licenses/ (shipped beside rfpc.exe and in the VPK, cmake/notices.cmake) from the notices
 of a component's own headers: the comments at the top of each header (its copyright lines and licence), as the
 component's authors wrote them, each different notice once.

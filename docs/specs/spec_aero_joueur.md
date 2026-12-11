@@ -499,7 +499,7 @@ Notation: X the position of the vehicle, V = |(V_x, V_z)| its horizontal speed, 
 
 ---
 
-## 11. What the port does today (`physics.c`)
+## 11. What the port does today (`physics_assembly.c`)
 
 **`phys_apply_settings`** (reading and preparation):
 - body: `body_dir` (6 triplets), `body_rot`, `drag_height_avg`, `drag_height_diff`, `body_max_height` (default 0, like the game);

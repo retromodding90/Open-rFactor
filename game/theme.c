@@ -1,4 +1,5 @@
-/* SPDX-License-Identifier: GPL-3.0-or-later */
+/* SPDX-License-Identifier: MPL-2.0 */
+/* Copyright (c) 2026 retromodding90 and the Open-rFactor contributors */
 /* Menu themes: the theme's life (its folder, theme.ini, its Lua state in a sandbox, its limits), its calls and its
    failure (theme.h; docs/MODDING_THEMES.md; manual "Menu themes (port choice)"). Its interface is theme_api.c. */
 #include "theme_int.h"
@@ -11,6 +12,7 @@
 #include "lang.h"
 #include "loadbar.h"
 #include "nav.h"
+#include "netdl.h"
 #include "plat.h"
 #include "port.h"
 #include "race.h"
@@ -521,6 +523,10 @@ int theme_active(void) {
     return g_theme.active;
 }
 
+int theme_region(const char *name, float *x, float *y, float *w, float *h) {
+    return g_theme.active && theme_api_region_tag(name, x, y, w, h);
+}
+
 void theme_shutdown(void) {
     if (g_theme.L) {
         lua_close(g_theme.L);
@@ -673,8 +679,12 @@ void theme_input(const ThemeInput *in) {
             if (dik == 0xC8 || dik == 0xD0 || dik == 0xCB || dik == 0xCD || dik == 0x0F) pad_focus = 1;
             continue;
         }
-        /* The defaults: Enter the page's EnterTarget, Escape its EscTarget or the page before. */
-        if (dik == 0x1C || dik == 0x9C) h->key_target(0);
+        /* The defaults: Enter the page's EnterTarget, Escape its EscTarget or the page before; while the download box
+           asks its answer, its keys instead, as main.c's box takes them (~MP Box Keys: Enter Download, or Close; Escape
+           Refuse, or Close), never the page under it. */
+        if ((dik == 0x1C || dik == 0x9C || dik == 0x01) && netdl_client_state() == NETDL_ASK && port_on(PORT_MP_BOX_KEYS))
+            h->download_answer(dik != 0x01);
+        else if (dik == 0x1C || dik == 0x9C) h->key_target(0);
         else if (dik == 0x01 && !h->key_target(1)) h->back();
     }
     for (i = 0; i < 32 && g_theme.active; i++) {
@@ -686,6 +696,12 @@ void theme_input(const ThemeInput *in) {
             continue;
         }
         if (!g_theme.active) break;
+        /* The download box asking its answer: Start Download (or Close), Circle Refuse (or Close), as main.c's box takes
+           them, never the EXIT button or the page before under it. */
+        if ((bit == PLAT_BTN_START || bit == PLAT_BTN_CIRCLE) && netdl_client_state() == NETDL_ASK) {
+            h->download_answer(bit == PLAT_BTN_START);
+            continue;
+        }
         /* The defaults, the game's menus' pad: Circle the page before, Start the EXIT button; up and down the selection of
            the list under the pointer, left and right a step of the spinner or slider under it; L1 / R1 the page's tab
            before or after; L2 / R2 six rows of the list under the pointer. */

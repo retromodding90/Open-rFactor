@@ -1,4 +1,5 @@
-/* SPDX-License-Identifier: GPL-3.0-or-later */
+/* SPDX-License-Identifier: MPL-2.0 */
+/* Copyright (c) 2026 retromodding90 and the Open-rFactor contributors */
 #pragma once
 
 /*
@@ -44,6 +45,7 @@
     X(void, cull, (int on), (on)) \
     X(void, front_flip, (int on), (on)) \
     X(void, depth_bias, (int bias), (bias)) \
+    X(void, depth_far, (int on), (on)) \
     X(GlTex, tex_rgba_mips, (const uint8_t *rgba, int w, int h, int repeat, int mips), (rgba, w, h, repeat, mips)) \
     X(GlTex, tex_file, (const char *name, const uint8_t *data, size_t size, int repeat, int mip_mode, int skip, int plain, uint32_t key), \
       (name, data, size, repeat, mip_mode, skip, plain, key)) \
@@ -113,14 +115,21 @@
     X(unsigned, screen_copy, (void), ()) \
     X(unsigned, target_copy, (void), ()) \
     X(unsigned, screen_depth_copy, (void), ()) \
+    X(int, screen_samples, (void), ()) \
     X(unsigned, target_depth_copy, (void), ()) \
     X(void, world, (int on, int x, int y, int w, int h), (on, x, y, w, h)) \
     X(void, post, (const GfxPost *p), (p)) \
+    X(void, post_prepare, (const GfxPost *p), (p)) \
     X(void, prog_modelview, (GfxProg *p, const float mv[16]), (p, mv)) \
     X(void, prog_reg, (GfxProg *p, int pixel, int reg, const float *v, int regs), (p, pixel, reg, v, regs)) \
     X(void, prog_maps, (const int *unit, const unsigned *tex, const float *bias, const uint8_t *addr, int n), (unit, tex, bias, addr, n)) \
     X(unsigned, prog_default_map, (int which), (which)) \
     X(void, prog_arrays, (GfxProg *p, const GfxLayout *l), (p, l)) \
+    X(int, prog_prepare, (GfxProg *p, const GfxLayout *l, int blend, int src, int dst), (p, l, blend, src, dst)) \
+    X(int, prog_prepare_target, (GfxProg *p, const GfxLayout *l, int blend, int src, int dst, int flags), \
+      (p, l, blend, src, dst, flags)) \
+    X(void, prog_prepared_wait, (void), ()) \
+    X(void, warm_up, (void), ()) \
     X(void, prog_bones, (GfxProg *p, const float *rows, int n), (p, rows, n)) \
     X(void, prog_unbind, (int was_used), (was_used)) \
     X(void, prog_status, (char *out, size_t cap), (out, cap)) \

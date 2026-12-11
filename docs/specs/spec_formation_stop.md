@@ -212,7 +212,7 @@ As soon as a cell is aimed at, and even before the byte goes to 1:
 - v_seuil is 0: the braking walk runs at any speed;
 - the walk treats the waypoint of the cell as a limit of 0 m/s. This limit acts only within braking range, that is at the end of the lap.
 
-## 7. Differences of the port (`game\ai.c`)
+## 7. Differences of the port (`game\ai_traffic.c`)
 
 | Point | Port | Binary |
 |---|---|---|

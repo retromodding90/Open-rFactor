@@ -591,8 +591,8 @@ Corrected on 22 November 2026: §19.1 and §19.2 describe the port before the po
 
 - **`particles.c`**: reads all the `Reaction=` lines (`PartReaction`), pools `Max` × F for **`rain`** and **`spray`** only, wet band (`wetgroove`) in a fixed buffer; a vertex buffer in the processor's memory for all the particles (24 bytes per vertex), one draw per reaction, blending of the TDF, without depth write, in the mirror with `Rearview Particles` (`track.c` line 5017); textures loaded for these three types only, under `GLM_ESSENTIAL` (`track.c` line 3466). The other reactions are "read and kept" (`autres … (non portees)` in the journal).
 - **`weather_fx.c`**: rain light, headlights of the AIs, wet sounds, storms, mode 4. No particle effect.
-- **`race.c`**: `weather_step` (drops, once per frame) and `weather_cars` (sprays, **once per frame** and per car, AIs taken with their wheels on the ground).
-- **`spin.c`**: the instance of exact name `BACKFIRE` is loaded then **hidden** (`in->backfire`, `part_hidden`).
+- **`race_weather.c`**: `weather_step` (drops, once per frame) and `weather_cars` (sprays, **once per frame** and per car, AIs taken with their wheels on the ground).
+- **`spin_draw.c`**: the instance of exact name `BACKFIRE` is loaded then **hidden** (`in->backfire`, `part_hidden`).
 - **`settings.c`**: `Special FX` (Off … Full) and `Rearview Particles` in the menu; `Special FX` acts on the pools of the rain and of the sprays.
 
 ### 19.2 Differences from the game
@@ -603,7 +603,7 @@ Corrected on 22 November 2026: §19.1 and §19.2 describe the port before the po
 | 2 | `BACKFIRE` hidden instead of being drawn and animated; neither trigger nor sounds 30–32 | gap |
 | 3 | Sprays emitted **at each frame** instead of each step of 40 Hz (×1.5 at 60 frames/s) | difference |
 | 4 | Table g of the sprays: 6 values instead of the 32 (mean life 0.52 s instead of 0.26) | difference, can be corrected (§2.6) |
-| 5 | ν drawn from a **normal** law (`rnd_n`) for the base alpha of the drops, the envelope and the offset of the sprays, instead of **uniform over [−1; 1]** | difference |
+| 5 | ν drawn from a **normal** law (`weather_fx.c` `normal_draw`) for the base alpha of the drops, the envelope and the offset of the sprays, instead of **uniform over [−1; 1]** | difference |
 | 6 | Option `Groove` ignored: the wet band is built even at 0 | difference |
 | 7 | Wet band raised by 3 cm instead of `Overlay Height` (0.04) + `GrooveHeightOffset`; no bias `Overlay Z Bias` | difference |
 | 8 | Wet band drawn before the opaque cars (game: bucket of the transparent objects, after) | minor |
@@ -626,10 +626,10 @@ Advised order: 1 → 2 → 3, then 4 to 9 in the order the user prefers (backfir
    - AI: g and contact of the simplified wheel model, axle heights, P of the AI (sentinel −789 in the failure code, `spec_annexes_physique.md` §2.12), throttle, revs, maximum revs, brake, fuel.
 3. **Backfires** (`physics.c`, `ai.c`, `race.c`, `spin.c`, `sound.c`)
    - Trigger of §7.1: in the player's shift code (at each step during a downshift) and in the AI's shift command; limit of 2.5 s per car; an event to `race.c` (and to the replay).
-   - `spin.c`: remove `in->backfire` from `part_hidden`; load **all** the pictures `<base>NN` of the instance's animated material (the port already knows how to set the picture of an animated texture for the lights); per car and per frame, k = round(Δ·S + 0.5) if 0 < Δ < 32/S, otherwise 0; picture set only if k < number of pictures.
+   - `spin_draw.c`: remove `in->backfire` from `part_hidden`; load **all** the pictures `<base>NN` of the instance's animated material (the port already knows how to set the picture of an animated texture for the lights); per car and per frame, k = round(Δ·S + 0.5) if 0 < Δ < 32/S, otherwise 0; picture set only if k < number of pictures.
    - Sounds: one of `VS_INSIDE_/OUTSIDE_BACKFIRE_1…3` at random (rule of §7.2); `sound.c` must read these three entries of the `.sfx`.
    - A possible port choice, without changing the picture: do not submit the mesh when picture 0 is entirely transparent (to be checked picture by picture at loading), saying so.
-4. **Tyre marks** (`race.c` or the module of rules, `particles.c`, `track.c`)
+4. **Tyre marks** (`race.c` or the module of rules, `particles.c`, `track_ground.c`)
    - At **each frame**, each car on track, each wheel: probe of the ground (`track_surface`) at the contact point, height + `Overlay Height`, rule of §8.1; half-width 0.3675 × the extent in x of the tyre's mesh, computed by `spin.c` at loading (§8.2).
    - Pools `skid`, `softskid` (one per reaction), `wetskid` (fade §8.3); quads added in a ring, never removed except by reuse; depth bias `Overlay Z Bias` (through a function of `glview.c`, no `glPolygonOffset` outside the allowed files).
    - Read `Overlay Height`, `Overlay Z Bias` in `settings.c` (keys of the PLR).

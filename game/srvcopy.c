@@ -1,4 +1,5 @@
-/* SPDX-License-Identifier: GPL-3.0-or-later */
+/* SPDX-License-Identifier: MPL-2.0 */
+/* Copyright (c) 2026 retromodding90 and the Open-rFactor contributors */
 /* The servers' copies cleaned (srvcopy.h; docs/MULTIPLAYER.md, "The servers' copies cleaned"). */
 #include "srvcopy.h"
 
@@ -19,13 +20,10 @@ static int g_use_n;
 
 static void say(SrvCopyLog log, const char *fmt, ...) __attribute__((format(printf, 2, 3)));
 static void say(SrvCopyLog log, const char *fmt, ...) {
-    char line[900];
     va_list ap;
-    if (!log) return;
     va_start(ap, fmt);
-    vsnprintf(line, sizeof(line), fmt, ap);
+    log_vline(log, 900, fmt, ap);
     va_end(ap);
-    log(line);
 }
 
 static double mib(uint64_t b) {
@@ -340,18 +338,19 @@ int srvcopy_clean(const char *root, double days, double max_gib, SrvCopyLog log)
         n++;
     }
     plat_dir_close(d);
-    /* (a) the player now has the same archive as Mods/<its name> */
+    /* (a) the player now has the same archive as Mods/<its name>, at the top or in a category (modfs.h
+       modfs_find_archive: the one the port reads) */
     for (k = 0; k < n; k++) {
-        char path[PATH_CAP];
+        char path[PATH_CAP], own[MODFS_SESSION_PATH];
         PlatStat fs;
         uint64_t size;
         uint8_t cd[32];
-        if (c[k].use) continue;
-        snprintf(path, sizeof(path), "%s/Mods/%s", root, c[k].nt.name);
+        if (c[k].use || !modfs_find_archive(root, c[k].nt.name, own, sizeof(own))) continue;
+        snprintf(path, sizeof(path), "%s/Mods/%s", root, own);
         if (plat_stat(path, &fs) != 0 || fs.is_dir || fs.size != c[k].nt.size || !netarc_cd_sha(path, &size, cd) || size != c[k].nt.size ||
             memcmp(cd, c[k].nt.cdsha, 32) != 0)
             continue;
-        snprintf(why, sizeof(why), "the same archive is now Mods/%s (its size and its directory's SHA-256): this copy is no longer read", c[k].nt.name);
+        snprintf(why, sizeof(why), "the same archive is now Mods/%s (its size and its directory's SHA-256): this copy is no longer read", own);
         if (copy_delete(root, &c[k], why, log)) del[0]++, bytes_del[0] += c[k].nt.size, total -= c[k].nt.size;
     }
     /* (b) no session read it for ~MP Server Copies Days */

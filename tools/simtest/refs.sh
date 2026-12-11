@@ -1,5 +1,6 @@
 #!/bin/bash
-# SPDX-License-Identifier: GPL-3.0-or-later
+# SPDX-License-Identifier: MPL-2.0
+# Copyright (c) 2026 retromodding90 and the Open-rFactor contributors
 # refs.sh <exe> <out dir>: the harness's reference outputs, one file per mode (32), with the timing lines taken out.
 # The cars are read from the installation named by RFACTOR_ROOT (read only; '/' separators, e.g. C:/Games/rFactor).
 # A car can be given another file with HAM, NSC, AE, FB or RT; a mode whose car is missing writes one "skipped" line, so

@@ -1,12 +1,12 @@
-/* SPDX-License-Identifier: GPL-3.0-or-later */
+/* SPDX-License-Identifier: MPL-2.0 */
+/* Copyright (c) 2026 retromodding90 and the Open-rFactor contributors */
+/* The number pylon of a track (spec_circuits 11.1; onscreen.cpp): every second the scene's texture named by the GDB's
+   ScoreboardBackground is put back to its picture and the car numbers of the first ScoreboardMaxEntries places are
+   written on it in the ScoreboardFont, from (StartX, StartY) by (IncX, IncY). */
 #pragma once
 
 #include <stddef.h>
 #include <stdint.h>
-
-/* The number pylon of a track (spec_circuits 11.1; onscreen.cpp, sub_4BAF80 and sub_4B7670 as landmarks): every second
-   the scene's texture named by the GDB's ScoreboardBackground is put back to its picture and the car numbers of the
-   first ScoreboardMaxEntries places are written on it in the ScoreboardFont, from (StartX, StartY) by (IncX, IncY). */
 
 /* While the track's files are open: the GDB's keys, the font and the background's picture. read gives a file of the
    scene's window (0 when it has none). */

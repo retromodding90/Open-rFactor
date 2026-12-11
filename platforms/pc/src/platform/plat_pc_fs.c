@@ -1,18 +1,5 @@
-/* SPDX-License-Identifier: GPL-3.0-or-later */
-#include "plat.h"
-#include "common.h"
-#include "orf_config.h"
-#include "pc.h"
-
-#define WIN32_LEAN_AND_MEAN
-#include <windows.h>
-
-#include <zlib.h>
-
-#include <stdio.h>
-#include <stdlib.h>
-#include <string.h>
-
+/* SPDX-License-Identifier: MPL-2.0 */
+/* Copyright (c) 2026 retromodding90 and the Open-rFactor contributors */
 /* The PC's files and folders (plat.h), in UTF-8 over the system's UTF-16 calls.
 
    The player's installation is read-only. Two folders take everything the program writes:
@@ -25,10 +12,24 @@
      <game> is written in run/<same path>, read from there when it exists there and from the installation otherwise, and
      a folder lists both. A file of the installation is never written, moved or removed.
    A copy made by Open-rFactor's installer (its OpenRFactor.install) belongs to Open-rFactor: there the port uses the
-   copy's own folders as the game uses its own, from its root (the user's wish, 27 November 2026): plat_own_root is the
+   copy's own folders as the game uses its own, from its root (the user's wish): plat_own_root is the
    copy's root (UserData, ReplayFridge and the folders its Config.ini names: SaveDir, ReplayDir, LogDir...), with no map
    over it; run/ keeps only the port's own files (log.txt, autotest.txt, cache/). A copy whose run/ holds the profiles
    of a version before (run/UserData, run/ReplayFridge) gets them at its root at the start (pc_copy_takes_run). */
+#include "plat.h"
+#include "common.h"
+#include "fsutil.h"
+#include "orf_config.h"
+#include "pc.h"
+
+#define WIN32_LEAN_AND_MEAN
+#include <windows.h>
+
+#include <zlib.h>
+
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
 
 /* ---- UTF-8 <-> UTF-16 ----
    The common code's paths are the game's ANSI bytes (page 1252: a dictionary's text, a name typed in its code page 850,
@@ -66,12 +67,6 @@ static char g_run_abs[MAX_PATH * 3]; /* the same, absolute */
 static char g_cache[MAX_PATH * 3 + 8];
 static int g_copy; /* the game folder is a copy made by Open-rFactor's installer: its own folders, no map over it */
 
-static void slashes(char *s) {
-    for (; *s; s++) {
-        if (*s == '\\') *s = '/';
-    }
-}
-
 static void strip_tail(char *s) {
     size_t n = strlen(s);
     while (n > 3 && s[n - 1] == '/') s[--n] = 0;
@@ -84,7 +79,7 @@ static int full_path(const char *in, char *out, size_t cap) {
     n = GetFullPathNameW(w, (DWORD)(sizeof(buf) / sizeof(buf[0])), buf, 0);
     free(w);
     if (!n || n >= sizeof(buf) / sizeof(buf[0]) || !pc_utf8(buf, out, cap)) return 0;
-    slashes(out);
+    path_forward_slashes(out);
     strip_tail(out);
     return 1;
 }
@@ -161,7 +156,7 @@ void pc_roots_init(void) {
         full_path(root, g_game, sizeof(g_game));
     } else {
         /* rfpc placed inside the installation (or a folder below it): the first folder above rfpc.exe that holds
-           UIData/UI.OSC. None: g_game stays empty, and the start says so and ends (pc_start, plat_pc.c). */
+           UIData/UI.OSC. None: g_game stays empty, and the start says so and ends (plat_start, plat_pc.c). */
         char dir[sizeof(g_game)];
         snprintf(dir, sizeof(dir), "%s", pc_exe_dir());
         for (;;) {
@@ -176,7 +171,7 @@ void pc_roots_init(void) {
         }
     }
     snprintf(g_run, sizeof(g_run), "%s", run && run[0] ? run : "run");
-    slashes(g_run);
+    path_forward_slashes(g_run);
     strip_tail(g_run);
     if (!full_path(g_run, g_run_abs, sizeof(g_run_abs))) snprintf(g_run_abs, sizeof(g_run_abs), "%s", g_run);
     snprintf(g_cache, sizeof(g_cache), "%s/cache", g_run);
@@ -683,7 +678,7 @@ static int copy_tree(const wchar_t *from, const wchar_t *to, unsigned *files, ui
 }
 
 /* ---- an Open-rFactor copy takes back the folders a version before kept in run/ ----
-   Before 27 November 2026 the port kept a copy's profiles, as the player's installation's, in run/UserData (copied
+   An older port kept a copy's profiles, as the player's installation's, in run/UserData (copied
    from the copy's UserData at its first start, then the only one it read and wrote) and its replays in
    run/ReplayFridge. In a copy the port now uses the copy's own folders: at the start, each such folder of run/ (UserData,
    ReplayFridge and the first part of the folders the copy's Config.ini names for what the game writes: SaveDir,

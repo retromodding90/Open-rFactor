@@ -1,4 +1,5 @@
-/* SPDX-License-Identifier: GPL-3.0-or-later */
+/* SPDX-License-Identifier: MPL-2.0 */
+/* Copyright (c) 2026 retromodding90 and the Open-rFactor contributors */
 #pragma once
 
 /* The spotter (spec_son 10; CommMain.cpp and CommTrigger.cpp of the game): the commentary script (GameData\Commentary),
@@ -14,13 +15,12 @@ void spotter_free(void);
    The queue is left as it is, as in the game. */
 void spotter_restart(void);
 
-/* The voice stream stopped by the sound system (Sound's stop of every voice and stream, sub_548820: the stream's own
-   stop, sub_5485C0, closes its file and empties its list): the files of the event being read that have not played yet
-   are dropped with it. */
+/* The voice stream stopped by the sound system (Sound's stop of every voice and stream, the stream's own stop, closes
+   its file and empties its list): the files of the event being read that have not played yet are dropped with it. */
 void spotter_stream_stopped(void);
 
-/* The track left (Sound::Post, sub_54B4F0 -> sub_54FE10): the commentary object emptied, its queue of events with it
-   (the game reads its script again at the next track's Sound::Init; the port keeps the one read). */
+/* The track left (Sound::Post): the commentary object emptied, its queue of events with it (the game reads its script
+   again at the next track's Sound::Init; the port keeps the one read). */
 void spotter_post(void);
 
 /* Asks for an event by name (spec_son 10.5), with its three inputs. forced: the plug-ins' flag (not the detail nor the
@@ -41,9 +41,9 @@ typedef struct SpotCar {
     int present;     /* on the track, out of the pit lane */
 } SpotCar;
 
-/* One frame of the session's sound (sub_54F1E0): the trigger of the cars around (every 0.25 s of the clock), then the
-   queue. clock: the session's seconds (stopped in a pause). oval: the track's TrackType is one of the game's ovals
-   (track_is_oval). racing: the player's car is on the green flag (not formation, caution, finished; not in the pit lane:
+/* One frame of the session's sound: the trigger of the cars around (every 0.25 s of the clock), then the queue. clock:
+   the session's seconds (stopped in a pause). oval: the track's TrackType is one of the game's ovals (track_is_oval).
+   racing: the player's car is on the green flag (not formation, caution, finished; not in the pit lane:
    player->present). player null: no player's car (monitor), only the queue runs. */
 typedef struct SpotFrame {
     double clock;
@@ -62,5 +62,5 @@ void spotter_test_log(int on);
 void spotter_take_log(void (*emit)(const char *line));
 
 /* The port's tools: the box of a car from its feelers (lo, hi from the CG, car axes) and its CG (car axes, from the
-   origin): front = max(-z) + 0.05, rear = max(z) + 0.05, left = 0.75 max(x), right = 0.75 max(-x) (sub_5A1630). */
+   origin): front = max(-z) + 0.05, rear = max(z) + 0.05, left = 0.75 max(x), right = 0.75 max(-x). */
 void spotter_box(const float lo[3], const float hi[3], const float cg[3], SpotCar *out);

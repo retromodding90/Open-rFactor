@@ -1,4 +1,7 @@
-/* SPDX-License-Identifier: GPL-3.0-or-later */
+/* SPDX-License-Identifier: MPL-2.0 */
+/* Copyright (c) 2026 retromodding90 and the Open-rFactor contributors */
+/* The game's mouse in the menus (menumouse.h): the frame's events button by button, and the repeats of the lists and
+   spinners. */
 #include "menumouse.h"
 
 /* spec_pc_video 9.8.1: the event of the frame, button by button, each block replacing the one before (left, middle,

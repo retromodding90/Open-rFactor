@@ -6,9 +6,7 @@ own licence, below. Keep this file and every set's `CREDITS.txt` with the pack a
 
 | Set | Folder | Files |
 |---|---|---|
-| open-wheel crew (one man a wheel, a lollipop man, a fuel man), `Kind=Open` | `f1/` | `crew.ini`, `crew.glb` (PC), `crew_low.glb` (Vita), `CREDITS.txt` |
-| closed-wheel crew (two men a side), `Kind=Closed` | `gt/` | the same |
-| stock-car crew (one man a wheel, a chief with a pit board, a fuel man), `Kind=Stock` | `stock/` | the same |
+| closed-wheel crew (two men a side, a board man, a fuel man, a windscreen man, an air-jack man, the damage crews and corner men), `Kind=Closed`, made whole by `tools/pitcrew/`; it serves every car until the open-wheelers and the stock cars have sets of their own (manual, "One crew set for every car") | `gt/` | `crew.ini`, `crew.glb` (PC), `crew_low.glb` (Vita), `CREDITS.txt` |
 
 ## What each part is, and its licence
 
@@ -18,15 +16,34 @@ own licence, below. Keep this file and every set's `CREDITS.txt` with the pack a
 | The gloves, "Crude gloves" (`crudegloves`) | in every model | Joel Palmius (MakeHuman community) | CC0 1.0 |
 | The helmet, "Motorcycle Helmet" (`culturalibre_motorcycle_helmet`) | in every model | culturalibre, after the model "helmet" by kveidem (MakeHuman community) | CC0 1.0 |
 | The coveralls, "Elvs Male Coveralls 1" (`elvs_male_coveralls_1`, material `elvs_male_mechanics_coverall1a`) | in every model | Elvaerwyn (MakeHuman community) | CC-BY, Creative Commons Attribution (the asset's own files say "license: CC-BY"): **credit required**, see below |
-| The sets' `crew.ini` files, and the export (the mechanic fitted onto the crew skeleton and his weights moved onto its bones, every part decimated, the coveralls recoloured with their badges and logo removed, the helmet's shell recoloured, ambient occlusion baked, the Vita's atlas) | `*/crew.ini`, the models | the Open-rFactor-Vita contributors | the repository's licence, GPL-3.0-or-later, as far as this work is original; the parts above keep their own licences |
+| The wheel gun (mesh `pit_prop_airgun`, its material `wrench` in `crew.glb` and its cell of the atlas in `crew_low.glb`): "Impact Wrench", published on Sketchfab on 22 September 2026 (https://sketchfab.com/3d-models/impact-wrench-6693cde3a0fc424dbacedf85e474eab3) | in every model | Wilbruh (@mirz1911 on Sketchfab) | CC BY 4.0, Creative Commons Attribution 4.0 International (https://creativecommons.org/licenses/by/4.0/): **credit required** (the credit line below); changed: converted for the port, scaled up uniformly (x 2), nothing of it lengthened or added, and fitted rigid to the old gun's node and the right hand (the wheel men's unscrew and screw clips reach further for its socket), its hidden triangles removed and the rest reduced (the socket and the labels kept whole), its shade and relief baked into its colour, its dark body and red trim taking the car's colours |
+| The `gt` set: every clip (computed by the generator `tools/pitcrew/`, some of its movements retargeted from motion capture: below; no clip of another game), its use of the mechanic's skeleton, the props (pit board, fuel rig, hose and nozzle, visor, air-jack lance and hose, cloth, spray, drill, wrench) and their maps' atlas, its `crew.ini` and `CREDITS.txt` | `gt/` | the Open-rFactor contributors | CC0 1.0 (the generator itself: MPL-2.0), the movements retargeted from 100STYLE under its CC BY 4.0 (**credit required**: the motion capture's credits below) and those from the CMU database with its credit; the mechanic's parts and the wheel gun in it keep their licences above (the gun converted, scaled up uniformly x 2 and held by the generator's clips, its socket a part of its own that turns on the nut) |
 
 **Credit line**, to keep with the pack and with anything made from it (CC-BY):
 
 > Coveralls: "Elvs Male Coveralls 1" by Elvaerwyn (MakeHuman community), CC-BY.
 > Mechanic: MakeHuman assets (MakeHuman Team, Joel Palmius, culturalibre
 > after kveidem), CC0 1.0.
+> Wheel gun: "Impact Wrench" by Wilbruh (@mirz1911), https://sketchfab.com/3d-models/impact-wrench-6693cde3a0fc424dbacedf85e474eab3,
+> CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/); converted for the port, scaled and fitted to the
+> hand, fewer triangles, its shade and relief baked into its colour, its dark body and red trim in the car's colours.
 
-Nothing in this folder comes from rFactor. The mechanic is made of MakeHuman community assets; this folder is the repository's one
+**The motion capture's credits** (the `gt` set's clips; to keep with the pack and with anything made from it):
+
+> Pit crew motion capture
+> Some of the pit crew's movements are retargeted from these motion-capture datasets. The animation code is MPL-2.0; the capture data itself is not shipped in the sources.
+>
+> 100STYLE (CC BY 4.0, https://creativecommons.org/licenses/by/4.0/)
+> "The 100STYLE Dataset" by Ian Mason, Sebastian Starke and Taku Komura, https://zenodo.org/records/8127870
+> Used: Neutral_FW, Neutral_FR, Neutral_ID (walking, running, standing). Changes: retargeted to the mechanic, feet planted, retimed, cut and blended.
+>
+> CMU Graphics Lab Motion Capture Database
+> The data used in this project was obtained from mocap.cs.cmu.edu. The database was created with funding from NSF EIA-0196217.
+> Used: 07_06, 07_12, 08_06, 14_10, 23_03, 35_20, 69_01, 69_03, 69_16, 69_17, 69_19, 69_34, 69_39, 69_42, 69_68, 69_75, 80_50.
+
+
+Nothing in this folder comes from rFactor. The mechanic is made of MakeHuman community assets, his wheel gun of a Sketchfab
+model (CC BY 4.0), some of the `gt` set's movements of the motion capture above (100STYLE, CC BY 4.0; the CMU database); this folder is the repository's one
 exception to the rule that no asset of another game enters it (`AGENTS.md`, "Clean room"). A change to the pack keeps these licences and credits: update this file and the set's `CREDITS.txt` with
 it.
 

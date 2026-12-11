@@ -1,4 +1,5 @@
-# SPDX-License-Identifier: GPL-3.0-or-later
+# SPDX-License-Identifier: MPL-2.0
+# Copyright (c) 2026 retromodding90 and the Open-rFactor contributors
 # The PC build's toolchain: zig cc 0.16 (clang, mingw-w64 headers, the system's UCRT), target x86_64-windows-gnu.
 # Chosen because the common code (game/) is GNU C (__atomic_*, __sync_*, attributes, strings.h, unistd.h)
 # and step A1 already compiled it for Windows x64 with zig cc; MSVC's cl.exe has none of these, and the Build Tools

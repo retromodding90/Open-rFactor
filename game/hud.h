@@ -1,27 +1,26 @@
-/* SPDX-License-Identifier: GPL-3.0-or-later */
+/* SPDX-License-Identifier: MPL-2.0 */
+/* Copyright (c) 2026 retromodding90 and the Open-rFactor contributors */
+/* The driving HUD of rFactor (behaviour notes: docs/specs/spec_hud.md): stats bar, tachometer, the seven MFD
+   pages, the flag icons, the message centre and the progress-bar "Automap", drawn from the player's rFHUD.mas and
+   UIfont.mas over the race view. Positions are fractions of the HUD zone, which Config.ini WidescreenUI sets. */
 #pragma once
 
 #include "mas.h"
 
 #include <stdint.h>
 
-/* The driving HUD of rFactor (behaviour notes: docs/specs/spec_hud.md): stats bar, tachometer, the seven MFD
-   pages, the flag icons, the message centre and the progress-bar "Automap", drawn from the player's rFHUD.mas and
-   UIfont.mas over the race view. Positions are fractions of the HUD zone, which Config.ini WidescreenUI sets. */
-
 /* At each entry into a session, as the game does (OnScreen::Init). root is the game folder, track_dir the folder of
    the GDB, ui_lib the menu's MAS library (UIfont.mas). Returns 1 when the HUD art was found. */
 int hud_load(const char *root, const char *track_dir, const MasLibrary *ui_lib);
 void hud_unload(void);
-int hud_loaded(void);
 
-/* Message centre (sub_4B5960): kept when level <= Message Center Detail; level 1 red, 2 yellow, otherwise white.
-   5 s each, four lines shown. A message given a key replaces the one with the same key (the pit timer). */
+/* Message centre: kept when level <= Message Center Detail; level 1 red, 2 yellow, otherwise white. 5 s each, four
+   lines shown. A message given a key replaces the one with the same key (the pit timer). */
 void hud_message(const char *text, int level);
 void hud_message_keyed(const char *key, const char *text, int level);
 /* Removes a message by its text (Pitstop Requested / Unrequested take the other one out). */
 void hud_message_remove(const char *text);
-/* Removes the messages that contain this text (sub_4B4A30 with its search flag, spec_commandes 1.6: "Speed Limiter:",
+/* Removes the messages that contain this text (the message centre's search, spec_commandes 1.6: "Speed Limiter:",
    "Brake Bias (F:R)", "Engine Boost:", "Seat Position:", "Mirror Position:", ...). */
 void hud_message_remove_containing(const char *part);
 /* 1 while a message of exactly this text is in the centre (test lines). */
@@ -55,7 +54,7 @@ int hud_exit_menu_line(const char *const *labels, int n, float screen_w, float s
 /* MFD page (0 standard, 1 standings, 2 pit, 3 vehicle status, 4 driving aids, 5 extra info, 6 race info). The cockpit's
    LCD shows the same page (spec_lcd_tableau 2.1): there is no page of its own. */
 int hud_page(void);
-/* The Display Mode command (sub_4B9B00): the next page that LCD Display Modes allows. Emulator tests at the monitor. */
+/* The Display Mode command: the next page that LCD Display Modes allows. Emulator tests at the monitor. */
 void hud_display_mode(void);
 
 /* ---------- Texts of the MFD pages, shared by the HUD and the cockpit's LCD (spec_lcd_tableau 4, spec_hud 7) ----------
@@ -106,7 +105,7 @@ unsigned hud_art_serial(void);
 int hud_glyph(unsigned char c, int glyphs);
 /* Origin of the HUD zone on the screen (spec_hud 2): the LCD's standings add it (spec_lcd_tableau 1.3). */
 void hud_zone_origin(float *x, float *y);
-/* Automatic Pit Menu (sub_519570): event 0 the car entered the pit lane, 1 it asked for a stop. */
+/* Automatic Pit Menu: event 0 the car entered the pit lane, 1 it asked for a stop. */
 void hud_pit_event(int request);
-/* Leaving the pit lane: the MFD forced open by the automatic pit menu hides again (sub_5195F0). */
+/* Leaving the pit lane: the MFD forced open by the automatic pit menu hides again. */
 void hud_pit_exit(void);

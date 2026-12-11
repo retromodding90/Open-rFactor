@@ -1,15 +1,9 @@
-/* SPDX-License-Identifier: GPL-3.0-or-later */
-#pragma once
-
-#include "netproto.h"
-
-#include <stddef.h>
-#include <stdint.h>
-
+/* SPDX-License-Identifier: MPL-2.0 */
+/* Copyright (c) 2026 retromodding90 and the Open-rFactor contributors */
 /* A setup file from the network (docs/MULTIPLAYER.md, step 3; the game's rule: spec_multijoueur 6.3): the vote page's
    Setup sends the player's garage setup to the others, the server with Fixed Setups sends its fixed setup to each
-   client's node. The game sends the garage's notches (sub_5B3D30) and the receiver writes them as a .svm file
-   (sub_5B77B0); the port sends the .svm text its own garage writes (garage.c), and this is its reader: bounded, fuzzed
+   client's node. The game sends the garage's notches and the receiver writes them as a .svm file
+  ; the port sends the .svm text its own garage writes (garage.c), and this is its reader: bounded, fuzzed
    (tools/netfuzz), never executed, its result only a text file under the port's own folder.
 
    netsvm_check reads at most NET_SVM_MAX bytes of text and keeps it only when every line is one the game's setup files
@@ -23,13 +17,20 @@
    rules refuses the whole file (the game's "is an illegal .SVM file"). The text kept is written to out with its lines
    ended by "\n" (cap at least n + 2): its length, 0 refused (why says the first fault). blank_notes (the sender's side):
    each Notes line written Notes="" whatever it held, as the game sends no notes (its message holds the notches only). */
+#pragma once
+
+#include "netproto.h"
+
+#include <stddef.h>
+#include <stdint.h>
+
 #define NETSVM_LINE 255
 #define NETSVM_LINES 400
 int netsvm_check(const char *in, int n, char *out, int cap, int blank_notes, char *why, size_t wcap);
 
-/* A file name made of a driver's name (the game names a received setup after its sender, sub_526750): printable ASCII
-   only, each of <>:"/\|?* and every other byte made '_', no leading space, no trailing dot or space, a reserved name of
-   Windows (CON, PRN, AUX, NUL, COM1-9, LPT1-9) prefixed with '_', at most 40 bytes; "Unknown" when nothing is left. */
+/* A file name made of a driver's name (the game names a received setup after its sender): printable ASCII only, each of
+   <>:"/\|?* and every other byte made '_', no leading space, no trailing dot or space, a reserved name of Windows (CON,
+   PRN, AUX, NUL, COM1-9, LPT1-9) prefixed with '_', at most 40 bytes; "Unknown" when nothing is left. */
 void netsvm_file_base(const char *name, char *out, size_t cap);
 
 /* One sender's setup being received (the parts in their order: the reliable layer keeps it). netsvm_rx_add takes a part

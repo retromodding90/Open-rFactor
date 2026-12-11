@@ -647,6 +647,7 @@ local function download_box()
     st.metal(bx, by, bw, bh, hot, yes, px(4))
     st.label(F.cond_b, px(20), bx, by, bw, bh, st.caps(lang.tr(label)), C.text, "center")
     dl_buttons[#dl_buttons + 1] = { x = bx, y = by, w = bw, h = bh, yes = yes }
+    ui.region(yes and "dl:yes" or "dl:no", bx, by, bw, bh)
   end
   if d.yes ~= "" then button(d.yes, x + w / 2 - bw - px(12), true) end
   if d.no ~= "" then button(d.no, d.yes ~= "" and x + w / 2 + px(12) or x + (w - bw) / 2, false) end
@@ -870,6 +871,10 @@ function on_input(ev)
     end
     if ev.type == "pad" and (ev.button == "circle" or ev.button == "start") then
       ui.download_answer(ev.button == "start")
+      return true
+    end
+    if ev.type == "key" and (ev.key == "enter" or ev.key == "escape") then
+      ui.download_answer(ev.key == "enter")
       return true
     end
     return ev.type ~= "move"

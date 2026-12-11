@@ -1,8 +1,5 @@
-/* SPDX-License-Identifier: GPL-3.0-or-later */
-#pragma once
-
-#include <stddef.h>
-
+/* SPDX-License-Identifier: MPL-2.0 */
+/* Copyright (c) 2026 retromodding90 and the Open-rFactor contributors */
 /* The session's weather (spec_annexes_physique 6.1 to 6.4, 6.7): the time of day, the air, the track, the clouds, the
    rain h and the two wetnesses of the track, on the path (w_on) and off it (w_off), with the lateral table the
    player's wheels read (6.5). One clock: the time of day H = (start + session time x scale) modulo 24 h is the same for
@@ -10,6 +7,9 @@
 
    Pure module (no files, no settings): race.c gathers the options and the GDB's block into a WeatherSetup at each
    session restart, then calls weather_frame once per frame. The PC harness drives it the same way. */
+#pragma once
+
+#include <stddef.h>
 
 #define WEATHER_LAT 16    /* the lateral table: wetness at 0, 0.25 .. 3.75 m from the line, constant beyond */
 #define WEATHER_STEPS 320 /* Minute / Lap steps of a block (a mode 4 race block has up to ~300 over its 1 500 min) */
@@ -90,12 +90,12 @@ double weather_time(void);
 int weather_frame(float frame_dt, double session_t, int cars);
 /* The session time the time of day is read at, without an update (a replay shows its own moment). */
 void weather_view_time(double session_t);
-/* The replay's weather (spec_replay 10.6). weather_pack: the state as the game records it (class 1, sub-type 4,
-   sub_5C1D20): clouds, rain, w_on, w_off x 65535 truncated, air and track x 128 rounded (16 bits each, little-endian),
-   the parc ferme's flag in bit 7 with the start of the day in quarters of an hour, the scale x 4. weather_replay_state:
-   such a state played back from a file (sub_5C2470): the state, the flag, the start and the scale (the time of day then
-   runs with the replay's time), the lateral table; the smoothed clouds glide over 2 s when within 0.5 of the clouds,
-   else jump. weather_replay_frame: a playback's frame (sub_5C3C80 without its update), dt the replay's time moved. */
+/* The replay's weather (spec_replay 10.6). weather_pack: the state as the game records it (class 1, sub-type 4):
+   clouds, rain, w_on, w_off x 65535 truncated, air and track x 128 rounded (16 bits each, little-endian), the parc
+   ferme's flag in bit 7 with the start of the day in quarters of an hour, the scale x 4. weather_replay_state: such a
+   state played back from a file: the state, the flag, the start and the scale (the time of day then runs with the
+   replay's time), the lateral table; the smoothed clouds glide over 2 s when within 0.5 of the clouds, else jump.
+   weather_replay_frame: a playback's frame (the game's weather step without its update), dt the replay's time moved. */
 void weather_pack(unsigned char out[14]);
 void weather_replay_state(const unsigned char in[14]);
 void weather_replay_frame(float dt);
@@ -133,10 +133,10 @@ int weather_mode(void);
 float weather_clouds_smooth(void);
 int weather_track_wetted(void);
 int weather_parc_lifted(void);
-/* The class of conditions c (spec_meteo 7.3, sub_5C2150): under 0.6165 0 (Sunny), under 0.70 1 (Overcast), under 0.88
-   2 (Raining), else 3 (Monsoon). The monitor's current conditions: c of the steps at the latest session time (the mode's
-   c for 0..3); its projected ones: (min + max) / 2 of c over the steps of the next 90 min of weather time (race) or
-   50 min (other sessions), the current c among them, + e (0.05 nu, drawn at each restart), held to [0, 1]. */
+/* The class of conditions c (spec_meteo 7.3): under 0.6165 0 (Sunny), under 0.70 1 (Overcast), under 0.88 2 (Raining),
+   else 3 (Monsoon). The monitor's current conditions: c of the steps at the latest session time (the mode's c for
+   0..3); its projected ones: (min + max) / 2 of c over the steps of the next 90 min of weather time (race) or 50 min
+   (other sessions), the current c among them, + e (0.05 nu, drawn at each restart), held to [0, 1]. */
 int weather_class_of(float cond);
 float weather_cond_now(void);
 /* The conditions `seconds` of weather time ahead (the steps of modes 4, 5 and Variable; the mode's for 0..3), for

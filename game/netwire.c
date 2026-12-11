@@ -1,12 +1,12 @@
-/* SPDX-License-Identifier: GPL-3.0-or-later */
+/* SPDX-License-Identifier: MPL-2.0 */
+/* Copyright (c) 2026 retromodding90 and the Open-rFactor contributors */
+/* A downloaded file's bytes as they travel, checked (netwire.h). */
 #include "netwire.h"
 
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <zlib.h>
-
-/* A downloaded file's bytes as they travel, checked (netwire.h). */
 
 static int refuse(NetWire *w, const char *why) {
     snprintf(w->why, sizeof(w->why), "%s", why);

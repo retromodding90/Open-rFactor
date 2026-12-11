@@ -1,12 +1,5 @@
-/* SPDX-License-Identifier: GPL-3.0-or-later */
-#pragma once
-
-#include "modfs.h"
-#include "netproto.h"
-
-#include <stddef.h>
-#include <stdint.h>
-
+/* SPDX-License-Identifier: MPL-2.0 */
+/* Copyright (c) 2026 retromodding90 and the Open-rFactor contributors */
 /* The mods downloaded when joining (docs/MULTIPLAYER.md, step 3; the game's rule: spec_multijoueur 14). The server offers
    the session's items (the series' rFm, the track, the field's vehicles); a client that lacks an item's key file asks
    for its manifest (each file's path, size and SHA-256, the mod's authors and source from its own files), shows one box
@@ -17,6 +10,13 @@
    Vita's folder), never the player's installation; the archives are then mounted and the lists read again. Only data
    travels: the types on an allow-list, the paths checked (netdl_path_check), each file's size within its type's limit,
    the free space checked first. Every message is read by netproto.c's bounded reader. */
+#pragma once
+
+#include "modfs.h"
+#include "netproto.h"
+
+#include <stddef.h>
+#include <stdint.h>
 
 enum { NETDL_IDLE = 0, NETDL_WAIT = 1, NETDL_ASK = 2, NETDL_GET = 3, NETDL_DONE = 4 };
 /* The box's kinds beside the items' (NET_DL_RFM...): an archive sent whole, an archive updated, (protocol 22) the
@@ -106,6 +106,12 @@ int netdl_client_progress(char *file, size_t cap, float *share);
 /* The download's speed (bytes a second on the way, smoothed over about two seconds) and the time it still needs at that
    speed (s); 0 while it is not known yet (the first half second's bytes). */
 int netdl_client_speed(double *bytes_per_s, double *seconds_left);
+/* The waiting line (docs/MULTIPLAYER.md, "The wait before the box"): from the server's acceptance until the box is
+   ready, the step the join's files are at, in the player's language (port_tr): the server's offer, the server's list of
+   the files of an archive of a name this machine has otherwise, the map of an archive sent whole, the server preparing an
+   item or a part, this machine's archives compared (k of n). 0 when the join does not wait for its files (text untouched;
+   text may be 0). */
+int netdl_client_wait(char *text, size_t cap);
 /* 1 once after archives were added, by this download or by one that stopped before its end (the caller mounts them
    and reads its lists again: at the menus, before the next join looks for its files). */
 int netdl_client_added(void);
@@ -129,5 +135,7 @@ int netdl_client_replay_got(void);
    game's folder, the second a library, the third a texture over its type's limit, the next ones a reserved name of
    Windows), to see the client refuse them; "mpdlbad=2" a server whose items each announce their most packed deflated
    file with a third of its compressed bytes' content (a trapped member: it inflates past it, the client must stop it);
-   "mpdlfree=MIB" a client that takes its free space as that much. */
+   "mpdlbad=4" a server that stops sending its files after its offer and its archives' announcements, "mpdlbad=5" one that
+   stops a stream of an archive's pieces halfway (their clients say so, after 30 s and 60 s: the reason on JOIN FAILURE
+   PAGE); "mpdlfree=MIB" a client that takes its free space as that much. */
 void netdl_test(int bad, double free_mib);

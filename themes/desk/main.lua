@@ -167,11 +167,13 @@ local function download_box()
   if d.no ~= "" then
     bx = bx - bw
     W.tbutton("dl:no", d.no, bx, by, bw, bh, "dl", function() ui.download_answer(false) end, {})
+    ui.region("dl:no", bx, by, bw, bh)
     bx = bx - st.px(8)
   end
   if d.yes ~= "" then
     bx = bx - bw
     W.tbutton("dl:yes", d.yes, bx, by, bw, bh, "dl", function() ui.download_answer(true) end, { default = true })
+    ui.region("dl:yes", bx, by, bw, bh)
   end
 end
 

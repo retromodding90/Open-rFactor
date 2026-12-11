@@ -1,4 +1,5 @@
-/* SPDX-License-Identifier: GPL-3.0-or-later */
+/* SPDX-License-Identifier: MPL-2.0 */
+/* Copyright (c) 2026 retromodding90 and the Open-rFactor contributors */
 /*
  * The game's display mode from Config.ini (option UseConfigVideoMode, off by default; spec_pc_video 2.1, 2.2, 9.13;
  * docs/PORTING_PC.md 7.5). The game keeps no width or height in Config.ini: VideoMode is an index in a list of the

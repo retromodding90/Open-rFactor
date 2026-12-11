@@ -1,28 +1,27 @@
-/* SPDX-License-Identifier: GPL-3.0-or-later */
+/* SPDX-License-Identifier: MPL-2.0 */
+/* Copyright (c) 2026 retromodding90 and the Open-rFactor contributors */
+/* ---- The cars' large textures, capped once and kept on the card (port; PORTING "Car texture cache") ---- A choice of
+   the port, not of the game: ~Texture Max Size (rfvita_options.ini, 1024 by default, 0 the game's sizes) caps the
+   textures of the car models; the game's own rules (Texture Detail and the overrides, the levels the GPU memory budget
+   adds) then apply to the capped texture as they would to a file of that size, and a map the game never reduces (stage
+   flag 0x1) is left alone. The cap is exact without the cache: a DDS loses its stored levels above the cap
+   (image_dds_cut, never compressed again: a DDS without a stored level at the cap keeps its size), a BMP / TGA is
+   decoded by bands at the cap's level (image_decode_level). The cache only keeps that result so that a load reads 1 MiB
+   instead of inflating 5 or 16: one file a texture under ux0:data/rfvita/cache/textures/, never a file of the game or
+   of a mod, and the folder can be deleted at any time (everything is made again). An entry is the capped texture as the
+   load hands it on: the capped DDS file (header and stored levels, the bytes image_dds_cut leaves), or the RGBA texels
+   image_decode_level gives at the cap, with the game's colour keys of a material stage (image.h: key 0 for a stage the
+   game does not key, image_stage_key for one it keys). Its key: the source file's path, the member's name, offset and
+   size in a MAS, the source file's size and modification date, the colour keys, the cap and the format's version
+   (TEXCACHE_VERSION: 2 since the game's colour keys, which changed the texels of the pictures keyed or with opaque
+   magenta; 3 since the 32-bit BMPs that Direct3D reads with an alpha channel, whose texels keep their alpha, and the
+   entry's flag 2 that says the picture's file has one; 4 since every file kind Direct3D reads, which refuses a
+   top-origin RLE TGA whose packet crosses a row and reads the 16-bit, grey and colour-mapped ones). */
 #pragma once
 
 #include "common.h"
 #include "fsutil.h"
 
-/* ---- The cars' large textures, capped once and kept on the card (port; PORTING "Car texture cache") ----
-   A choice of the port, not of the game: ~Texture Max Size (rfvita_options.ini, 1024 by default, 0 the game's sizes)
-   caps the textures of the car models; the game's own rules (Texture Detail and the overrides, the levels the GPU
-   memory budget adds) then apply to the capped texture as they would to a file of that size, and a map the game
-   never reduces (stage flag 0x1) is left alone.
-   The cap is exact without the cache: a DDS loses its stored levels above the cap (image_dds_cut, never compressed
-   again: a DDS without a stored level at the cap keeps its size), a BMP / TGA is decoded by bands at the cap's level
-   (image_decode_level). The cache only keeps that result so that a load reads 1 MiB instead of inflating 5 or 16:
-   one file a texture under ux0:data/rfvita/cache/textures/, never a file of the game or of a mod, and the folder can
-   be deleted at any time (everything is made again).
-   An entry is the capped texture as the load hands it on: the capped DDS file (header and stored levels, the bytes
-   image_dds_cut leaves), or the RGBA texels image_decode_level gives at the cap, with the game's colour keys of a
-   material stage (image.h: key 0 for a stage the game does not key, image_stage_key for one it keys). Its key: the
-   source file's path, the member's name, offset and size in a MAS, the source file's size and modification date,
-   the colour keys, the cap and the format's version (TEXCACHE_VERSION: 2 since the game's colour keys, 21 November
-   2026, which changed the texels of the pictures keyed or with opaque magenta; 3 since the 32-bit BMPs that Direct3D
-   reads with an alpha channel, 30 November 2026, whose texels keep their alpha, and the entry's flag 2 that says the
-   picture's file has one; 4 since every file kind Direct3D reads, 5 December 2026, which refuses a top-origin RLE TGA
-   whose packet crosses a row and reads the 16-bit, grey and colour-mapped ones). */
 #define TEXCACHE_VERSION 4u
 
 typedef struct TexcacheProgress {

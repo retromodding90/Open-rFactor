@@ -1,15 +1,21 @@
-/* SPDX-License-Identifier: GPL-3.0-or-later */
+/* SPDX-License-Identifier: MPL-2.0 */
+/* Copyright (c) 2026 retromodding90 and the Open-rFactor contributors */
+/* Game sound on top of the mixer (sound.h): the menus' sounds, the music, the cars' .sfx and the track's and weather's
+   sounds, driven by the game's own files. */
 #include "sound.h"
 
+#include "ascii.h"
 #include "audio.h"
 #include "common.h"
 #include "fsutil.h"
 #include "glview.h"
+#include "jobs.h"
 #include "physics.h"
 #include "plat.h"
 #include "port.h"
 #include "prof.h"
 #include "rfm.h"
+#include "scalar.h"
 #include "settings.h"
 #include "sndfmt.h"
 #include "spotter.h"
@@ -82,12 +88,15 @@ static float g_time;
 static unsigned g_seed = 0x2545F491u;
 
 /* The music list (spec_son 8): the folder's .wav files then its .mp3 files, played in that order from a track drawn
-   once; the fade: 0 none, 1 in, 2 out, at rate per second. */
+   once; the fade: 0 none, 1 in, 2 out, 3 out for another series' music (sound_series_refresh: then the new list's
+   track comes in), at rate per second. g_music_from: the folder of the track playing. */
 static char (*g_tracks)[64];
 static int g_track_count, g_track_cap;
 static int g_track_next = -1;
 static int g_music_on, g_music_was, g_music_fade;
 static float g_music_vol, g_music_rate, g_music_fade_next;
+static char g_music_from[PATH_CAP];
+#define MUSIC_SWITCH_SECS 1.0f /* a series' music: the old track out, the new one in (sound_series_refresh) */
 
 static const Gizmo *g_hover;
 
@@ -111,9 +120,9 @@ static int g_memo_count, g_memo_cap;
 /* The game's three distance groups are globals its .sfx reader writes (spec_son 1): a file that leaves them out keeps
    those of the file read before it. */
 static SfxAtten g_atten[GRPS] = {{75.0f, 0.5f, 2.5f}, {70.0f, 0.5f, 2.5f}, {20.0f, 0.5f, 2.5f}};
-/* default.sfx as the game reads it (sub_5B2460): <VehiclesDir>default.sfx, the series' VehiclesDir (its
-   ConfigOverrides, else Config.ini's), tried at each vehicle's load until one is read, then kept for the run whatever
-   the series (its flag, byte_B216D0, is never cleared). Until one is read there are no defaults. */
+/* default.sfx as the game reads it: <VehiclesDir>default.sfx, the series' VehiclesDir (its ConfigOverrides, else
+   Config.ini's), tried at each vehicle's load until one is read, then kept for the run whatever the series (its flag is
+   never cleared). Until one is read there are no defaults. */
 typedef struct Dflt {
     int have;
     char path[PATH_CAP];
@@ -199,21 +208,8 @@ static char g_wx_rain_path[PATH_CAP];
 static char g_pit_path[PATH_CAP];
 static int g_pit;
 
-static float clamp01(float v) {
-    return v < 0 ? 0 : v > 1 ? 1 : v;
-}
-
-static float clampf(float v, float lo, float hi) {
-    return v < lo ? lo : v > hi ? hi : v;
-}
-
-static float rnd(void) {
-    g_seed = g_seed * 1664525u + 1013904223u;
-    return (float)(g_seed >> 8) / 16777216.0f;
-}
-
 static float rnd_signed(void) {
-    return rnd() * 2.0f - 1.0f;
+    return lcg_unit(&g_seed) * 2.0f - 1.0f;
 }
 
 static int ini_value(const char *text, const char *key, char *out, size_t cap) {
@@ -243,26 +239,6 @@ static int ini_value(const char *text, const char *key, char *out, size_t cap) {
 }
 
 /* Config.ini folders such as "GAMEDATA\SOUNDS\", resolved case-insensitively under the root. */
-static void config_dir(const char *config, const char *key, const char *fallback, char *out, size_t cap) {
-    char rel[128];
-    size_t n;
-    (void)config;
-    /* The current rFm's ConfigOverrides, else Config.ini (spec_reglages E.4). */
-    if (!rfm_config_value(g_root, key, "", rel, sizeof(rel)) || !rel[0]) {
-        str_copy(rel, sizeof(rel), fallback);
-    }
-    n = strlen(rel);
-    while (n > 0 && (rel[n - 1] == '\\' || rel[n - 1] == '/')) rel[--n] = 0;
-    if (!resolve_from(g_root, rel, out, cap) && !resolve_from(g_root, fallback, out, cap)) {
-        snprintf(out, cap, "%s/%s", g_root, fallback);
-    }
-}
-
-static int has_ext(const char *name, const char *ext) {
-    size_t n = strlen(name), e = strlen(ext);
-    return n > e && strcasecmp(name + n - e, ext) == 0;
-}
-
 static int list_dir(const char *dir, const char *ext, char names[][64], int max) {
     int fd = plat_dir_open(dir);
     PlatDirEntry ent;
@@ -270,7 +246,7 @@ static int list_dir(const char *dir, const char *ext, char names[][64], int max)
     if (fd < 0) return 0;
     memset(&ent, 0, sizeof(ent));
     while (count < max && plat_dir_read(fd, &ent) > 0) {
-        if (!ent.st.is_dir && has_ext(ent.name, ext) && strlen(ent.name) < 64) {
+        if (!ent.st.is_dir && str_has_ext(ent.name, ext) && strlen(ent.name) < 64) {
             str_copy(names[count++], 64, ent.name);
         }
         memset(&ent, 0, sizeof(ent));
@@ -311,7 +287,7 @@ static void music_list(void) {
         if (fd < 0) continue;
         memset(&ent, 0, sizeof(ent));
         while (plat_dir_read(fd, &ent) > 0) {
-            if (!ent.st.is_dir && has_ext(ent.name, ext[e]) && strlen(ent.name) < 64) {
+            if (!ent.st.is_dir && str_has_ext(ent.name, ext[e]) && strlen(ent.name) < 64) {
                 if (g_track_count == g_track_cap) {
                     int cap = g_track_cap ? 2 * g_track_cap : 32;
                     char (*nt)[64] = realloc(g_tracks, (size_t)cap * sizeof(*nt));
@@ -325,12 +301,10 @@ static void music_list(void) {
         }
         plat_dir_close(fd);
     }
-    g_track_next = g_track_count > 0 ? (int)(rnd() * (float)g_track_count) % g_track_count : -1;
+    g_track_next = g_track_count > 0 ? (int)(lcg_unit(&g_seed) * (float)g_track_count) % g_track_count : -1;
 }
 
 int sound_init(const char *root) {
-    uint8_t *config = 0;
-    size_t size = 0;
     char path[PATH_CAP];
     char names[48][64];
     int i, count;
@@ -339,11 +313,10 @@ int sound_init(const char *root) {
     for (i = 0; i < POOL_MAX; i++) g_pool[i].av = -1;
     g_light_red.handle = g_light_green.handle = g_screenshot.handle = -1;
     if (!audio_init()) return 0;
-    if (find_ci(root, "Config.ini", path, sizeof(path))) read_file(path, &config, &size);
-    config_dir((char *)config, "SoundDir", "GameData\\Sounds", g_sound_dir, sizeof(g_sound_dir));
-    config_dir((char *)config, "VehicleSound", "GameData\\Sounds", g_vehicle_dir, sizeof(g_vehicle_dir));
-    config_dir((char *)config, "OptionsSounds", "UIData\\UISounds", g_ui_dir, sizeof(g_ui_dir));
-    config_dir((char *)config, "MusicDir", "Music", g_music_dir, sizeof(g_music_dir));
+    rfm_config_dir(g_root, "SoundDir", "GameData\\Sounds", g_sound_dir, sizeof(g_sound_dir));
+    rfm_config_dir(g_root, "VehicleSound", "GameData\\Sounds", g_vehicle_dir, sizeof(g_vehicle_dir));
+    rfm_config_dir(g_root, "OptionsSounds", "UIData\\UISounds", g_ui_dir, sizeof(g_ui_dir));
+    rfm_config_dir(g_root, "MusicDir", "Music", g_music_dir, sizeof(g_music_dir));
     count = list_dir(g_ui_dir, ".wav", names, 48);
     for (i = 0; i < count; i++) {
         snprintf(path, sizeof(path), "%s/%.63s", g_ui_dir, names[i]);
@@ -351,16 +324,15 @@ int sound_init(const char *root) {
     }
     music_list();
     spotter_load(root);
-    free(config);
     g_ready = 1;
     return 1;
 }
 
 void sound_config_changed(void) {
     if (!g_ready) return;
-    config_dir(0, "SoundDir", "GameData\\Sounds", g_sound_dir, sizeof(g_sound_dir));
-    config_dir(0, "VehicleSound", "GameData\\Sounds", g_vehicle_dir, sizeof(g_vehicle_dir));
-    config_dir(0, "MusicDir", "Music", g_music_dir, sizeof(g_music_dir));
+    rfm_config_dir(g_root, "SoundDir", "GameData\\Sounds", g_sound_dir, sizeof(g_sound_dir));
+    rfm_config_dir(g_root, "VehicleSound", "GameData\\Sounds", g_vehicle_dir, sizeof(g_vehicle_dir));
+    rfm_config_dir(g_root, "MusicDir", "Music", g_music_dir, sizeof(g_music_dir));
     music_list();
     /* The script follows the mod's CommentaryDir / CommentarySeries / CommentaryFile. */
     spotter_load(g_root);
@@ -386,19 +358,39 @@ void sound_files_changed(void) {
     }
 }
 
+/* The music of the series chosen at once (port, ~Series Refresh): the game lists the new MusicDir (sound_config_changed)
+   but lets the track playing end first, a few minutes of the series left. A track of another folder goes out over
+   MUSIC_SWITCH_SECS and the new list's comes in over as long; no track playing, the new one comes in so. */
+static const char *music_series_switch(void) {
+    int playing = audio_stream_busy(AUDIO_STREAM_MUSIC);
+    if (!g_music_on || g_track_count == 0) return "no music to play in the menus now";
+    if (playing && ascii_ieq(g_music_from, g_music_dir)) return "the track playing is of its folder already";
+    if (playing) {
+        g_music_fade = 3;
+        g_music_rate = (g_music_vol > 0 ? g_music_vol : 1.0f) / MUSIC_SWITCH_SECS;
+        return "the track playing goes out, one of its list comes in";
+    }
+    g_music_fade = 1;
+    g_music_vol = 0;
+    g_music_rate = settings_value("Music Volume", 0.35f) / MUSIC_SWITCH_SECS;
+    return "one of its list comes in";
+}
+
 void sound_series_refresh(char *out, size_t cap) {
     char was[PATH_CAP];
+    const char *music;
     if (out && cap) out[0] = 0;
     if (!g_ready) return;
-    /* The game reads its menus' sounds once, by name, when its options object reads the OSC (sub_4EF050 -> sub_510150
-       -> sub_50F1C0 / sub_50F9F0 -> sub_511CC0, from OptionsSounds then), and keeps each name's (sub_5110C0): a series
-       chosen afterwards sets OptionsSounds (sub_493B00) and no sound is read again. The port reads them at its start
-       with the profile's series (sound_init): with the port's choice, again with the new one's. */
+    /* The game reads its menus' sounds once, by name, when its options object reads the OSC (from OptionsSounds then),
+       and keeps each name's: a series chosen afterwards sets OptionsSounds and no sound is read again. The port reads
+       them at its start with the profile's series (sound_init): with the port's choice, again with the new one's. */
     str_copy(was, sizeof(was), g_ui_dir);
-    config_dir(0, "OptionsSounds", "UIData\\UISounds", g_ui_dir, sizeof(g_ui_dir));
+    rfm_config_dir(g_root, "OptionsSounds", "UIData\\UISounds", g_ui_dir, sizeof(g_ui_dir));
     sound_files_changed();
+    music = music_series_switch();
     if (out && cap)
-        snprintf(out, cap, "the menus' sounds read again from %s (%s)", g_ui_dir, strcmp(was, g_ui_dir) != 0 ? "another folder" : "the same folder");
+        snprintf(out, cap, "the menus' sounds read again from %s (%s); the music: %d tracks of %s, %s", g_ui_dir,
+                 strcmp(was, g_ui_dir) != 0 ? "another folder" : "the same folder", g_track_count, g_music_dir, music);
 }
 
 void sound_shutdown(void) {
@@ -410,10 +402,16 @@ void sound_shutdown(void) {
     g_ready = 0;
 }
 
-/* The music (spec_son 8; sub_54AC60, sub_54ACD0, sub_54AE40, sub_54AEB0 as landmarks): it plays in the menus while
-   "Music Volume" is above 0, the list's next track after each one. The first time it comes in over 3 s; when a track
-   loads it goes out over 1 s and stops; back in the menus it starts again at once with the next track. The player
-   file's "Music" key has no reader in the game. */
+/* A track started, said in the log (a track every few minutes in the menus). */
+static void music_said(const char *path) {
+    char line[PATH_CAP + 16];
+    snprintf(line, sizeof(line), "music: %s", path);
+    glview_log(line);
+}
+
+/* The music (spec_son 8): it plays in the menus while "Music Volume" is above 0, the list's next track after each one.
+   The first time it comes in over 3 s; when a track loads it goes out over 1 s and stops; back in the menus it starts
+   again at once with the next track. The player file's "Music" key has no reader in the game. */
 static void music_update(float dt) {
     float level = settings_value("Music Volume", 0.35f);
     int allowed = level > 0.0f && g_track_count > 0;
@@ -444,12 +442,14 @@ static void music_update(float dt) {
             g_music_vol = level;
             g_music_fade = 0;
         }
-    } else if (g_music_fade == 2) {
+    } else if (g_music_fade == 2 || g_music_fade == 3) {
         g_music_vol -= g_music_rate * dt;
         if (g_music_vol <= 0) {
             g_music_vol = 0;
-            g_music_fade = 0;
             audio_stream_stop(AUDIO_STREAM_MUSIC);
+            /* another series' music: its list's track starts below, from silence */
+            g_music_fade = g_music_fade == 3 ? 1 : 0;
+            g_music_rate = level / MUSIC_SWITCH_SECS;
         }
     } else if (g_music_on) {
         g_music_vol = level;
@@ -461,9 +461,11 @@ static void music_update(float dt) {
         for (tries = 0; tries < g_track_count; tries++) {
             const char *name = g_tracks[g_track_next];
             g_track_next = (g_track_next + 1) % g_track_count;
-            if (!has_ext(name, ".mp3") && !has_ext(name, ".wav")) continue;
+            if (!str_has_ext(name, ".mp3") && !str_has_ext(name, ".wav")) continue;
             snprintf(path, sizeof(path), "%s/%.63s", g_music_dir, name);
             audio_stream_play(AUDIO_STREAM_MUSIC, path, AUDIO_BUS_MUSIC, g_music_vol, 0);
+            str_copy(g_music_from, sizeof(g_music_from), g_music_dir);
+            music_said(path);
             break;
         }
     }
@@ -515,13 +517,13 @@ void sound_menu_music(int on) {
     g_music_on = on;
 }
 
-/* The kiosk's session (sub_54AC60 then sub_54AE40(3), spec_petits_systemes 9): the music started from silence, coming
-   in over secs, from the next frame it is on (g_music_fade_next). */
+/* The kiosk's session (spec_petits_systemes 9): the music started from silence, coming in over secs, from the next
+   frame it is on (g_music_fade_next). */
 void sound_music_fade_in(float secs) {
     g_music_fade_next = secs > 0 ? secs : 0.001f;
 }
 
-/* ---- voices and their pool (spec_son 2.3; sub_549700, sub_549200, sub_547ED0 as landmarks) ---- */
+/* ---- voices and their pool (spec_son 2.3) ---- */
 
 static void voice_init(Voice3 *v, AudioSample *s, float gain, int loop, int flags) {
     memset(v, 0, sizeof(*v));
@@ -599,7 +601,7 @@ static void voice_apply(Handle *h) {
         gain = v->gain * v->vol;
         if (x >= 1.0f) gain *= (1.0f - v->shape) / x + v->shape / (x * x * x);
     }
-    /* The camera's ListenerVol multiplies every voice's level (sub_547DB0 reads the sound object's +0xA4, which the
+    /* The camera's ListenerVol multiplies every voice's level (the game reads the sound object's +0xA4, which the
        camera manager sets each frame: spec_son 13.6). */
     gain *= g_ear.vol;
     if (gain > 1.0f) gain = 1.0f;
@@ -623,7 +625,7 @@ static void voice_apply(Handle *h) {
     }
     if (h->av >= 0) audio_stop(h->av);
     h->av = audio_play(v->s, AUDIO_BUS_FX, gain, pan, pitch, v->loop);
-    if (h->av >= 0 && (v->flags & VF_RANDOM_START)) audio_seek(h->av, rnd());
+    if (h->av >= 0 && (v->flags & VF_RANDOM_START)) audio_seek(h->av, lcg_unit(&g_seed));
 }
 
 /* A request (the game's voice call): under 1/512 the voice stops; else it keeps or takes a place of the pool and is
@@ -712,7 +714,7 @@ static int vs_group(int id) {
    OutsideRoad (the rolling sound 23); "" none. */
 static char g_tdf_coll[2][48], g_tdf_road[2][48];
 
-/* A sample's name as the game opens it (sub_548C70 as a landmark): ".wav" added to a name that does not end with it. */
+/* A sample's name as the game opens it: ".wav" added to a name that does not end with it. */
 static void wav_name(const char *rel, char *name, size_t cap) {
     size_t n;
     str_copy(name, cap - 4, rel);
@@ -720,9 +722,9 @@ static void wav_name(const char *rel, char *name, size_t cap) {
     if (n < 4 || strcasecmp(name + n - 4, ".wav") != 0) strcat(name, ".wav");
 }
 
-/* A sample of a vehicle as the game finds it (sub_548C70): the name as it is from the game's folder, then from the
-   sound folders (SOUND_SURVEY_GAME). The .sfx's own folder and the vehicle's folders are the port's (files the game
-   would not find: SOUND_SURVEY_PORT). SOUND_SURVEY_MISSING: none. */
+/* A sample of a vehicle as the game finds it: the name as it is from the game's folder, then from the sound folders
+   (SOUND_SURVEY_GAME). The .sfx's own folder and the vehicle's folders are the port's (files the game would not find:
+   SOUND_SURVEY_PORT). SOUND_SURVEY_MISSING: none. */
 static int car_find(const char *name, const char *sfx_dir, const char *veh_dir, char *path, size_t cap) {
     if (resolve_from(g_root, name, path, cap) || resolve_from(g_vehicle_dir, name, path, cap) || resolve_from(g_sound_dir, name, path, cap))
         return SOUND_SURVEY_GAME;
@@ -821,8 +823,8 @@ static void bank_view(Bank *b, int view) {
     b->snd[view][VS_ROAD_OWN].s = car_file(g_tdf_road[view == SFX_IN ? 0 : 1], 0, 0);
     b->snd[view][VS_HIT_OWN].s = car_file(g_tdf_coll[view == SFX_IN ? 0 : 1], 0, 0);
     for (l = 0; l < 2; l++) {
-        /* A layer counts while the .sfx names its sample (sub_5AF900 makes the slot's entry for any name, sub_5AF2C0
-           counts the entries): a sample that cannot be read is a silent layer, the next ones still sound. */
+        /* A layer counts while the .sfx names its sample (the game makes the slot's entry for any name and counts the
+           entries): a sample that cannot be read is a silent layer, the next ones still sound. */
         const SfxSample *const *e = &names[l == SFX_COAST ? VS_COAST : VS_POWER];
         b->layers[view][l] = 0;
         while (b->layers[view][l] < b->sfx.view[view].engine_count[l] && e[b->layers[view][l]] && e[b->layers[view][l]]->path[0]) b->layers[view][l]++;
@@ -852,8 +854,8 @@ static void vs_label(int i, char *out, size_t cap) {
     snprintf(out, cap, "sound %d", i);
 }
 
-/* Where a vehicle's sounds are read from (sub_5B2460): the defaults (default.sfx), the car's .sfx found from the VEH's
-   folder; the .sfx's and the VEH's folders for the port's own sample search. */
+/* Where a vehicle's sounds are read from: the defaults (default.sfx), the car's .sfx found from the VEH's folder; the
+   .sfx's and the VEH's folders for the port's own sample search. */
 typedef struct BankSrc {
     char sfx_path[PATH_CAP];  /* the car's .sfx, "" none */
     char sfx_dir[PATH_CAP], veh_dir[PATH_CAP];
@@ -872,7 +874,7 @@ static void dflt_read(Dflt *d, SfxAtten atten[GRPS]) {
     size_t size = 0;
     if (d->have) return;
     if (vref_vehicles_dir()[0]) str_copy(vdir, sizeof(vdir), vref_vehicles_dir());
-    else config_dir(0, "VehiclesDir", "GameData\\Vehicles", vdir, sizeof(vdir));
+    else rfm_config_dir(g_root, "VehiclesDir", "GameData\\Vehicles", vdir, sizeof(vdir));
     if (!find_ci(vdir, "default.sfx", path, sizeof(path)) || !read_file(path, &text, &size)) return;
     sfx_defaults(&d->sfx);
     sfx_parse(&d->sfx, (const char *)text);
@@ -884,11 +886,11 @@ static void dflt_read(Dflt *d, SfxAtten atten[GRPS]) {
     atten[GRP_OTHER] = d->sfx.other_atten;
 }
 
-/* A vehicle's .sfx as its load reads it (sub_5B2460): default.sfx's tables (d), then, as one file, the car's .sfx and the
-   SFX= lines of its upgrade levels (phys_sfx_text; ai: an AI car's levels) over them; base (when given) receives the
-   defaults alone, mid the defaults and the car's .sfx alone, for the survey's origins. atten: the game's three distance
-   groups (its globals, or the survey's copies): a file that leaves them out keeps those of the file read before it. 0
-   when nothing can be read (no default.sfx, no .sfx, no line); src->text is the caller's to free. */
+/* A vehicle's .sfx as its load reads it: default.sfx's tables (d), then, as one file, the car's .sfx and the SFX= lines
+   of its upgrade levels (phys_sfx_text; ai: an AI car's levels) over them; base (when given) receives the defaults
+   alone, mid the defaults and the car's .sfx alone, for the survey's origins. atten: the game's three distance groups
+   (its globals, or the survey's copies): a file that leaves them out keeps those of the file read before it. 0 when
+   nothing can be read (no default.sfx, no .sfx, no line); src->text is the caller's to free. */
 static int bank_read(const char *veh_path, int ai, SfxAtten atten[GRPS], Dflt *d, Sfx *out, Sfx *base, Sfx *mid, BankSrc *src) {
     int have_car, g;
     memset(src, 0, sizeof(*src));
@@ -1000,8 +1002,8 @@ void sound_survey(const char *root, const char *veh_path, int ai, SoundSurveyNot
     str_copy(vdir_was, sizeof(vdir_was), g_vehicle_dir);
     str_copy(sdir_was, sizeof(sdir_was), g_sound_dir);
     str_copy(g_root, sizeof(g_root), root);
-    config_dir(0, "SoundDir", "GameData\\Sounds", g_sound_dir, sizeof(g_sound_dir));
-    config_dir(0, "VehicleSound", "GameData\\Sounds", g_vehicle_dir, sizeof(g_vehicle_dir));
+    rfm_config_dir(g_root, "SoundDir", "GameData\\Sounds", g_sound_dir, sizeof(g_sound_dir));
+    rfm_config_dir(g_root, "VehicleSound", "GameData\\Sounds", g_vehicle_dir, sizeof(g_vehicle_dir));
     memcpy(atten, g_atten, sizeof(atten));
     memset(&it, 0, sizeof(it));
     veh_sounds(veh_path, value, sizeof(value));
@@ -1281,8 +1283,8 @@ static int veh_load(int car, const char *veh_path, int player) {
     return 1;
 }
 
-/* A request of the frame (sub_5AFDA0 / sub_5AFE20 as landmarks): the volume times the driver's ratio, the priority
-   one higher for the car on the player's physics, held to 3; pt: a point in the car's axes, or none. */
+/* A request of the frame: the volume times the driver's ratio, the priority one higher for the car on the player's
+   physics, held to 3; pt: a point in the car's axes, or none. */
 static void veh_ask(Veh *v, int id, int prio, float vol, float pitch, const float *pt) {
     Ask *a;
     if (!v || !v->loaded || id < 0 || id >= VS_SOUNDS) return;
@@ -1301,21 +1303,19 @@ static float veh_asked(const Veh *v, int id) {
     return v && v->ask[id].on ? v->ask[id].vol : 0.0f;
 }
 
-/* A layer's pitch at this engine speed: speed / NaturalRPM, 0 when NaturalRPM is 0 or less (the table keeps
-   1 / natural, 0 then; sub_5AF110, sub_5AF270). */
+/* A layer's pitch at this engine speed: speed / NaturalRPM, 0 when NaturalRPM is 0 or less (the table keeps 1 /
+   natural, 0 then). */
 static float layer_pitch(const SfxRpm *r, float rpm) {
     return r->natural > 0 ? rpm / r->natural : 0.0f;
 }
 
-/* One set of engine layers (coast or power) at this volume (sub_5AF330), as the game's table stands once the bank's
-   samples are read (sub_5AF2C0, sub_5B2890): its layers are those the .sfx names a sample for, from the first on (a sample
-   not read is a silent layer: 28 November 2026, SSTR's Saleen Raptor; before, the port stopped there); the last of them has
-   no top (its MaximumRPM is replaced by FLT_MAX: past it the last sample goes on, higher and higher); each layer after
-   the first keeps k = 1 / (the layer before's max - its own min), 0 when that is not positive. The first layer whose
-   [min, max] holds the engine speed sounds; when the next one exists and the speed reaches its min, the two cross-fade,
-   t = (speed - its min) x its k: this one at (1 - t), the next at t. Each at speed / natural. The other layers stop;
-   under the first layer's min all of them do. Until 18 November 2026 the port kept the last layer's MaximumRPM: an
-   engine past it went silent (the NSCRS' last layer ends at 8000 rpm, its limiter is at 9600: no engine from 8000 up). */
+/* One set of engine layers (coast or power) at this volume, as the game's table stands once the bank's samples are
+   read: its layers are those the .sfx names a sample for, from the first on (a sample not read is a silent layer, as on
+   SSTR's Saleen Raptor); the last of them has no top (its MaximumRPM is replaced by FLT_MAX: past it the last sample
+   goes on, higher and higher); each layer after the first keeps k = 1 / (the layer before's max - its own min), 0 when
+   that is not positive. The first layer whose [min, max] holds the engine speed sounds; when the next one exists and
+   the speed reaches its min, the two cross-fade, t = (speed - its min) x its k: this one at (1 - t), the next at t.
+   Each at speed / natural. The other layers stop; under the first layer's min all of them do. */
 static void veh_layers(Veh *v, int l, float vol, int stop) {
     const SfxRpm *r = v->bank->sfx.view[v->view].rpm[l];
     Voice3 *vc = &v->voice[l == SFX_COAST ? VS_COAST : VS_POWER];
@@ -1342,10 +1342,9 @@ static void veh_layers(Veh *v, int l, float vol, int stop) {
     for (; j < SFX_ENGINE_MAX; j++) voice_stop(&vc[j]);
 }
 
-/* The gearbox whine (sub_5B1EB0 as a landmark), when the output shaft turns: the power pair under a positive
-   torque, the coast pair under a negative one; sound 1 under the blend range, sound 2 over it, cross-faded inside;
-   each at min(1, |torque| / its torque) times the ramp shaft speed / TrannyInitialRampRPM, pitch shaft speed / its
-   natural speed. */
+/* The gearbox whine, when the output shaft turns: the power pair under a positive torque, the coast pair under a
+   negative one; sound 1 under the blend range, sound 2 over it, cross-faded inside; each at min(1, |torque| / its
+   torque) times the ramp shaft speed / TrannyInitialRampRPM, pitch shaft speed / its natural speed. */
 static void veh_tranny(Veh *v) {
     const SfxView *sv = &v->bank->sfx.view[v->view];
     float w = fabsf(v->shaft_rpm), tq = v->torque, ramp, a, b;
@@ -1408,9 +1407,9 @@ static void eng_note(const Veh *v, float vol) {
     g_eng.n++;
 }
 
-/* A vehicle's frame (sub_5B2180 as a landmark): the engine's volume, its layers by load and speed, the gearbox; then
-   each sound touched: asked, its voice gets the request (times SoundFX Volume; the traction control's times
-   "Traction Control" and the engine's volume first); not asked, a loop stops. A car off the track is silent. */
+/* A vehicle's frame: the engine's volume, its layers by load and speed, the gearbox; then each sound touched: asked,
+   its voice gets the request (times SoundFX Volume; the traction control's times "Traction Control" and the engine's
+   volume first); not asked, a loop stops. A car off the track is silent. */
 static void veh_frame(Veh *v) {
     const Sfx *x;
     const SfxView *sv;
@@ -1526,6 +1525,105 @@ int sound_other_load(int car, const char *veh_path) {
     return veh_load(car, veh_path, 0);
 }
 
+/* ~Opponent Sounds At The Load (port.h; docs/PORTING_PC.md "No load during the race"): the files the field's cars'
+   banks will read, gathered at the session's load (sound_other_prepare) and read at once on the worker threads
+   (sound_others_read). The banks themselves are still made when each car first sounds (veh_load), in the same order as
+   before: their tables, the game's distance groups and the samples they find are the same; only the files' reading
+   was done earlier, and the bank finds them in the sound system's cache. */
+static char (*g_prep)[PATH_CAP];
+static int g_prep_n, g_prep_cap, g_prep_cars;
+
+static void prep_path(const char *path) {
+    int i;
+    for (i = 0; i < g_prep_n; i++) {
+        if (strcasecmp(g_prep[i], path) == 0) return;
+    }
+    if (!LIST_ROOM(g_prep, g_prep_cap, g_prep_n + 1)) return;
+    str_copy(g_prep[g_prep_n++], PATH_CAP, path);
+}
+
+/* A sample a bank names, as car_file will find it, unless a bank read before already holds its name. */
+static void prep_sample(const char *rel, const char *sfx_dir, const char *veh_dir) {
+    char name[SFX_PATH + 8], path[PATH_CAP];
+    int i;
+    if (!rel || !rel[0]) return;
+    wav_name(rel, name, sizeof(name));
+    for (i = 0; i < g_memo_count; i++) {
+        if (strcasecmp(g_memo[i].rel, name) == 0) return;
+    }
+    if (car_find(name, sfx_dir, veh_dir, path, sizeof(path)) != SOUND_SURVEY_MISSING) prep_path(path);
+}
+
+/* The bank of an AI car's vehicle (its upgrade levels set by the caller, as for sound_other_load) read as bank_get
+   reads it, on copies of the game's distance groups and of default.sfx's tables (nothing of the run's state changes):
+   the files of its views. */
+void sound_other_prepare(const char *veh_path) {
+    const SfxSample *names[VS_SOUNDS];
+    SfxAtten atten[GRPS];
+    BankSrc src;
+    Dflt *d;
+    Sfx *sfx;
+    int view, i;
+    if (!g_ready || !veh_path || !veh_path[0] || !port_on(PORT_OPPONENT_SOUNDS_AT_LOAD) || port_value(PORT_OPPONENT_SOUND_BANKS) > 0) return;
+    d = malloc(sizeof(*d));
+    sfx = malloc(sizeof(*sfx));
+    if (!d || !sfx) {
+        free(d);
+        free(sfx);
+        return;
+    }
+    *d = g_dflt;
+    memcpy(atten, g_atten, sizeof(atten));
+    if (bank_read(veh_path, 1, atten, d, sfx, 0, 0, &src)) {
+        for (i = 0; i < g_bank_count; i++) {
+            if (strcasecmp(g_banks[i]->key, src.sfx_path) == 0 && strcmp(g_banks[i]->text ? g_banks[i]->text : "", src.text ? src.text : "") == 0) break;
+        }
+        if (i == g_bank_count) {
+            g_prep_cars++;
+            for (view = 0; view < SFX_VIEWS; view++) {
+                if (view == SFX_IN && port_on(PORT_LAZY_INSIDE_SOUNDS)) continue;
+                bank_names(&sfx->view[view], names);
+                for (i = 0; i < VS_SOUNDS; i++) prep_sample(names[i] ? names[i]->path : 0, src.sfx_dir, src.veh_dir);
+                prep_sample(g_tdf_road[view == SFX_IN ? 0 : 1], 0, 0);
+                prep_sample(g_tdf_coll[view == SFX_IN ? 0 : 1], 0, 0);
+            }
+        }
+    }
+    free(src.text);
+    free(d);
+    free(sfx);
+}
+
+void sound_others_read(void) {
+    const char **paths;
+    char line[200];
+    Jobs *pool = 0;
+    uint64_t t0 = thread_now_us();
+    unsigned ok, failed, kib;
+    int i, workers = thread_core_count() - 1, read;
+    if (!g_prep_n) {
+        g_prep_cars = 0;
+        return;
+    }
+    paths = malloc((size_t)g_prep_n * sizeof(*paths));
+    if (paths) {
+        for (i = 0; i < g_prep_n; i++) paths[i] = g_prep[i];
+        if (workers > 8) workers = 8;
+        if (workers > 0) pool = jobs_create("rfv_sounds", workers, THREAD_CORE_ANY, 512 * 1024);
+        audio_load_stats(0, 0, 0, 0, 0);
+        read = audio_samples_read(paths, g_prep_n, AUDIO_GROUP_CAR | (port_on(PORT_MONO_SOUNDS) ? AUDIO_MONO : 0), pool);
+        audio_load_stats(&ok, &failed, &kib, 0, 0);
+        snprintf(line, sizeof(line), "sound: the field's sounds read with the session (~Opponent Sounds At The Load): %d car(s), %d samples read "
+                 "(%u KiB, %u not read) in %.0f ms on %d thread(s)", g_prep_cars, read, kib, failed, (double)(thread_now_us() - t0) / 1000.0,
+                 1 + (pool ? jobs_workers(pool) : 0));
+        if (read || failed) glview_log(line);
+        if (pool) jobs_free(pool);
+        free((void *)paths);
+    }
+    g_prep_n = 0;
+    g_prep_cars = 0;
+}
+
 int sound_other_loaded(int car, const char *veh_path) {
     const Veh *v = car >= 0 && car < g_veh_cap ? g_veh[car] : 0;
     return v && v->veh[0] && (!veh_path || strcmp(v->veh, veh_path) == 0);
@@ -1563,9 +1661,9 @@ void sound_car_mode(int mode) {
     }
 }
 
-/* Back to the monitor (sub_4BC7C0 -> sub_54A620, the sound system's method +16, sub_548820): every voice of the pool and
-   every stream stopped at once (the spotter's and the pit's included; the music is not playing in a session). The
-   vehicles' requests of the next frames sound again what they still ask. */
+/* Back to the monitor (the sound system's method +16): every voice of the pool and every stream stopped at once (the
+   spotter's and the pit's included; the music is not playing in a session). The vehicles' requests of the next frames
+   sound again what they still ask. */
 void sound_stop_all(void) {
     if (!g_ready) return;
     voices_reset();
@@ -1626,7 +1724,7 @@ static void tyre_ask(Veh *v, int id, int prio, const TyreSum *t) {
     veh_ask(v, id, prio, t->top > 1.0f ? 1.0f : t->top, t->pitch / t->sum, pt);
 }
 
-/* The tyre sounds of the car watched (spec_son 3; sub_5A0430, sub_59FAD0, sub_59FCA0, sub_5A00F0 as landmarks), from
+/* The tyre sounds of the car watched (spec_son 3), from
    what each wheel holds at the car's 40 Hz tick: the grip fraction g, the peak force Fmax, the contact's sliding speed
    and the rolling and skid sounds of the TDF block under it. With the "Vehicle Skidding / Scrubbing / Roadnoise"
    values of the player file.
@@ -1710,9 +1808,9 @@ static void car_tyres(Veh *v, const SoundCarState *s) {
     }
 }
 
-/* A replayed car's tyres (spec_son 3.5, sub_59F260 as a landmark): per wheel on the ground, its block's skid sound at
-   min(1, speed) x the hard-skid intensity of its recorded state, when above 0.01 and above what is already asked;
-   its block's rolling sound at min(speed, 32) / 64, pitch speed / 256 + 0.8. */
+/* A replayed car's tyres (spec_son 3.5): per wheel on the ground, its block's skid sound at min(1, speed) x the
+   hard-skid intensity of its recorded state, when above 0.01 and above what is already asked; its block's rolling sound
+   at min(speed, 32) / 64, pitch speed / 256 + 0.8. */
 static void car_tyres_replay(Veh *v, const SoundCarState *s) {
     float speed = fabsf(s->speed);
     int w;
@@ -1731,20 +1829,19 @@ static void car_tyres_replay(Veh *v, const SoundCarState *s) {
     }
 }
 
-/* The wind (spec_son 5; sub_5A0430, for the car the camera follows only): a = |the air around the car - its velocity|,
-   the air being the mean of the car's two wake samples (sub_45FA80 -> sub_595F60, every vehicle at the wakes' tick: 0
-   out of every wake, a car's own wake never counts), both in the world; nothing under 2 m/s, then (u = (a - 2) / 98)
-   u^2 held to 1, pitch a / 256 + 0.9, priority 1. In a car's wake the wind is that much weaker. Until 18 November 2026
-   the port took the car's speed alone (the drafting left out). */
+/* The wind (spec_son 5; for the car the camera follows only): a = |the air around the car - its velocity|, the air
+   being the mean of the car's two wake samples (every vehicle at the wakes' tick: 0 out of every wake, a car's own wake
+   never counts), both in the world; nothing under 2 m/s, then (u = (a - 2) / 98) u^2 held to 1, pitch a / 256 + 0.9,
+   priority 1. In a car's wake the wind is that much weaker. */
 static void car_wind(Veh *v, const SoundCarState *s) {
     float d0 = s->air[0] - s->vel[0], d1 = s->air[1] - s->vel[1], d2 = s->air[2] - s->vel[2];
     float a = sqrtf(d0 * d0 + d1 * d1 + d2 * d2), u = (a - 2.0f) * 0.010204081f;
     if (u > 0) veh_ask(v, VS_WIND, 1, u <= 1.0f ? u * u : 1.0f, a * 0.00390625f + 0.89999998f, 0);
 }
 
-/* The brakes' hiss (spec_son 5; sub_5B1D70 as a landmark): the level atan(q / BrakePressure) 2 / pi, q the pedal
-   times a quarter of the wheels' spins over the fastest one. That spin (the .sfx gives it as a speed at 0.3 m of
-   radius) ramps the low sound in, cross-fades low into high and fades high out. A replayed car: 0.75 for the pedal. */
+/* The brakes' hiss (spec_son 5): the level atan(q / BrakePressure) 2 / pi, q the pedal times a quarter of the wheels'
+   spins over the fastest one. That spin (the .sfx gives it as a speed at 0.3 m of radius) ramps the low sound in,
+   cross-fades low into high and fades high out. A replayed car: 0.75 for the pedal. */
 static void car_brakes(Veh *v, const SoundCarState *s) {
     const Sfx *x = &v->bank->sfx;
     float b = s->replayed ? (s->brake > 0 ? 0.75f : 0.0f) : s->brake;
@@ -1775,9 +1872,9 @@ static void car_brakes(Veh *v, const SoundCarState *s) {
 
 /* A hit (spec_collisions_joueur 11.2): volume (J - 1000) / 4000 held to 1, heard above 0.01 and above what the frame
    already asks; the wall and car sounds take one of their five samples by the volume, one higher half of the time. */
-/* The vehicle sounds the game also records (class 2, sub-type 0: sub_5AFE80, sub_5AFFF0, sub_5A7BD0 write the number, the
-   priority, the volume and the pitch they ask), handed to the replay's recorder: the vehicle (0 the player's car, 1 + i
-   the AI car i) and what was asked before the driver's ratio. */
+/* The vehicle sounds the game also records (class 2, sub-type 0: the game writes the number, the priority, the volume
+   and the pitch they ask), handed to the replay's recorder: the vehicle (0 the player's car, 1 + i the AI car i) and
+   what was asked before the driver's ratio. */
 static void (*g_vask_hook)(int car, int id, int prio, float vol, float pitch);
 
 void sound_set_vehicle_ask_hook(void (*hook)(int car, int id, int prio, float vol, float pitch)) {
@@ -1801,7 +1898,7 @@ static void veh_hit(Veh *v, int kind, float impulse, const float *pt) {
     if (vol <= 0.01f) return;
     if (vol > 1.0f) vol = 1.0f;
     level = (int)lrintf(vol * 3.0f);
-    level = (level < 0 ? 0 : level > 3 ? 3 : level) + (rnd() < 0.5f ? 1 : 0);
+    level = (level < 0 ? 0 : level > 3 ? 3 : level) + (lcg_unit(&g_seed) < 0.5f ? 1 : 0);
     id = kind == SOUND_HIT_CAR ? VS_HIT_CAR + level : kind == SOUND_HIT_CONE ? VS_HIT_CONE : kind == SOUND_HIT_TIREWALL ? VS_HIT_OWN : VS_HIT_WALL + level;
     if (vol <= veh_asked(v, id)) return;
     veh_ask(v, id, 2, vol, 1.0f, pt);
@@ -1811,7 +1908,7 @@ static void veh_hit(Veh *v, int kind, float impulse, const float *pt) {
 /* A gear change (spec_son 4.3): one of the three samples, at 0.7 f + 0.3 + 0.05 n (f the engine speed over its limit
    going up, the speed over the car's top speed going down) and the pitch (top-speed fraction - 0.25) / 2 + 1 + 0.05 n. */
 static void veh_shift(Veh *v, int up, float rev_frac, float speed_frac) {
-    float u = rnd(), f = up ? rev_frac : speed_frac;
+    float u = lcg_unit(&g_seed), f = up ? rev_frac : speed_frac;
     int pick = u < 1.0f / 3.0f ? 2 : u < 2.0f / 3.0f ? 1 : 0;
     float vol = clamp01(f) * 0.7f + 0.3f + rnd_signed() * 0.05f, pitch = (clamp01(speed_frac) - 0.25f) * 0.5f + 1.0f + rnd_signed() * 0.05f;
     veh_ask(v, (up ? VS_SHIFT_UP : VS_SHIFT_DOWN) + pick, 1, vol, pitch, 0);
@@ -1883,8 +1980,8 @@ static void slog_frame(void) {
         dx = v->pos[0] - g_ear.pos[0];
         dy = v->pos[1] - g_ear.pos[1];
         dz = v->pos[2] - g_ear.pos[2];
-        /* Where the image shows it: the view's right is the renderer's, up x forward (track.c view_frame), the side
-           its heading's right x the car's place from the eye (the game's axes: +x is a car's left). */
+        /* Where the image shows it: the view's right is the renderer's, up x forward (track_draw.c view_frame), the
+           side its heading's right x the car's place from the eye (the game's axes: +x is a car's left). */
         n = (size_t)snprintf(line, sizeof(line), "snd  car %d at %.1f m %s eng %.3f:", c, sqrtf(dx * dx + dy * dy + dz * dz),
                              g_ear.fwd[2] * dx - g_ear.fwd[0] * dz >= 0 ? "image right" : "image left", v->engine_vol);
         for (i = 0; i < VS_SOUNDS && n < sizeof(line) - 60; i++) {
@@ -1971,7 +2068,7 @@ void sound_car_update(const SoundCarState *s, float dt) {
         veh_hit(v, s->impact_kind >= 0 && s->impact_kind < 4 ? s->impact_kind : SOUND_HIT_WALL,
                 s->impact_impulse > 0 ? s->impact_impulse : 1000.0f * s->impact, s->impact_pt_set ? s->impact_pt : 0);
     }
-    /* The body scraping of its last collision pass (sub_5B2180: sound 39, priority 1, at its point; spec_son 13). */
+    /* The body scraping of its last collision pass (sound 39, priority 1, at its point; spec_son 13). */
     if (s->scrape > 0) veh_ask(v, VS_SCRAPE, 1, clamp01(s->scrape), s->scrape_pitch, s->scrape_pt);
     if (s->horn) veh_ask(v, VS_HORN, 1, 1.0f, 1.0f, 0);
     if (s->fire > 0) veh_ask(v, VS_FIRE, 2, s->fire, 1.0f, 0);
@@ -2009,7 +2106,7 @@ void sound_other(int car, const SoundOther *o) {
     if (o->fire > 0) veh_ask(v, VS_FIRE, 2, o->fire, 1.0f, 0);
     if (o->horn) veh_ask(v, VS_HORN, 1, 1.0f, 1.0f, 0);
     if (o->impact_impulse > 0) veh_hit(v, o->impact_kind, o->impact_impulse, o->impact_pt);
-    /* Its body scraping, as the car the camera follows (sub_5B2180: every car's sound object asks 39, priority 1). */
+    /* Its body scraping, as the car the camera follows (every car's sound object asks 39, priority 1). */
     if (o->scrape > 0) veh_ask(v, VS_SCRAPE, 1, clamp01(o->scrape), o->scrape_pitch, o->scrape_pt);
     if (o->replayed) {
         /* A replayed car's wind and brakes are not heard unless it is the one watched; its tyres are (spec_son 3.5). */
@@ -2027,12 +2124,10 @@ void sound_other(int car, const SoundOther *o) {
     }
 }
 
-/* The listener of the frame drawn (spec_son 2.4): the camera, the horizontal right of its heading; its velocity is
-   that of its own moves between two frames (a jump faster than half the speed of sound is a cut: no velocity). The
-   right is the image's: the view's up x forward (track.c view_frame, race.c fx_frame), (fz, 0, -fx) for the heading
-   (fx, fz), the car's -x when it looks along its -z (the car's +x is its left). Until 4 December 2026 it was the
-   opposite, (-fz, 0, fx): every car on the image's right was heard on the left (test word "soundlog": "image right"
-   with a pan of -1; PORTING "Multiplayer: the sound, the damaged AI cars and their hubs"). */
+/* The listener of the frame drawn (spec_son 2.4): the camera, the horizontal right of its heading; its velocity is that
+   of its own moves between two frames (a jump faster than half the speed of sound is a cut: no velocity). The right is
+   the image's: the view's up x forward (track_draw.c view_frame, race_weather.c fx_frame), (fz, 0, -fx) for the heading
+   (fx, fz), the car's -x when it looks along its -z (the car's +x is its left). */
 void sound_listener(const float eye[3], const float target[3], int inside) {
     float fx = target[0] - eye[0], fz = target[2] - eye[2], n = sqrtf(fx * fx + fz * fz);
     memcpy(g_ear.pos, eye, sizeof(g_ear.pos));
@@ -2054,10 +2149,10 @@ void sound_listener(const float eye[3], const float target[3], int inside) {
     }
 }
 
-/* The camera manager's frame (sub_43C7B0): the current camera's method 8 gives the listener's point (its ListenerPos
-   when the CAM file set one, else its position), method 9 its ListenerVol, set as the sound object's level of every
-   voice (method 22); the velocity is the watched car's while the vehicle's cameras are the current set, else the
-   camera's own. Its orientation stays the camera's. */
+/* The camera manager's frame: the current camera's method 8 gives the listener's point (its ListenerPos when the CAM
+   file set one, else its position), method 9 its ListenerVol, set as the sound object's level of every voice (method
+   22); the velocity is the watched car's while the vehicle's cameras are the current set, else the camera's own. Its
+   orientation stays the camera's. */
 void sound_listener_cam(const float pos[3], const float vel[3], float vol) {
     if (pos) memcpy(g_ear.pos, pos, sizeof(g_ear.pos));
     g_ear.vel_given = vel != 0;
@@ -2139,7 +2234,7 @@ void sound_track_unload(void) {
     voice_stop(&g_light_green);
     voice_stop(&g_screenshot);
     audio_stream_stop(AUDIO_STREAM_VOICE);
-    /* Sound::Post (sub_54B4F0): the spotter's object emptied, its queue and its stream (sub_54FE10). */
+    /* Sound::Post: the spotter's object emptied, its queue and its stream. */
     spotter_post();
     audio_stream_stop(AUDIO_STREAM_PIT);
     audio_free_group(AUDIO_GROUP_TRACK);
@@ -2188,7 +2283,7 @@ void sound_emitter(int type, const float pos[3]) {
     e->type = type;
     memcpy(e->pos, pos, sizeof(e->pos));
     e->period = type == 6 ? 5.0f : type == 7 ? 1.0e30f : type == SOUND_HELICOPTER ? 0.0f : 1.0f;
-    e->timer = e->period + 1.5f * rnd();
+    e->timer = e->period + 1.5f * lcg_unit(&g_seed);
     for (k = 0; k < 3; k++) voice_init(&e->voice[k], 0, 1.0f, 0, 0);
     if (type == 1) {
         voice_init(&e->voice[0], ambient_file("Ambient\\fans_normal_1.wav"), 1.0f, 1, VF_NO_DOPPLER | VF_RANDOM_START);
@@ -2206,8 +2301,8 @@ void sound_emitter(int type, const float pos[3]) {
         voice_range(&e->voice[0], settings_value("Public Address Range", 50.0f), settings_value("Public Address Shape", 0.75f),
                     settings_value("Public Address Ambient", 2.5f));
     } else if (type == SOUND_HELICOPTER) {
-        /* The scene's HELICOPTER instance (sub_5515B0, made by the track's load sub_48BD00): Ambient\helicopter.wav in a
-           loop at gain 1, on the PLR's Helicopter Range / Shape / Ambient. */
+        /* The scene's HELICOPTER instance (made by the track's load): Ambient\helicopter.wav in a loop at gain 1, on
+           the PLR's Helicopter Range / Shape / Ambient. */
         voice_init(&e->voice[0], ambient_file("Ambient\\helicopter.wav"), 1.0f, 1, 0);
         voice_range(&e->voice[0], settings_value("Helicopter Range", 75.0f), settings_value("Helicopter Shape", 0.7f),
                     settings_value("Helicopter Ambient", 2.5f));
@@ -2225,9 +2320,9 @@ void sound_race_phase(int phase, float value) {
     g_race_value = value;
 }
 
-/* The crowd's level (sub_54A6B0 as a landmark), aimed at every 0.4 s and moved by 0.05 at most: by session, and in
-   a qualifying or a race by the phase race.c gives (sound_race_phase): 5 running (value: the session's or the race's
-   progress 0..1), 8 over (value: seconds since), 4 the lights (value: seconds to the green), 1..3 grid and formation. */
+/* The crowd's level, aimed at every 0.4 s and moved by 0.05 at most: by session, and in a qualifying or a race by the
+   phase race.c gives (sound_race_phase): 5 running (value: the session's or the race's progress 0..1), 8 over (value:
+   seconds since), 4 the lights (value: seconds to the green), 1..3 grid and formation. */
 static float crowd_target(void) {
     float v = g_race_value, t;
     switch (g_session) {
@@ -2274,10 +2369,10 @@ static void emitters_frame(float dt) {
             if (g_session != 0) voice_ask(&e->voice[0], 2, e->pos, 0, g_crowd_level * fx, 1.0f, 1);
             else voice_stop(&e->voice[0]);
         } else if (e->type == 2) {
-            if (g_session != 0 && rnd() < g_crowd_level * 0.15f) {
+            if (g_session != 0 && lcg_unit(&g_seed) < g_crowd_level * 0.15f) {
                 for (k = 0; k < 3 && !voice_sounding(&e->voice[k]); k++) {
                 }
-                if (k == 3) voice_ask(&e->voice[(int)(rnd() * 3.0f) % 3], 0, e->pos, 0, fx, 1.0f, 1);
+                if (k == 3) voice_ask(&e->voice[(int)(lcg_unit(&g_seed) * 3.0f) % 3], 0, e->pos, 0, fx, 1.0f, 1);
             }
         } else if (e->type == 6) {
             if (!voice_sounding(&e->voice[0]) && g_race_phase != 2) voice_ask(&e->voice[0], 0, e->pos, 0, fx, 1.0f, 1);
@@ -2288,22 +2383,18 @@ static void emitters_frame(float dt) {
     }
 }
 
-void sound_crowd(float distance) {
-    (void)distance;
-}
-
 void sound_event(int event) {
     Veh *v = g_veh_cap > 0 ? g_veh[0] : 0;
     float fx = settings_value("SoundFX Volume", 1.0f);
     if (!g_ready) return;
     switch (event) {
-    /* The start lights (spec_son 7; sub_486D90 as a landmark): from the lights' place, priority 3. */
+    /* The start lights (spec_son 7): from the lights' place, priority 3. */
     case SOUND_EV_LIGHT_RED: voice_ask(&g_light_red, 3, g_light_pos, 0, fx, 1.0f, 0); break;
     case SOUND_EV_LIGHT_GREEN: voice_ask(&g_light_green, 3, g_light_pos, 0, fx, 1.0f, 0); break;
     case SOUND_EV_SCREENSHOT: voice_ask(&g_screenshot, 2, g_ear.pos, 0, fx, 1.0f, 1); break;
     /* The player's car's own (spec_commandes 4.6, 6.3, 8): volume 1 - 0.15 u and pitch 1 + 0.1 n for the two toggles. */
-    case SOUND_EV_LIMITER: veh_ask(v, VS_LIMITER, 2, 1.0f - 0.15f * rnd(), 1.0f + 0.1f * rnd_signed(), 0); break;
-    case SOUND_EV_LAUNCH: veh_ask(v, VS_LAUNCH, 2, 1.0f - 0.15f * rnd(), 1.0f + 0.1f * rnd_signed(), 0); break;
+    case SOUND_EV_LIMITER: veh_ask(v, VS_LIMITER, 2, 1.0f - 0.15f * lcg_unit(&g_seed), 1.0f + 0.1f * rnd_signed(), 0); break;
+    case SOUND_EV_LAUNCH: veh_ask(v, VS_LAUNCH, 2, 1.0f - 0.15f * lcg_unit(&g_seed), 1.0f + 0.1f * rnd_signed(), 0); break;
     case SOUND_EV_SEAT: veh_ask(v, VS_SEAT, 1, 1.0f, 1.0f, 0); break;
     case SOUND_EV_MIRROR: veh_ask(v, VS_MIRROR, 1, 1.0f, 1.0f, 0); break;
     default: break;
@@ -2319,13 +2410,13 @@ int sound_event_ready(int event) {
 void sound_vehicle_ask(int car, int id, int prio, float vol, float pitch) {
     Veh *v = car >= 0 ? veh_at(car, 0) : 0;
     if (!g_ready || !v || !v->loaded || id < 0 || id >= VS_SOUNDS) return;
-    /* A replayed vehicle's sound (sub_491C60 class 2, sub-type 0 -> sub_5AFDA0): asked as the car's own, at its pose. */
+    /* A replayed vehicle's sound (class 2, sub-type 0): asked as the car's own, at its pose. */
     veh_ask(v, id, prio, vol, pitch, 0);
 }
 
 int sound_chat_in(float volume) {
-    /* The chat box's sound of a new line (sub_4BD200 -> sub_54AA40(4): options\chatMessageIn.wav of SoundDir, one of the
-       game's system sounds as the thunder is), read at the first line; not installed with the game: nothing then. */
+    /* The chat box's sound of a new line (options\chatMessageIn.wav of SoundDir, one of the game's system sounds as the
+       thunder is), read at the first line; not installed with the game: nothing then. */
     if (!g_ready) return 0;
     if (!g_chat_tried) {
         g_chat_tried = 1;
@@ -2353,12 +2444,7 @@ int sound_thunder(int file, float volume) {
    a sequence of their own (never gamerand.h, never the simulation's). */
 
 static float wx_rnd(void) {
-    unsigned x = g_wx_rs;
-    x ^= x << 13;
-    x ^= x >> 17;
-    x ^= x << 5;
-    g_wx_rs = x;
-    return (float)(x >> 8) * (1.0f / 16777216.0f);
+    return xorshift_unit(&g_wx_rs);
 }
 
 static int wx_file(const char *name, char *out, size_t cap) {
@@ -2434,14 +2520,4 @@ void sound_weather_rain(float rain) {
         audio_stream_volume(AUDIO_STREAM_AMBIENT, v);
         g_wx_rain_vol = v;
     }
-}
-
-int sound_surface(const char *tdf_sound, int wet) {
-    if (!tdf_sound) return wet ? SOUND_SURF_WET : SOUND_SURF_DRY;
-    if (strncasecmp(tdf_sound, "grass", 5) == 0) return SOUND_SURF_GRASS;
-    if (strncasecmp(tdf_sound, "gravel", 6) == 0) return SOUND_SURF_GRAVEL;
-    if (strncasecmp(tdf_sound, "dirt", 4) == 0 || strncasecmp(tdf_sound, "sand", 4) == 0) return SOUND_SURF_DIRT;
-    if (strncasecmp(tdf_sound, "rumble", 6) == 0) return SOUND_SURF_RUMBLE;
-    if (strncasecmp(tdf_sound, "wet", 3) == 0) return SOUND_SURF_WET;
-    return wet ? SOUND_SURF_WET : SOUND_SURF_DRY;
 }

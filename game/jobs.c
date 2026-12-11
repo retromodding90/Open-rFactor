@@ -1,9 +1,5 @@
-/* SPDX-License-Identifier: GPL-3.0-or-later */
-#include "jobs.h"
-
-#include "common.h"
-#include "plat.h"
-
+/* SPDX-License-Identifier: MPL-2.0 */
+/* Copyright (c) 2026 retromodding90 and the Open-rFactor contributors */
 /* See jobs.h. Work comes in cycles: jobs_open wakes the workers (one post of each worker's semaphore), which then wait
    for their entries without sleeping; jobs_push appends an entry to one worker's queue (a ring: one writer, the
    producer's tail; one reader, its worker's head); jobs_drain closes the cycle: each worker runs what is left in its
@@ -11,6 +7,11 @@
    once 200 us went by without one (the producer is in a long piece of its own work). Ordering: the entry is written
    before the tail is published (release), read after it is seen (acquire); the producer's state before jobs_open is
    seen by the workers after their wake, and their work before `done` by the producer after its wait. */
+#include "jobs.h"
+
+#include "common.h"
+#include "plat.h"
+
 /* A worker's ring holds a cycle of the steps' pipeline whole with one worker: every car of the game's slots (105) run
    ahead in one tick (a fuller ring is drained first, the same result a little later). */
 #define JOBS_RING 128
@@ -42,8 +43,9 @@ struct Jobs {
     int open;          /* a cycle runs: the workers wait for entries (the producer's; read by the workers, acquire) */
     int spin;          /* the workers waiting for entries do not nap (jobs_spin) */
     int cycle;         /* the producer's view: jobs_open called and not yet jobs_drain */
-    /* jobs_run: the items taken one by one under the mutex */
+    /* jobs_run and jobs_run_lanes: the items taken one by one under the mutex */
     void (*fn)(void *arg, int item);
+    void (*fn_lane)(void *arg, int item, int lane);
     void *arg;
     int count, next;
     volatile int quit;
@@ -174,25 +176,43 @@ void jobs_spin(Jobs *j, int on) {
 
 static void run_taken(void *arg, int item, int lane) {
     Jobs *j = arg;
-    (void)item;
-    (void)lane;
-    while ((item = take(j)) >= 0) j->fn(j->arg, item);
+    while ((item = take(j)) >= 0) {
+        if (j->fn_lane) j->fn_lane(j->arg, item, lane);
+        else j->fn(j->arg, item);
+    }
 }
 
-void jobs_run(Jobs *j, void (*fn)(void *arg, int item), void *arg, int count) {
-    int k, item;
-    if (!j || !j->workers) {
-        for (item = 0; item < count; item++) fn(arg, item);
-        return;
-    }
+/* The items over the workers and the calling thread (lane 0), each thread taking the next as it comes. */
+static void run_items(Jobs *j, void (*fn)(void *arg, int item), void (*fn_lane)(void *arg, int item, int lane), void *arg,
+                      int count) {
+    int k;
     jobs_drain(j);
     j->fn = fn;
+    j->fn_lane = fn_lane;
     j->arg = arg;
     j->count = count;
     j->next = 0;
     for (k = 0; k < j->workers; k++) jobs_push(j, k, run_taken, j, 0);
-    while ((item = take(j)) >= 0) fn(arg, item);
+    run_taken(j, 0, 0);
     jobs_drain(j);
+}
+
+void jobs_run(Jobs *j, void (*fn)(void *arg, int item), void *arg, int count) {
+    int item;
+    if (!j || !j->workers) {
+        for (item = 0; item < count; item++) fn(arg, item);
+        return;
+    }
+    run_items(j, fn, 0, arg, count);
+}
+
+void jobs_run_lanes(Jobs *j, void (*fn)(void *arg, int item, int lane), void *arg, int count) {
+    int item;
+    if (!j || !j->workers) {
+        for (item = 0; item < count; item++) fn(arg, item, 0);
+        return;
+    }
+    run_items(j, 0, fn, arg, count);
 }
 
 void jobs_take_busy(Jobs *j, uint64_t *busy_us) {

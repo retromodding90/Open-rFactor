@@ -1,4 +1,7 @@
-/* SPDX-License-Identifier: GPL-3.0-or-later */
+/* SPDX-License-Identifier: MPL-2.0 */
+/* Copyright (c) 2026 retromodding90 and the Open-rFactor contributors */
+/* The re-simulation (netreplay.h; docs/MULTIPLAYER.md, "Cheating: the re-simulation"; manual, "Multiplayer: the
+   re-simulation"). */
 #include "netreplay.h"
 
 #include <math.h>
@@ -8,6 +11,8 @@
 #include <string.h>
 #include <zlib.h>
 
+#include "common.h"
+#include "hash.h"
 #include "netproto.h"
 #include "netrpwin.h"
 #include "physrp.h"
@@ -17,10 +22,8 @@
 #include "settings.h"
 #include "spin.h"
 #include "track.h"
+#include "vec3.h"
 #include "water.h"
-
-/* The re-simulation (netreplay.h; docs/MULTIPLAYER.md, "Cheating: the re-simulation"; manual, "Multiplayer: the
-   re-simulation"). */
 
 _Static_assert(PHYSRP_KEY_COUNT <= RPW_KEYS_MAX, "the window holds every key the physics reads");
 _Static_assert(PHYSRP_PORT_COUNT <= RPW_PORTS_MAX, "the window holds every port choice the physics reads");
@@ -29,28 +32,14 @@ _Static_assert(NET_RP_REASONS == NETREPLAY_REASONS - 1, "the wire's refusals are
 static void (*g_say)(const char *);
 
 static void say(const char *fmt, ...) {
-    char line[640];
     va_list ap;
-    if (!g_say) return;
     va_start(ap, fmt);
-    vsnprintf(line, sizeof(line), fmt, ap);
+    log_vline(g_say, 640, fmt, ap);
     va_end(ap);
-    g_say(line);
 }
 
 void netreplay_set_log(void (*s)(const char *line)) {
     g_say = s;
-}
-
-static uint64_t now_us(void) {
-    return thread_now_us();
-}
-
-static uint64_t fnv64(const uint8_t *p, size_t n) {
-    uint64_t h = 0xCBF29CE484222325ull;
-    size_t i;
-    for (i = 0; i < n; i++) h = (h ^ p[i]) * 0x100000001B3ull;
-    return h;
 }
 
 static const char *const k_keys[PHYSRP_KEY_COUNT] = {PHYSRP_KEYS};
@@ -315,7 +304,7 @@ static void snap_take(NrCall *c) {
     s->run = c->run;
     s->clock0 = c->clock0;
     s->bytes = n == R.bytes ? n : 0;
-    s->hash = s->bytes ? fnv64(s->data, (size_t)s->bytes) : 0;
+    s->hash = s->bytes ? fnv1a64(FNV1A64_START, s->data, (size_t)s->bytes) : 0;
     R.nsnap++;
     R.snap_clock = c->clock0;
 }
@@ -330,7 +319,7 @@ void netreplay_call_begin(double clock0) {
     int bytes, fresh;
     R.cur = 0;
     if (!R.on || !R.call) return;
-    t0 = now_us();
+    t0 = thread_now_us();
     bytes = phys_rp_bytes();
     if (bytes <= 0 || bytes > RPW_STATE_MAX) {
         R.prev_ok = 0;
@@ -373,7 +362,7 @@ void netreplay_call_begin(double clock0) {
     if (fresh || clock0 >= R.snap_clock + NR_SNAP_EVERY - 1e-9 || clock0 < R.snap_clock) snap_take(c);
     c->open = 1;
     R.cur = c;
-    R.us += now_us() - t0;
+    R.us += thread_now_us() - t0;
 }
 
 void netreplay_pass(const PhysInput *in) {
@@ -390,7 +379,7 @@ void netreplay_call_end(const PhysInput *in, float dt) {
     uint64_t t0;
     int passes;
     if (!c || !c->open) return;
-    t0 = now_us();
+    t0 = thread_now_us();
     c->open = 0;
     c->dt = dt;
     c->shift = (int8_t)(in->shift > 0 ? 1 : in->shift < 0 ? -1 : 0);
@@ -413,7 +402,7 @@ void netreplay_call_end(const PhysInput *in, float dt) {
     R.last = c;
     R.seq++;
     R.calls++;
-    R.us += now_us() - t0;
+    R.us += thread_now_us() - t0;
 }
 
 void netreplay_call_after(double clock1) {
@@ -566,7 +555,7 @@ int netreplay_answer(uint16_t serial, double t0, double t1, int *status) {
     const NrSnap *a = 0, *b = 0;
     RpWindow w;
     uint8_t *z;
-    uint64_t us = now_us();
+    uint64_t us = thread_now_us();
     int zn, raw;
     free(g_out.z);
     memset(&g_out, 0, sizeof(g_out));
@@ -589,7 +578,7 @@ int netreplay_answer(uint16_t serial, double t0, double t1, int *status) {
     *status = NETREPLAY_OK;
     say("net: resim: window %u made: %.3f .. %.3f s, %u calls, %d bytes (%d before deflate, the car's state %d), %.2f ms", serial,
         a->clock0, call_at(b->seq - 1) ? call_at(b->seq - 1)->clock1 : 0.0, (unsigned)(b->seq - a->seq), zn, raw, a->bytes,
-        (double)(now_us() - us) / 1000.0);
+        (double)(thread_now_us() - us) / 1000.0);
     return 1;
 }
 
@@ -634,7 +623,7 @@ static void copy_forget(void) {
 /* The copy loaded as the client's car is (its VEH, its record's code, its body, the session's track), with the window's
    keys and choices; 1 ready. A copy already loaded so is kept. */
 static int copy_load(const NetReplayCar *car, const RpWindow *w, float *ms) {
-    uint64_t t0 = now_us();
+    uint64_t t0 = thread_now_us();
     PhysPartModel pm;
     unsigned long long rs;
     int ok;
@@ -658,7 +647,7 @@ static int copy_load(const NetReplayCar *car, const RpWindow *w, float *ms) {
     if (ok && spin_part_model(car->body, &pm)) rp_phys_set_part_model(&pm);
     g_qw = 0;
     *thread_rand_state() = rs;
-    *ms = (float)(now_us() - t0) / 1000.0f;
+    *ms = (float)(thread_now_us() - t0) / 1000.0f;
     if (!ok) return 0;
     g_cp.loaded = 1;
     g_cp.trk = g_trk_serial;
@@ -767,23 +756,14 @@ static void rp_pass(void *ctx, float h, PhysInput *out) {
     p->k++;
 }
 
-static float dist3(const float a[3], const float b[3]) {
-    float x = a[0] - b[0], y = a[1] - b[1], z = a[2] - b[2];
-    return sqrtf(x * x + y * y + z * z);
-}
-
-static uint32_t stamp_ms(double t) {
-    return t <= 0 ? 0 : t >= 4.0e6 ? 4000000000u : (uint32_t)(t * 1000.0 + 0.5);
-}
-
 #define TOL_POS 0.05f /* m */
 #define TOL_VEL 0.1f  /* m/s: the states' speeds are sent to 1/32 m/s */
 
 /* The stamps (ms) at which the car stands where call c left it: from the call's end to the next call's start, which differ
-   when the client's clock was moved to the server's between the two (race_clock_shift: net.c's clock_frame and
+   when the client's clock was moved to the server's between the two (race_clock_shift: net_client.c's clock_frame and
    client_clock, forwards or back), the car not stepped meanwhile. */
 static void call_rest(const RpWindow *w, int c, uint32_t *lo, uint32_t *hi) {
-    uint32_t e = stamp_ms(w->call[c].clock1), n = c + 1 < w->calls ? stamp_ms(w->call[c + 1].clock1 - w->call[c + 1].dt) : e;
+    uint32_t e = net_stamp_ms(w->call[c].clock1), n = c + 1 < w->calls ? net_stamp_ms(w->call[c + 1].clock1 - w->call[c + 1].dt) : e;
     *lo = e < n ? e : n;
     *hi = e < n ? n : e;
 }
@@ -797,12 +777,12 @@ static void compare_at(NrJob *j, int call, const float pos[3], const float vel[3
     for (i = 0; i < j->nst; i++) {
         NjState *s = &j->st[i];
         float dp, dv;
-        uint32_t t = stamp_ms(s->t);
+        uint32_t t = net_stamp_ms(s->t);
         if (call >= 0 ? t < lo || t > hi : fabs(s->t - (j->w.call[0].clock1 - j->w.call[0].dt)) > 0.0011) continue;
         if (s->near & 1) j->soft = j->soft ? j->soft : S_NEAR;
         if (s->pits) j->soft = j->soft ? j->soft : S_PITS;
-        dp = dist3(pos, s->p);
-        dv = dist3(vel, s->v);
+        dp = v3_dist(pos, s->p);
+        dv = v3_dist(vel, s->v);
         j->matched++;
         s->near |= 0x80; /* matched */
         if (dp > j->gap) j->gap = dp;
@@ -871,7 +851,7 @@ static int job_setup(NrJob *j) {
 /* The window's calls run while the budget lasts: 1 all done (or stopped by a skip), 0 more to run. */
 static int job_run(NrJob *j, uint64_t until_us) {
     unsigned long long rs = *thread_rand_state();
-    uint64_t t0 = now_us();
+    uint64_t t0 = thread_now_us();
     g_qw = &j->w;
     rp_phys_set_general_pass(rp_general);
     while (j->call < j->w.calls && !j->skip) {
@@ -903,7 +883,7 @@ static int job_run(NrJob *j, uint64_t until_us) {
             /* the client's own pose after the call, bit for bit */
             const NrCall *mine = call_at(j->self_seq + (uint32_t)j->call);
             if (mine) {
-                float d = dist3(pos, mine->pos);
+                float d = v3_dist(pos, mine->pos);
                 if (memcmp(pos, mine->pos, sizeof(pos)) == 0 && memcmp(vel, mine->vel, sizeof(vel)) == 0) j->self_calls_equal++;
                 else if (j->self_first < 0) j->self_first = j->call;
                 if (d > j->self_gap) j->self_gap = d;
@@ -912,12 +892,12 @@ static int job_run(NrJob *j, uint64_t until_us) {
             compare_at(j, j->call, pos, vel);
         }
         j->call++;
-        if (now_us() >= until_us) break;
+        if (thread_now_us() >= until_us) break;
     }
     rp_phys_set_general_pass(0);
     g_qw = 0;
     *thread_rand_state() = rs;
-    j->run_us += now_us() - t0;
+    j->run_us += thread_now_us() - t0;
     return j->call >= j->w.calls || j->skip;
 }
 
@@ -932,7 +912,7 @@ static void job_finish(NrJob *j) {
     buf = malloc((size_t)bytes);
     if (!buf) return;
     if (rp_phys_rp_take(buf, bytes) == bytes) {
-        j->hash_equal = fnv64(buf, (size_t)bytes) == j->w.end_hash;
+        j->hash_equal = fnv1a64(FNV1A64_START, buf, (size_t)bytes) == j->w.end_hash;
         if (j->self && j->self_b && j->self_b->bytes == bytes && !j->hash_equal) {
             for (k = 0; k < bytes && buf[k] == j->self_b->data[k]; k++) {
             }
@@ -989,9 +969,9 @@ static void self_run(double clock) {
     phys_def_upgrade_code(0, j->car.code);
     j->car.body = 0;
     j->car.ballast = 0;
-    t0 = now_us();
+    t0 = thread_now_us();
     if (job_setup(j) == 1) {
-        while (!job_run(j, now_us() + 1000000)) {
+        while (!job_run(j, thread_now_us() + 1000000)) {
         }
         job_finish(j);
     }
@@ -1050,7 +1030,7 @@ static struct {
 } g_tot;
 
 static double nj_uniform(double lo, double hi) {
-    if (!g_nj_rand) g_nj_rand = now_us() | 1;
+    if (!g_nj_rand) g_nj_rand = thread_now_us() | 1;
     g_nj_rand ^= g_nj_rand << 13;
     g_nj_rand ^= g_nj_rand >> 7;
     g_nj_rand ^= g_nj_rand << 17;
@@ -1384,7 +1364,7 @@ static void nj_verdict(NrJob *j, NjSlot *s, double wall, NetReplayVerdict *v) {
 
 int netreplay_judge_work(double wall, float budget_ms, int (*car)(int, NetReplayCar *), int wet, NetReplayVerdict *v) {
     NrJob *j = &g_job;
-    uint64_t until = now_us() + (uint64_t)(budget_ms * 1000.0f);
+    uint64_t until = thread_now_us() + (uint64_t)(budget_ms * 1000.0f);
     int k;
     /* refusals and timeouts first */
     for (k = 0; k < NET_SLOTS; k++) {
@@ -1441,7 +1421,7 @@ int netreplay_judge_work(double wall, float budget_ms, int (*car)(int, NetReplay
             return 1;
         }
         compare_at(j, -1, j->start_pos, j->start_vel);
-        if (now_us() >= until) return 0;
+        if (thread_now_us() >= until) return 0;
     }
     if (!job_run(j, until)) return 0;
     if (!j->skip) job_finish(j);

@@ -1,14 +1,14 @@
-/* SPDX-License-Identifier: GPL-3.0-or-later */
+/* SPDX-License-Identifier: MPL-2.0 */
+/* Copyright (c) 2026 retromodding90 and the Open-rFactor contributors */
+/* The results files of the game (spec_menus_seance_options 3): one XML file per session in <LogDir>Results\
+   (AAAA_MM_JJ_hh_mm_ss-NN<S>.xml, S = ST, S1..S4, SQ, SW, SR), a BatchTemplate<S>.ini beside it, the oldest files of
+   the same session kind removed past Number Race Results. On the Vita the folder is the same relative path under the
+   port's data (ux0:data/rfvita/UserData/LOG/Results). Everything is kept in memory during the session (a few KB: the
+   timing points of the cars) and written only when the session closes (next session, restart, leaving the track):
+   nothing per frame. */
 #pragma once
 
 #include <stddef.h>
-
-/* The results files of the game (spec_menus_seance_options 3; sub_4871F0, sub_487730, sub_48C600, sub_48B6D0, sub_48D5C0,
-   sub_463490 as landmarks): one XML file per session in <LogDir>Results\ (AAAA_MM_JJ_hh_mm_ss-NN<S>.xml, S = ST, S1..S4,
-   SQ, SW, SR), a BatchTemplate<S>.ini beside it, the oldest files of the same session kind removed past Number Race
-   Results. On the Vita the folder is the same relative path under the port's data (ux0:data/rfvita/UserData/LOG/Results).
-   Everything is kept in memory during the session (a few KB: the timing points of the cars) and written only when the
-   session closes (next session, restart, leaving the track): nothing per frame. */
 
 typedef struct ResultsWeekend {
     const char *root;            /* the data folder (the game's root) */
@@ -41,9 +41,9 @@ void results_session_open(int kind, int laps, float minutes);
 /* A car of the session: slot 0 the player, 1 + n the AI cars in the order they were added (slots never move). Its VEH
    gives VehFile, VehName, CarType, CarClass, CarNumber, TeamName (read now). */
 void results_car(int slot, const char *name, const char *veh_path, int player);
-/* Its UpgradeCode (sub_48C600 -> sub_47FB50: the vehicle's levels as the upgrade code, 8 bytes written in order). */
+/* Its UpgradeCode (the vehicle's levels as the upgrade code, 8 bytes written in order). */
 void results_car_code(int slot, const unsigned char *code);
-/* Its penalty mass of the multiplayer (/setmass, kg): <PenaltyMass> after the finish status when above 0 (sub_48C600). */
+/* Its penalty mass of the multiplayer (/setmass, kg): <PenaltyMass> after the finish status when above 0. */
 void results_car_ballast(int slot, float kg);
 /* The car left the session (Boot): listed with Connected 0 when Disconnected Results is 1, else left out. */
 void results_car_gone(int slot);
@@ -53,10 +53,10 @@ void results_car_gone(int slot);
    from's entry is gone (no second line for the car). */
 void results_car_take(int to, int from);
 /* A timing point: point 0 the line, 1 and 2 the sector lines; et the session clock, its double (race_clock), when the
-   point is scored; cross the crossing's time (the step instant less the part of its tick before the line, sub_595580).
-   At the line the lap the car just ended gets its entry (time < 0 when the lap was not timed: the lap out of the
-   garage), fuel the tank's fraction and place the car's place. A score line is added to the stream for every point: the
-   stream's et the clock's double, the crossing's et its float, as the game's (sub_486760, sub_46A5C0). */
+   point is scored; cross the crossing's time (the step instant less the part of its tick before the line). At the line
+   the lap the car just ended gets its entry (time < 0 when the lap was not timed: the lap out of the garage), fuel the
+   tank's fraction and place the car's place. A score line is added to the stream for every point: the stream's et the
+   clock's double, the crossing's et its float, as the game's. */
 void results_cross(int slot, int point, double et, double cross, float time, float fuel, int place);
 /* A remote car's laps done before this machine saw it (a client that joined during the session: the car's record gave
    its count, spec_multijoueur 9.4): its results' list given that many laps without a time first, so that each lap this
@@ -67,16 +67,16 @@ void results_lap_pad(int slot, int laps);
 void results_on_cross(void (*fn)(int slot, int point, double et, float into, int lap));
 /* A pit stop or a return to the garage. */
 void results_pit(int slot);
-/* The driver changes of a car in the session (sub_47F770): <NumDriverChanges>, written when not 0. */
+/* The driver changes of a car in the session: <NumDriverChanges>, written when not 0. */
 void results_driver_changes(int slot, int n);
-/* The drivers of a car (the vehicle's names, the first the one it starts with) and the one at the wheel now (sub_47F770);
-   each lap ended at the line keeps the driver of that moment, for the results' <Swap> (sub_48C600). */
+/* The drivers of a car (the vehicle's names, the first the one it starts with) and the one at the wheel now; each lap
+   ended at the line keeps the driver of that moment, for the results' <Swap>. */
 void results_drivers(int slot, const char (*names)[64], int n, int cur);
 /* 1 when the car's entry already holds these drivers, the first at the wheel (or when the session lists no such car:
    nothing to give); 0 otherwise. */
 int results_drivers_same(int slot, const char (*names)[64], int n);
-/* A line of the session's stream other than a timing point: kind "Score", "Penalty" or "Incident", et the session
-   clock's double (the game writes dbl_9D5C80 itself, sub_486760), the text as the game logs it (escaped here). */
+/* A line of the session's stream other than a timing point: kind "Score", "Penalty" or "Incident", the session clock's
+   double (the game writes its own clock), the text as the game logs it (escaped here). */
 void results_stream(const char *kind, double et, const char *text);
 /* The car's lap entries so far (for the monitor's lap view): number, start (< 0 unknown), time (< 0 none), sectors. */
 typedef struct ResultsLap {
@@ -87,8 +87,8 @@ typedef struct ResultsLap {
     unsigned ctl; /* the lap's control and aids word (spec_controle_ia 3.4) | RESULTS_CTL_SET; 0 when not given */
 } ResultsLap;
 #define RESULTS_CTL_SET 0x80000000u
-/* The control and aids word of the lap the car just ended at the line (results_cross point 0): bit 0 the AI drove, bit 1
-   the player drove, the aids' highest levels (race.c). The car's ControlAndAids then follow its laps (sub_48C600). */
+/* The control and aids word of the lap the car just ended at the line (results_cross point 0): bit 0 the AI drove, bit
+   1 the player drove, the aids' highest levels (race.c). The car's ControlAndAids then follow its laps. */
 void results_lap_control(int slot, unsigned word);
 /* The car's laps that have no word yet given one (step 5: the laps its driver drove before the server's AI held his car,
    docs/MULTIPLAYER.md; the port's, the game's server unloads a departed driver's car). */

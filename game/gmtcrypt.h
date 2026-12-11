@@ -1,11 +1,12 @@
-/* SPDX-License-Identifier: GPL-3.0-or-later */
+/* SPDX-License-Identifier: MPL-2.0 */
+/* Copyright (c) 2026 retromodding90 and the Open-rFactor contributors */
+/* The GMT's plain bytes (gmt.c reads them; the launcher's rain treads write a GMT, platforms/pc/shared/orf_tread.c).
+   An encrypted GMT (gmt.c's head comment) is its plain file after a prefix of 16 bytes. */
 #pragma once
 
 #include <stddef.h>
 #include <stdint.h>
 
-/* The GMT's plain bytes (gmt.c reads them; the launcher's rain treads write a GMT, platforms/pc/shared/orf_tread.c).
-   An encrypted GMT (gmt.c's head comment) is its plain file after a prefix of 16 bytes. */
 #define GMT_VERSION_AT 0x1d4
 #define GMT_CRYPT_PREFIX 16
 #define GMT_CRYPT_START 20

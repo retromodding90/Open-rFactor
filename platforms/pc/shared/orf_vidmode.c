@@ -1,4 +1,6 @@
-/* SPDX-License-Identifier: GPL-3.0-or-later */
+/* SPDX-License-Identifier: MPL-2.0 */
+/* Copyright (c) 2026 retromodding90 and the Open-rFactor contributors */
+/* The game's display modes (orf_vidmode.h). */
 #define COBJMACROS
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
@@ -10,8 +12,6 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-
-/* The game's display modes (orf_vidmode.h). */
 
 typedef IDirect3D9 *(WINAPI *Direct3DCreate9Fn)(UINT);
 
@@ -101,4 +101,20 @@ int orf_game_modes(int adapter, int min_w, int min_h, int max_w, OrfVideoMode **
     IDirect3D9_Release(d3d);
     FreeLibrary(lib);
     return count;
+}
+
+int orf_fsaa_samples(int fsaa) {
+    switch (fsaa) {
+    case 2: return 2;
+    case 3: return 3;
+    case 4: return 4;
+    case 6: return 6;
+    case 16: return 16;
+    case 32: return 2;
+    case 33: return 4;
+    case 34: return 8;
+    case 35: return 8;
+    case 36: return 16;
+    default: return 1;
+    }
 }

@@ -1,4 +1,7 @@
-/* SPDX-License-Identifier: GPL-3.0-or-later */
+/* SPDX-License-Identifier: MPL-2.0 */
+/* Copyright (c) 2026 retromodding90 and the Open-rFactor contributors */
+/* The game's draw of the opponents (opponents.h): the candidates sorted by the game's merge sort, then drawn with the
+   game's rand(). */
 #include "opponents.h"
 
 #include "common.h"
@@ -9,8 +12,8 @@
 #include <string.h>
 #include <strings.h>
 
-/* The game's merge sort on a list (sub_4703F0 and the vehicles' list sort): the first half is n / 2 elements, and on a
-   tie the element of the right half goes first. */
+/* The game's merge sort on a list (the vehicles' list sort uses it too): the first half is n / 2 elements, and on a tie
+   the element of the right half goes first. */
 typedef int (*Cmp)(int a, int b, const void *ctx);
 
 static void merge_sort(int *a, int *tmp, int n, Cmp cmp, const void *ctx) {
@@ -61,7 +64,7 @@ int opponents_draw(const OppCandidate *cands, int nc, int n, const char *const *
     count = xmalloc((size_t)(ncaps > 0 ? ncaps : 1) * sizeof(int));
     drawn = xmalloc((size_t)n * sizeof(int));
     key = xmalloc((size_t)n * sizeof(float));
-    /* The candidates by Description, without case (sub_47C580). */
+    /* The candidates by Description, without case. */
     for (i = 0; i < nc; i++) order[i] = i;
     merge_sort(order, tmp, nc, cmp_description, cands);
     /* Starting weights: + 2 for each vehicle already taken, + 1 more when it is also the player file's. */
@@ -116,7 +119,7 @@ int opponents_draw(const OppCandidate *cands, int nc, int n, const char *const *
             if (has_class(cands[pick].classes, caps[k].cls)) count[k]++;
         }
         drawn[d] = pick;
-        /* Its key (sub_46CD80): QualifyingAbility + u x 0.4 - 0.2 with the shared table's next u; 1.0 without a talent. */
+        /* Its key: QualifyingAbility + u x 0.4 - 0.2 with the shared table's next u; 1.0 without a talent. */
         {
             float q = 0;
             if (cands[pick].driver && cands[pick].driver[0] && talent && talent(cands[pick].driver, &q, ctx)) {
@@ -126,7 +129,7 @@ int opponents_draw(const OppCandidate *cands, int nc, int n, const char *const *
             }
         }
     }
-    /* The final order: the keys ascending, ties the right first (sub_471480). */
+    /* The final order: the keys ascending, ties the right first. */
     for (d = 0; d < n; d++) tmp[d] = d;
     {
         int *idx = xmalloc((size_t)n * sizeof(int)), *t2 = xmalloc((size_t)n * sizeof(int));

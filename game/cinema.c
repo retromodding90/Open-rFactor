@@ -1,4 +1,5 @@
-/* SPDX-License-Identifier: GPL-3.0-or-later */
+/* SPDX-License-Identifier: MPL-2.0 */
+/* Copyright (c) 2026 retromodding90 and the Open-rFactor contributors */
 /* The game's cinematic scripts and its walk along the grid (cinema.h; spec_mods_seuls 1 to 4 and 6). Own code after the
    behaviour read in the exe. */
 #include "cinema.h"
@@ -12,16 +13,16 @@
 
 #include "common.h"
 #include "fsutil.h"
+#include "vec3.h"
 #include "simmath.h"
 
 static CinemaHost g_h;
 
-/* ---------- The game's text tree (sub_60D110, sub_60D3E0, sub_60DA80, sub_60D920, sub_60D3A0) ----------
-   Elements end at a line's end (its CR and LF swallowed) or at a brace outside a // comment; a brace met before anything
-   visible is an element of its own. Each element is trimmed (leading blanks, from // on, trailing blanks) and an empty one
-   skipped. "{" makes the next elements children of the node made last at this level, "}" goes back up; otherwise
-   key=value (cut at the first =, both trimmed) or a key alone, added after the parent's last child. Elements are at
-   most 511 characters (the game's buffer of 512). */
+/* ---------- The game's text tree ---------- Elements end at a line's end (its CR and LF swallowed) or at a brace
+   outside a // comment; a brace met before anything visible is an element of its own. Each element is trimmed (leading
+   blanks, from // on, trailing blanks) and an empty one skipped. "{" makes the next elements children of the node made
+   last at this level, "}" goes back up; otherwise key=value (cut at the first =, both trimmed) or a key alone, added
+   after the parent's last child. Elements are at most 511 characters (the game's buffer of 512). */
 typedef struct CNode {
     char *name, *value;
     int child, last, next;
@@ -42,13 +43,6 @@ static void tree_free(void) {
     g_node_n = g_node_cap = 0;
 }
 
-static char *dup_text(const char *s) {
-    size_t n = strlen(s) + 1;
-    char *d = malloc(n);
-    if (d) memcpy(d, s, n);
-    return d;
-}
-
 /* Node 0 is the root. */
 static int node_add(int parent, const char *name, const char *value) {
     CNode *n;
@@ -60,8 +54,8 @@ static int node_add(int parent, const char *name, const char *value) {
         g_node_cap = cap;
     }
     n = &g_node[g_node_n];
-    n->name = dup_text(name);
-    n->value = value && value[0] ? dup_text(value) : 0;
+    n->name = str_dup(name);
+    n->value = value && value[0] ? str_dup(value) : 0;
     n->child = n->last = n->next = -1;
     if (parent >= 0) {
         CNode *p = &g_node[parent];
@@ -158,7 +152,7 @@ static const char *value_of(int node) {
     return node >= 0 && g_node[node].value ? g_node[node].value : "";
 }
 
-/* ---------- The walk along the grid (sub_55B580 to sub_55BAF0; spec 6) ---------- */
+/* ---------- The walk along the grid (spec 6) ---------- */
 #define WALK_POINTS 109
 typedef struct Walk {
     int begun, fresh, ended, stage, saved_cam, cam, g, car, k, showing;
@@ -171,7 +165,7 @@ typedef struct Walk {
 } Walk;
 static Walk g_walk;
 
-/* sub_55B580: the walk's state back to its start, its camera gone. */
+/* The walk's state back to its start, its camera gone. */
 static void walk_reset(void) {
     g_walk.begun = 0;
     g_walk.fresh = 1;
@@ -187,11 +181,6 @@ static void walk_reset(void) {
     g_walk.vmax = 3.25f;
     g_walk.fov_a = 90.0f;
     g_walk.showing = 0;
-}
-
-static float dist3c(const float *a, const float *b) {
-    float x = a[0] - b[0], y = a[1] - b[1], z = a[2] - b[2];
-    return sqrtf(x * x + y * y + z * z);
 }
 
 /* The TrackingCam path (spec_cameras 3.4): from P1 (t = 0) to P(m-2) (t = length), chord i carrying the uniform
@@ -220,8 +209,8 @@ static void walk_point(float t, float out[3]) {
     }
 }
 
-/* sub_55B070: n cars, n + 5 points; P(3 + i) the middle of grid slots i and i + 1, 0.65 m up; three points before them
-   and three after at the same spacing; the first three raised 0.25, 0.75 and 2.25 m more. */
+/* N cars, n + 5 points; P(3 + i) the middle of grid slots i and i + 1, 0.65 m up; three points before them and three
+   after at the same spacing; the first three raised 0.25, 0.75 and 2.25 m more. */
 static int walk_path(void) {
     float slot[2][3], mid[106][3];
     int n = g_h.cars ? g_h.cars() : 0, i, k, m;
@@ -251,23 +240,23 @@ static int walk_path(void) {
     if (m < 4) return 0;
     g_walk.npt = m;
     g_walk.len[0] = 0;
-    for (i = 1; i < m; i++) g_walk.len[i] = g_walk.len[i - 1] + dist3c(g_walk.pt[i], g_walk.pt[i - 1]);
+    for (i = 1; i < m; i++) g_walk.len[i] = g_walk.len[i - 1] + v3_dist(g_walk.pt[i], g_walk.pt[i - 1]);
     return 1;
 }
 
-static void dir_of(float pitch, float head, float d[3]) {
+void track_cam_dir(float pitch, float head, float d[3]) {
     d[0] = -sim_cosf(pitch) * sim_sinf(head);
     d[1] = sim_sinf(pitch);
     d[2] = sim_cosf(pitch) * sim_cosf(head);
 }
 
-static void angles_of(const float d[3], float *pitch, float *head) {
+void track_cam_angles(const float d[3], float *pitch, float *head) {
     *pitch = sim_asinf(sim_fmaxf(-1.0f, sim_fminf(1.0f, d[1])));
     *head = (d[0] == 0 && d[2] == 0) ? 0 : 3.14159265f - sim_atan2f(-d[0], -d[2]);
 }
 
-/* The TrackingCam's frame (sub_440530; Flags1 0, no offset): the path moved by MovementRate |dt| (bounded), the aim at
-   the target, the snap after an activation, TrackingRate 2's spherical blend over floor(512 |dt|) + 1 steps. */
+/* The TrackingCam's frame (Flags1 0, no offset): the path moved by MovementRate |dt| (bounded), the aim at the target,
+   the snap after an activation, TrackingRate 2's spherical blend over floor(512 |dt|) + 1 steps. */
 static void walk_cam_update(const float target[3], float dt) {
     float d[3], dist, pitch, head, adt = fabsf(dt);
     int k;
@@ -279,7 +268,7 @@ static void walk_cam_update(const float target[3], float dt) {
     for (k = 0; k < 3; k++) d[k] = target[k] - g_walk.eye[k];
     dist = sim_fmaxf(0.001f, sqrtf(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]));
     for (k = 0; k < 3; k++) d[k] /= dist;
-    angles_of(d, &pitch, &head);
+    track_cam_angles(d, &pitch, &head);
     if (g_walk.snap) {
         g_walk.look[0] = pitch;
         g_walk.look[1] = head;
@@ -293,12 +282,12 @@ static void walk_cam_update(const float target[3], float dt) {
             g_walk.look[1] = head;
         } else {
             float s = 1.0f - sim_powf(1.0f - kk, (float)n), a[3], th;
-            dir_of(g_walk.look[0], g_walk.look[1], a);
+            track_cam_dir(g_walk.look[0], g_walk.look[1], a);
             th = sim_acosf(sim_fmaxf(-1.0f, sim_fminf(1.0f, a[0] * d[0] + a[1] * d[1] + a[2] * d[2])));
             if (th > 1e-5f) {
                 float sa = sim_sinf((1.0f - s) * th) / sim_sinf(th), sb = sim_sinf(s * th) / sim_sinf(th), r[3];
                 for (k = 0; k < 3; k++) r[k] = sa * a[k] + sb * d[k];
-                angles_of(r, &g_walk.look[0], &g_walk.look[1]);
+                track_cam_angles(r, &g_walk.look[0], &g_walk.look[1]);
             }
         }
     }
@@ -308,7 +297,7 @@ static const float *walk_node(int i) {
     return i >= 0 && i < g_walk.npt ? g_walk.pt[i] : 0;
 }
 
-/* sub_55B5E0: the target, the pace toward node k (1 m/s/s up, 1.5 down, 0 to 3.25), the TrackingCam's frame. */
+/* The target, the pace toward node k (1 m/s/s up, 1.5 down, 0 to 3.25), the TrackingCam's frame. */
 static void walk_update(int move, float dt) {
     float target[3] = {0, 0, 0}, want = 0;
     const float *a = walk_node(g_walk.k - 1), *b = walk_node(g_walk.k), *c = walk_node(g_walk.k + 1);
@@ -345,7 +334,7 @@ static void walk_update(int move, float dt) {
     walk_cam_update(target, dt);
 }
 
-/* sub_55B970: the camera made, its path laid, activated and aimed. 0 when it could not be made. */
+/* The camera made, its path laid, activated and aimed. 0 when it could not be made. */
 static int walk_camera(void) {
     g_walk.cam = 0;
     if (!walk_path()) return 0;
@@ -361,7 +350,7 @@ static int walk_camera(void) {
     return 1;
 }
 
-/* sub_55B030 (once): the TV channel emptied, module 1 posted at once, the camera kept at the start chosen again. */
+/* The walk's end (once): the TV channel emptied, module 1 posted at once, the camera kept at the start chosen again. */
 static void walk_end(void) {
     if (g_walk.ended) return;
     if (g_h.tv_clear) g_h.tv_clear();
@@ -371,7 +360,7 @@ static void walk_end(void) {
     g_walk.showing = 0;
 }
 
-/* sub_55BAF0: one frame of the walk; 1 when it is over. */
+/* One frame of the walk; 1 when it is over. */
 static int walk_step(float dt) {
     int done = 0, move = 0, n = g_h.cars ? g_h.cars() : 0;
     if (!g_walk.begun) {
@@ -435,7 +424,7 @@ static int walk_step(float dt) {
     return done;
 }
 
-/* ---------- The script (sub_55A330 to sub_55AFD0; spec 2, 3) ---------- */
+/* ---------- The script (spec 2, 3) ---------- */
 enum { A_NONE = 0, A_ACQUIRE = 2, A_RELEASE = 3, A_CAMERA = 4, A_TARGET = 5, A_SET_LAST = 6, A_COMM_START = 7, A_COMM_STOP = 8,
        A_FLY_OVER = 9, A_GRIDWALK = 10, A_WAIT = 11, A_END = 12 };
 
@@ -455,7 +444,6 @@ static void action_clear(void) {
     g_act.state = 1;
 }
 
-/* sub_55A410. */
 static int camera_named(const char *name) {
     if (strcasecmp("<player>", name) == 0) return g_h.cam_player ? g_h.cam_player() : 0;
     if (strcasecmp("<original>", name) == 0) return g_original;
@@ -464,7 +452,7 @@ static int camera_named(const char *name) {
     return g_h.cam_find ? g_h.cam_find(name) : 0;
 }
 
-/* sub_55A660: 1 when the node gives an action (to run or to skip), 0 when the script cannot go on. */
+/* 1 when the node gives an action (to run or to skip), 0 when the script cannot go on. */
 static int action_read(int node) {
     static const char *const types[] = {"CAMERA_SELECT", "CAMERA_TARGET_SELECT", "CAMERA_ACQUIRE_CONTROL", "CAMERA_RELEASE_CONTROL",
                                         "CAMERA_SET_LAST", "COMMENTARY_START", "COMMENTARY_STOP", "FLY_OVER", "GRIDWALK", "WAIT", "SCRIPT_END"};
@@ -545,13 +533,12 @@ static int action_read(int node) {
     return 1;
 }
 
-/* sub_55AC90: the node after the current action's, whatever its name. */
+/* The node after the current action's, whatever its name. */
 static int action_next(void) {
     if (g_act.node < 0 || g_node[g_act.node].next < 0) return 0;
     return action_read(g_node[g_act.node].next);
 }
 
-/* sub_55ABC0. */
 static void script_reset(void) {
     g_t0 = g_t1 = 0;
     g_state = 1;
@@ -577,7 +564,7 @@ int cinema_prepare(const char *gdb_path, const char *event) {
     int ev;
     script_reset();
     walk_reset();
-    /* sub_55A510: the GDB's path cut at its last dot (the first character never), ".cin" after it. */
+    /* The GDB's path cut at its last dot (the first character never), ".cin" after it. */
     str_copy(g_file, sizeof(g_file) - 5, gdb_path ? gdb_path : "");
     dot = strrchr(g_file, '.');
     if (dot && dot > g_file) *dot = 0;
@@ -589,7 +576,6 @@ int cinema_prepare(const char *gdb_path, const char *event) {
         tree_free();
         return 0;
     }
-    /* sub_55AFD0, sub_55ACC0. */
     ev = child_named(0, event);
     g_event = ev;
     if (ev < 0) {
@@ -730,13 +716,7 @@ int cinema_walk_view(float eye[3], float look[2], float *vfov, float clip[2], fl
     return 1;
 }
 
-void cinema_line(char *out, size_t cap) {
-    snprintf(out, cap, "cinema: %s, state %d, action type %d state %d, t %.2f / %.2f, walk stage %d slot %d t %.2f rate %.2f", g_file[0] ? g_file : "-",
-             g_state, g_act.type, g_act.state, g_t0, g_t1, g_walk.stage, g_walk.g, g_walk.t, g_walk.rate);
-}
-
-/* The game's 165 nationalities (off_69B408, the driver's index into it, sub_477790): a name matched with its case, else
-   index 0. */
+/* The game's 165 nationalities (the driver's index into it): a name matched with its case, else index 0. */
 static const char *const k_nations[165] = {
     "Albanian", "Algerian", "Alien", "American", "Angolan", "Argentinean", "Armenian", "Australian", "Austrian",
     "Azerbaijani", "Belarusian", "Belgian", "Belizean", "Bhutanese", "Bolivian", "Bosnian", "Brazilian", "Bulgarian",

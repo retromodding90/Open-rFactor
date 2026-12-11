@@ -1,5 +1,9 @@
-/* SPDX-License-Identifier: GPL-3.0-or-later */
+/* SPDX-License-Identifier: MPL-2.0 */
+/* Copyright (c) 2026 retromodding90 and the Open-rFactor contributors */
+/* The port's force feedback model (ffbmodel.h): the torque the steering wheel feels, computed at every step of the
+   player's car from its front wheels. */
 #include "ffbmodel.h"
+#include "scalar.h"
 #include "steerfile.h"
 
 #include "ffb.h"
@@ -18,29 +22,20 @@
 /* ---- the game's steering force (spec_pc_entrees 5.4, 5.5, 5.8; ffb.h): the keys, the force, its neutral zone ----
    Pure functions, here so that the physics harness runs them as the game does (the curves of the comparison). */
 
-static float clampf(float v, float lo, float hi) {
-    return v < lo ? lo : v > hi ? hi : v;
-}
-
-static int clampi(float v, int lo, int hi) {
-    int i = (int)v;
-    return i < lo ? lo : i > hi ? hi : i;
-}
-
 void ffb_params_read(FfbParams *p, float (*get)(const char *key, float def)) {
     const float big = 1.0e8f;
     int j, k;
     memset(p, 0, sizeof(*p));
-    p->device_type = clampi(get("FFB Device Type", 0), 0, 3);
-    p->level = clampi(get("FFB Effects Level", 0), 0, 5);
+    p->device_type = clamp_truncated(get("FFB Device Type", 0), 0, 3);
+    p->level = clamp_truncated(get("FFB Effects Level", 0), 0, 5);
     p->gain = clampf(get("FFB Gain", 1.0f), 0, 1);
-    p->ignore = clampi(get("FFB Ignore Controllers", 0), 0, 7);
-    p->throttle_on_steer = clampi(get("FFB Throttle FX on steer axis", 0), 0, 1);
-    p->brake_on_steer = clampi(get("FFB Brake FX on steer axis", 0), 0, 1);
+    p->ignore = clamp_truncated(get("FFB Ignore Controllers", 0), 0, 7);
+    p->throttle_on_steer = clamp_truncated(get("FFB Throttle FX on steer axis", 0), 0, 1);
+    p->brake_on_steer = clamp_truncated(get("FFB Brake FX on steer axis", 0), 0, 1);
     p->steer_vibe_freq = clampf(get("FFB steer vibe freq mult", 0.0f), 0, big);
     p->steer_vibe_zero = clampf(get("FFB steer vibe zero magnitude", 0.12f), -big, big);
     p->steer_vibe_slope = clampf(get("FFB steer vibe slope", 0.0f), -big, big);
-    p->steer_vibe_wave = clampi(get("FFB steer vibe wave type", 0), 0, 4);
+    p->steer_vibe_wave = clamp_truncated(get("FFB steer vibe wave type", 0), 0, 4);
     p->prediction = clampf(get("FFB steer force prediction", 0.001f), 0, 0.1f);
     p->max_change = clampf(get("FFB steer force max change", 100.0f), 0, 100);
     p->neutral_range = clampf(get("FFB steer force neutral range", 0.045f), 0, 1);
@@ -60,16 +55,16 @@ void ffb_params_read(FfbParams *p, float (*get)(const char *key, float def)) {
     p->throttle_freq = clampf(get("FFB throttle vibe freq mult", 0.1f), 0, big);
     p->throttle_zero = clampf(get("FFB throttle vibe zero magnitude", 0.175f), -big, big);
     p->throttle_slope = clampf(get("FFB throttle vibe slope", 0.0f), -big, big);
-    p->throttle_wave = clampi(get("FFB throttle vibe wave type", 0), 0, 4);
+    p->throttle_wave = clamp_truncated(get("FFB throttle vibe wave type", 0), 0, 4);
     p->throttle_thresh = clampf(get("FFB throttle vibe update thresh", 0.08f), 0, 1);
     p->brake_freq = clampf(get("FFB brake vibe freq mult", 0.0f), 0, big);
     p->brake_zero = clampf(get("FFB brake vibe zero magnitude", 0.175f), 0, 1);
     p->brake_slope = clampf(get("FFB brake vibe slope", 0.0f), -big, big);
-    p->brake_wave = clampi(get("FFB brake vibe wave type", 0), 0, 4);
+    p->brake_wave = clamp_truncated(get("FFB brake vibe wave type", 0), 0, 4);
     p->brake_thresh = clampf(get("FFB brake vibe update thresh", 0.05f), 0, 1);
     p->rumble_mag = clampf(get("FFB rumble strip magnitude", 0.35f), 0, 1);
     p->rumble_freq = clampf(get("FFB rumble strip freq mult", 0.65f), 0, big);
-    p->rumble_wave = clampi(get("FFB rumble strip wave type", 0), 0, 5);
+    p->rumble_wave = clamp_truncated(get("FFB rumble strip wave type", 0), 0, 5);
     p->rumble_pull = clampf(get("FFB rumble strip pull factor", 1.5f), -big, big);
     p->rumble_thresh = clampf(get("FFB rumble strip update thresh", 0.05f), 0, 1);
     p->jolt = clampf(get("FFB jolt magnitude", 1.5f), -big, big);
@@ -84,7 +79,7 @@ void ffb_params_read(FfbParams *p, float (*get)(const char *key, float def)) {
             }
         }
     }
-    p->mimic = clampi(get("Mimic Steering", 0), 0, 1);
+    p->mimic = clamp_truncated(get("Mimic Steering", 0), 0, 1);
     p->reset_time = clampf(get("Reset FFB Time", 0.0f), 0, 100);
 }
 
@@ -147,11 +142,18 @@ float ffb_steer_force(const FfbParams *p, const FfbSteerIn *in, FfbSteerState *s
     return o.out;
 }
 
-/* The game's neutral distance (sub_57EB80; ffb.c): the steering position whose wheel angle (the axis's curve x the
-   binding's direction x L(v) phi(v), spec_reglages B.5) equals the mean of the front hubs' slip angles atan2(-u_T, -u_L)
-   weighted by their Fmax (u_T scaled by |u_L u_T| / MinSpeed under MinSpeed), found by halving down to 0.02 and a last
-   secant step, from the axis's position now: curve(ctx, p) the axis's command at the position p of its travel, vr
-   Steer Ratio Speed, sens Speed Sensitive Steering. */
+/* A linear centred axis: the command 2p - 1 at the position p (0..1) of its travel (ffb_neutral_distance's curve for
+   the test words' virtual wheel and the harness). */
+float ffb_curve_linear(void *ctx, float p) {
+    (void)ctx;
+    return 2.0f * p - 1.0f;
+}
+
+/* The game's neutral distance (ffb.c): the steering position whose wheel angle (the axis's curve x the binding's
+   direction x L(v) phi(v), spec_reglages B.5) equals the mean of the front hubs' slip angles atan2(-u_T, -u_L) weighted
+   by their Fmax (u_T scaled by |u_L u_T| / MinSpeed under MinSpeed), found by halving down to 0.02 and a last secant
+   step, from the axis's position now: curve(ctx, p) the axis's command at the position p of its travel, vr Steer Ratio
+   Speed, sens Speed Sensitive Steering. */
 float ffb_neutral_distance(const PhysFfb *ph, float vr, float sens, float sign, float (*curve)(void *ctx, float p), void *ctx, float pcur) {
     int i, it;
     float wsum = 0, asum = 0, alpha, v, lock, lo = 0, hi = 1, mid = 0.5f, y, pprev = 0, yprev = 0, pstar;
@@ -474,7 +476,7 @@ static float ini_float(const char *text, const char *section, const char *key, f
     return ini_get(text, section, key, v, sizeof(v)) ? (float)atof(v) : def;
 }
 
-static int ini_int(const char *text, const char *section, const char *key, int def) {
+static int ini_text_int(const char *text, const char *section, const char *key, int def) {
     char v[64];
     return ini_get(text, section, key, v, sizeof(v)) ? atoi(v) : def;
 }
@@ -494,10 +496,10 @@ void ffbm_rf_general(FfbRfSet *s, const char *text) {
     s->input_max = ini_float(text, g, "SteerForceInputMax", 11500.0f);
     s->key_delay = ini_float(text, g, "KeyRepeatDelay", 0.1f);
     s->min_speed = ini_float(text, g, "MinSpeed", 10.0f);
-    s->delimiter = ini_int(text, g, "VehicleDelimiterSize", 32);
+    s->delimiter = ini_text_int(text, g, "VehicleDelimiterSize", 32);
     s->d_max_force = ini_float(text, g, "DefaultMaxForceAtSteeringRack", 1500.0f);
     s->d_damper = ini_float(text, g, "DefaultSteeringDamper", 11500.0f);
-    s->d_smoothing = ini_int(text, g, "DefaultSmoothingLevel", 1);
+    s->d_smoothing = ini_text_int(text, g, "DefaultSmoothingLevel", 1);
     s->d_grip_effect = ini_float(text, g, "DefaultFrontGripEffect", 0.0f);
     s->d_kf = ini_float(text, g, "DefaultKf", 4000.0f);
     s->d_ks = ini_float(text, g, "DefaultKs", 7.0f);
@@ -526,7 +528,7 @@ int ffbm_rf_car(FfbRfSet *s, const char *text, const char *const *names, int n, 
     s->damper = have ? ini_float(text, sec, "SteeringDamper", s->d_damper) : s->d_damper;
     /* the car's mix: its own key, 100 without it ([General]'s key of the same name is not read) */
     s->mix = have ? ini_float(text, sec, "FFBMixerRealFeelPercent", 100.0f) : 100.0f;
-    s->smoothing = have ? ini_int(text, sec, "SmoothingLevel", s->d_smoothing) : s->d_smoothing;
+    s->smoothing = have ? ini_text_int(text, sec, "SmoothingLevel", s->d_smoothing) : s->d_smoothing;
     s->grip_effect = have ? ini_float(text, sec, "FrontGripEffect", s->d_grip_effect) : s->d_grip_effect;
     s->kf = have ? ini_float(text, sec, "Kf", s->d_kf) : s->d_kf;
     s->ks = have ? ini_float(text, sec, "Ks", s->d_ks) : s->d_ks;
@@ -964,10 +966,10 @@ void ffbp_wheel(FfbPlayer *p, float accel, float tau, float half, float dev_gain
    units of command a second squared (the level's slope at the centre, the wheel's acceleration, its half rotation: the
    game's range when not given). Made for the wheel at the game's full force: the game's force slider (FFB Gain, the
    device's gain: spec_pc_entrees 18.2) then scales the coupling with everything else, as it scales every effect in the
-   game (30 November 2026; before, the coupling was made for G times that gain, the same at the rim at any slider: at 10 %
-   the car's force was a tenth but the coupling's stiffness and damping whole, at 100 % the car's stiffness past the
-   coupling's: the PXN tester's corner at 60 km/h held 0.42 N m at 10 % and 1.45 at 100 %, the parking 0.47 and 0.60).
-   The loop is thus at its margin at 100 %, more stable below. */
+   game (a coupling made for G times that gain would be the same at the rim at any slider: at 10 % the car's force a
+   tenth but the coupling's stiffness and damping whole, at 100 % the car's stiffness past the coupling's; the PXN
+   tester's corner at 60 km/h held 0.42 N m at 10 % and 1.45 at 100 %, the parking 0.47 and 0.60). The loop is thus at
+   its margin at 100 %, more stable below. */
 #define FFBP_CPL_D 0.5f
 #define FFBP_CPL_K 0.1f
 static float loop_k(const FfbPlayer *p) {
@@ -991,29 +993,29 @@ void ffbp_loop(FfbPlayer *p, float stiffness, float standstill) {
     p->still_share = standstill > 0 ? clampf(standstill, 0.1f, 1.0f) : 0.0f;
 }
 
-/* The car's steering behind the coupling, one tick: the rack's side x where the coupling's spring and damper,
-   K (u - x) + D (du/dt - dx/dt), balance what the car gives there: the step's base, its stiffness and the tyres'
-   damping over the rack's move since the step (k (x - u_s) + c (dx/dt - du_s/dt)), each patch's twist g (psi + damp
-   dpsi/dt), psi turned by the rack's own move (implicit: dpsi = (a dx + body dt - relax psi dt) / (1 + relax dt)), a
-   patch past its sliding moment held there. Linear in x: solved at once, again with the patches that slid and with the
-   car's side held at its bounds (below). Returns the coupling's torque on the wheel.
-   The car's side bounded (30 November 2026, the PXN tester's recordings; PORTING "Force feedback: the car's torque
-   behind the coupling, bounded"). The step's torque and its stiffness are the car's at the step's command u_s: a
-   tangent, true while the tyres' moment stays in proportion to their angle. The rack's side x is not where the tyres
-   are: the simulation steers them at the wheel's command, rigidly; x is the coupling's, away from the wheel by its twist,
-   the car's torque over the coupling's stiffness, which on a slow wheel is a fraction of a turn (the tester's: 74 N m of
-   the car a command, the car 40 to 90 N m). Extrapolated over that twist, the tangent gave what no tyre gives: with a
-   stiffness past the aligning moment's peak (k < 0) the car's torque doubled, and when the front gripped again (k from 0
-   to 1,000 N m a command and more within 0.1 s) the twist times the new stiffness turned the torque over (the car at
-   -42 N m, the coupling at +171). So the car's torque over the rack's move, base + k (x - u_s), is held where the car's
-   torque can be (its tyres' damping on the rack's rate, a damper, stays as it is): between its
-   value at the steps (base) and its value at the wheel's angle (the lead: the tangent over the wheel's real move since
-   the step, the loop's delay compensated), or nothing (the coupling's own relaxation: a stiff car behind a soft coupling
-   is felt as K / (K + k) of it); and the lead within the tyres' moment at their peak (the car's reference,
-   ffbm_reference: both front tyres at their peak lateral force with the whole trail, spec_pneu_joueur 3.8 and 3.11), or
-   the step's own torque when it is past it (the loads, the downforce, the patches): a tangent continued past the tyres'
-   saturation gives what their friction cannot. In the steady states the bounds hold the series coupling's own result
-   (between nothing and the car's): the loop is the same; in a transition they keep the car's sign and size. */
+/* The car's steering behind the coupling, one tick: the rack's side x where the coupling's spring and damper, K (u - x)
+   + D (du/dt - dx/dt), balance what the car gives there: the step's base, its stiffness and the tyres' damping over the
+   rack's move since the step (k (x - u_s) + c (dx/dt - du_s/dt)), each patch's twist g (psi + damp dpsi/dt), psi turned
+   by the rack's own move (implicit: dpsi = (a dx + body dt - relax psi dt) / (1 + relax dt)), a patch past its sliding
+   moment held there. Linear in x: solved at once, again with the patches that slid and with the car's side held at its
+   bounds (below). Returns the coupling's torque on the wheel. The car's side bounded (the PXN tester's recordings;
+   PORTING "Force feedback: the car's torque behind the coupling, bounded"). The step's torque and its stiffness are the
+   car's at the step's command u_s: a tangent, true while the tyres' moment stays in proportion to their angle. The
+   rack's side x is not where the tyres are: the simulation steers them at the wheel's command, rigidly; x is the
+   coupling's, away from the wheel by its twist, the car's torque over the coupling's stiffness, which on a slow wheel
+   is a fraction of a turn (the tester's: 74 N m of the car a command, the car 40 to 90 N m). Extrapolated over that
+   twist, the tangent gave what no tyre gives: with a stiffness past the aligning moment's peak (k < 0) the car's torque
+   doubled, and when the front gripped again (k from 0 to 1,000 N m a command and more within 0.1 s) the twist times the
+   new stiffness turned the torque over (the car at -42 N m, the coupling at +171). So the car's torque over the rack's
+   move, base + k (x - u_s), is held where the car's torque can be (its tyres' damping on the rack's rate, a damper,
+   stays as it is): between its value at the steps (base) and its value at the wheel's angle (the lead: the tangent over
+   the wheel's real move since the step, the loop's delay compensated), or nothing (the coupling's own relaxation: a
+   stiff car behind a soft coupling is felt as K / (K + k) of it); and the lead within the tyres' moment at their peak
+   (the car's reference, ffbm_reference: both front tyres at their peak lateral force with the whole trail,
+   spec_pneu_joueur 3.8 and 3.11), or the step's own torque when it is past it (the loads, the downforce, the patches):
+   a tangent continued past the tyres' saturation gives what their friction cannot. In the steady states the bounds hold
+   the series coupling's own result (between nothing and the car's): the loop is the same; in a transition they keep the
+   car's sign and size. */
 static float coupled(FfbPlayer *p, const FfbTwist *tw_in, float base, float u_s, float k_u, float ur_s, float c_u, float u, float rate,
                      float dt, float ps) {
     float x = p->u_r, psi_new[2] = {0, 0}, kmin = -0.5f * p->k_c, lo, hi;
@@ -1151,8 +1153,8 @@ void ffbp_band(FfbPlayer *p, float hop) {
 void ffbp_push(FfbPlayer *p, const FfbTorque *tq, double t) {
     FfbSample *e = &p->s[p->head++ % FFBP_RING];
     /* the steps' stiffness and damping through the low-pass their torque, command and rate went through (ffbm_step, at
-       the car's front wheels' vertical mode): the tangent and its point in the same band (30 November 2026: before, a raw
-       stiffness on a filtered point; in a grip coming back it rose by 1,000 N m a command within 60 ms, step to step) */
+       the car's front wheels' vertical mode): the tangent and its point in the same band (a raw stiffness on a filtered
+       point would rise, in a grip coming back, by 1,000 N m a command within 60 ms, step to step) */
     double d = p->have_band ? t - p->t_band : 0.0;
     float dt = d > 0 && d < 0.1 ? (float)d : 1.0f / 360.0f;
     p->t_band = t;
@@ -1180,138 +1182,235 @@ void ffbp_ingested(FfbPlayer *p, float iv) {
     p->depth = clampf(p->iv_mean + 2.0f * p->iv_dev, 1.0f / 360.0f, 0.1f);
 }
 
-float ffbp_tick(FfbPlayer *p, double dt, int have_u, float u_live) {
+/* The steps' values at the playback's clock (ffbp_tick): interpolated between the two steps around it (the car's speed:
+   the step before it's). */
+typedef struct FfbPlayed {
+    float total, base, u, k_u, rate, c_u, speed, assist_lost;
+} FfbPlayed;
+
+/* The playback's clock moved by the tick: set at the frames' depth behind the newest step (the first time, or half a
+   second ahead of it, or a second behind), else moved with its drift from that depth taken back over four depths; then
+   the steps around it read. The step before it, v their values; only with steps (p->head). */
+static const FfbSample *playback_step(FfbPlayer *p, double dt, FfbPlayed *v) {
     unsigned n = p->head < FFBP_RING ? p->head : FFBP_RING, first = p->head - n, c;
-    float total = 0, base = 0, u = 0, k_u = 0, ur = 0, c_u = 0, speed = 0, lost = 0, T, y, out;
-    const FfbSample *at = 0;
-    if (dt > 0.1) dt = 0.1;
-    if (p->head) {
-        double newest = p->s[(p->head - 1) % FFBP_RING].t, depth = newest - p->tp;
-        if (!p->synced || depth < -0.5 || depth > 1.0) {
-            p->tp = newest - p->depth;
-            p->synced = 1;
-        } else {
-            double r = (depth - p->depth) / (4.0 * p->depth);
-            p->tp += dt * (1.0 + (r > 0.25 ? 0.25 : r < -0.25 ? -0.25 : r));
-        }
-        if (p->tp > newest) p->tp = newest;
-        p->lag = (float)(newest - p->tp);
-        /* the two steps around the playback's clock */
-        c = p->cur;
-        if (c < first || c >= p->head) c = first;
-        while (c + 1 < p->head && p->s[(c + 1) % FFBP_RING].t <= p->tp) c++;
-        while (c > first && p->s[c % FFBP_RING].t > p->tp) c--;
-        p->cur = c;
-        at = &p->s[c % FFBP_RING];
-        total = at->total;
-        base = at->base;
-        u = at->u;
-        k_u = at->k_u;
-        ur = at->rate;
-        c_u = at->c_u;
-        speed = at->speed;
-        lost = at->assist_lost;
-        if (c + 1 < p->head) {
-            const FfbSample *nx = &p->s[(c + 1) % FFBP_RING];
-            double a = nx->t > at->t ? (p->tp - at->t) / (nx->t - at->t) : 1.0;
-            float f = (float)(a < 0 ? 0 : a > 1 ? 1 : a);
-            total += f * (nx->total - total);
-            base += f * (nx->base - base);
-            u += f * (nx->u - u);
-            k_u += f * (nx->k_u - k_u);
-            ur += f * (nx->rate - ur);
-            c_u += f * (nx->c_u - c_u);
-            lost += f * (nx->assist_lost - lost);
-        }
+    const FfbSample *at;
+    double newest = p->s[(p->head - 1) % FFBP_RING].t, depth = newest - p->tp;
+    if (!p->synced || depth < -0.5 || depth > 1.0) {
+        p->tp = newest - p->depth;
+        p->synced = 1;
+    } else {
+        double r = (depth - p->depth) / (4.0 * p->depth);
+        p->tp += dt * (1.0 + (r > 0.25 ? 0.25 : r < -0.25 ? -0.25 : r));
     }
+    if (p->tp > newest) p->tp = newest;
+    p->lag = (float)(newest - p->tp);
+    /* the two steps around the playback's clock */
+    c = p->cur;
+    if (c < first || c >= p->head) c = first;
+    while (c + 1 < p->head && p->s[(c + 1) % FFBP_RING].t <= p->tp) c++;
+    while (c > first && p->s[c % FFBP_RING].t > p->tp) c--;
+    p->cur = c;
+    at = &p->s[c % FFBP_RING];
+    v->total = at->total;
+    v->base = at->base;
+    v->u = at->u;
+    v->k_u = at->k_u;
+    v->rate = at->rate;
+    v->c_u = at->c_u;
+    v->speed = at->speed;
+    v->assist_lost = at->assist_lost;
+    if (c + 1 < p->head) {
+        const FfbSample *nx = &p->s[(c + 1) % FFBP_RING];
+        double a = nx->t > at->t ? (p->tp - at->t) / (nx->t - at->t) : 1.0;
+        float f = (float)(a < 0 ? 0 : a > 1 ? 1 : a);
+        v->total += f * (nx->total - v->total);
+        v->base += f * (nx->base - v->base);
+        v->u += f * (nx->u - v->u);
+        v->k_u += f * (nx->k_u - v->k_u);
+        v->rate += f * (nx->rate - v->rate);
+        v->c_u += f * (nx->c_u - v->c_u);
+        v->assist_lost += f * (nx->assist_lost - v->assist_lost);
+    }
+    return at;
+}
+
+/* The parking effort's cap: the patches' sliding moments through the rack (car N m) at most the share of the range the
+   calibration chose; their twists' caps scaled down alike in tw_cap (a spring, then the slide, lower). The twists the
+   coupling takes: at's, or tw_cap. */
+static const FfbTwist *parking_cap(const FfbPlayer *p, const FfbSample *at, FfbTwist tw_cap[2]) {
+    float slide = 0, allow = p->still_share * p->full / ((p->strength > 0 ? p->strength : 1.0f) * (fabsf(p->out_gain) > 0 ? fabsf(p->out_gain) : 1.0f));
+    int i;
+    for (i = 0; i < 2; i++) slide += fabsf(at->tw[i].k * at->tw[i].cap * at->tw[i].n_axis * at->tw[i].r);
+    if (slide > allow) {
+        float f = allow / slide;
+        for (i = 0; i < 2; i++) {
+            tw_cap[i] = at->tw[i];
+            tw_cap[i].cap *= f;
+        }
+        return tw_cap;
+    }
+    return at->tw;
+}
+
+/* The loop closed at the tick (the wheel read, ffbp_tick): the steps' base, their stiffness over the wheel's move since
+   they read it, the patches twisted by the wheel's own rate, the column's damping; the wheel read through the rate's
+   filter its axis's noise asks (ffbm_rate_filter: nothing triggers on the noise), the loop made for that delay too.
+   The torque (N m of the car). */
+static float loop_closed(FfbPlayer *p, const FfbSample *at, const FfbPlayed *v, double dt, float u_live) {
+    FfbWheelCalState *w = &p->wcs;
+    float rate, a, uf_prev, T;
+    FfbTwist tw_cap[2];
+    const FfbTwist *tw_use = at ? at->tw : 0;
+    if (!p->rule0 && p->have_prev && dt > 0) {
+        /* a reading no motion makes is the wheel read anew, not a move (the PXN tester's: after the effects were
+           made again, the axis read at its centre for 0.1 s, then at 0.78 of a command within a tick: the
+           coupling's damper and the patches' made 1,400 N m of it): past the speed the wheel's own motor would give
+           it over its whole rotation from rest, sqrt(2 A 2 half) (A its acceleration at full force, the whole
+           level; a hand on the rim is slower), the loop starts again there, as a wheel read again after a loss */
+        float half = p->half_dev > 0 ? p->half_dev : 2.35619449f, vmax = sqrtf(4.0f * p->accel * half);
+        if (fabsf(u_live - p->u_prev) * half > vmax * (float)dt) p->have_prev = 0, p->have_r = 0, w->have_f = 0;
+    }
+    if (!p->rule0) {
+        noise_read(p, u_live, (float)dt);
+        if (w->noise_for > 0 && fabsf(w->noise - w->noise_for) > 0.1f * w->noise_for) target_delay(p, 0.0025f);
+    }
+    a = p->rule0 ? 1.0f : dt > 0 ? (float)dt / (w->t_rate + (float)dt) : 1.0f;
+    if (!w->have_f || !p->have_prev) {
+        w->u_f = u_live;
+        w->ue_f = p->u_ext;
+        w->ue_prev = p->u_ext;
+        w->have_f = 1;
+    }
+    uf_prev = w->u_f;
+    w->u_f += a * (u_live - w->u_f);
+    w->ue_f += a * (p->u_ext - w->ue_f);
+    rate = p->have_prev && dt > 0 ? (float)((w->u_f - uf_prev) / dt) : 0.0f;
+    p->u_rate = rate;
+    coupling(p);
+    p->ps_scale = power_scale(p, v->total, v->speed, v->assist_lost);
+    if (at && p->still_share > 0 && p->full > 0) tw_use = parking_cap(p, at, tw_cap);
+    if (p->k_c > 0 && p->d_c > 0) {
+        p->tr.coupling = coupled(p, tw_use, v->base, v->u, v->k_u, v->rate, v->c_u, w->u_f, rate, (float)dt, p->ps_scale);
+        p->tr.damping = p->damping * rate;
+        T = p->tr.damping + p->tr.coupling;
+    } else {
+        /* no level to make the coupling from: the car on the wheel itself, the stiffness's lag given back */
+        int i;
+        float car = v->base + v->k_u * (w->u_f - v->u) + v->c_u * (rate - v->rate) + (v->k_u > 0 ? v->k_u * p->tau : 0.0f) * rate;
+        for (i = 0; i < 2; i++) {
+            if (!at || !(at->tw[i].k > 0)) {
+                p->psi[i] = 0;
+                continue;
+            }
+            car -= twist_step(&at->tw[i], rate * at->tw[i].du * at->tw[i].n_axis + at->tw[i].body, (float)dt, &p->psi[i]) * at->tw[i].n_axis *
+                   at->tw[i].r;
+        }
+        T = p->ps_scale * car + p->damping * rate;
+        p->tr.coupling = p->ps_scale * car;
+        p->tr.damping = p->damping * rate;
+        p->u_r = w->u_f;
+    }
+    {
+        /* the level's noise from the axis's: the coupling's and the column's damping on the rate's, the coupling's
+           spring on the position's; the dead zone is filled over three times it */
+        float per = p->full > 0 ? fabsf(p->out_gain) * (p->strength > 0 ? p->strength : 1.0f) / p->full : 0.0f;
+        float sr = rate_noise(w->noise, w->t_rate, (float)dt), su = w->noise * sqrtf(a / (2.0f - a)), D = p->d_c + p->damping;
+        w->ramp = 3.0f * per * sqrtf(D * D * sr * sr + p->k_c * p->k_c * su * su);
+    }
+    p->u_prev = u_live;
+    p->have_prev = 1;
+    p->tr.u_f = w->u_f, p->tr.u_ext = p->u_ext, p->tr.rate = rate;
+    return T;
+}
+
+/* The soft stop at the car's rotation: past the full command, a spring towards the inside and a damper on the wheel's
+   own rate there, both ways (the way back damped too: no rebound); the position through the rate's filter. out with
+   its level added. */
+static float soft_stop(FfbPlayer *p, float out, double dt, int have_u) {
+    p->stop_level = 0;
+    if (p->stop_on && p->ext) {
+        float ue = p->live && have_u ? p->wcs.ue_f : p->u_ext;
+        float e = ue > 1.0f ? ue - 1.0f : ue < -1.0f ? ue + 1.0f : 0.0f, er = p->have_ext && dt > 0 ? (float)((ue - p->ext_prev) / dt) : 0.0f, s;
+        p->ext_prev = ue;
+        p->have_ext = 1;
+        if (e != 0) {
+            s = p->stop_k * e + p->stop_d * er;
+            s = s > 1.0f ? 1.0f : s < -1.0f ? -1.0f : s;
+            p->stop_level = p->sign * p->gain * s;
+            out += p->stop_level;
+        }
+    } else {
+        p->have_ext = 0;
+    }
+    return out;
+}
+
+/* Its software's effects taken off (FfbWheelCal: the calibration's, its software left as it is): its centring spring
+   cancelled and the part of its damping past the column's taken off, on the axis's filtered position and rate, whole
+   whatever FFB Gain (they are its own, not the game's) but within half the slider's share of the wheel's force (as
+   before, when the device's gain scaled it), faded with the force. out with them taken off. */
+static float software_effects_off(FfbPlayer *p, float out, double dt, int have_u) {
+    p->comp_level = 0;
+    if (!p->rule0 && p->live && have_u && (p->wcs.c.sw_spring > 0 || p->wcs.c.damp_comp > 0)) {
+        FfbWheelCalState *w = &p->wcs;
+        float sc = w->scale > 0 ? w->scale : 1.0f, ua = w->ue_f / sc, ra = dt > 0 ? (float)((w->ue_f - w->ue_prev) / dt) / sc : 0.0f, c;
+        float g = p->dev_gain > 0 && p->dev_gain < 1.0f ? p->dev_gain : 1.0f;
+        c = -(w->c.sw_spring * ua + w->c.damp_comp * ra);
+        /* at most half the slider's share of the wheel's force */
+        c = clampf(c, -0.5f * g, 0.5f * g);
+        p->comp_level = p->sign * p->gain * c;
+        out += p->comp_level;
+    }
+    return out;
+}
+
+/* The wheel's dead zone and its curve on the level sent, which is the force asked of its drive (the game's gain in it):
+   what the PID's rule gave its drive before, when the device's gain carried the slider and the level was made for it
+   (its curve inverted on the force asked, the fill of its dead zone the slider's share of its whole, half the slider's
+   force at most; the fill's width the level's noise at the game's full force), now whatever its firmware does with a
+   gain. A dead zone past half the slider's force (the PXN tester's minimum force at 29 % on a direct drive, his slider
+   at 10 %) is held there, as before, and is then no longer its drive's own (a drive with that dead zone would get
+   nothing of the game's force at that slider either way): its fill grows with the force it fills (its width its own
+   size: the force near the centre at most doubled) instead of a step of the slider's whole force at each crossing of
+   the centre, which knocked. The level held under the wheel's force, then shaped. */
+static float drive_shape(FfbPlayer *p, float out) {
+    FfbWheelCal c = p->wcs.c;
+    float g = p->dev_gain > 0 && p->dev_gain < 1.0f ? p->dev_gain : 1.0f, cap = (p->strength > 0 && p->strength < 1.0f ? p->strength : 1.0f) * g,
+          ramp = p->wcs.ramp > 0.001f ? p->wcs.ramp : 0.001f;
+    if (!(c.dead > 0)) c.dead = p->min_force;
+    if (c.dead > 0.5f * g) {
+        c.dead = 0.5f * g;
+        if (ramp < 0.5f) ramp = 0.5f;
+    }
+    out = out > cap ? cap : out < -cap ? -cap : out;
+    p->tr.capped = out;
+    if (g < 1.0f && (c.curve[0] > 0 || c.curve[4] > 0)) {
+        FfbWheelCal cc = c;
+        cc.dead = 0;
+        out = ffbm_linearise(out, &cc, 0.001f);
+        if (c.dead > 0) out = g * ffbm_linearise(out / g, &(FfbWheelCal){.dead = c.dead / g}, ramp);
+    } else {
+        if (g < 1.0f && c.dead > 0) c.dead /= g;
+        out = g * ffbm_linearise(out / g, &c, ramp);
+    }
+    return out;
+}
+
+float ffbp_tick(FfbPlayer *p, double dt, int have_u, float u_live) {
+    FfbPlayed v = {0};
+    const FfbSample *at = 0;
+    float T, y, out;
+    if (dt > 0.1) dt = 0.1;
+    if (p->head) at = playback_step(p, dt, &v);
     p->tr.lag = p->lag;
-    p->tr.car = total, p->tr.base = base, p->tr.u_step = u, p->tr.k_u = k_u, p->tr.c_u = c_u, p->tr.speed = speed;
+    p->tr.car = v.total, p->tr.base = v.base, p->tr.u_step = v.u, p->tr.k_u = v.k_u, p->tr.c_u = v.c_u, p->tr.speed = v.speed;
     p->tr.u_live = have_u ? u_live : 0.0f;
     p->tr.coupling = p->tr.damping = p->tr.friction = p->tr.held = 0;
     if (p->live && have_u) {
-        /* the loop closed at the tick: the steps' base, their stiffness over the wheel's move since they read it, the
-           patches twisted by the wheel's own rate, the column's damping; the wheel read through the rate's filter its
-           axis's noise asks (ffbm_rate_filter: nothing triggers on the noise), the loop made for that delay too */
-        FfbWheelCalState *w = &p->wcs;
-        float rate, a, uf_prev;
-        FfbTwist tw_cap[2];
-        const FfbTwist *tw_use = at ? at->tw : 0;
-        if (!p->rule0 && p->have_prev && dt > 0) {
-            /* a reading no motion makes is the wheel read anew, not a move (30 November 2026, the PXN tester's: after the
-               effects were made again, the axis read at its centre for 0.1 s, then at 0.78 of a command within a tick:
-               the coupling's damper and the patches' made 1,400 N m of it): past the speed the wheel's own motor would
-               give it over its whole rotation from rest, sqrt(2 A 2 half) (A its acceleration at full force, the whole
-               level; a hand on the rim is slower), the loop starts again there, as a wheel read again after a loss */
-            float half = p->half_dev > 0 ? p->half_dev : 2.35619449f, vmax = sqrtf(4.0f * p->accel * half);
-            if (fabsf(u_live - p->u_prev) * half > vmax * (float)dt) p->have_prev = 0, p->have_r = 0, w->have_f = 0;
-        }
-        if (!p->rule0) {
-            noise_read(p, u_live, (float)dt);
-            if (w->noise_for > 0 && fabsf(w->noise - w->noise_for) > 0.1f * w->noise_for) target_delay(p, 0.0025f);
-        }
-        a = p->rule0 ? 1.0f : dt > 0 ? (float)dt / (w->t_rate + (float)dt) : 1.0f;
-        if (!w->have_f || !p->have_prev) {
-            w->u_f = u_live;
-            w->ue_f = p->u_ext;
-            w->ue_prev = p->u_ext;
-            w->have_f = 1;
-        }
-        uf_prev = w->u_f;
-        w->u_f += a * (u_live - w->u_f);
-        w->ue_f += a * (p->u_ext - w->ue_f);
-        rate = p->have_prev && dt > 0 ? (float)((w->u_f - uf_prev) / dt) : 0.0f;
-        p->u_rate = rate;
-        coupling(p);
-        p->ps_scale = power_scale(p, total, speed, lost);
-        if (at && p->still_share > 0 && p->full > 0) {
-            /* the parking effort's cap: the patches' sliding moments through the rack (car N m) at most the share of the
-               range the calibration chose; their twists' caps scaled down alike (a spring, then the slide, lower) */
-            float slide = 0, allow = p->still_share * p->full / ((p->strength > 0 ? p->strength : 1.0f) * (fabsf(p->out_gain) > 0 ? fabsf(p->out_gain) : 1.0f));
-            int i;
-            for (i = 0; i < 2; i++) slide += fabsf(at->tw[i].k * at->tw[i].cap * at->tw[i].n_axis * at->tw[i].r);
-            if (slide > allow) {
-                float f = allow / slide;
-                for (i = 0; i < 2; i++) {
-                    tw_cap[i] = at->tw[i];
-                    tw_cap[i].cap *= f;
-                }
-                tw_use = tw_cap;
-            }
-        }
-        if (p->k_c > 0 && p->d_c > 0) {
-            p->tr.coupling = coupled(p, tw_use, base, u, k_u, ur, c_u, w->u_f, rate, (float)dt, p->ps_scale);
-            p->tr.damping = p->damping * rate;
-            T = p->tr.damping + p->tr.coupling;
-        } else {
-            /* no level to make the coupling from: the car on the wheel itself, the stiffness's lag given back */
-            int i;
-            float car = base + k_u * (w->u_f - u) + c_u * (rate - ur) + (k_u > 0 ? k_u * p->tau : 0.0f) * rate;
-            for (i = 0; i < 2; i++) {
-                if (!at || !(at->tw[i].k > 0)) {
-                    p->psi[i] = 0;
-                    continue;
-                }
-                car -= twist_step(&at->tw[i], rate * at->tw[i].du * at->tw[i].n_axis + at->tw[i].body, (float)dt, &p->psi[i]) * at->tw[i].n_axis *
-                       at->tw[i].r;
-            }
-            T = p->ps_scale * car + p->damping * rate;
-            p->tr.coupling = p->ps_scale * car;
-            p->tr.damping = p->damping * rate;
-            p->u_r = w->u_f;
-        }
-        {
-            /* the level's noise from the axis's: the coupling's and the column's damping on the rate's, the coupling's
-               spring on the position's; the dead zone is filled over three times it */
-            float per = p->full > 0 ? fabsf(p->out_gain) * (p->strength > 0 ? p->strength : 1.0f) / p->full : 0.0f;
-            float sr = rate_noise(w->noise, w->t_rate, (float)dt), su = w->noise * sqrtf(a / (2.0f - a)), D = p->d_c + p->damping;
-            w->ramp = 3.0f * per * sqrtf(D * D * sr * sr + p->k_c * p->k_c * su * su);
-        }
-        p->u_prev = u_live;
-        p->have_prev = 1;
-        p->tr.u_f = w->u_f, p->tr.u_ext = p->u_ext, p->tr.rate = rate;
+        T = loop_closed(p, at, &v, dt, u_live);
     } else {
-        p->ps_scale = power_scale(p, total, speed, lost);
-        T = p->ps_scale * total;
+        p->ps_scale = power_scale(p, v.total, v.speed, v.assist_lost);
+        T = p->ps_scale * v.total;
         p->tr.coupling = T;
         p->tr.u_f = p->tr.u_ext = p->tr.rate = 0;
         p->have_prev = 0;
@@ -1332,56 +1431,26 @@ float ffbp_tick(FfbPlayer *p, double dt, int have_u, float u_live) {
     if (p->gain < p->target) p->gain = p->gain + (float)dt / 0.1f > p->target ? p->target : p->gain + (float)dt / 0.1f;
     else if (p->gain > p->target) p->gain = p->gain - (float)dt / 0.1f < p->target ? p->target : p->gain - (float)dt / 0.1f;
     out = p->gain * y + p->mimic;
-    /* the soft stop at the car's rotation: past the full command, a spring towards the inside and a damper on the
-       wheel's own rate there, both ways (the way back damped too: no rebound); the position through the rate's filter */
-    p->stop_level = 0;
-    if (p->stop_on && p->ext) {
-        float ue = p->live && have_u ? p->wcs.ue_f : p->u_ext;
-        float e = ue > 1.0f ? ue - 1.0f : ue < -1.0f ? ue + 1.0f : 0.0f, er = p->have_ext && dt > 0 ? (float)((ue - p->ext_prev) / dt) : 0.0f, s;
-        p->ext_prev = ue;
-        p->have_ext = 1;
-        if (e != 0) {
-            s = p->stop_k * e + p->stop_d * er;
-            s = s > 1.0f ? 1.0f : s < -1.0f ? -1.0f : s;
-            p->stop_level = p->sign * p->gain * s;
-            out += p->stop_level;
-        }
-    } else {
-        p->have_ext = 0;
-    }
+    out = soft_stop(p, out, dt, have_u);
     /* the game's gain (FFB Gain, its force slider) on every force of the game, carried by the level: the device's own
-       gain is at full (ffb.c), so that the slider acts alike on any firmware (30 November 2026: before, the device's
-       gain carried it and the wheel's own corrections below were divided by it; on a firmware that takes DirectInput's
-       gain and does nothing with it, the PXN tester's, the dead zone's fill reached half the wheel's force at 2 % and
-       the wheel swung and knocked, harder at 2 % than at 100 %) */
+       gain is at full (ffb.c), so that the slider acts alike on any firmware (if the device's gain carried it, the
+       wheel's own corrections below would be divided by it; on a firmware that takes DirectInput's gain and does
+       nothing with it, the PXN tester's, the dead zone's fill reached half the wheel's force at 2 % and the wheel swung
+       and knocked, harder at 2 % than at 100 %) */
     p->tr.fade = p->gain, p->tr.mimic = p->mimic, p->tr.stop = p->stop_level;
     {
         float g = p->dev_gain > 0 && p->dev_gain < 1.0f ? p->dev_gain : 1.0f;
         out *= g;
         p->tr.scaled = out;
     }
-    /* its software's effects taken off (FfbWheelCal: the calibration's, its software left as it is): its centring spring
-       cancelled and the part of its damping past the column's taken off, on the axis's filtered position and rate, whole
-       whatever FFB Gain (they are its own, not the game's) but within half the slider's share of the wheel's force (as
-       before, when the device's gain scaled it), faded with the force */
-    p->comp_level = 0;
-    if (!p->rule0 && p->live && have_u && (p->wcs.c.sw_spring > 0 || p->wcs.c.damp_comp > 0)) {
-        FfbWheelCalState *w = &p->wcs;
-        float sc = w->scale > 0 ? w->scale : 1.0f, ua = w->ue_f / sc, ra = dt > 0 ? (float)((w->ue_f - w->ue_prev) / dt) / sc : 0.0f, c;
-        float g = p->dev_gain > 0 && p->dev_gain < 1.0f ? p->dev_gain : 1.0f;
-        c = -(w->c.sw_spring * ua + w->c.damp_comp * ra);
-        /* at most half the slider's share of the wheel's force */
-        c = clampf(c, -0.5f * g, 0.5f * g);
-        p->comp_level = p->sign * p->gain * c;
-        out += p->comp_level;
-    }
+    out = software_effects_off(p, out, dt, have_u);
     p->tr.comp = p->comp_level;
     p->tr.ramp = p->wcs.ramp, p->tr.noise = p->wcs.noise;
     p->wcs.ue_prev = p->wcs.ue_f;
     /* the wheel brought to the target response: its own filter's lead and its resonance's cut, then its static curve
        inverted and its dead zone filled (ffbp_target) */
     if (p->rule0) {
-        /* the rule of 29 November 2026 (the comparisons): the minimum force on the car's level alone, nothing else */
+        /* the rule (the comparisons): the minimum force on the car's level alone, nothing else */
         float g = p->dev_gain > 0 && p->dev_gain < 1.0f ? p->dev_gain : 1.0f;
         out = ffbm_min_force(p->gain * y, p->min_force) + p->mimic + p->stop_level;
         out = g * (out > 1.0f ? 1.0f : out < -1.0f ? -1.0f : out);
@@ -1390,36 +1459,7 @@ float ffbp_tick(FfbPlayer *p, double dt, int have_u, float u_live) {
     }
     out = target_dynamic(&p->wcs, out, (float)dt);
     p->tr.shaped = out;
-    {
-        /* its dead zone and its curve on the level sent, which is the force asked of its drive (the game's gain in it):
-           what the PID's rule gave its drive before, when the device's gain carried the slider and the level was made
-           for it (its curve inverted on the force asked, the fill of its dead zone the slider's share of its whole, half
-           the slider's force at most; the fill's width the level's noise at the game's full force), now whatever its
-           firmware does with a gain. A dead zone past half the slider's force (30 November 2026: the PXN tester's
-           minimum force at 29 % on a direct drive, his slider at 10 %) is held there, as before, and is then no longer
-           its drive's own (a drive with that dead zone would get nothing of the game's force at that slider either way):
-           its fill grows with the force it fills (its width its own size: the force near the centre at most doubled)
-           instead of a step of the slider's whole force at each crossing of the centre, which knocked */
-        FfbWheelCal c = p->wcs.c;
-        float g = p->dev_gain > 0 && p->dev_gain < 1.0f ? p->dev_gain : 1.0f, cap = (p->strength > 0 && p->strength < 1.0f ? p->strength : 1.0f) * g,
-              ramp = p->wcs.ramp > 0.001f ? p->wcs.ramp : 0.001f;
-        if (!(c.dead > 0)) c.dead = p->min_force;
-        if (c.dead > 0.5f * g) {
-            c.dead = 0.5f * g;
-            if (ramp < 0.5f) ramp = 0.5f;
-        }
-        out = out > cap ? cap : out < -cap ? -cap : out;
-        p->tr.capped = out;
-        if (g < 1.0f && (c.curve[0] > 0 || c.curve[4] > 0)) {
-            FfbWheelCal cc = c;
-            cc.dead = 0;
-            out = ffbm_linearise(out, &cc, 0.001f);
-            if (c.dead > 0) out = g * ffbm_linearise(out / g, &(FfbWheelCal){.dead = c.dead / g}, ramp);
-        } else {
-            if (g < 1.0f && c.dead > 0) c.dead /= g;
-            out = g * ffbm_linearise(out / g, &c, ramp);
-        }
-    }
+    out = drive_shape(p, out);
     out = out > 1.0f ? 1.0f : out < -1.0f ? -1.0f : out;
     p->tr.out = out;
     return out;

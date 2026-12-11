@@ -1,4 +1,5 @@
-# SPDX-License-Identifier: GPL-3.0-or-later
+# SPDX-License-Identifier: MPL-2.0
+# Copyright (c) 2026 retromodding90 and the Open-rFactor contributors
 """Builds and runs the fuzz targets of the readers a downloaded file goes through (tools/filefuzz/filefuzz.c), without
 any file of the game.
 
@@ -27,7 +28,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(os.path.dirname(HERE))
 GAME = os.path.join(REPO, "game")
 READERS = ["mas.c", "gmt.c", "gmtcrypt.c", "image.c", "jpeg.c", "png.c", "sndfmt.c", "asm.c", "d3dxdxt.c", "common.c", "simmath.c",
-           "themestore.c", "netwire.c", "nethash.c", "netproto.c", "netzip.c", "srvnote.c"]
+           "simmath_trig.c", "themestore.c", "netwire.c", "nethash.c", "netproto.c", "netzip.c", "srvnote.c"]
 WHOLE = ["whole_track.c", "whole_ai.c", "whole_cockpit.c", "whole_hlsl.c"]
 ZLIB = ["adler32.c", "crc32.c", "inffast.c", "inflate.c", "inftrees.c", "zutil.c"]
 UPDATE, UPDATE_FLAGS = [], []

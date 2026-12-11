@@ -1,13 +1,5 @@
-/* SPDX-License-Identifier: GPL-3.0-or-later */
-#include "texcache.h"
-
-#include "image.h"
-#include "mas.h"
-#include "plat.h"
-
-#include <strings.h>
-#include <zlib.h>
-
+/* SPDX-License-Identifier: MPL-2.0 */
+/* Copyright (c) 2026 retromodding90 and the Open-rFactor contributors */
 /* See texcache.h. Files of ux0:data/rfvita/cache/textures/:
    - index.bin: every file looked into (path, size and dates as its folder's listing gave them) and, for each large
      texture found in it, where it is in the file, its sides before and after the cap and the state of its entry;
@@ -16,6 +8,17 @@
    - wanted.txt: textures a load met that the index does not know, one a line, looked into at the next start.
    Nothing here is trusted: an entry that does not hold together (header, sizes, CRC of the texels) is ignored, the
    load reads the game's file as before and the entry is made again at the next start. */
+#include "texcache.h"
+
+#include "byteorder.h"
+#include "common.h"
+#include "fsutil.h"
+#include "image.h"
+#include "mas.h"
+#include "plat.h"
+
+#include <strings.h>
+#include <zlib.h>
 
 /* A file smaller than this is not worth an entry: the load reads it whole and caps it in memory. */
 #define TC_MIN_BYTES (128u << 10)
@@ -95,21 +98,8 @@ static struct {
 static uint64_t g_noted[64];
 static int g_noted_n;
 
-static int ends_ci(const char *s, const char *ext) {
-    size_t n = strlen(s), m = strlen(ext);
-    return n >= m && strcasecmp(s + n - m, ext) == 0;
-}
-
 static int tex_ext(const char *name) {
-    return ends_ci(name, ".dds") || ends_ci(name, ".tga") || ends_ci(name, ".bmp");
-}
-
-static const char *base_of(const char *path) {
-    const char *b = path, *p;
-    for (p = path; *p; p++) {
-        if (*p == '/' || *p == '\\') b = p + 1;
-    }
-    return b;
+    return str_ends_ci(name, ".dds") || str_ends_ci(name, ".tga") || str_ends_ci(name, ".bmp");
 }
 
 /* Paths are compared without case and with either separator: the scan and a car's window do not write them alike. */
@@ -237,22 +227,6 @@ static void job_added(void) {
 
 #define TC_HEAD 76u
 
-static void put32(uint8_t *p, uint32_t v) {
-    p[0] = (uint8_t)v;
-    p[1] = (uint8_t)(v >> 8);
-    p[2] = (uint8_t)(v >> 16);
-    p[3] = (uint8_t)(v >> 24);
-}
-
-static void put64(uint8_t *p, uint64_t v) {
-    put32(p, (uint32_t)v);
-    put32(p + 4, (uint32_t)(v >> 32));
-}
-
-static uint32_t get32(const uint8_t *p) {
-    return (uint32_t)p[0] | ((uint32_t)p[1] << 8) | ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24);
-}
-
 /* The header of an entry (TC_HEAD bytes, then the path and the member's name): everything the key is made of, then
    the sizes and the CRC of the texels. The payload's fields (56..71) are left to the caller. */
 static size_t head_make(const LdJob *lj, const char *path, const char *member, uint8_t *out, size_t cap) {
@@ -260,16 +234,16 @@ static size_t head_make(const LdJob *lj, const char *path, const char *member, u
     if (TC_HEAD + pn + mn > cap) return 0;
     memset(out, 0, TC_HEAD);
     memcpy(out, "RFVTEX1", 8);
-    put32(out + 8, TEXCACHE_VERSION);
-    put32(out + 12, lj->type);
-    put32(out + 16, (uint32_t)g_cap);
-    put32(out + 20, lj->ow);
-    put32(out + 24, lj->oh);
-    put32(out + 28, lj->key);
-    put64(out + 32, lj->src_size);
-    put64(out + 40, lj->src_mtime);
-    put32(out + 48, lj->offset);
-    put32(out + 52, lj->unpacked);
+    write_le32(out + 8, TEXCACHE_VERSION);
+    write_le32(out + 12, lj->type);
+    write_le32(out + 16, (uint32_t)g_cap);
+    write_le32(out + 20, lj->ow);
+    write_le32(out + 24, lj->oh);
+    write_le32(out + 28, lj->key);
+    write_le64(out + 32, lj->src_size);
+    write_le64(out + 40, lj->src_mtime);
+    write_le32(out + 48, lj->offset);
+    write_le32(out + 52, lj->unpacked);
     out[72] = (uint8_t)pn;
     out[73] = (uint8_t)(pn >> 8);
     out[74] = (uint8_t)mn;
@@ -360,14 +334,14 @@ static int index_parse(const uint8_t *data, size_t size, Idx *ix) {
     size_t need;
     memset(ix, 0, sizeof(*ix));
     if (size < 44 || memcmp(data, "RFVTIDX1", 8) != 0) return 0;
-    if (get32(data + 8) != TEXCACHE_VERSION || get32(data + 12) != (uint32_t)g_cap) return 0;
-    nc = get32(data + 16);
-    nj = get32(data + 20);
-    sn = get32(data + 24);
-    if (get32(data + 28) != sizeof(TcCont) || get32(data + 32) != sizeof(TcJob)) return 0;
+    if (read_le32(data + 8) != TEXCACHE_VERSION || read_le32(data + 12) != (uint32_t)g_cap) return 0;
+    nc = read_le32(data + 16);
+    nj = read_le32(data + 20);
+    sn = read_le32(data + 24);
+    if (read_le32(data + 28) != sizeof(TcCont) || read_le32(data + 32) != sizeof(TcJob)) return 0;
     need = 40 + (size_t)nc * sizeof(TcCont) + (size_t)nj * sizeof(TcJob) + sn + 4;
     if (need != size || nc > 1000000u || nj > 1000000u) return 0;
-    if (get32(data + size - 4) != (uint32_t)crc32(crc32(0L, Z_NULL, 0), data, (uInt)(size - 4))) return 0;
+    if (read_le32(data + size - 4) != (uint32_t)crc32(crc32(0L, Z_NULL, 0), data, (uInt)(size - 4))) return 0;
     ix->cont = xmalloc((size_t)(nc ? nc : 1) * sizeof(TcCont));
     ix->job = xmalloc((size_t)(nj ? nj : 1) * sizeof(TcJob));
     ix->str = xmalloc(sn ? sn : 1);
@@ -418,13 +392,13 @@ static int index_save(void) {
     if (!out) return 0;
     memset(out, 0, 40);
     memcpy(out, "RFVTIDX1", 8);
-    put32(out + 8, TEXCACHE_VERSION);
-    put32(out + 12, (uint32_t)g_cap);
-    put32(out + 16, (uint32_t)g_ix.ncont);
-    put32(out + 20, (uint32_t)g_ix.njob);
-    put32(out + 24, g_ix.strn);
-    put32(out + 28, (uint32_t)sizeof(TcCont));
-    put32(out + 32, (uint32_t)sizeof(TcJob));
+    write_le32(out + 8, TEXCACHE_VERSION);
+    write_le32(out + 12, (uint32_t)g_cap);
+    write_le32(out + 16, (uint32_t)g_ix.ncont);
+    write_le32(out + 20, (uint32_t)g_ix.njob);
+    write_le32(out + 24, g_ix.strn);
+    write_le32(out + 28, (uint32_t)sizeof(TcCont));
+    write_le32(out + 32, (uint32_t)sizeof(TcJob));
     p = out + 40;
     memcpy(p, g_ix.cont, (size_t)g_ix.ncont * sizeof(TcCont));
     p += (size_t)g_ix.ncont * sizeof(TcCont);
@@ -432,7 +406,7 @@ static int index_save(void) {
     p += (size_t)g_ix.njob * sizeof(TcJob);
     memcpy(p, g_ix.str, g_ix.strn);
     p += g_ix.strn;
-    put32(p, (uint32_t)crc32(crc32(0L, Z_NULL, 0), out, (uInt)(size - 4)));
+    write_le32(p, (uint32_t)crc32(crc32(0L, Z_NULL, 0), out, (uInt)(size - 4)));
     index_path(path, sizeof(path));
     ok = write_file(path, out, size);
     free(out);
@@ -489,7 +463,7 @@ void texcache_scan_begin(void) {
 void texcache_scan_file(const char *path, const char *name, const FsStamp *st) {
     int mas;
     if (g_scan_closed || !path || !name || !st) return;
-    mas = ends_ci(name, ".mas");
+    mas = str_ends_ci(name, ".mas");
     if (!mas && !(tex_ext(name) && st->size >= TC_MIN_BYTES)) return;
     if (g_scan_n >= g_scan_cap) {
         g_scan_cap = g_scan_cap ? g_scan_cap * 2 : 1024;
@@ -519,7 +493,7 @@ static int classify(const char *name, const uint8_t *head, size_t got, size_t fu
     int w = 0, h = 0, mips = 0, k;
     size_t off = 0;
     if (got >= 128 && image_dds_format(head, full) != DDS_NONE) {
-        if (get32(head + 112) & 0x200u) return 0; /* a cube map: read by its own loader, never capped */
+        if (read_le32(head + 112) & 0x200u) return 0; /* a cube map: read by its own loader, never capped */
         if (!image_dds_size(head, full, &w, &h) || w > 65535 || h > 65535) return 0;
         job->w = (uint16_t)w;
         job->h = (uint16_t)h;
@@ -575,7 +549,7 @@ static int probe(const char *path, const FsStamp *st, unsigned flags) {
         TcJob job;
         memset(&job, 0, sizeof(job));
         if (fh && st->size >= 128 && st->size < 0xFFFFFFFFull && fs_pread(fh, head, sizeof(head), 0) &&
-            classify(base_of(path), head, sizeof(head), (size_t)st->size, &job)) {
+            classify(path_base(path), head, sizeof(head), (size_t)st->size, &job)) {
             job.cont = (uint32_t)c;
             job.member = pool_add(&g_ix.str, &g_ix.strn, &g_ix.strcap, "");
             job.stored = job.unpacked = (uint32_t)st->size;
@@ -718,11 +692,12 @@ static int convert(Worker *wk, int j) {
         if (ok) {
             /* image.c keeps the decoder's switches in globals: one picture at a time. */
             thread_sema_wait(&g_cv.pic_lock);
-            ok = image_decode_level(member[0] ? member : base_of(path), src, job->unpacked, 1, job->key, 0, g_cap, &img);
+            ok = image_decode_level(member[0] ? member : path_base(path), src, job->unpacked, 1, job->key, 0, g_cap,
+                                    &img);
             thread_sema_post(&g_cv.pic_lock);
             /* Whether the file has an alpha channel (a 32-bit BMP's is in its texels, which a load from the cache
                does not read): the entry's flag 2. */
-            if (ok && image_file_alpha(member[0] ? member : base_of(path), src, job->unpacked)) flags |= 2;
+            if (ok && image_file_alpha(member[0] ? member : path_base(path), src, job->unpacked)) flags |= 2;
         }
         free(src);
         if (ok && (img.width != job->ow || img.height != job->oh)) {
@@ -753,10 +728,10 @@ static int convert(Worker *wk, int j) {
         stored_n = raw_n;
     }
     memcpy(out, headbuf, head_n);
-    put32(out + 56, (uint32_t)raw_n);
-    put32(out + 60, (uint32_t)stored_n);
-    put32(out + 64, (uint32_t)flags);
-    put32(out + 68, (uint32_t)crc32(crc32(0L, Z_NULL, 0), raw, (uInt)raw_n));
+    write_le32(out + 56, (uint32_t)raw_n);
+    write_le32(out + 60, (uint32_t)stored_n);
+    write_le32(out + 64, (uint32_t)flags);
+    write_le32(out + 68, (uint32_t)crc32(crc32(0L, Z_NULL, 0), raw, (uInt)raw_n));
     free(raw);
     entry_path(&g_ix, job, file, sizeof(file));
     {
@@ -805,9 +780,9 @@ static void worker_main(void *arg) {
     free(wk->scratch);
 }
 
-/* What the entries still to make will take on the card: their bytes, less what deflate takes off them. Measured
-   over every car texture installed on 14 November 2026 (RallyWorld 4.0 included): 4 917 entries, 5.6 GiB of texels
-   and DDS levels kept in 1 513 MiB, 27 %. Counted at 40 %: the estimate is on the safe side. */
+/* What the entries still to make will take on the card: their bytes, less what deflate takes off them. Measured over
+   every car texture installed (RallyWorld 4.0 included): 4 917 entries, 5.6 GiB of texels and DDS levels kept in 1 513
+   MiB, 27 %. Counted at 40 %: the estimate is on the safe side. */
 static uint64_t estimate_bytes(const int *todo, int n) {
     uint64_t sum = 0;
     int i;
@@ -885,101 +860,94 @@ static void wanted_path(char *out, size_t cap) {
     snprintf(out, cap, "%s/wanted.txt", g_dir);
 }
 
-void texcache_startup(TexcacheFrame frame, void *ctx, void (*log)(const char *line), int test_stop, int test_kill, void (*kill)(void)) {
-    uint64_t t0 = thread_now_us(), t_conv = 0, last_frame = 0, last_save;
+/* The start-up's state: the old index, by path (oslot) and each file's textures as a chain (first, next), its files
+   seen (oseen); the files to look into (probe_at), the colour-key variants the loads asked (vars), the textures to
+   convert (todo) and their bytes to read; the counts of the log's lines; the progress shown. */
+typedef struct TexcacheStart {
     Idx old;
-    int *first = 0, *next = 0, *oslot = 0, ocap = 16, *probe_at = 0, probe_n = 0, probe_cap = 0;
-    unsigned char *oseen = 0;
-    VarReq *vars = 0;
-    int var_n = 0, var_cap = 0;
-    int have_old, i, j, kept = 0, dropped = 0, removed = 0, changed = 0, skipped = 0, wiped = 0, found = 0, looked = 0;
-    int *todo = 0, todo_n = 0, done_n = 0, failed_n = 0, no_room = 0, n_done_total = 0, probe_left = 0;
-    uint64_t cache_bytes = 0, need = 0, free_b = 0, total_b = 0, read_total = 0;
-    char line[400], wpath[240];
+    int *first, *next, *oslot, ocap, *probe_at, probe_n, probe_cap;
+    unsigned char *oseen;
+    VarReq *vars;
+    int var_n, var_cap;
+    int have_old, kept, dropped, removed, changed, skipped, wiped, found, looked, probe_left;
+    int *todo, todo_n;
+    uint64_t t0, read_total;
     TexcacheProgress pr;
-    uint8_t *wdata = 0;
-    size_t wsize = 0;
-    memset(&pr, 0, sizeof(pr));
-    memset(&old, 0, sizeof(old));
-    if (!g_use) {
-        scan_free();
-        snprintf(line, sizeof(line), "texture cache: off (~Texture Max Size %d, ~Texture Cache %d)%s", g_cap, g_use,
-                 g_cap > 0 ? ": the car textures are capped as they load" : ": the game's sizes");
-        if (log) log(line);
-        return;
+} TexcacheStart;
+
+/* The old index by path, and each file's textures as a chain; then the files the catalogue's scan listed under
+   GameData\Vehicles, kept when their stamp is the index's, and the old files the scan did not list: gone when
+   they were under GameData\Vehicles; one from elsewhere (a load asked for it) is kept while its stamp holds, and
+   looked into again otherwise. */
+static void startup_old_files(TexcacheStart *s) {
+    int i, j;
+    while (s->ocap < s->old.ncont * 2 + 16) s->ocap *= 2;
+    s->oslot = xmalloc((size_t)s->ocap * sizeof(int));
+    memset(s->oslot, 0, (size_t)s->ocap * sizeof(int));
+    s->first = xmalloc((size_t)(s->old.ncont + 1) * sizeof(int));
+    s->next = xmalloc((size_t)(s->old.njob + 1) * sizeof(int));
+    s->oseen = xmalloc((size_t)s->old.ncont + 1);
+    memset(s->oseen, 0, (size_t)s->old.ncont + 1);
+    for (i = 0; i < s->old.ncont; i++) {
+        unsigned at =
+            (unsigned)hash_norm(14695981039346656037ull, s->old.str + s->old.cont[i].path) & (unsigned)(s->ocap - 1);
+        while (s->oslot[at]) at = (at + 1) & (unsigned)(s->ocap - 1);
+        s->oslot[at] = i + 1;
+        s->first[i] = -1;
     }
-    make_dirs(g_dir);
-    idx_free(&g_ix);
-    have_old = index_load(&old);
-    if (!have_old) {
-        /* No index of this version and cap: whatever entries are there cannot be told apart. */
-        wiped = wipe_entries();
-        changed = 1;
-    }
-    /* The old index by path, and each file's textures as a chain. */
-    while (ocap < old.ncont * 2 + 16) ocap *= 2;
-    oslot = xmalloc((size_t)ocap * sizeof(int));
-    memset(oslot, 0, (size_t)ocap * sizeof(int));
-    first = xmalloc((size_t)(old.ncont + 1) * sizeof(int));
-    next = xmalloc((size_t)(old.njob + 1) * sizeof(int));
-    oseen = xmalloc((size_t)old.ncont + 1);
-    memset(oseen, 0, (size_t)old.ncont + 1);
-    for (i = 0; i < old.ncont; i++) {
-        unsigned at = (unsigned)hash_norm(14695981039346656037ull, old.str + old.cont[i].path) & (unsigned)(ocap - 1);
-        while (oslot[at]) at = (at + 1) & (unsigned)(ocap - 1);
-        oslot[at] = i + 1;
-        first[i] = -1;
-    }
-    for (j = old.njob - 1; j >= 0; j--) {
-        next[j] = first[old.job[j].cont];
-        first[old.job[j].cont] = j;
+    for (j = s->old.njob - 1; j >= 0; j--) {
+        s->next[j] = s->first[s->old.job[j].cont];
+        s->first[s->old.job[j].cont] = j;
     }
     /* The files the catalogue's scan listed under GameData\Vehicles: kept when their stamp is the index's. */
     for (i = 0; i < g_scan_n; i++) {
         const char *path = g_scan_str + g_scan[i].path;
-        int oc = find_old(&old, oslot, ocap, path);
-        if (oc >= 0 && !oseen[oc] && stamp_eq(&old.cont[oc].st, &g_scan[i].st)) {
-            keep_old(&old, oc, first, next);
-            oseen[oc] = 1;
-            kept++;
+        int oc = find_old(&s->old, s->oslot, s->ocap, path);
+        if (oc >= 0 && !s->oseen[oc] && stamp_eq(&s->old.cont[oc].st, &g_scan[i].st)) {
+            keep_old(&s->old, oc, s->first, s->next);
+            s->oseen[oc] = 1;
+            s->kept++;
             continue;
         }
-        if (oc >= 0 && !oseen[oc]) {
-            removed += drop_old(&old, oc, first, next);
-            oseen[oc] = 1;
-            dropped++;
+        if (oc >= 0 && !s->oseen[oc]) {
+            s->removed += drop_old(&s->old, oc, s->first, s->next);
+            s->oseen[oc] = 1;
+            s->dropped++;
         }
-        if (probe_n >= probe_cap) {
-            probe_cap = probe_cap ? probe_cap * 2 : 256;
-            probe_at = xrealloc(probe_at, (size_t)probe_cap * sizeof(int));
+        if (s->probe_n >= s->probe_cap) {
+            s->probe_cap = s->probe_cap ? s->probe_cap * 2 : 256;
+            s->probe_at = xrealloc(s->probe_at, (size_t)s->probe_cap * sizeof(int));
         }
-        probe_at[probe_n++] = i;
+        s->probe_at[s->probe_n++] = i;
     }
     /* Old files the scan did not list: gone when they were under GameData\Vehicles; one from elsewhere (a load asked
        for it) is kept while its stamp holds, and looked into again otherwise. */
-    for (i = 0; i < old.ncont; i++) {
-        const char *path = old.str + old.cont[i].path;
+    for (i = 0; i < s->old.ncont; i++) {
+        const char *path = s->old.str + s->old.cont[i].path;
         FsStamp st;
-        if (oseen[i]) continue;
-        if ((old.cont[i].flags & TC_OUTSIDE) && fs_stamp(path, &st)) {
-            if (stamp_eq(&st, &old.cont[i].st)) {
-                keep_old(&old, i, first, next);
-                kept++;
+        if (s->oseen[i]) continue;
+        if ((s->old.cont[i].flags & TC_OUTSIDE) && fs_stamp(path, &st)) {
+            if (stamp_eq(&st, &s->old.cont[i].st)) {
+                keep_old(&s->old, i, s->first, s->next);
+                s->kept++;
                 continue;
             }
-            removed += drop_old(&old, i, first, next);
-            dropped++;
-            cont_add(&g_ix, path, &st, old.cont[i].flags | 0x80000000u); /* marked: looked into below */
+            s->removed += drop_old(&s->old, i, s->first, s->next);
+            s->dropped++;
+            cont_add(&g_ix, path, &st, s->old.cont[i].flags | 0x80000000u); /* marked: looked into below */
             continue;
         }
-        removed += drop_old(&old, i, first, next);
-        dropped++;
+        s->removed += drop_old(&s->old, i, s->first, s->next);
+        s->dropped++;
     }
-    if (dropped) changed = 1;
-    slots_build();
-    /* What the loads asked for (wanted.txt): an entry that did not hold together is made again; a file from outside
-       GameData\Vehicles is looked into; a picture asked with another colour key gets an entry for that key. */
-    wanted_path(wpath, sizeof(wpath));
+    if (s->dropped) s->changed = 1;
+}
+
+/* What the loads asked for (wanted.txt): an entry that did not hold together is made again; a file from outside
+   GameData\Vehicles is looked into; a picture asked with another colour key gets an entry for that key. */
+static void startup_wanted(TexcacheStart *s, const char *wpath) {
+    uint8_t *wdata = 0;
+    size_t wsize = 0;
     if (read_file(wpath, &wdata, &wsize) && wdata) {
         char *p = (char *)wdata, *end = (char *)wdata + wsize;
         while (p < end) {
@@ -987,7 +955,7 @@ void texcache_startup(TexcacheFrame frame, void *ctx, void (*log)(const char *li
             if (nl) *nl = 0;
             bar1 = strchr(p, '|');
             bar2 = bar1 ? strchr(bar1 + 1, '|') : 0;
-            if (bar1 && bar2 && bar1 > p && (size_t)(bar1 - p) < sizeof(vars[0].path) && (size_t)(bar2 - bar1) <= sizeof(vars[0].member)) {
+            if (bar1 && bar2 && bar1 > p && (size_t)(bar1 - p) < sizeof(s->vars[0].path) && (size_t)(bar2 - bar1) <= sizeof(s->vars[0].member)) {
                 uint32_t key = (uint32_t)strtoul(bar2 + 1, 0, 16);
                 int at;
                 *bar1 = 0;
@@ -997,22 +965,22 @@ void texcache_startup(TexcacheFrame frame, void *ctx, void (*log)(const char *li
                     if (g_ix.job[at].state == TJ_DONE) {
                         char file[PATH_CAP];
                         entry_path(&g_ix, &g_ix.job[at], file, sizeof(file));
-                        removed += fs_remove(file);
+                        s->removed += fs_remove(file);
                     }
                     g_ix.job[at].state = TJ_PENDING;
                     g_ix.job[at].file_bytes = 0;
-                    changed = 1;
+                    s->changed = 1;
                 } else {
-                    if (var_n >= var_cap) {
-                        var_cap = var_cap ? var_cap * 2 : 16;
-                        vars = xrealloc(vars, (size_t)var_cap * sizeof(VarReq));
+                    if (s->var_n >= s->var_cap) {
+                        s->var_cap = s->var_cap ? s->var_cap * 2 : 16;
+                        s->vars = xrealloc(s->vars, (size_t)s->var_cap * sizeof(VarReq));
                     }
-                    str_copy(vars[var_n].path, sizeof(vars[0].path), p);
-                    str_copy(vars[var_n].member, sizeof(vars[0].member), bar1 + 1);
-                    vars[var_n++].key = key;
+                    str_copy(s->vars[s->var_n].path, sizeof(s->vars[0].path), p);
+                    str_copy(s->vars[s->var_n].member, sizeof(s->vars[0].member), bar1 + 1);
+                    s->vars[s->var_n++].key = key;
                     if (!under_vehicles(p) && !cont_known(p)) {
                         FsStamp st;
-                        if (fs_stamp(p, &st)) cont_add(&g_ix, p, &st, TC_OUTSIDE | 0x80000000u | (ends_ci(p, ".mas") ? TC_MAS : 0u));
+                        if (fs_stamp(p, &st)) cont_add(&g_ix, p, &st, TC_OUTSIDE | 0x80000000u | (str_ends_ci(p, ".mas") ? TC_MAS : 0u));
                     }
                 }
             }
@@ -1021,9 +989,15 @@ void texcache_startup(TexcacheFrame frame, void *ctx, void (*log)(const char *li
         }
     }
     free(wdata);
-    /* Looking into what is new or changed (phase 0). The marked files from elsewhere first: they are few. */
-    pr.phase = 0;
-    pr.total = probe_n;
+}
+
+/* Looking into what is new or changed (phase 0). The marked files from elsewhere first: they are few. The player
+   may skip it (frame); the rest is left for the next start. */
+static void startup_probe(TexcacheStart *s, TexcacheFrame frame, void *ctx) {
+    uint64_t last_frame = 0;
+    int i;
+    s->pr.phase = 0;
+    s->pr.total = s->probe_n;
     {
         int nc = g_ix.ncont;
         for (i = 0; i < nc; i++) {
@@ -1034,176 +1008,206 @@ void texcache_startup(TexcacheFrame frame, void *ctx, void (*log)(const char *li
                 str_copy(path, sizeof(path), g_ix.str + g_ix.cont[i].path);
                 /* The marked record becomes an empty file of no use; the real one is added by probe(). */
                 g_ix.cont[i].flags = flags | 0x40000000u;
-                found += probe(path, &st, flags);
-                looked++;
-                changed = 1;
+                s->found += probe(path, &st, flags);
+                s->looked++;
+                s->changed = 1;
             }
         }
     }
-    for (i = 0; i < probe_n && !skipped; i++) {
+    for (i = 0; i < s->probe_n && !s->skipped; i++) {
         uint64_t now = thread_now_us();
         if (frame && now - last_frame > 150000u) {
-            pr.done = i;
-            pr.elapsed_s = (unsigned)((now - t0) / 1000000u);
-            pr.left_s = -1;
-            if (frame(ctx, &pr)) {
-                skipped = 1;
+            s->pr.done = i;
+            s->pr.elapsed_s = (unsigned)((now - s->t0) / 1000000u);
+            s->pr.left_s = -1;
+            if (frame(ctx, &s->pr)) {
+                s->skipped = 1;
                 break;
             }
             last_frame = thread_now_us();
         }
-        found += probe(g_scan_str + g_scan[probe_at[i]].path, &g_scan[probe_at[i]].st, g_scan[probe_at[i]].mas ? TC_MAS : 0u);
-        looked++;
-        changed = 1;
+        s->found += probe(g_scan_str + g_scan[s->probe_at[i]].path, &g_scan[s->probe_at[i]].st,
+                          g_scan[s->probe_at[i]].mas ? TC_MAS : 0u);
+        s->looked++;
+        s->changed = 1;
     }
-    probe_left = probe_n - i;
-    /* Colour-key variants asked by the loads, now that their files are known. */
-    for (i = 0; i < var_n; i++) {
+    s->probe_left = s->probe_n - i;
+}
+
+/* Colour-key variants asked by the loads, now that their files are known. */
+static void startup_variants(TexcacheStart *s) {
+    int i;
+    for (i = 0; i < s->var_n; i++) {
         int base;
-        if (!vars[i].key || job_find(vars[i].path, vars[i].member, vars[i].key) >= 0) continue;
-        base = job_find(vars[i].path, vars[i].member, 0);
+        if (!s->vars[i].key || job_find(s->vars[i].path, s->vars[i].member, s->vars[i].key) >= 0) continue;
+        base = job_find(s->vars[i].path, s->vars[i].member, 0);
         if (base >= 0 && g_ix.job[base].type == TT_PIC) {
             TcJob job = g_ix.job[base];
-            job.key = vars[i].key;
+            job.key = s->vars[i].key;
             job.state = TJ_PENDING;
             job.file_bytes = 0;
             *job_add(&g_ix) = job;
             job_added();
-            changed = 1;
+            s->changed = 1;
         }
     }
-    free(vars);
-    {
-        /* Records left empty above are taken out (their path stays in the strings: a few bytes). */
-        int out = 0, *map = xmalloc((size_t)(g_ix.ncont + 1) * sizeof(int));
-        for (i = 0; i < g_ix.ncont; i++) {
-            map[i] = (g_ix.cont[i].flags & 0x40000000u) ? -1 : out;
-            if (map[i] >= 0) g_ix.cont[out++] = g_ix.cont[i];
-        }
-        g_ix.ncont = out;
-        for (j = 0; j < g_ix.njob; j++) g_ix.job[j].cont = (uint32_t)map[g_ix.job[j].cont];
-        free(map);
+    free(s->vars);
+}
+
+/* Records left empty above are taken out (their path stays in the strings: a few bytes). */
+static void startup_empty_records(void) {
+    int i, j;
+    int out = 0, *map = xmalloc((size_t)(g_ix.ncont + 1) * sizeof(int));
+    for (i = 0; i < g_ix.ncont; i++) {
+        map[i] = (g_ix.cont[i].flags & 0x40000000u) ? -1 : out;
+        if (map[i] >= 0) g_ix.cont[out++] = g_ix.cont[i];
     }
-    if (changed) index_save();
-    fs_remove(wpath);
-    /* What is still to convert. */
-    todo = xmalloc((size_t)(g_ix.njob + 1) * sizeof(int));
+    g_ix.ncont = out;
+    for (j = 0; j < g_ix.njob; j++) g_ix.job[j].cont = (uint32_t)map[g_ix.job[j].cont];
+    free(map);
+}
+
+/* What is still to convert, and the log's lines of the look into the files. */
+static void startup_todo(TexcacheStart *s, void (*log)(const char *line)) {
+    char line[400];
+    int j;
+    s->todo = xmalloc((size_t)(g_ix.njob + 1) * sizeof(int));
     for (j = 0; j < g_ix.njob; j++) {
         if (g_ix.job[j].state == TJ_PENDING) {
-            todo[todo_n++] = j;
-            read_total += job_read_bytes(&g_ix.job[j]);
+            s->todo[s->todo_n++] = j;
+            s->read_total += job_read_bytes(&g_ix.job[j]);
         }
     }
     snprintf(line, sizeof(line),
              "texture cache: cap %d, %d files and archives listed, %d as in the index, %d new or changed looked into in %u ms (%d left "
              "for the next start), %d large textures found in them; index: %d files, %d textures, %d to convert%s",
-             g_cap, g_scan_n, kept, looked, (unsigned)((thread_now_us() - t0) / 1000u), probe_left, found, g_ix.ncont, g_ix.njob, todo_n, have_old ? "" : wiped ? "; no usable index: old entries removed" : "; no index yet");
+             g_cap, g_scan_n, s->kept, s->looked, (unsigned)((thread_now_us() - s->t0) / 1000u), s->probe_left, s->found, g_ix.ncont, g_ix.njob, s->todo_n, s->have_old ? "" : s->wiped ? "; no usable index: old entries removed" : "; no index yet");
     if (log) log(line);
-    if (dropped || removed) {
-        snprintf(line, sizeof(line), "texture cache: %d files changed or gone since the index, %d entries removed", dropped, removed);
+    if (s->dropped || s->removed) {
+        snprintf(line, sizeof(line), "texture cache: %d files changed or gone since the index, %d entries removed", s->dropped, s->removed);
         if (log) log(line);
     }
-    if (todo_n > 0 && !skipped) {
-        need = estimate_bytes(todo, todo_n);
-        if (g_test_free) {
-            free_b = g_test_free;
-            total_b = g_test_free;
+}
+
+/* The room on the card for what is to convert. 0 when there is not enough: then nothing is converted (the textures
+   capped as they load), the player told until he goes on. */
+static int startup_room(TexcacheStart *s, TexcacheFrame frame, void *ctx, void (*log)(const char *line)) {
+    uint64_t need = 0, free_b = 0, total_b = 0;
+    int no_room = 0;
+    char line[400];
+    if (!(s->todo_n > 0 && !s->skipped)) return 1;
+    need = estimate_bytes(s->todo, s->todo_n);
+    if (g_test_free) {
+        free_b = g_test_free;
+        total_b = g_test_free;
+    }
+    if (g_test_free || fs_space(g_dir, &free_b, &total_b)) {
+        snprintf(line, sizeof(line), "texture cache: %d textures to convert, about %u MiB to write; the card has %u MiB free of %u", s->todo_n,
+                 (unsigned)(need >> 20), (unsigned)(free_b >> 20), (unsigned)(total_b >> 20));
+        if (log) log(line);
+        if (free_b < need + TC_SPACE_MARGIN) no_room = 1;
+    } else {
+        snprintf(line, sizeof(line), "texture cache: %d textures to convert, about %u MiB to write; the system does not tell the card's free room",
+                 s->todo_n, (unsigned)(need >> 20));
+        if (log) log(line);
+        free_b = 0;
+    }
+    if (!no_room) return 1;
+    snprintf(line, sizeof(line),
+             "texture cache: NOT ENOUGH ROOM on the card: %u MiB needed (and %u MiB kept free), %u MiB free; nothing converted, the "
+             "textures are capped as they load",
+             (unsigned)(need >> 20), (unsigned)(TC_SPACE_MARGIN >> 20), (unsigned)(free_b >> 20));
+    if (log) log(line);
+    s->pr.phase = 2;
+    s->pr.need_bytes = need + TC_SPACE_MARGIN;
+    s->pr.free_bytes = free_b;
+    s->pr.total = s->todo_n;
+    while (frame && !frame(ctx, &s->pr)) thread_sleep_us(50000);
+    return 0;
+}
+
+/* The conversion on TC_WORKERS threads, the progress shown, the index saved now and then; stopped by the player,
+   the test words or a full card. */
+static void startup_convert(TexcacheStart *s, TexcacheFrame frame, void *ctx, void (*log)(const char *line),
+                            int test_stop, int test_kill, void (*kill)(void)) {
+    uint64_t t_conv, last_save;
+    int i, done_n, failed_n;
+    char line[400];
+    Worker wk[TC_WORKERS];
+    int started = 0, full = 0;
+    memset(&g_cv, 0, sizeof(g_cv));
+    memset(wk, 0, sizeof(wk));
+    g_cv.todo = s->todo;
+    g_cv.total = s->todo_n;
+    thread_sema_create(&g_cv.pic_lock, "rfv_tc_pic", 1);
+    thread_sema_create(&g_cv.dir_lock, "rfv_tc_dir", 1);
+    t_conv = thread_now_us();
+    last_save = t_conv;
+    for (i = 0; i < TC_WORKERS; i++) {
+        if (thread_create(&wk[i].th, "rfv_texcache", worker_main, &wk[i], i, 256 * 1024) == 0) started++;
+    }
+    s->pr.phase = 1;
+    s->pr.total = s->todo_n;
+    while (started) {
+        uint64_t now, rd;
+        int d = __atomic_load_n(&g_cv.done, __ATOMIC_RELAXED);
+        if (d >= s->todo_n) break;
+        thread_sleep_us(100000);
+        now = thread_now_us();
+        rd = __atomic_load_n(&g_cv.read_bytes, __ATOMIC_RELAXED);
+        s->pr.done = d;
+        s->pr.failed = __atomic_load_n(&g_cv.failed, __ATOMIC_RELAXED);
+        s->pr.read_bytes = rd;
+        s->pr.written_bytes = __atomic_load_n(&g_cv.written_bytes, __ATOMIC_RELAXED);
+        s->pr.elapsed_s = (unsigned)((now - t_conv) / 1000000u);
+        /* The time left by the bytes still to read from the card, at the speed so far (after a few seconds). */
+        s->pr.left_s = (now - t_conv > 3000000u && rd > 0 && s->read_total > rd)
+                        ? (int)((double)(now - t_conv) / 1e6 * (double)(s->read_total - rd) / (double)rd) + 1
+                        : (s->read_total <= rd ? 0 : -1);
+        if (frame && frame(ctx, &s->pr)) {
+            s->skipped = 1;
+            break;
         }
-        if (g_test_free || fs_space(g_dir, &free_b, &total_b)) {
-            snprintf(line, sizeof(line), "texture cache: %d textures to convert, about %u MiB to write; the card has %u MiB free of %u", todo_n,
-                     (unsigned)(need >> 20), (unsigned)(free_b >> 20), (unsigned)(total_b >> 20));
-            if (log) log(line);
-            if (free_b < need + TC_SPACE_MARGIN) no_room = 1;
-        } else {
-            snprintf(line, sizeof(line), "texture cache: %d textures to convert, about %u MiB to write; the system does not tell the card's free room",
-                     todo_n, (unsigned)(need >> 20));
-            if (log) log(line);
-            free_b = 0;
+        if (test_stop > 0 && d >= test_stop) {
+            s->skipped = 1;
+            break;
+        }
+        if (test_kill > 0 && d >= test_kill && kill) kill();
+        if (now - last_save > TC_SAVE_US) {
+            uint64_t fr = 0, tt = 0;
+            index_save();
+            last_save = thread_now_us();
+            if (fs_space(g_dir, &fr, &tt) && fr < TC_SPACE_STOP) {
+                full = 1;
+                break;
+            }
         }
     }
-    if (no_room) {
+    __atomic_store_n(&g_cv.stop, 1, __ATOMIC_RELAXED);
+    for (i = 0; i < TC_WORKERS; i++) thread_join(&wk[i].th);
+    thread_sema_free(&g_cv.pic_lock);
+    thread_sema_free(&g_cv.dir_lock);
+    done_n = g_cv.done;
+    failed_n = g_cv.failed;
+    index_save();
+    {
+        unsigned ms = (unsigned)((thread_now_us() - t_conv) / 1000u);
         snprintf(line, sizeof(line),
-                 "texture cache: NOT ENOUGH ROOM on the card: %u MiB needed (and %u MiB kept free), %u MiB free; nothing converted, the "
-                 "textures are capped as they load",
-                 (unsigned)(need >> 20), (unsigned)(TC_SPACE_MARGIN >> 20), (unsigned)(free_b >> 20));
+                 "texture cache: converted %d of %d textures in %u.%u s on %d threads (%d failed: left to the load); read %u MiB from "
+                 "the card (%u KiB/s), written %u MiB for %u MiB of texels (%u KiB/s)%s",
+                 done_n - failed_n, s->todo_n, ms / 1000u, ms % 1000u / 100u, started, failed_n, (unsigned)(g_cv.read_bytes >> 20),
+                 ms ? (unsigned)(g_cv.read_bytes * 1000u / 1024u / ms) : 0u, (unsigned)(g_cv.written_bytes >> 20),
+                 (unsigned)(g_cv.raw_bytes >> 20), ms ? (unsigned)(g_cv.written_bytes * 1000u / 1024u / ms) : 0u,
+                 full ? "; STOPPED: the card is full" : s->skipped ? "; stopped by the player: the rest at the next start" : "");
         if (log) log(line);
-        pr.phase = 2;
-        pr.need_bytes = need + TC_SPACE_MARGIN;
-        pr.free_bytes = free_b;
-        pr.total = todo_n;
-        while (frame && !frame(ctx, &pr)) thread_sleep_us(50000);
-    } else if (todo_n > 0 && !skipped) {
-        Worker wk[TC_WORKERS];
-        int started = 0, full = 0;
-        memset(&g_cv, 0, sizeof(g_cv));
-        memset(wk, 0, sizeof(wk));
-        g_cv.todo = todo;
-        g_cv.total = todo_n;
-        thread_sema_create(&g_cv.pic_lock, "rfv_tc_pic", 1);
-        thread_sema_create(&g_cv.dir_lock, "rfv_tc_dir", 1);
-        t_conv = thread_now_us();
-        last_save = t_conv;
-        for (i = 0; i < TC_WORKERS; i++) {
-            if (thread_create(&wk[i].th, "rfv_texcache", worker_main, &wk[i], i, 256 * 1024) == 0) started++;
-        }
-        pr.phase = 1;
-        pr.total = todo_n;
-        while (started) {
-            uint64_t now, rd;
-            int d = __atomic_load_n(&g_cv.done, __ATOMIC_RELAXED);
-            if (d >= todo_n) break;
-            thread_sleep_us(100000);
-            now = thread_now_us();
-            rd = __atomic_load_n(&g_cv.read_bytes, __ATOMIC_RELAXED);
-            pr.done = d;
-            pr.failed = __atomic_load_n(&g_cv.failed, __ATOMIC_RELAXED);
-            pr.read_bytes = rd;
-            pr.written_bytes = __atomic_load_n(&g_cv.written_bytes, __ATOMIC_RELAXED);
-            pr.elapsed_s = (unsigned)((now - t_conv) / 1000000u);
-            /* The time left by the bytes still to read from the card, at the speed so far (after a few seconds). */
-            pr.left_s = (now - t_conv > 3000000u && rd > 0 && read_total > rd)
-                            ? (int)((double)(now - t_conv) / 1e6 * (double)(read_total - rd) / (double)rd) + 1
-                            : (read_total <= rd ? 0 : -1);
-            if (frame && frame(ctx, &pr)) {
-                skipped = 1;
-                break;
-            }
-            if (test_stop > 0 && d >= test_stop) {
-                skipped = 1;
-                break;
-            }
-            if (test_kill > 0 && d >= test_kill && kill) kill();
-            if (now - last_save > TC_SAVE_US) {
-                uint64_t fr = 0, tt = 0;
-                index_save();
-                last_save = thread_now_us();
-                if (fs_space(g_dir, &fr, &tt) && fr < TC_SPACE_STOP) {
-                    full = 1;
-                    break;
-                }
-            }
-        }
-        __atomic_store_n(&g_cv.stop, 1, __ATOMIC_RELAXED);
-        for (i = 0; i < TC_WORKERS; i++) thread_join(&wk[i].th);
-        thread_sema_free(&g_cv.pic_lock);
-        thread_sema_free(&g_cv.dir_lock);
-        done_n = g_cv.done;
-        failed_n = g_cv.failed;
-        index_save();
-        {
-            unsigned ms = (unsigned)((thread_now_us() - t_conv) / 1000u);
-            snprintf(line, sizeof(line),
-                     "texture cache: converted %d of %d textures in %u.%u s on %d threads (%d failed: left to the load); read %u MiB from "
-                     "the card (%u KiB/s), written %u MiB for %u MiB of texels (%u KiB/s)%s",
-                     done_n - failed_n, todo_n, ms / 1000u, ms % 1000u / 100u, started, failed_n, (unsigned)(g_cv.read_bytes >> 20),
-                     ms ? (unsigned)(g_cv.read_bytes * 1000u / 1024u / ms) : 0u, (unsigned)(g_cv.written_bytes >> 20),
-                     (unsigned)(g_cv.raw_bytes >> 20), ms ? (unsigned)(g_cv.written_bytes * 1000u / 1024u / ms) : 0u,
-                     full ? "; STOPPED: the card is full" : skipped ? "; stopped by the player: the rest at the next start" : "");
-            if (log) log(line);
-        }
-    } else if (skipped) {
-        if (log) log("texture cache: skipped by the player while looking for the textures: the rest at the next start");
     }
+}
+
+/* The cache's state at the start-up's end in the log. */
+static void startup_cache_log(const TexcacheStart *s, void (*log)(const char *line)) {
+    uint64_t cache_bytes = 0;
+    int j, n_done_total = 0;
+    char line[400];
     for (j = 0; j < g_ix.njob; j++) {
         if (g_ix.job[j].state == TJ_DONE) {
             n_done_total++;
@@ -1219,17 +1223,56 @@ void texcache_startup(TexcacheFrame frame, void *ctx, void (*log)(const char *li
         snprintf(line, sizeof(line),
                  "texture cache: %d entries, %u MiB on the card (%s); %d still to convert, %d that cannot be (read by the load); "
                  "start-up took %u ms; index in memory %u KiB",
-                 n_done_total, (unsigned)(cache_bytes >> 20), g_dir, pend, fail, (unsigned)((thread_now_us() - t0) / 1000u),
+                 n_done_total, (unsigned)(cache_bytes >> 20), g_dir, pend, fail, (unsigned)((thread_now_us() - s->t0) / 1000u),
                  (unsigned)(((size_t)g_ix.njob * sizeof(LdJob)) / 1024u));
         if (log) log(line);
     }
-    free(todo);
-    free(first);
-    free(next);
-    free(oslot);
-    free(oseen);
-    free(probe_at);
-    idx_free(&old);
+}
+
+void texcache_startup(TexcacheFrame frame, void *ctx, void (*log)(const char *line), int test_stop, int test_kill, void (*kill)(void)) {
+    TexcacheStart s;
+    char line[400], wpath[240];
+    memset(&s, 0, sizeof(s));
+    s.t0 = thread_now_us();
+    s.ocap = 16;
+    if (!g_use) {
+        scan_free();
+        snprintf(line, sizeof(line), "texture cache: off (~Texture Max Size %d, ~Texture Cache %d)%s", g_cap, g_use,
+                 g_cap > 0 ? ": the car textures are capped as they load" : ": the game's sizes");
+        if (log) log(line);
+        return;
+    }
+    make_dirs(g_dir);
+    idx_free(&g_ix);
+    s.have_old = index_load(&s.old);
+    if (!s.have_old) {
+        /* No index of this version and cap: whatever entries are there cannot be told apart. */
+        s.wiped = wipe_entries();
+        s.changed = 1;
+    }
+    startup_old_files(&s);
+    slots_build();
+    wanted_path(wpath, sizeof(wpath));
+    startup_wanted(&s, wpath);
+    startup_probe(&s, frame, ctx);
+    startup_variants(&s);
+    startup_empty_records();
+    if (s.changed) index_save();
+    fs_remove(wpath);
+    startup_todo(&s, log);
+    if (startup_room(&s, frame, ctx, log) && s.todo_n > 0 && !s.skipped) {
+        startup_convert(&s, frame, ctx, log, test_stop, test_kill, kill);
+    } else if (s.skipped) {
+        if (log) log("texture cache: skipped by the player while looking for the textures: the rest at the next start");
+    }
+    startup_cache_log(&s, log);
+    free(s.todo);
+    free(s.first);
+    free(s.next);
+    free(s.oslot);
+    free(s.oseen);
+    free(s.probe_at);
+    idx_free(&s.old);
     scan_free();
     lj_build();
     g_ready = 1;
@@ -1273,12 +1316,12 @@ int texcache_get(const char *path, const char *member, uint32_t key, uint8_t **d
     head_path(head, head_n, name, sizeof(name));
     raw_n = job->raw_bytes;
     if (head_n && mem_room(raw_n + job->file_bytes) && read_file(name, &file, &fsize) && fsize > head_n &&
-        memcmp(file, head, 56) == 0 && memcmp(file + 72, head + 72, head_n - 72) == 0 && get32(file + 56) == raw_n) {
-        uint32_t crc = get32(file + 68);
-        alpha = (get32(file + 64) & 2u) != 0;
-        stored_n = get32(file + 60);
+        memcmp(file, head, 56) == 0 && memcmp(file + 72, head + 72, head_n - 72) == 0 && read_le32(file + 56) == raw_n) {
+        uint32_t crc = read_le32(file + 68);
+        alpha = (read_le32(file + 64) & 2u) != 0;
+        stored_n = read_le32(file + 60);
         if (fsize == head_n + stored_n) {
-            if (get32(file + 64) & 1u) {
+            if (read_le32(file + 64) & 1u) {
                 uLongf zn = (uLongf)raw_n;
                 raw = mem_try(raw_n, "a texture of the cache (read from the game's file instead)");
                 ok = raw && uncompress(raw, &zn, file + head_n, (uLong)stored_n) == Z_OK && (size_t)zn == raw_n;
@@ -1425,7 +1468,7 @@ void texcache_verify(int stride, TexcacheFrame frame, void *ctx, void (*log)(con
             Image img;
             pic++;
             memset(&img, 0, sizeof(img));
-            if (image_decode_level(member[0] ? member : base_of(path), src, src_n, 1, job->key, 0, g_cap, &img)) {
+            if (image_decode_level(member[0] ? member : path_base(path), src, src_n, 1, job->key, 0, g_cap, &img)) {
                 same = img.width == w && img.height == h && got_n == (size_t)w * (size_t)h * 4u && memcmp(img.rgba, got, got_n) == 0;
                 image_free(&img);
             }

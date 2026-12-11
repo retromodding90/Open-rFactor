@@ -1,4 +1,5 @@
-/* SPDX-License-Identifier: GPL-3.0-or-later */
+/* SPDX-License-Identifier: MPL-2.0 */
+/* Copyright (c) 2026 retromodding90 and the Open-rFactor contributors */
 #pragma once
 
 /*
@@ -309,12 +310,12 @@ static inline void glview_block_free(void *block) {
     gfx_block_free(block);
 }
 /* Held back at the start of a race load, bytes. Essentials measured in Vita3K (RallyWorld GT ONE at Nuerburg): HUD
-   atlas, damage maps and fonts, the rear view's target (2048 x 128 with its depth), the cockpit's faces and dials,
-   then also the effects' maps (5.8 MiB in all, 3.4 of them made before the load begins; the effects have their own
-   category since 14 November, GLM_EFFECTS: 4.3 MiB of essentials measured then). Geometry: the GT ONE with its cockpit
-   is 3.3 MiB of pieces (the heaviest player car measured); RallyWorld's opponent models 2.0 to 7.4 MiB (3.9 on
-   average, held for 4 each). Geometry is never to be left out: it may also take from the 8 MiB floor the textures
-   leave to vitaGL (down to 2 MiB). */
+   atlas, damage maps and fonts, the rear view's target (2048 x 128 with its depth), the cockpit's faces and dials, then
+   also the effects' maps (5.8 MiB in all, 3.4 of them made before the load begins; the effects have their own category,
+   GLM_EFFECTS: 4.3 MiB of essentials measured then). Geometry: the GT ONE with its cockpit is 3.3 MiB of pieces (the
+   heaviest player car measured); RallyWorld's opponent models 2.0 to 7.4 MiB (3.9 on average, held for 4 each).
+   Geometry is never to be left out: it may also take from the 8 MiB floor the textures leave to vitaGL (down to 2
+   MiB). */
 #define GLM_RESERVE_ESSENTIAL (6u << 20)
 #define GLM_RESERVE_PLAYER_GEO (5u << 20)
 #define GLM_RESERVE_OPP_GEO (4u << 20)
@@ -331,7 +332,6 @@ static inline void glview_block_free(void *block) {
 int glview_mem_category(int cat);
 /* A block taken straight from the backend's heaps, counted (bytes 0: freed). */
 void glview_mem_block(void *block, size_t bytes);
-unsigned glview_mem_category_kib(int cat);
 /* A race load's plan. begin: the number of opponent models to come and, when known, what the textures of the
    player's car and of all the opponent models took the last time (KiB, 0 unknown). */
 void glview_budget_begin(int opp_models, int opp_cars, unsigned hint_player_kib, unsigned hint_opp_kib);
@@ -353,7 +353,6 @@ void glview_budget_end(void);
 void glview_budget_replan(int cat, int level, unsigned plan_kib);
 /* What the category's textures needed at the game's level in the last plan, KiB. */
 unsigned glview_budget_need_kib(int cat);
-int glview_budget_active(void);
 /* The "budget WHEN:" lines of log.txt: bytes by category, levels added, what is missing. */
 void glview_budget_report(const char *when);
 /* GPU bytes a texture file will take, from its first bytes (128 are enough) and its whole size, at `skip` levels
@@ -371,6 +370,11 @@ static inline unsigned glview_tex_estimate(const char *name, const uint8_t *head
    follow the target's flips: a mirrored or upside-down target turns the winding, so back-face culling keeps the faces
    the game keeps. */
 void glview_begin_scene(float x, float y, float w, float h, const GlviewScene *scene);
+/* The screen's scene begun last: its rectangle (x, y from the top, w, h) and the screen's size; glview_scene_restore
+   sets its viewport and scissor again once the screen is bound back after a picture of its own drawn in its middle
+   (the splashes' half picture: splash_half.c). */
+void glview_scene_rect(int out[4], int *target_w, int *target_h);
+void glview_scene_restore(void);
 /* The projection of the scene begun last (GL column-major), for the shader programs. */
 void glview_projection(float out[16]);
 /* The same angles with other near and far planes (the headlights' pass moves them as the game does, lights.c). */
@@ -403,9 +407,9 @@ static inline GlTex glview_upload_stage_rgba(const char *name, uint8_t **rgba, i
 static inline unsigned glview_upload_cube(const uint8_t *data, size_t size) {
     return gfx_tex_cube(data, size);
 }
-/* A cube stage's file as the game loads it (sub_5D1B20 makes a cube stage's texture a cube; LoadDDSImage, sub_5F2CF0):
-   a DDS cube map is its cube; a DDS that is not one fills the cube with (255, 0, 255) of alpha 0 (D3DXFillCubeTexture,
-   the engine's constant 0x00FF00FF), *flat set; another file is not a cube (0). */
+/* A cube stage's file as the game loads it (the game makes a cube stage's texture a cube; LoadDDSImage): a DDS cube map
+   is its cube; a DDS that is not one fills the cube with (255, 0, 255) of alpha 0 (D3DXFillCubeTexture, the engine's
+   constant 0x00FF00FF), *flat set; another file is not a cube (0). */
 unsigned glview_upload_cube_stage(const uint8_t *data, size_t size, int *flat);
 void glview_end_scene(void);
 /* The 3D world's part of the frame on the screen (gfx.h gfx_world: the PC's ~Tone Mapping draws it into a picture of

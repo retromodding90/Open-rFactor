@@ -1,9 +1,5 @@
-/* SPDX-License-Identifier: GPL-3.0-or-later */
-#pragma once
-
-#include <stddef.h>
-#include <stdint.h>
-
+/* SPDX-License-Identifier: MPL-2.0 */
+/* Copyright (c) 2026 retromodding90 and the Open-rFactor contributors */
 /* The multiplayer's hashes (port, docs/MULTIPLAYER.md): SHA-256 (FIPS 180-4) for the files a joining client and the
    server compare (spec_multijoueur 13.2, the port's choice in place of the game's salted 16-bit sums) and for the network
    identity, written for every machine (the PC's BCrypt has one, the Vita and Android none); SipHash-2-4 (Aumasson and
@@ -11,6 +7,10 @@
    address it has not heard back from. Both checked against their published vectors (tools/netfuzz, "selftest"). SHA-1
    (FIPS 180-4) for BEP 44's targets alone (the DHT's own, docs/MULTIPLAYER.md, "The DHT made reliable"): never a proof,
    only a place in the DHT. */
+#pragma once
+
+#include <stddef.h>
+#include <stdint.h>
 
 typedef struct NetSha256 {
     uint32_t h[8];

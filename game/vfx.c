@@ -1,10 +1,15 @@
-/* SPDX-License-Identifier: GPL-3.0-or-later */
+/* SPDX-License-Identifier: MPL-2.0 */
+/* Copyright (c) 2026 retromodding90 and the Open-rFactor contributors */
+/* The effects' rules (vfx.h): what each car produces at its wheels and engine and when, and the records the replay
+   keeps of it. */
 #include "vfx.h"
 
+#include "byteorder.h"
 #include "gamerand.h"
 #include "particles.h"
 #include "port.h"
 #include "prof.h"
+#include "scalar.h"
 #include "settings.h"
 #include "track.h"
 
@@ -71,10 +76,6 @@ static VfxRecord g_rec0[RECORDS];
 static VfxRecord *g_rec = g_rec0;
 static int g_rec_n, g_rec_room = RECORDS;
 
-static float clampf(float x, float lo, float hi) {
-    return x < lo ? lo : x > hi ? hi : x;
-}
-
 void vfx_reset(void) {
     int i;
     /* Port choice PORT_FX_LAZY_SKID_PROBE (port.h), rfvita_options.ini: ~FX Lazy Skid Probe="0" probes every wheel at
@@ -127,7 +128,7 @@ static void spacing(float *tmin, float *dmin) {
 }
 
 /* Due when the time since the last emission of that kind passed its spacing either way, or the horizontal distance
-   did (sub_49DB30 as a landmark). */
+   did. */
 static int due(const Emit *e, double t, const float p[3], float tmin, float dmin) {
     float dx, dz;
     if (!e->ok) return 1;
@@ -273,8 +274,8 @@ static int round_up(float x) {
     return (int)floorf(x + 0.5f);
 }
 
-/* The game's coding of a velocity on 32 bits (sub_490C90 as a landmark): x and z on 11 bits, y on 10, each a step of
-   1/8 near 0 and of 1/4 past 63.875 (31.875 for y), bounded at 191.5 (95.5). */
+/* The game's coding of a velocity on 32 bits: x and z on 11 bits, y on 10, each a step of 1/8 near 0 and of 1/4 past
+   63.875 (31.875 for y), bounded at 191.5 (95.5). */
 static int code_axis(float v, float near, float off, float far, int bits) {
     int flag = 1 << (bits - 1), s;
     if (v <= near && v >= -near) s = (int)lrintf(v * 8.0f) & ~flag;
@@ -306,17 +307,6 @@ static void decode_velocity(uint32_t c, float v[3]) {
     v[2] = decode_axis(c >> 21 & 0x7FFu, 11, 63.75f);
 }
 
-static void put32(uint8_t *p, uint32_t v) {
-    p[0] = (uint8_t)v;
-    p[1] = (uint8_t)(v >> 8);
-    p[2] = (uint8_t)(v >> 16);
-    p[3] = (uint8_t)(v >> 24);
-}
-
-static uint32_t get32(const uint8_t *p) {
-    return (uint32_t)p[0] | (uint32_t)p[1] << 8 | (uint32_t)p[2] << 16 | (uint32_t)p[3] << 24;
-}
-
 static void compact_of(const VfxCar *vc, uint8_t out[VFX_STATE]) {
     uint32_t wheels = 0;
     int i;
@@ -326,7 +316,7 @@ static void compact_of(const VfxCar *vc, uint8_t out[VFX_STATE]) {
         int s = vc->w[i].skid_int < 24 ? vc->w[i].skid_int >> 3 : 3;
         wheels = wheels << 8 | (uint32_t)((b + 8 * (a + 8 * (s & 3))) & 0xFF);
     }
-    put32(out, wheels);
+    write_le32(out, wheels);
     {
         unsigned g = 0;
         for (i = 0; i < 4; i++) g = g << 4 | (unsigned)(round_up(15.0f * clampf(vc->glow[i], 0, 1)) & 15);
@@ -341,14 +331,13 @@ static void compact_of(const VfxCar *vc, uint8_t out[VFX_STATE]) {
     if (vc->spark_mask) {
         int n = vc->spark_count > 15 ? 15 : vc->spark_count, s = vc->spark_spread > 15 ? 15 : vc->spark_spread;
         out[7] = (uint8_t)(s + 16 * n);
-        put32(out + 8, vc->spark_mask);
-        put32(out + 12, code_velocity(vc->spark_vel));
+        write_le32(out + 8, vc->spark_mask);
+        write_le32(out + 12, code_velocity(vc->spark_vel));
     }
 }
 
-/* The state's sending (sub_594EB0 as a landmark): at least 0.125 s after the last one, only when it changed, or at
-   once past 4 s; the next is due nu / 32 later (one read of the table). 6 bytes when the engine byte and the mask are
-   nil. */
+/* The state's sending: at least 0.125 s after the last one, only when it changed, or at once past 4 s; the next is due
+   nu / 32 later (one read of the table). 6 bytes when the engine byte and the mask are nil. */
 static void compact_send(int car, VfxCar *vc, double t) {
     uint8_t st[VFX_STATE];
     double dt = t - vc->sent_t;
@@ -364,7 +353,7 @@ static void compact_send(int car, VfxCar *vc, double t) {
     vc->sent_t = t + (double)(particles_nu() * 0.03125f);
     vc->sent_ok = 1;
     memcpy(vc->sent, st, sizeof(st));
-    record(car, 0, t, st, st[6] == 0 && get32(st + 8) == 0 ? 6 : VFX_STATE, 0);
+    record(car, 0, t, st, st[6] == 0 && read_le32(st + 8) == 0 ? 6 : VFX_STATE, 0);
 }
 
 /* The sparks of a pass (spec_effets_restants 1.3): each place asked, its point in the world (the car's fixed point, or
@@ -444,7 +433,7 @@ void vfx_pass(int car, const PhysFx *fx, const PhysFxEvents *ev, double t, float
         w->skid_int = fx->ai ? 20 : (int)(w->B * 16.0f);
     }
     spacing(&tmin, &dmin);
-    /* The game's order (sub_59B9E0, sub_577A50 as landmarks): the wheels, the engine, the sparks, the spray. */
+    /* The game's order: the wheels, the engine, the sparks, the spray. */
     emit_wheels(car, vc, &in, t, tmin, dmin);
     /* The engine (spec 3.1, 3.2, 6.1): P1 white smoke, P2 black smoke, P3 flames. The player: a negative P (a partial
        failure) is |P| lambda, the overheating raises the white smoke to min(0.3, 0.05 (T - T_warn)) u + 0.2 lambda; an AI
@@ -551,7 +540,7 @@ void vfx_pass_replay(int car, const uint8_t state[VFX_STATE], const float pos[3]
     /* The engine's point of the car as its live passes gave it, else the middle of the rear wheels. */
     for (k = 0; k < 3; k++) in.engine[k] = 0.5f * (hub[2][k] + hub[3][k]);
     in.car_wet = particles_car_wetness(car, pos);
-    wheels = get32(state);
+    wheels = read_le32(state);
     /* Decoded as the game decodes a distant car (spec 3.3; spec_effets_restants 2.3): A and B / 7, the skid integer; a
        wheel touches when its centre less its radius is under the ground (a probe of 1.2 m); the dust |v| - 2 and W the
        car's where the wheel touches; the same cuts on the wet. */
@@ -596,9 +585,9 @@ void vfx_pass_replay(int car, const uint8_t state[VFX_STATE], const float pos[3]
     {
         /* The sparks of the state (spec_effets_restants 2.3): every place of the mask, the state's count, spread and
            velocity, again at each pass while the state holds them. */
-        unsigned mask = get32(state + 8);
+        unsigned mask = read_le32(state + 8);
         float v[3];
-        decode_velocity(get32(state + 12), v);
+        decode_velocity(read_le32(state + 12), v);
         if (mask) emit_sparks(vc, pos, rot, hub, t, frame_dt, mask, 0, state[7] >> 4, state[7] & 15, v, 1);
     }
     emit_spray(car, vc, &in, t);
@@ -738,7 +727,7 @@ int vfx_backfire_frame(int car, double t, int frames) {
     if (vc->bf_on && dt > 0 && dt < 32.0f / s) k = (int)floorf(dt * s + 0.5f + 0.5f);
     if (k != vc->bf_k) {
         vc->bf_k = k;
-        /* Set only when the material has that image (sub_5D0950): past its last, the last one set stays. */
+        /* Set only when the material has that image: past its last, the last one set stays. */
         if (k < frames) vc->bf_shown = k;
     }
     return vc->bf_shown;

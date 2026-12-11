@@ -112,6 +112,7 @@ jobs:
           name: rfpc-windows-x64
           path: |
             dist/rfpc/rfpc.exe
+            dist/rfpc/av*.dll
             dist/rfpc/Open-rFactor.exe
           if-no-files-found: warn
           retention-days: 14

@@ -1,4 +1,5 @@
-/* SPDX-License-Identifier: GPL-3.0-or-later */
+/* SPDX-License-Identifier: MPL-2.0 */
+/* Copyright (c) 2026 retromodding90 and the Open-rFactor contributors */
 #pragma once
 
 /*
@@ -6,10 +7,11 @@
  *   vk_core.c   the instance, the device, the swapchain, the functions loaded one by one;
  *   vk_mem.c    GPU memory in pages shared out, the per-frame arenas the CPU writes, the staging of uploads, the
  *               resources given back once the frames that used them are done;
- *   vk_frame.c  frames, command buffers, submissions, passes, render targets, states, the draws, read-back, captures;
+ *   vk_frame.c  frames, command buffers, submissions, captures; with vk_frame_*.c (their shared state in
+ *               vk_frame_internal.h): passes, render targets, states, the draws, shadows, copies, read-back;
  *   vk_tex.c    textures in the files' formats (BC1 to BC3 as stored, levels, skip, cube maps), the bindless table;
- *   vk_prog.c   the programs: GLSL written from each description, glslang loaded at run time, the SPIR-V cache, the
- *               pipelines and their cache;
+ *   vk_prog.c   the programs: glslang loaded at run time, the SPIR-V cache, the pipelines and their cache; their
+ *               GLSL written from each description by vk_prog_glsl.c;
  *   vk_hlsl.c   the mods' HLSL shaders compiled by glslang's HLSL front end;
  *   vk_tone.c   the port's tone mapping (~Tone Mapping): GT7's curve baked into a table, the pass that brings the
  *               world's HDR picture to the screen;
@@ -62,8 +64,8 @@ VK_DEVICE(VK_DECLARE)
 #undef VK_DECLARE
 /* The diagnostic option Checkpoints: a name given to a Vulkan object for the address journal (vkSetDebugUtilsObjectNameEXT,
    nothing without VC.addr_report); what held a GPU address, written to the log (a fault's address: vk_core_fault; the
-   test command "gpuaddr"). vk_frame_addr_owner: the port's object at that offset of a memory it allocated (vk_frame.c,
-   vk_mem.c), "" if none. */
+   test command "gpuaddr"). vk_frame_addr_owner: the port's object at that offset of a memory it allocated
+   (vk_frame_checkpoints.c, vk_mem.c), "" if none. */
 void vk_core_name(VkObjectType type, uint64_t handle, const char *fmt, ...);
 void vk_core_addr_report(uint64_t addr, uint64_t prec, const char *what);
 void vk_core_addr_list(void);
@@ -92,7 +94,7 @@ typedef struct VkCore {
     VkQueue queue;
     int has_budget;           /* VK_EXT_memory_budget */
     int depth_clamp;          /* the depth clamp (the sun's cascades: the casters toward the sun kept at depth 0) */
-    int frag_atomics;         /* the pixel programs' stores and atomics (the wet look's probe, vk_frame.c WETP) */
+    int frag_atomics;         /* the pixel programs' stores and atomics (the wet look's probe: vk_wet_probe) */
     VkFormat depth_format;    /* D24X8 (the game's), else D24S8, else D32 (float) */
     int samples;              /* the screen's samples: FSAA as MSAA (1: none), spec_pc_video 1.5, 7.2 */
     int fsaa;                 /* the FSAA it comes from */
@@ -153,7 +155,8 @@ static inline int vk_live(void) {
 }
 /* What VK_EXT_device_fault tells of the loss, to log.txt (before the device is let go of). */
 void vk_core_fault(void);
-/* With the option Checkpoints: the marks the GPU reached last and the draws they stand for, to log.txt (vk_frame.c). */
+/* With the option Checkpoints: the marks the GPU reached last and the draws they stand for, to log.txt
+   (vk_frame_checkpoints.c). */
 void vk_frame_checkpoints(void);
 /* vsync: VSync (1 FIFO; 0 MAILBOX, else IMMEDIATE; with tearing, the option Tearing, IMMEDIATE first); fsaa: FSAA;
    validation 1 the Khronos layer, 2 with its GPU-assisted checks. */
@@ -173,7 +176,11 @@ int vk_core_swapchain_ready(void);
 /* VK_EXT_full_screen_exclusive: the mode asked (with the focus), and noted lost (vk_core.c). */
 void vk_core_fse_acquire(void);
 void vk_core_fse_lost(void);
-void vk_core_messages(unsigned *errors, unsigned *warnings);
+/* Vulkan's start, for a report and the exclusive full screen (vk_core_start.c): vk_core_card_log, the card chosen and
+   its driver written to log.txt; vk_core_exclusive_start (vkg_init, a window that starts in exclusive full screen),
+   a first picture shown, then the display's mode set and the swapchain made again for it. */
+void vk_core_card_log(void);
+void vk_core_exclusive_start(void);
 uint32_t vk_core_memory_type(uint32_t bits, VkMemoryPropertyFlags want, VkMemoryPropertyFlags avoid);
 const char *vk_result_name(VkResult r);
 
@@ -213,7 +220,6 @@ void vk_mem_free_later(const VkAlloc *a);
 /* Objects given back once the frames recorded so far are done. */
 void vk_later_image(VkImage image, VkImageView view);
 void vk_later_slot(int slot); /* a texture's place in the bindless table */
-void vk_later_buffer(VkBuffer buffer);
 void vk_later_pipeline(VkPipeline pipe);
 void vk_later_module(VkShaderModule module);
 void vk_later_memory(void *block); /* a block of the C heap a recorded frame may still read (free) */
@@ -262,6 +268,11 @@ void vk_staging_check(VkDeviceSize more);
 void vk_barrier(VkCommandBuffer cb, VkImage image, VkImageAspectFlags aspect, uint32_t levels, uint32_t layers, VkImageLayout from,
                 VkImageLayout to, VkPipelineStageFlags2 src_stage, VkAccessFlags2 src_access, VkPipelineStageFlags2 dst_stage,
                 VkAccessFlags2 dst_access);
+/* The same on the colour levels base .. base + levels - 1 of a single-layer image (a level made from the one
+   before). */
+void vk_barrier_levels(VkCommandBuffer cb, VkImage image, uint32_t base, uint32_t levels, VkImageLayout from,
+                       VkImageLayout to, VkPipelineStageFlags2 src_stage, VkAccessFlags2 src_access,
+                       VkPipelineStageFlags2 dst_stage, VkAccessFlags2 dst_access);
 
 /* ---- textures (vk_tex.c) ---- */
 
@@ -300,7 +311,7 @@ extern VkTex vk_tex[VK_TEX_MAX];
 int vk_tex_init(void);
 void vk_tex_shutdown(void);
 /* The device lost: the images, views, samplers and the table let go of (the copies and the places kept); made again
-   from the copies (render targets: vk_tex_target_view, by vk_frame.c). */
+   from the copies (render targets: vk_tex_target_view, by vk_frame_targets.c). */
 void vk_tex_drop(void);
 int vk_tex_remake(void);
 /* A render target's place given its new image (made again after a loss). */
@@ -308,12 +319,9 @@ void vk_tex_target_view(unsigned tex, VkImage image, VkImageView view);
 VkDescriptorSetLayout vk_tex_set_layout(void);
 VkDescriptorSet vk_tex_set(void);
 VkSampler vk_tex_sampler(int index);
-/* The port's sun cascades' maps (game/gfx.h gfx_sun_*, vk_frame.c): their array's view written at binding 3 of the
-   table (again after a device made again). */
+/* The port's sun cascades' maps (game/gfx.h gfx_sun_*, vk_frame_shadows.c): their array's view written at binding 3 of
+   the table (again after a device made again). */
 void vk_tex_sun_view(VkImageView view);
-/* The table's sampler of base sampler `base` with the level bias `bias` (base itself for 0): Direct3D's
-   D3DSAMP_MIPMAPLODBIAS as the game sets it (a material stage's bias), bounded by the GPU's maxSamplerLodBias. */
-int vk_tex_sampler_bias(int base, float bias);
 /* The same with an addressing (gfx.h GFX_ADDR_SET ...: Direct3D's D3DSAMP_ADDRESSU, V, W of the GFX block's
    SamplerState; 0 the base sampler's own). */
 int vk_tex_sampler_addr(int base, float bias, unsigned addr);
@@ -336,6 +344,32 @@ unsigned vk_tex_default(int which);
 unsigned vk_tex_black_cube(void);
 /* Texture counts for the stats line. */
 void vk_tex_figures(unsigned *count, uint64_t *bytes);
+/* The levels of a full chain of a square side (side, side / 2 ... 1). */
+int vk_tex_levels(int side);
+/* A colour image the port draws into and samples (the sky's effects, the rain on the cars, the windscreen's water):
+   its view of every level (read) and of level 0 (drawn into; the same view for one level), its memory, its place in the
+   table, its size, levels, format and layout. vk_color_image_make: made w x h with its levels for usage (one of the
+   two below), named "<what>: <name> <w>x<h>", its place noted with note; 0 when it cannot be (nothing kept). Free:
+   everything let go of now. Clear: every level cleared to 0 on cb, then readable by the stages after; the stages
+   before are those that read it last. */
+typedef struct VkColorImage {
+    VkImage image;
+    VkImageView view;
+    VkImageView view0;
+    VkAlloc mem;
+    unsigned tex;
+    int w, h, levels;
+    VkFormat format;
+    VkImageLayout layout;
+} VkColorImage;
+#define VK_COLOR_IMAGE_DRAWN (VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT)
+#define VK_COLOR_IMAGE_CLEARED \
+    (VK_COLOR_IMAGE_DRAWN | VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT)
+int vk_color_image_make(VkColorImage *m, int w, int h, int levels, VkImageUsageFlags usage, VkFormat format,
+                        const char *what, const char *name, const char *note);
+void vk_color_image_free(VkColorImage *m);
+void vk_color_image_clear(VkCommandBuffer cb, VkColorImage *m, VkPipelineStageFlags2 before,
+                          VkPipelineStageFlags2 after);
 
 GlTex vk_tex_rgba_mips(const uint8_t *rgba, int w, int h, int repeat, int mips);
 GlTex vk_tex_file(const char *name, const uint8_t *data, size_t size, int repeat, int mip_mode, int skip, int plain, uint32_t key);
@@ -392,11 +426,13 @@ GfxProg *vk_prog_at(int i);
 /* The programs registered now (vk_prog_count is the registry's length: a number given back leaves a hole). */
 int vk_prog_alive(void);
 VkPipelineLayout vk_prog_layout(void);
-/* The GLSL of the sun's block (SunP: game/gfx.h GfxSunShadow as vk_frame.c writes it), for the programs of the sky's
-   effects (vk_post.c). */
+/* The GLSL of the sun's block (SunP: game/gfx.h GfxSunShadow as vk_frame_shadows.c writes it), for the programs of the
+   sky's effects (vk_post.c). */
 const char *vk_prog_sun_block(void);
 VkPipeline vk_pipeline(const VkPipeKey *key);
-/* The probe of the sun shadows' reading (vk_frame.c probe_pass), made at its first use; 0 when it cannot be. */
+/* At a frame's end: the pipelines' keys and cache kept on the disk once no draw has made one for 2 s (vk_prog.c). */
+void vk_prog_frame_end(void);
+/* The probe of the sun shadows' reading (vk_frame_prepass.c probe_pass), made at its first use; 0 when it cannot be. */
 VkPipeline vk_probe_pipeline(void);
 /* ~Ambient Occlusion's passes (vk_prog.c): 0 the occlusion, 1 its blur; 0 when it cannot be made. */
 VkPipeline vk_ao_pipeline(int k);
@@ -404,6 +440,11 @@ int vk_prog_reads_wet(const GfxProgDesc *k);
 /* The pipelines known for a program made (0: the basic program's variants) made ahead by a thread (vk_prog.c), and the
    counts of the "prof vk" lines. */
 void vk_pipeline_prewarm(GfxProg *p);
+/* A key given to the background threads (a load's gfx_prog_prepare: nothing when it has its pipeline, or with
+   PipelinesAhead 0), and the wait for every key given (a load's end: gfx_prog_prepared_wait). */
+void vk_pipeline_ahead(const VkPipeKey *k);
+void vk_pipeline_ahead_wait(void);
+int vk_pipeline_ahead_on(void);
 void vk_pipeline_stats(char *out, size_t cap);
 /* The basic program's variants: which arrays it reads. */
 enum { VK_BASIC_NRM = 1, VK_BASIC_UV = 2, VK_BASIC_COL = 4, VK_BASIC_VARIANTS = 8 };
@@ -412,12 +453,12 @@ enum { VK_BASIC_NRM = 1, VK_BASIC_UV = 2, VK_BASIC_COL = 4, VK_BASIC_VARIANTS = 
    depth 2 (the cascade's pass: a depth only, 32-bit float). */
 enum { VK_DEPTH_TESTED = 1, VK_DEPTH_SKIN = 2, VK_DEPTH_VARIANTS = 4 };
 #define VK_DEPTH_PROG 0x4000
-/* ~Rain Windscreen: the water drawn over the active car's glass (vk_prog.c glass_vertex_glsl, vk_frame.c GO), a key's
-   prog; its programs made at their first use (0: they cannot be). */
+/* ~Rain Windscreen: the water drawn over the active car's glass (vk_prog_glsl.c glass_vertex_glsl, vk_frame_rain.c
+   vk_glass_over), a key's prog; its programs made at their first use (0: they cannot be). */
 #define VK_GLASS_PROG 0x2000
 int vk_glass_prog_ready(void);
-/* ~Rain Car Wetness drawn over a car's part whose program does not read it (vk_prog.c rain_over_vertex_glsl, vk_frame.c
-   RO), a key's prog; its programs made at their first use (0: they cannot be). */
+/* ~Rain Car Wetness drawn over a car's part whose program does not read it (vk_prog_glsl.c rain_over_vertex_glsl,
+   vk_frame_rain.c vk_rain_over), a key's prog; its programs made at their first use (0: they cannot be). */
 #define VK_RAIN_OVER_PROG 0x2001
 int vk_rain_over_prog_ready(void);
 int vk_prog_reads_rain(const GfxProgDesc *k);
@@ -432,7 +473,7 @@ struct GfxProg {
     uint32_t *vs_code, *fs_code; /* their SPIR-V, kept: the modules made again after a loss */
     size_t vs_words, fs_words;
     /* ~Tone Mapping (vk_tone.c): the pixel program drawn into a picture of floating point (the pipelines of a key whose
-       fmt is not VK_COLOR_LDR), where it lets the light past white (vk_prog.c fragment_glsl, game/sky.c); 0: fs */
+       fmt is not VK_COLOR_LDR), where it lets the light past white (vk_prog_glsl.c fragment_glsl, game/sky.c); 0: fs */
     VkShaderModule fs_hdr;
     uint32_t *fs_hdr_code;
     size_t fs_hdr_words;
@@ -487,8 +528,8 @@ void vk_prog_free(GfxProg *p);
 char *vk_hlsl_preprocess(const char *text, int stage, char *err, size_t cap);
 void vk_frame_bind_mod_set(VkDescriptorSet set, const uint32_t *offsets, uint32_t n);
 /* ~Mod Shader Shadows (vk_hlsl.c): the rows a mod's pixel shader reads to find its pixel's share of the sun, from the
-   views' block now set (vk_frame.c) and the draw's viewport: RFV_SUN_ROWS rows, 0 when the view reads no shadow; epoch
-   changes with the block. */
+   views' block now set (vk_frame_shadows.c) and the draw's viewport: RFV_SUN_ROWS rows, 0 when the view reads no
+   shadow; epoch changes with the block. */
 #define RFV_SUN_ROWS 35
 int vk_sun_rows(float rows[RFV_SUN_ROWS * 4], unsigned *epoch);
 VkDeviceSize vk_staging_used(int slot);
@@ -535,11 +576,12 @@ int vk_tone_pass(VkCommandBuffer cb, VkImageView ldr_view, int samples, unsigned
    is, before a view drawn over it (its edges blend with the page in floating point); clear: the HDR picture's first pass
    of the frame (cleared first, all of it). */
 int vk_tone_import(VkCommandBuffer cb, VkImageView hdr_view, int samples, unsigned page_tex, const VkRect2D *rect, int w, int h, int clear);
-unsigned vk_tone_passes(void);
 /* vk_tone_pass with the sky's effects first (vk_post.c's block `post`: the air, the lens, the exposure on the HDR
    picture's value); the main views' rectangle, no page. 0 when it cannot. */
 int vk_tone_post_pass(VkCommandBuffer cb, VkImageView ldr_view, int samples, unsigned hdr_tex, const VkRect2D *rect, int w, int h,
                       VkDeviceAddress post);
+/* vk_tone_post_pass's program and its pipeline at samples made ahead (vk_post_prepare). */
+void vk_tone_post_prepare(int samples);
 /* ~Sky Grading: the colourfulness's factor the curve's table is to hold (1 none), and the colour grading's part of it
    (game/gfx.h GfxGrade: ~Grade Curve's R; 0 none), baked again at a pass when they moved enough (the surfaces' white is
    vk_post.c's). */
@@ -547,6 +589,9 @@ void vk_tone_grade(float chroma, const GfxGrade *g);
 /* The device lost: the table and the pipelines let go of (made again at the next pass); the end. */
 void vk_tone_drop(void);
 void vk_tone_shutdown(void);
+/* A pipeline of one triangle over the target (no vertex, no depth, no blending) of the vertex program vs and the
+   fragment program fs into `format` at `samples` (the passes of vk_tone.c and vk_post.c); 0 when it cannot be. */
+VkPipeline vk_triangle_pipeline(VkShaderModule vs, VkShaderModule fs, VkFormat format, int samples);
 
 /* ---- the sky's effects (vk_post.c; game/gfx.h gfx_post; docs/PORTING.md "The sky's effects (port choices)") ---- */
 /* What a world pass of the frame takes: the air (the depth's copy for it), the measure, the frame's first pass (the
@@ -554,6 +599,10 @@ void vk_tone_shutdown(void);
 enum { VK_POST_AIR = 1, VK_POST_MEASURE = 2, VK_POST_DEPTH = 4, VK_POST_FIRST = 8, VK_POST_EXPO = 16, VK_POST_GRADE = 32, VK_POST_BLOOM = 64 };
 /* The frame's effects (gfx_post), the frame's number; its colourfulness given to vk_tone_grade. */
 void vk_post_set(const GfxPost *p, unsigned frame);
+/* The passes of the effects p switches on (gfx_post_prepare) made now, at a load's end: the air's, the measure's and
+   the exposure's, the bloom's and the glare's when asked, and the tone pass that ends them (vk_tone_post_prepare) at
+   the screen's samples. */
+void vk_post_prepare(const GfxPost *p);
 /* The main views' block of the sun (vkg_sun_shadow_set: the centre picture's, drawn last), its arena's epoch. */
 void vk_post_sun(VkDeviceAddress addr, unsigned epoch);
 /* What the world's pass (mode: gfx_world's) of frame takes (VK_POST_ bits; 0 none: the plain pass); a frame without the
@@ -568,7 +617,6 @@ void vk_post_measure(VkCommandBuffer cb);
 /* ~Bloom, ~Glare (after the measure: the exposure of this frame): the pyramid of the light past the threshold and the
    glare's streaks, read by the pass of the effects. */
 void vk_post_bloom(VkCommandBuffer cb);
-unsigned vk_post_passes(void);
 /* The head of vk_tone.c's pass of the effects: the blocks, the push block, the table, post_apply. */
 const char *vk_post_tone_text(void);
 /* The device lost: the pictures and the pipelines let go of (made again at the next frame with the effects); the end. */
@@ -579,7 +627,10 @@ void vk_post_shutdown(void);
 /* The frame's steps of the maps on cb (outside any pass; the caller forgets its own state), words[0..1] the drops' and
    the streaks' maps as a draw pushes them (repeated, levels blended); 0 when they cannot be made. */
 int vk_rain_maps(VkCommandBuffer cb, const GfxRainMaps *m, uint32_t words[3]);
-unsigned vk_rain_passes(void);
+/* A program of the rain on the cars and of the windscreen's water (vk_glass.c) for stage (0 vertex, 1 fragment): head
+   (0 none), a text filled with VK_SAMPLERS then flag, before body; 0 when it does not compile, the line "rain on the
+   cars: <what> does not compile: <the errors>" in the log. */
+VkShaderModule vk_rain_module(const char *head, int flag, const char *body, int stage, const char *what);
 /* The device lost: everything let go of (made again at the next frame with drops); the end. */
 void vk_rain_drop(void);
 void vk_rain_shutdown(void);
@@ -587,10 +638,12 @@ void vk_rain_shutdown(void);
    The frame's passes on cb (outside any pass); words: the final map, the film and fog, the traces (0 none), the
    glass's normals (its map 2, read by the water drawn over it). */
 int vk_glass_frame(VkCommandBuffer cb, const GfxRainGlass *g, uint32_t words[4]);
+/* Its passes' programs and pipelines made ahead, at a load's end (vk_frame_rain.c glass_over_prepare), not by the
+   first frame with water on the glass; its pictures are still made by that frame. */
+void vk_glass_prepare(void);
 /* ~Rain Car Drips: the drops that left the open glass, read back from the frames done (game/gfx.h
    gfx_rain_glass_escaped). */
 int vk_glass_escaped(float *out, int cap);
-unsigned vk_glass_passes(void);
 void vk_glass_drop(void);
 void vk_glass_shutdown(void);
 

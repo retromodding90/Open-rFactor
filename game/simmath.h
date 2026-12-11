@@ -1,4 +1,5 @@
-/* SPDX-License-Identifier: GPL-3.0-or-later */
+/* SPDX-License-Identifier: MPL-2.0 */
+/* Copyright (c) 2026 retromodding90 and the Open-rFactor contributors */
 #pragma once
 
 /* The simulation's own mathematical functions (simmath.c; PORTING "Mathematical functions of the simulation"). The
@@ -6,11 +7,11 @@
    PC) by a bit here and there, and the simulation, chaotic, takes such a bit much further. These are compiled from
    one C source everywhere, so the console and the PC compute the same bits.
 
-   The files of the simulation (physics.c, mbody.c, ai.c, race.c, weather.c, objects.c: everything the steps compute
-   and read again) include this header after every other one and call sim_sinf... The C library's names are
-   poisoned after it: in those files a call of the system's sinf does not compile. Being other names, these calls are
-   never replaced by the compilers' built-in functions either (constant folding with the compiler's own library,
-   sinf + cosf turned into sincosf, pow (x, 2) into a product...).
+   The files of the simulation (physics*.c, the multibody's mbody*.c, ai*.c, race*.c, weather.c, objects.c:
+   everything the steps compute and read again) include this header after every other one and call sim_sinf... The C
+   library's names are poisoned after it: in those files a call of the system's sinf does not compile. Being other
+   names, these calls are never replaced by the compilers' built-in functions either (constant folding with the
+   compiler's own library, sinf + cosf turned into sincosf, pow (x, 2) into a product...).
 
    The functions IEEE 754 defines exactly (sqrtf, fabsf, floorf, ceilf, truncf, roundf, rintf, lrintf, fmodf,
    copysignf and their double versions) give the same bits on every machine: they stay the C library's. fminf and

@@ -1,30 +1,52 @@
-Pit crew set "GT MakeHuman" for rfvita / Open-rFactor (the animated pit crew, a port feature).
-Made by the set's exporter (a conversion script kept outside the repositories) on 2026-11-22; shipped in Open-rFactor's
-packs/pitcrew/ folder, its licences in pitcrew/LICENSE.md.
+Pit crew set "GT" for Open-rFactor (the animated pit crew, a port feature).
+Made by tools/pitcrew/make_set.py (Open-rFactor's own generator, MPL-2.0); shipped in Open-rFactor's packs/pitcrew/
+folder, its licences in pitcrew/LICENSE.md. Nothing of this set comes from another game: its clips (some of their
+movements retargeted from the motion capture credited at the end), its skeleton's use, its props and their maps are
+the generator's own.
 
-The mechanic (meshes mh_coveralls, mh_helmet, mh_gloves, mh_shoes, mh_skin), made with MakeHuman / MPFB (Blender):
+The mechanic (meshes suit, helmet, gloves, shoes, skin), made with MakeHuman / MPFB (Blender):
   part        asset (MakeHuman community)                         author                    licence
-  coveralls   "Elvs Male Coveralls 1" (elvs_male_coveralls_1,     Elvaerwyn                 CC-BY (Creative Commons
-              material elvs_male_mechanics_coverall1a)                                      Attribution): credit required
+  coveralls   "Elvs Male Coveralls 1" (elvs_male_coveralls_1,     Elvaerwyn                 CC-BY (Creative
+              material elvs_male_mechanics_coverall1a)                                      Commons Attribution):
+                                                                                            credit required
   helmet      "Motorcycle Helmet" (culturalibre_motorcycle_helmet) culturalibre, from the  CC0 1.0
                                                                   model "helmet" by kveidem
   gloves      "Crude gloves" (crudegloves)                        Joel Palmius              CC0 1.0
   shoes       shoes02                                             MakeHuman Team            CC0 1.0
   body        the MakeHuman base mesh and its proxy male1591      MakeHuman Team            CC0 1.0
   skin map    middleage_caucasian_male                            MakeHuman Team            CC0 1.0
-  rig weights the "game_engine" rig of MPFB                       MakeHuman Team            CC0 1.0
-Changes made here: every part decimated (the PC and the Vita models), the whole mechanic fitted onto the crew
-skeleton and his weights moved onto its bones; the coveralls' texture recoloured to a neutral light grey with its
-badges and MakeHuman logo removed and ambient occlusion added; the helmet's shell recoloured light grey (the visor kept
-dark); the gloves' ambient occlusion added.
+  skeleton    the "game_engine" rig of MPFB (with its fingers)    MakeHuman Team            CC0 1.0
+Changes made here: every part decimated (the PC and the Vita models); the coveralls' texture recoloured to a neutral
+light grey with its badges and MakeHuman logo removed and ambient occlusion added; the helmet's shell recoloured light
+grey (the visor kept dark); the gloves' ambient occlusion added.
 
-The animations, the crew skeleton and the props (wheel gun, lollipops, fuel hose, fuel rig; the car's own wheels are
-drawn in the men's hands): CC0 1.0.
+The wheel gun (mesh prop_gun, its material mat_gun):
+  "Impact Wrench" by Wilbruh (@mirz1911 on Sketchfab), published on 2026-09-22:
+  https://sketchfab.com/3d-models/impact-wrench-6693cde3a0fc424dbacedf85e474eab3
+  Licence: CC BY 4.0, Creative Commons Attribution 4.0 International: https://creativecommons.org/licenses/by/4.0/
+Changes made here: converted for the port; scaled up uniformly (x 2), nothing of it lengthened or added; its socket
+made a part of its own that turns on the nut; its hidden triangles removed and the rest reduced; its maps' ambient
+occlusion and relief baked into one colour map; its dark body and red trim take the car's colours (a team mask,
+crew.ini TeamTool=).
 
-The maps are inside the models (crew.c reads only the .glb files): in crew.glb each part's own map, its paint
-(neutral: light grey suit, white gloves, light grey helmet shell) multiplied by its shade (ambient occlusion baked
-on the part and, for the suit, its fabric's folds), and MakeHuman's own shoe and skin maps; in crew_low.glb one atlas
-of them for the Vita. The work files (paint, shade and UV templates, masks, the suit's normal map) are not shipped.
+Made by the generator (CC0 1.0): every animation (the men's walks, runs, carries and gestures, computed, some of
+their movements retargeted from the motion capture below; no clip of another game), the props (pit board, fuel rig,
+hose and nozzle, visor, air-jack lance and hose, cloth, spray, drill, wrench: their meshes and their maps' atlas). The
+car's own wheels and pieces are drawn in the men's hands by the port, from the player's car: none is in the set.
 
 Credit line to keep with anything made from this set:
   "Coveralls: Elvs Male Coveralls 1 by Elvaerwyn (MakeHuman community), CC-BY."
+  "Impact Wrench by Wilbruh (@mirz1911), CC BY 4.0."
+  "Motion capture: The 100STYLE Dataset by Ian Mason, Sebastian Starke and Taku Komura, CC BY 4.0; the CMU Graphics
+  Lab Motion Capture Database (mocap.cs.cmu.edu)."
+
+Pit crew motion capture
+Some of the pit crew's movements are retargeted from these motion-capture datasets. The animation code is MPL-2.0; the capture data itself is not shipped in the sources.
+
+100STYLE (CC BY 4.0, https://creativecommons.org/licenses/by/4.0/)
+"The 100STYLE Dataset" by Ian Mason, Sebastian Starke and Taku Komura, https://zenodo.org/records/8127870
+Used: Neutral_FW, Neutral_FR, Neutral_ID (walking, running, standing). Changes: retargeted to the mechanic, feet planted, retimed, cut and blended.
+
+CMU Graphics Lab Motion Capture Database
+The data used in this project was obtained from mocap.cs.cmu.edu. The database was created with funding from NSF EIA-0196217.
+Used: 07_06, 07_12, 08_06, 14_10, 23_03, 35_20, 69_01, 69_03, 69_16, 69_17, 69_19, 69_34, 69_39, 69_42, 69_68, 69_75, 80_50.

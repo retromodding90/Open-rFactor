@@ -1,8 +1,5 @@
-/* SPDX-License-Identifier: GPL-3.0-or-later */
-#pragma once
-
-#include "track.h"
-
+/* SPDX-License-Identifier: MPL-2.0 */
+/* Copyright (c) 2026 retromodding90 and the Open-rFactor contributors */
 /* The track's effects (spec_effets 2, spec_meteo 4): every Reaction= of its TDF becomes a reserve of quads, made at the
    track's load (Max x the Special FX factor, except the groove, the wet band and the wall skids), and drawn in the
    order they were made, in one pass of the transparent bucket. The emitters (vfx.c, the rules) give them particles;
@@ -15,12 +12,15 @@
    GLM_EFFECTS and read in place by the GPU (no copy into vitaGL's pool): the ground marks (skids, groove, wall skids)
    are written once when they are laid, the moving ones (smoke, dust, flames, sparks, spray, drops) once per frame for
    both views into one of four blocks in turn. */
+#pragma once
+
+#include "track.h"
 
 /* Particle= words. */
 enum { PART_PLANE = 1, PART_BOX = 2, PART_CROSS = 4, PART_GMTFILE = 8, PART_STAMPS = 16, PART_BILLBOARDS = 32, PART_DEFORMABLE = 64,
        PART_SINGLESIDED = 128 };
 
-/* A Reaction= of the TDF (reader sub_49BD00, defaults sub_4982F0 and sub_49B110 as landmarks; spec_effets 2.1). */
+/* A Reaction= of the TDF (reader, defaults; spec_effets 2.1). */
 typedef struct PartReaction {
     int type;              /* TERRAIN_FX_* */
     int block;             /* its first [FEEDBACK] block (terrain index), -1 for [LOOSE] */
@@ -48,8 +48,8 @@ typedef struct PartReaction {
 void particles_random_tables(void);
 /* Reads the first Reaction= of text and the keys after it (up to the next Reaction=). 1 when read. */
 int particles_parse(const char *text, PartReaction *out);
-/* The TDF's reactions: a [LOOSE] line (block -1) or a [FEEDBACK] block (its terrain index). Two lines whose values
-   are all equal are one reaction (sub_49AE90), between blocks and [LOOSE] too. */
+/* The TDF's reactions: a [LOOSE] line (block -1) or a [FEEDBACK] block (its terrain index). Two lines whose values are
+   all equal are one reaction, between blocks and [LOOSE] too. */
 void particles_declare(const char *text, int block);
 /* A loose reaction the port adds (~Rain On Every Track; not the game's): read as a TDF line, but every draw of its
    reserve and of its emission is taken from a sequence of the port's own, never from the shared tables nor the game's
@@ -92,9 +92,6 @@ float particles_nu(void);
 void particles_shared_tables(const float **u, const float **nu, unsigned char **count);
 float particles_g(unsigned char *counter);
 float particles_flame_g(unsigned char *counter);
-/* The Special FX level and factor F the reserves were made with, and the PLR's level now (the emission's spacing). */
-int particles_level(void);
-float particles_factor(void);
 /* The PLR's Overlay Height (m). */
 float particles_overlay_height(void);
 

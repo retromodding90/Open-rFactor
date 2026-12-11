@@ -734,7 +734,7 @@ Before all the rest of §3.10: for each car of the register of the lane that is 
 
 ### 10.7 Port (rfvita, branch `worktree-agent-a4e62dab14d7aa309`, commit f612706)
 
-`ai.c`: `relay_fuel` (j + 1 ≤ N); `cross` arms the decision at each crossing of the line and no longer marks a finished car; `decide_pit` (phase 8, record j even the last, status 1 or 3); `begin_stop` outside a race (service of each stop, 0 s with flag 8, otherwise at the stall) and `serve_home` (end of the service: the garage); `garage_exit` (test of the lane); `ai_player_give` (a service done before the garage given back to the player). Checks: `docs/PORTING.md`, "AI: end of a session outside a race and last stint (the game's rule)".
+`ai_pits.c`: `relay_fuel` (j + 1 ≤ N); `cross` arms the decision at each crossing of the line and no longer marks a finished car; `decide_pit` (phase 8, record j even the last, status 1 or 3); `begin_stop` outside a race (service of each stop, 0 s with flag 8, otherwise at the stall) and `serve_home` (end of the service: the garage); `garage_exit` (test of the lane); `ai_player_give` (a service done before the garage given back to the player). Checks: `docs/PORTING.md`, "AI: end of a session outside a race and last stint (the game's rule)".
 
 ### 10.8 Uncertainties
 
@@ -761,13 +761,13 @@ The game "lifts" the car through four jack anchors (`sub_596180` → `sub_56B0D0
 
 ### 11.3 Tyres and fuel: what is dated [H]
 
-- The new tyres, the settings and the repairs are set **at the start** of the service (`sub_560670`), not at the end of a gesture: no time per wheel exists in the game outside the windows of the jacks. Seen in the real game (recordings 035, 037, 039: the wear at 1.0000 in the 1/40 s the car is set on its stall, whatever the stop's length); ported for every AI car on 23 November 2026 (`ai.c` `service_start`, `spec_garage` §10.4).
+- The new tyres, the settings and the repairs are set **at the start** of the service (`sub_560670`), not at the end of a gesture: no time per wheel exists in the game outside the windows of the jacks. Seen in the real game (recordings 035, 037, 039: the wear at 1.0000 in the 1/40 s the car is set on its stall, whatever the stop's length); ported for every AI car on 23 November 2026 (`ai_pits.c` `service_start`, `spec_garage` §10.4).
 - The fuel has two times: start of the flow (above) and end, when the target is reached; the sequential share of `FuelTime[3]` is added afterwards to the duration.
 - The stop/go served alone (without service) lasts its seconds of penalty; T and R exist likewise, without jacks or fuel.
 
 ### 11.4 What the port makes of it (feature of the port, not of the game)
 
-The hooks of an animated crew are therefore, per car: the call (state 1 or 2), the approach (state 2, distance from the point R to the mark), T and R, the windows of the jacks of each wheel (with the tyre lines applied), the start and the end of the fuel flow, the stop/go alone, and state 0. The port (`crew.c`, `race.c` `crew_view_fill`) reads them without writing anything; it also places the game's instance `STARTBOX.GMT` on the car at the start of the service, as `sub_562CA0` does (before 19 November the port left it on the stall: difference corrected, visible only when the car stops beside its mark).
+The hooks of an animated crew are therefore, per car: the call (state 1 or 2), the approach (state 2, distance from the point R to the mark), T and R, the windows of the jacks of each wheel (with the tyre lines applied), the start and the end of the fuel flow, the stop/go alone, and state 0. The port (`crew.c`, `race_capture.c` `crew_view_fill`) reads them without writing anything; it also places the game's instance `STARTBOX.GMT` on the car at the start of the service, as `sub_562CA0` does (before 19 November the port left it on the stall: difference corrected, visible only when the car stops beside its mark).
 
 ### 11.5 Uncertainties
 
@@ -898,7 +898,7 @@ their last lap, then come into the pits and their garage".
 
 **What the port does (value 1, `~Session End Like A Race`, PC and Vita)**: outside a race, once the session is over
 (phase 8), for the field's cars:
-- a car in its garage or in its wait no longer goes out (the exit permission refused, `ai.c` `garage_exit`);
+- a car in its garage or in its wait no longer goes out (the exit permission refused, `ai_pits.c` `garage_exit`);
 - a car in the lane on its way out (out of its garage before the end) does not turn back (nothing read brings a car on
   its way out back to its stall through the lane, and the game refuses the pit request on the branch): it asks for the
   pits as soon as it joins the track (`advance`) and comes in at the first pit entry, at the end of the lap it began
@@ -945,7 +945,7 @@ is not what the game does: a guard exists outside the functions read, or one of 
 - The phase's other readers that test 8 (`sub_5636D0`, the pit object's lap count in a race; `sub_467F50`, the
   caution's messages; `sub_4B61A0`, the HUD) concern no garage.
 
-**The port** (27 November 2026, `ai.c` `end_holds_garage`): the observation beats the reading. Outside a race, once
+**The port** (27 November 2026, `ai_pits.c` `end_holds_garage`): the observation beats the reading. Outside a race, once
 the session is over (phase 8), a field's car that has not left its garage no longer goes out (`garage_exit`,
 `exit_push`), at either value of `~Session End Like A Race`; the choice keeps only the car already out in the lane on
 its way out at the end (it comes in at its first pit entry; the game's value 0: it finishes at its out lap's crossing
@@ -976,7 +976,7 @@ minutes, 12 AIs (`docs/PORTING.md`): at 0, before, five cars left their garages 
   fuel left, the laps left (apart from a qualifying's limit and `sub_55D530`'s test of the limit) and a request flag do
   not enter. The player's car differs only by its missing plan (`spec_controle_ia` §17): no relay left after its first
   stop.
-- Port: `ai.c` `begin_stop`, `serve_home`, `garage_exit`; the field's AIs already followed these rules (checked on
+- Port: `ai_pits.c` `begin_stop`, `serve_home`, `garage_exit`; the field's AIs already followed these rules (checked on
   21 November 2026, `docs/PORTING.md`, "The player's car handed to the AI at the end of its stop: its garage, or back to
   the player (the game's rule)").
 
@@ -1050,8 +1050,8 @@ of the flow, the information, the end at R), the brakes held (§3.2 point 8).
 
 ### 14.6 Port (rfvita, branch `pitshow`)
 
-`race.c`: one pit object for the player's car whoever drives it (`pit_object_in`, `pit_object_out`, `pit_ai_object`,
-`pit_timer_say`, `crew_step` with `crew_show`, `pit_desc_ai`; the worker hidden at the grid's placement); `ai.c`: the
+`race_pits.c`: one pit object for the player's car whoever drives it (`pit_object_in`, `pit_object_out`, `pit_ai_object`,
+`pit_timer_say`, `crew_step` with `crew_show`, `pit_desc_ai`; the worker hidden at the grid's placement); `ai_pits.c`: the
 fuel's flow of every AI car's service (`service_time`, `begin_stop`, the step at the stall, `serve_home`,
 `ai_player_stop_view`, `ai_player_give`); the player's own service: a target above the tank flows in every session.
 Checks: `docs/PORTING.md`, "The player's car under the AI at its stop: the crew, the stop's information and the fuel's
@@ -1091,7 +1091,7 @@ flow (the game's rule)".
   tried are all on branch 1 at the session's start [M: the port's copy of the search, the game's own result not
   observed]. The game therefore keeps its still crew at the stall there, through Escape and Drive, until the car leaves
   the lane.
-- **Port** (rfvita, branch `crewstate`): `race.c` `pit_lane_test` (the test, the mark `g_pit_mark`, the waypoint kept
+- **Port** (rfvita, branch `crewstate`): `race_pits.c` `pit_lane_test` (the test, the mark `g_pit_mark`, the waypoint kept
   `g_pit_wp`), `exit_under_red` (the red light's check shared by the true exit and the test), `crew_step` (the crew moved
   only at a change of the state), `crew_placed` (the placements: `to_start`, the grid's placement, the hand-back in the
   garage). Checks: `docs/PORTING.md`, "The crew once the player's car is placed again in its garage (the game's
@@ -1156,7 +1156,7 @@ Unchanged (§8.7): only the loop in the car draws it (`sub_4BAE20`), for the car
 
 ### 15.5 Port (rfvita, branch `crewvis`)
 
-`race.c` `capture_crew`: the crew and the lane worker drawn as soon as they are shown, in the car, at the monitor and in
+`race_capture.c` `capture_crew`: the crew and the lane worker drawn as soon as they are shown, in the car, at the monitor and in
 an instant replay; never in a file played back. The port's animated crew (a port feature) follows the same rule: in an
 instant replay it takes its last view again with the session's clock stopped (`crew.c` `crew_hold`), and its men stay as
 they were; the AI cars' crews (`~AI Pit Crews`) too. Before, the port drew them only in the car and outside a replay.
@@ -1197,7 +1197,7 @@ them (the game's rule)".
 
 ### 16.2 The port (a port feature: the animated crew)
 
-- The game's crew follows the rule above (`race.c` `crew_placed`).
+- The game's crew follows the rule above (`race_start.c` `crew_placed`).
 - The animated crew (a port feature) ends its stop at the start of every session, a restarted race's included
   (`crew_session_start`): its men gone, the wheels they held given back to the cars (which the placement repairs), its
   journal reset. It is called again at each change of the stop's state to 1 or 2 from another state (0, 3, 4: a new
@@ -1284,7 +1284,7 @@ player made after his team-mate's.
 
 ### 17.7 Port (rfvita, branch `stall`, 23 November 2026)
 
-- **The game's rule**, for both values of the choice below (`ai.c` `decide_pit`, `stall_mate`): the pit's queue walks
+- **The game's rule**, for both values of the choice below (`ai_pits.c` `decide_pit`, `stall_mate`): the pit's queue walks
   the field and the player's car (its stop state and fuel given by `race.c` in `AiRace` while he drives it, its AI
   object while the AI drives it); only state 1 holds the decision; `m` counts each car of the pit with its own laps per
   litre, whatever its state.

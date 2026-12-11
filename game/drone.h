@@ -1,15 +1,16 @@
-/* SPDX-License-Identifier: GPL-3.0-or-later */
+/* SPDX-License-Identifier: MPL-2.0 */
+/* Copyright (c) 2026 retromodding90 and the Open-rFactor contributors */
+/* The drone camera (port choice ~Drone Camera; docs/PORTING_PC.md, "The drone camera (the port's own)"): a camera of the
+   port's, not of the game's, flown like a drone in place of the track's spectator cameras. race_cameras.c starts it
+   from the view shown (drone_start), moves it once a frame by the frame's real time (drone_frame, from cameras_frame: a
+   replay paused or slowed down is flown through as well) and draws through it (drone_view). It reads nothing of the
+   simulation but the watched car's drawn pose and writes nothing to it; nothing of it is sent in a multiplayer session.
+   */
 #ifndef DRONE_H
 #define DRONE_H
 
-/* The drone camera (port choice ~Drone Camera; docs/PORTING_PC.md, "The drone camera (the port's own)"): a camera of the
-   port's, not of the game's, flown like a drone in place of the track's spectator cameras. race.c starts it from the
-   view shown (drone_start), moves it once a frame by the frame's real time (drone_frame, from cameras_frame: a replay
-   paused or slowed down is flown through as well) and draws through it (drone_view). It reads nothing of the simulation
-   but the watched car's drawn pose and writes nothing to it; nothing of it is sent in a multiplayer session. */
-
 /* The car the drone may come back behind: an identity (another one ends the return), where it is drawn this frame and
-   its axes as rows (x, y up, z its rear), as race.c's watched car (g_fpos, g_frot). */
+   its axes as rows (x, y up, z its rear), as race_replay.c's watched car (g_fpos, g_frot). */
 typedef struct DroneCar {
     int id;
     float pos[3];

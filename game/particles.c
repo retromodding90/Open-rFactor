@@ -1,10 +1,15 @@
-/* SPDX-License-Identifier: GPL-3.0-or-later */
+/* SPDX-License-Identifier: MPL-2.0 */
+/* Copyright (c) 2026 retromodding90 and the Open-rFactor contributors */
+/* The track's effects (particles.h): the TDF's reactions kept as reserves of quads, each effect's particles stepped and
+   drawn. */
 #include "particles.h"
 
+#include "common.h"
 #include "gamerand.h"
 #include "glview.h"
 #include "omni.h"
 #include "prof.h"
+#include "scalar.h"
 #include "sky.h"
 #include "settings.h"
 #include "shaders.h"
@@ -117,7 +122,7 @@ static float g_frame_dt;
    saturate(material ambient + material diffuse), the system's material white for both: saturate(the scene's ambient +
    the sun's colour), no angle (spec_effets_restants 6). */
 static float g_lit[3] = {1, 1, 1};
-/* The drops' offsets mix the wall clock in the game (sub_5BD2A0 as a landmark): the port's own word stands for it. */
+/* The drops' offsets mix the wall clock in the game: the port's own word stands for it. */
 static uint32_t g_drop_mix = 0x2545F491u;
 /* The moving effects' blocks; the one being written, the one the drawing reads, and what each pool has in it. */
 static FxVert *g_dyn[DYN_RING];
@@ -145,10 +150,10 @@ static struct {
 static float g_focal = 300.0f;
 static size_t g_plan_tex;
 
-/* The game's two shared tables of 256 (sub_5BD200 as a landmark), drawn by the game's rand() when a mod loads, right
-   after the generator is seeded (apps.c open_mod): first the 256 u = rand x (1/32767), then the 256
-   nu = rand x (2/32767) - 1, each rounded once to float as the game's x87 does (the product and the difference are
-   exact in double); the byte counter that walks both starts at 0. */
+/* The game's two shared tables of 256, drawn by the game's rand() when a mod loads, right after the generator is seeded
+   (apps.c open_mod): first the 256 u = rand x (1/32767), then the 256 nu = rand x (2/32767) - 1, each rounded once to
+   float as the game's x87 does (the product and the difference are exact in double); the byte counter that walks both
+   starts at 0. */
 void particles_random_tables(void) {
     int i;
     for (i = 0; i < 256; i++) g_tu[i] = (float)game_rand() * (1.0f / 32767.0f);
@@ -168,12 +173,7 @@ static int g_own_draws;
 static unsigned g_own_seq = 0x6C8E9CF5u;
 
 static float own_u(void) {
-    unsigned x = g_own_seq;
-    x ^= x << 13;
-    x ^= x >> 17;
-    x ^= x << 5;
-    g_own_seq = x;
-    return (float)(x >> 8) * (1.0f / 16777216.0f);
+    return xorshift_unit(&g_own_seq);
 }
 
 static float own_nu(void) {
@@ -212,14 +212,6 @@ float particles_g(unsigned char *counter) {
 float particles_flame_g(unsigned char *counter) {
     unsigned char k = counter ? ++(*counter) : 0;
     return k_g4[k & 3];
-}
-
-int particles_level(void) {
-    return g_fx_level;
-}
-
-float particles_factor(void) {
-    return g_fx;
 }
 
 float particles_overlay_height(void) {
@@ -368,7 +360,7 @@ int particles_parse(const char *text, PartReaction *out) {
                 if (strncasecmp(s, "AlphaChannel", 12) == 0) out->alpha = 1;
             }
         } else if (strcasecmp(key, "Pixel") == 0) {
-            /* The word anywhere in the line, whatever its case (sub_49BD00). */
+            /* The word anywhere in the line, whatever its case. */
             const char *w;
             out->keep_detail = 0;
             for (w = val; *w && !out->keep_detail; w++) out->keep_detail = strncasecmp(w, "NoReduceDetail", 14) == 0;
@@ -384,13 +376,13 @@ int particles_parse(const char *text, PartReaction *out) {
         }
         /* TopSpeed (a key of the block), DistBetweenParticles, ASDDEnvelope, Mat, GMT, EMap: no reader in 1.255. */
     }
-    /* Duration is A + S + D when the envelope is given (sub_49BD00). */
+    /* Duration is A + S + D when the envelope is given. */
     if (have_asd) out->duration = out->asd[0] + out->asd[1] + out->asd[2];
     (void)have_duration;
     return 1;
 }
 
-/* Every value read equal: one reaction (sub_49AE90). */
+/* Every value read equal: one reaction. */
 static int same_reaction(const PartReaction *a, const PartReaction *b) {
     PartReaction x = *a, y = *b;
     x.block = y.block = 0;
@@ -511,9 +503,8 @@ static int cap_at(const Pool *pl, float f, int waypoints) {
     int t = pl->rx.type, max = pl->rx.max < 0 ? waypoints : pl->rx.max;
     float c;
     if (kind_of(t) == K_NONE || max <= 0) return 0;
-    /* An internal system must be a Plane (sub_5EC0F0: "Plane is the only supported type"; Box and Cross alone make
-       none); GMTFile takes the GMT path, which no installed reaction uses and the port does not make (spec_effets_restants
-       4). */
+    /* An internal system must be a Plane ("Plane is the only supported type"; Box and Cross alone make none); GMTFile
+       takes the GMT path, which no installed reaction uses and the port does not make (spec_effets_restants 4). */
     if (!(pl->rx.particle & PART_PLANE) || (pl->rx.particle & PART_GMTFILE)) return 0;
     if (t == TERRAIN_FX_GROOVE || t == TERRAIN_FX_WETGROOVE || t == TERRAIN_FX_WALLSKID) c = (float)max;
     else c = (float)lrintf((float)max * f);
@@ -614,8 +605,7 @@ void particles_load_textures(unsigned (*tex)(const char *name, int keep)) {
     shader_effect_ready();
 }
 
-/* A unit axis from three reads (sub_498060, sub_49C5E0 as landmarks): (third, second, first) normalised, no draw thrown
-   away; (0, 1, 0) when nil. */
+/* A unit axis from three reads: (third, second, first) normalised, no draw thrown away; (0, 1, 0) when nil. */
 static void unit_random(float out[3]) {
     float a = particles_nu(), b = particles_nu(), c = particles_nu(), l;
     out[0] = c;
@@ -949,10 +939,10 @@ static Puff *take(Pool *pl) {
     return q;
 }
 
-/* A smoke (sub_4986A0 as a landmark; spec_effets_restants 7.2): only with places; born at t, dies (A' + S' + D') / g
-   later; alpha (190 + 64 u) x intensity; the ground under the start (at most 0.25 m above it; without, its normal up
-   and 0.25 m lower); a wheel's puff stands on it at half its height, rising at half its growth; the engine's at least
-   there, its rise at least what keeps its bottom on the ground over its life. */
+/* A smoke (spec_effets_restants 7.2): only with places; born at t, dies (A' + S' + D') / g later; alpha (190 + 64 u) x
+   intensity; the ground under the start (at most 0.25 m above it; without, its normal up and 0.25 m lower); a wheel's
+   puff stands on it at half its height, rising at half its growth; the engine's at least there, its rise at least what
+   keeps its bottom on the ground over its life. */
 void particles_smoke(int id, double t, const float p[3], const float v[3], float intensity, float g, int engine, int tag) {
     Pool *pl;
     Puff *q;
@@ -995,9 +985,9 @@ void particles_smoke(int id, double t, const float p[3], const float v[3], float
     q->live = 1;
 }
 
-/* A spray (sub_498480 as a landmark; spec_meteo 4.3; spec_effets_restants 7.2): with the car above 1 m/s and places;
-   alpha (190 + 64 u) W, times |v| / RampSpeed below it; the start moved OffsetVel along the velocity, then set on the
-   ground there (at most 0.25 m above it; without, 0.25 m lower); a tenth of the velocity; |v| kept for the growth. */
+/* A spray (spec_meteo 4.3; spec_effets_restants 7.2): with the car above 1 m/s and places; alpha (190 + 64 u) W, times
+   |v| / RampSpeed below it; the start moved OffsetVel along the velocity, then set on the ground there (at most 0.25 m
+   above it; without, 0.25 m lower); a tenth of the velocity; |v| kept for the growth. */
 void particles_spray(int id, double t, const float p[3], const float vel[3], float wet, float g, int tag) {
     Pool *pl;
     Puff *s;
@@ -1035,11 +1025,11 @@ void particles_spray(int id, double t, const float p[3], const float vel[3], flo
     s->live = 1;
 }
 
-/* A spray of sparks (sub_4991E0 as a landmark; spec_effets 10.2; spec_effets_restants 1.3): the ground's plane under
-   the point asked (at most 0.25 m above it; without, none); count x F rounded sparks, each born now and dying its
-   place's duration later, at the point plus a share nu of half the frame's path plus nu spread / 128 on each axis,
-   raised onto the plane when under it with u spread / 128 more (that read only then), velocity plus nu spread / 64 on
-   each axis; its alpha the place's base. */
+/* A spray of sparks (spec_effets 10.2; spec_effets_restants 1.3): the ground's plane under the point asked (at most
+   0.25 m above it; without, none); count x F rounded sparks, each born now and dying its place's duration later, at the
+   point plus a share nu of half the frame's path plus nu spread / 128 on each axis, raised onto the plane when under it
+   with u spread / 128 more (that read only then), velocity plus nu spread / 64 on each axis; its alpha the place's
+   base. */
 void particles_sparks(int id, double t, float frame_dt, const float p[3], const float v[3], int count, int spread) {
     Pool *pl;
     float gy, nr[3], pn[4], sp = (float)spread / 128.0f;
@@ -1125,8 +1115,8 @@ void particles_mark(int id, double t, const float c0[3], const float h0[3], int 
     }
     m->a[0] = (uint8_t)a0;
     m->a[1] = (uint8_t)a1;
-    /* The game's corners (sub_49B1E0): the kept edge's + side (0, 0), the new edge's + side (0, 1), its - side (1, 1),
-       the kept edge's - side (1, 0): v along, u across from the + side (spec_effets_restants 4.1). */
+    /* The game's corners: the kept edge's + side (0, 0), the new edge's + side (0, 1), its - side (1, 1), the kept
+       edge's - side (1, 0): v along, u across from the + side (spec_effets_restants 4.1). */
     w = pl->block + 4 * slot;
     for (k = 0; k < 3; k++) p[k] = c0[k] + h0[k];
     put_uv(w + 0, p, 0, 0, ca);
@@ -1172,8 +1162,8 @@ void particles_wallskid(int id, double t, const float p[3], const float n[3], fl
     l = sqrtf(a1[0] * a1[0] + a1[1] * a1[1] + a1[2] * a1[2]);
     if (!(l > 1e-6f)) return;
     for (k = 0; k < 3; k++) a1[k] /= l;
-    /* Axis 2 = n x axis 1, normalised (sub_499A90 as a landmark); the corners p + e1 + e2 (0, 0), p + e1 - e2 (0, 1),
-       p - e1 - e2 (1, 1), p - e1 + e2 (1, 0) (spec_effets_restants 4.1). */
+    /* Axis 2 = n x axis 1, normalised; the corners p + e1 + e2 (0, 0), p + e1 - e2 (0, 1), p - e1 - e2 (1, 1), p - e1 +
+       e2 (1, 0) (spec_effets_restants 4.1). */
     a2[0] = n[1] * a1[2] - n[2] * a1[1];
     a2[1] = n[2] * a1[0] - n[0] * a1[2];
     a2[2] = n[0] * a1[1] - n[1] * a1[0];
@@ -1305,8 +1295,8 @@ static uint8_t stamp_alpha(int a) {
     return (uint8_t)(((unsigned)(a & 0xFF) * 255u) >> 8);
 }
 
-/* A trail quad (drops, sparks; sub_498E00, sub_498C40 as landmarks): P - W (0, 0), P + W (0, 1), P + W - T (1, 1),
-   P - W - T (1, 0) (spec_effets_restants 4.1). */
+/* A trail quad (drops, sparks): P - W (0, 0), P + W (0, 1), P + W - T (1, 1), P - W - T (1, 0) (spec_effets_restants
+   4.1). */
 static void trail_quad(FxVert *v, const float P[3], const float w[3], const float tr[3], const uint8_t col[4]) {
     float c4[3];
     int k;
@@ -1337,8 +1327,8 @@ static void trail_width(const float T[3], const float a[3], float half, float W[
     }
 }
 
-/* ---- the flow round the cars (spec_effets_restants 5; sub_498870, sub_4989D0, sub_49D060, sub_49CCC0, sub_49D6C0,
-   sub_49D360 as landmarks). Every key 0 by default and in xfg: without them nothing below acts. ---- */
+/* ---- the flow round the cars (spec_effets_restants 5). Every key 0 by default and in xfg: without them nothing below
+   acts. ---- */
 
 #define FLOW_CARS_MAX 128
 static PartFlowCar g_flow[FLOW_CARS_MAX];
@@ -1349,11 +1339,6 @@ static float g_flow_o = 3.1f, g_flow_r2 = 16.0f, g_flow_l = 7.1f, g_flow_lw = 10
 /* The options of the frame: Smoke Flow, Rainspray Flow, Spark Flow, Raindrop Flow. */
 static int g_flow_smoke, g_flow_spray, g_flow_spark, g_flow_drop;
 
-static int flow_cmp(const void *a, const void *b) {
-    float x = ((const float *)a)[0], y = ((const float *)b)[0];
-    return x < y ? -1 : x > y;
-}
-
 void particles_flow_cars(const PartFlowCar *cars, int n, int current) {
     struct {
         float sum;
@@ -1362,12 +1347,12 @@ void particles_flow_cars(const PartFlowCar *cars, int n, int current) {
     int i;
     if (n > FLOW_CARS_MAX) n = FLOW_CARS_MAX;
     if (n < 0 || !cars) n = 0;
-    /* Ranked by x + z of their centre, as the game keeps them (sub_4979B0). */
+    /* Ranked by x + z of their centre, as the game keeps them. */
     for (i = 0; i < n; i++) {
         key[i].sum = cars[i].center[0] + cars[i].center[2];
         key[i].i = i;
     }
-    qsort(key, (size_t)n, sizeof(key[0]), flow_cmp);
+    qsort(key, (size_t)n, sizeof(key[0]), cmp_first_float);
     for (i = 0; i < n; i++) {
         g_flow[i] = cars[key[i].i];
         g_flow_sum[i] = key[i].sum;
@@ -1385,7 +1370,7 @@ static const PartFlowCar *flow_car(int id) {
 }
 
 /* Over the sphere of radius R whose centre hangs O under a car's flow centre along the particle's ground normal: a
-   particle whose bottom is inside is pushed out along that normal and narrows (sub_498870). */
+   particle whose bottom is inside is pushed out along that normal and narrows. */
 static void flow_sphere(float p[3], float s[3], const float nv[3], const float F[3]) {
     float q[3], a, l2, h, k2, m;
     int j;
@@ -1452,8 +1437,8 @@ static void flow_spray(const Puff *s, float c[3], float sz[3]) {
     }
 }
 
-/* Round a car's box (sub_4989D0): the step from p to q in the car's frame; when it crosses the box's x planes inside its
-   y and z, p goes back onto the x face nearer the step's middle, carried past it by what the step went beyond. */
+/* Round a car's box: the step from p to q in the car's frame; when it crosses the box's x planes inside its y and z, p
+   goes back onto the x face nearer the step's middle, carried past it by what the step went beyond. */
 static void flow_box(const float q[3], float p[3], const PartFlowCar *c) {
     float lq[3], lp[3], d[3], x;
     int j, k;
@@ -1516,7 +1501,7 @@ static int rain_quads(Pool *pl, double t, float dt, FxVert *v, int room) {
             d->live = 0;
             continue;
         }
-        /* The fall (sub_49D360): y + v_f dt, then the flow from (x, y - v_f / 32, z). */
+        /* The fall: y + v_f dt, then the flow from (x, y - v_f / 32, z). */
         d->p[1] += pl->vf[d->kind] * dt;
         if (g_flow_drop & 3) {
             float qn[3] = {d->p[0], d->p[1] - pl->vf[d->kind] * 0.03125f, d->p[2]};
@@ -1586,10 +1571,10 @@ static float envelope(const Puff *s, float tau) {
     return s->env[2] > 0 ? 1.0f - (tau - s->env[0] - s->env[1]) / s->env[2] : 0;
 }
 
-/* The quad of a non-deformable particle (sub_5EB920, sub_5C7EC0 as landmarks; spec_effets_restants 4): the model quad
-   (x and y +-1/2) scaled by its size, turned and set at its centre. Billboards: turned against the camera's heading
-   only (upright, its y the world's); Stamps: against the camera's three angles, the inverse of the view's turn (its x
-   the camera's right, its y the camera's up); neither: not turned (the world's XY plane). */
+/* The quad of a non-deformable particle (spec_effets_restants 4): the model quad (x and y +-1/2) scaled by its size,
+   turned and set at its centre. Billboards: turned against the camera's heading only (upright, its y the world's);
+   Stamps: against the camera's three angles, the inverse of the view's turn (its x the camera's right, its y the
+   camera's up); neither: not turned (the world's XY plane). */
 static void stamp_quad(FxVert *v, unsigned particle, const float c[3], float hx, float hy, const uint8_t col[4]) {
     float r[3], u[3], p[3];
     int j;
@@ -1728,8 +1713,7 @@ static void marks_age(Pool *pl, double t) {
         Mark *m = &pl->mk[k];
         if (!m->live) continue;
         if (pl->rx.type == TERRAIN_FX_WETSKID) {
-            /* Each end 254 x (its factor - age / Duration), 0 past it (sub_499E00 as a landmark); gone outside its life or
-               when both are 0. */
+            /* Each end 254 x (its factor - age / Duration), 0 past it; gone outside its life or when both are 0. */
             float age = (float)(t - m->born), dur = pl->rx.duration > 1e-3f ? pl->rx.duration : 1e-3f, tau = age / dur;
             FxVert *w = pl->block + 4 * k;
             int a[2];
@@ -1849,11 +1833,6 @@ void particles_publish(void) {
 
 /* ---- drawing ---- */
 
-/* A TDF blend factor (D3DBLEND 1..10; anything else ONE). */
-static int fx_factor(int d3d) {
-    return d3d >= GFX_ZERO && d3d <= GFX_INV_DST_COLOR ? d3d : GFX_ONE;
-}
-
 static int is_mark_type(int type) {
     return type == TERRAIN_FX_SKID || type == TERRAIN_FX_SOFTSKID || type == TERRAIN_FX_WETSKID || type == TERRAIN_FX_GROOVE ||
            type == TERRAIN_FX_WETGROOVE || type == TERRAIN_FX_WALLSKID;
@@ -1913,7 +1892,7 @@ void particles_draw(int mirror, int pass) {
             any = 1;
         }
         {
-            /* The six kinds of ground marks take the depth bias Overlay Z Bias (sub_5EB7F0). */
+            /* The six kinds of ground marks take the depth bias Overlay Z Bias. */
             int b = is_mark_type(pl->rx.type) ? g_zbias : 0;
             if (b != bias) {
                 gfx_depth_bias(b);
@@ -1923,7 +1902,7 @@ void particles_draw(int mirror, int pass) {
         /* A system with AlphaChannel is blended; one without is drawn opaque (spec_effets_restants 6). */
         if (pl->rx.alpha) {
             gfx_blend(1);
-            gfx_blend_func(fx_factor(pl->rx.src), fx_factor(pl->rx.dst));
+            gfx_blend_func(gfx_blend_from_file(pl->rx.src), gfx_blend_from_file(pl->rx.dst));
         } else {
             gfx_blend(0);
         }

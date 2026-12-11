@@ -1,13 +1,13 @@
-/* SPDX-License-Identifier: GPL-3.0-or-later */
-#ifndef RFV_GRADE_H
-#define RFV_GRADE_H
-
+/* SPDX-License-Identifier: MPL-2.0 */
+/* Copyright (c) 2026 retromodding90 and the Open-rFactor contributors */
 /* The colour grading's laws (the PC's ~Grade Curve, ~Grade Saturation, ~Grade Sun, ~Grade Light Colour, ~Bloom,
    ~Glare; docs/PORTING.md "The colour grading, bloom and glare"): the behaviour of an Assetto Corsa weather mod's
    picture chain (Pure LCS) as the project's clean-room specification describes it in words, grafted after the port's
    own tone curve (GT7) as the variation of that chain with the scene, never its absolute look. Not the game's: the game
-   draws its picture without any of it. Common code, on the processor (sky.c sky_post_frame), once a frame; the
+   draws its picture without any of it. Common code, on the processor (sky_post.c sky_post_frame), once a frame; the
    backend's pass of the world (gfx.h GfxPost) draws what it gives. The Vita has none (no picture of floating point). */
+#ifndef RFV_GRADE_H
+#define RFV_GRADE_H
 
 #include "gfx.h"
 

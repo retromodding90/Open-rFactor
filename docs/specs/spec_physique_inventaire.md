@@ -307,9 +307,9 @@ Other cars whose level 0 changes something: Panoz EspGT, GTLM and JRD (64 to 144
 **Certainty:** strong (code read). Medium on the origin of the default list outside the career; the rule "absent type = level 0" is sure.
 
 **In the port** (30 November 2026): `upfile.c` `upfile_load` is the game's reading (no brace counted), for the physics
-(`physics.c` `veh_hdv_merged`, `up_merge`), the cockpit info (`phys_cockpit_text`), the sounds (`phys_sfx_text`), the
-race models' GEN tokens (`spin.c` `parse_upgrade_defs`) and the menus (`career.c` `upgrades_load`). The levels:
-`physics.c` `up_levels` (the player's installed levels, an AI car's `AIUpgradeClass` or a replayed vehicle's code, then
+(`physics_load.c` `veh_hdv_merged`, `up_merge`), the cockpit info (`phys_cockpit_text`), the sounds (`phys_sfx_text`), the
+race models' GEN tokens (`spin_gen.c` `parse_upgrade_defs`) and the menus (`career.c` `upgrades_load`). The levels:
+`physics_load.c` `up_levels` (the player's installed levels, an AI car's `AIUpgradeClass` or a replayed vehicle's code, then
 `VehicleConfig*.ini` or `TrackConfig*.ini`), the player's race model taking the same list (`phys_veh_levels`). Until
 that day the physics and the cockpit read the file with a reading of their own that counted the braces (an
 `UpgradeType` line read only at depth 0, an `UpgradeLevel` line at depth 1), the menus with another, and the GEN's
@@ -438,9 +438,9 @@ A vehicle's list of levels (+0x5F30, after the track's configuration) is written
   not the player's installed levels nor an AI's `AIUpgradeClass`; its physics, GEN, cockpit info and sounds follow from
   that list (§3.3). The code belongs to the slot: two vehicles of one VEH each take their own entry's. Also the
   multiplayer (§3.6).
-- **The port** (30 November 2026): each replay entry's code recorded (`race.c` `rp_entry`); at a replay's load the
+- **The port** (30 November 2026): each replay entry's code recorded (`race_replay.c` `rp_entry`); at a replay's load the
   player's car takes its entry's code by its VEH (`phys_set_upgrade_code`), each AI car its own entry's while its
-  physics, body, cockpit info and sounds are read (`phys_ai_code_begin`, `ai.c`, `race.c` `other_sound_load`); the
+  physics, body, cockpit info and sounds are read (`phys_ai_code_begin`, `ai.c`, `race_replay.c` `other_sound_load`); the
   results' `<UpgradeCode>` and the setup's `UpgradeSetting` packed as the game packs them.
 
 ### 3.6 The upgrade code in the multiplayer's messages (read on 30 November 2026, copy `p2_upgrades`) [H unless marked]
@@ -1969,7 +1969,7 @@ Read in the folder of each circuit (`vehicleconfig*.ini`), once per GDB of the c
   `*` entry of the list (files read in the order of the names), not the first.
 - **Messages**: "Couldn't figure out line in VehicleConfigs file "%s":" followed by the line, for each line that the
   reader does not understand (quote not closed, `=` without the class between quotes, neither `=` nor `:`).
-- **Port**: `physics.c` `vc_load` (folder of the GDB, at each circuit), `vc_key`, `up_levels`, `up_track_entry`; messages
+- **Port**: `physics_load.c` `vc_load` (folder of the GDB, at each circuit), `vc_key`, `up_levels`, `up_track_entry`; messages
   to the journal (`load_note`). Checked on test files outside the installation (test GDB): an entry with a list
   named after the NSC's key comes before `TrackConfig`; the class `HammerGT` of an entry with a value is applied; an entry
   that names an absent class leaves the base list without consulting `TrackConfig`; the malformed lines give the

@@ -1,9 +1,13 @@
-/* SPDX-License-Identifier: GPL-3.0-or-later */
+/* SPDX-License-Identifier: MPL-2.0 */
+/* Copyright (c) 2026 retromodding90 and the Open-rFactor contributors */
+/* The bindings of the game's commands (controls.h): the controller file read and written, the devices' inputs turned
+   into the commands' values, the pad's own bindings on the Vita. */
 #include "controls.h"
 
 #include "common.h"
 #include "ffb.h"
 #include "fsutil.h"
+#include "iniline.h"
 #include "lang.h"
 #include "port.h"
 #include "profile.h"
@@ -28,7 +32,7 @@
      With the port choice PORT_ALL_CONTROLLERS (~All Game Controllers, a PC's), the controllers after the game's three
      (JOY4, JOY5...) are bound with the port's type 2: (2, 1000 n + c), n the controller's JOY number, c the game's
      code of the same element on JOY1 (JOY4 B1 = (2, 4013)). The game reads such a pair as bound to nothing and shows
-     no name for it (sub_4A6680, sub_4A6EB0), so the file stays readable by the game; off, the port does the same. */
+     no name for it, so the file stays readable by the game; off, the port does the same. */
 enum { DEV_NONE = 0, DEV_PAD = 1 };
 enum { AXIS_FIRST = 1, AXIS_LAST = 8, BUTTON_BASE = 32 };
 enum { UNBOUND_CODE = 89 };
@@ -42,9 +46,9 @@ typedef struct Binding {
 } Binding;
 
 /* One command of the controller file (spec_commandes 2): its key ("Control - <key>"), the name the game's controls page
-   shows (sub_4A6EF0, one per binding: spec_commandes 1.1, 18 point 4), its number in the game's binding table and flags.
-   CMD_HIDDEN keeps a command out of the list (none is: the user's decision of 14 November 2026, every command as in the
-   game, the 11 aids included); CMD_QUICK_CHAT takes its shown name from the player file's text (sub_4A55B0). */
+   shows (one per binding: spec_commandes 1.1, 18 point 4), its number in the game's binding table and flags. CMD_HIDDEN
+   keeps a command out of the list (none is: the user's decision, every command as in the game, the 11 aids included);
+   CMD_QUICK_CHAT takes its shown name from the player file's text. */
 enum { CMD_HIDDEN = 1, CMD_QUICK_CHAT = 2 };
 
 typedef struct CmdDef {
@@ -224,7 +228,7 @@ static unsigned char g_axis_held[AXIS_LAST + 1];
    the folders, no cap of the port. */
 typedef struct Preset {
     char *file;  /* "LogitechG27.ini" */
-    char *shown; /* "LOGITECHG27" on the game's path (sub_4E5700), the name without ".ini" on the Vita's */
+    char *shown; /* "LOGITECHG27" on the game's path, the name without ".ini" on the Vita's */
 } Preset;
 static Preset *g_presets;
 static int g_preset_count, g_preset_cap;
@@ -238,8 +242,8 @@ static char g_player[64];    /* the profile whose controller file is read */
 /* Port choice PORT_KEEP_CONTROLLER_SLOTS: the profile's memory of the device of each slot, beside its controller file
    (Controller.ini: Controller.slots), in the port's own UserData (plat_joy_memory). */
 static char g_slots_path[PATH_CAP];
-/* The game's current name of the PRESETS list (dword_73C28C, written by sub_4C5650): the file chosen last, without its
-   folder and extension, 25 characters at most; Load reads <ControllerDir><name>.ini (sub_4C31D0, sub_4A0130). */
+/* The game's current name of the PRESETS list (written by the PRESETS spinner): the file chosen last, without its
+   folder and extension, 25 characters at most; Load reads <ControllerDir><name>.ini. */
 static char g_preset_cur[26];
 
 /* The log (main.c's log_line): what the capture, the presets and the profile's controller file do, for the player's
@@ -336,7 +340,7 @@ static int bit_of(unsigned mask) {
     return n;
 }
 
-/* The read mode of a binding of the game's table (spec_commandes 1.3, sub_4AB1D0). */
+/* The read mode of a binding of the game's table (spec_commandes 1.3). */
 static int mode_of_internal(int i, int gear_hold) {
     if (i >= 32 && i <= 39) return gear_hold ? CTL_MODE_HOLD : CTL_MODE_PRESS;
     if (i <= 7 || i == 17 || i == 18 || i == 20 || i == 21 || (i >= 24 && i <= 27) || i == 41 || i == 44 || (i >= 46 && i <= 54) ||
@@ -445,9 +449,9 @@ static void migrate_dpad(void) {
 
 /* ---- the game's pairs: codes, names, defaults ---- */
 
-/* The game's interleaved table of the controllers' codes (sub_4A4CD0; spec_pc_entrees 2.3): per slot, the first code
-   of the axes X..RZ (+ then - for each), of the two sliders, of buttons 1..16, of button 17, of buttons 18..29, of
-   buttons 30..32 and of the four hats (up, right, down, left for each). Codes 1..192, each one element. */
+/* The game's interleaved table of the controllers' codes (spec_pc_entrees 2.3): per slot, the first code of the axes
+   X..RZ (+ then - for each), of the two sliders, of buttons 1..16, of button 17, of buttons 18..29, of buttons 30..32
+   and of the four hats (up, right, down, left for each). Codes 1..192, each one element. */
 static void joy_codes(void) {
     static const short axis[3] = {1, 30, 110}, slider[3] = {102, 106, 154}, b0[3] = {13, 42, 122}, b16[3] = {29, 161, 177},
                        b17[3] = {58, 162, 178}, b29[3] = {158, 174, 190}, hat[3] = {70, 86, 138};
@@ -538,9 +542,9 @@ static Binding hat_pair(int s, int h, int d) {
     return slot_pair(s, &g_hat_code[0][h][d], s < PLAT_JOY_SLOTS ? &g_hat_code[s][h][d] : 0);
 }
 
-/* The name the game shows for a controller code (its table of 9-character names, sub_4A6EB0): "JOY1 X+", "JOY1 RZ-",
-   "JOY1 S0+", "JOY1 B18", "JOY1 P0U" / "P0R" / "P0D" / "P0L"; 0 is "-EMPTY-". The game's table writes JOY2 for codes
-   182 and 188, buttons 22 and 28 of the third controller: kept. "" past the table. */
+/* The name the game shows for a controller code (its table of 9-character names): "JOY1 X+", "JOY1 RZ-", "JOY1 S0+",
+   "JOY1 B18", "JOY1 P0U" / "P0R" / "P0D" / "P0L"; 0 is "-EMPTY-". The game's table writes JOY2 for codes 182 and 188,
+   buttons 22 and 28 of the third controller: kept. "" past the table. */
 static void elem_name(const JoyElem *e, int joy, char *out, size_t cap) {
     static const char *const axes[PLAT_JOY_AXES] = {"X", "Y", "Z", "RX", "RY", "RZ", "S0", "S1"};
     static const char dirs[4] = {'U', 'R', 'D', 'L'};
@@ -610,9 +614,9 @@ static int key_reserved(int code) {
     return code == 58 || code == 69 || code == 70 || code == 183 || code == 197;
 }
 
-/* The game's registration defaults of the bindings (sub_4A0310; spec_commandes 1.5); every other command (0, 89). A
-   profile's controller file is read over Basic Controls 1 or 2 instead (game_load_base); Basic Controls 1 takes the
-   pedals, steering and paddles from here. */
+/* The game's registration defaults of the bindings (spec_commandes 1.5); every other command (0, 89). A profile's
+   controller file is read over Basic Controls 1 or 2 instead (game_load_base); Basic Controls 1 takes the pedals,
+   steering and paddles from here. */
 static const struct { short cmd, code; } k_game_defaults[] = {
     {CTL_ACCELERATE, 30}, {CTL_BRAKE, 44}, {CTL_STEER_LEFT, 51}, {CTL_STEER_RIGHT, 52}, {CTL_SHIFT_UP, 56},
     {CTL_SHIFT_DOWN, 184}, {CTL_CLUTCH, 16}, {CTL_TOGGLE_AI, 23}, {CTL_DRIVER_HOT_SWAP, 17}, {CTL_PASSENGER_SELECT, 25},
@@ -624,7 +628,7 @@ static const struct { short cmd, code; } k_game_defaults[] = {
 };
 
 /* The keyboard preset that Basic Controls 1, 2 and 3 give every command but the pedals, steering and paddles
-   (sub_4A1FD0; spec_commandes 1.5): the rest unbound. The 11 aids take F1 to F10, then F11. */
+   (spec_commandes 1.5): the rest unbound. The 11 aids take F1 to F10, then F11. */
 static const struct { short cmd, code; } k_key_preset[] = {
     {CTL_CLUTCH, 16}, {CTL_REAR_LOOK, 48}, {CTL_LOOK_LEFT, 47}, {CTL_LOOK_RIGHT, 49}, {CTL_BIAS_FORWARD, 26},
     {CTL_BIAS_REARWARD, 27}, {CTL_SPEED_LIMITER, 38}, {CTL_INSTANT_REPLAY, 19}, {CTL_DISPLAY_MODE, 28}, {CTL_PIT_REQUEST, 31},
@@ -646,10 +650,10 @@ static void bind_pair(int cmd, int type, int code) {
     g_bind[cmd].code = code;
 }
 
-/* The 30 commands Basic Controls 1, 2 and 3 unbind (sub_4A1FD0): the free camera's, the boost, Zero Free Move, Restart
-   Race, the voice chat, Push To change camera view, Reset Force Feedback and the seven displays. The 41 others it does
-   not name (the gears, Neutral, the seat, the looks up, down and rolled, Handbrake, Ignition, Starter, Horn, the first
-   nine Quick Chats, the External Signals, Toggle AI Control, Driver Hot Swap, Passenger Select, Vehicle Labels, Time
+/* The 30 commands Basic Controls 1, 2 and 3 unbind: the free camera's, the boost, Zero Free Move, Restart Race, the
+   voice chat, Push To change camera view, Reset Force Feedback and the seven displays. The 41 others it does not name
+   (the gears, Neutral, the seat, the looks up, down and rolled, Handbrake, Ignition, Starter, Horn, the first nine
+   Quick Chats, the External Signals, Toggle AI Control, Driver Hot Swap, Passenger Select, Vehicle Labels, Time
    Acceleration) keep the binding they had. */
 static const short k_key_preset_unbound[] = {
     CTL_CAM_SLOW_MOVE, CTL_CAM_MOVE_FORWARD, CTL_CAM_MOVE_BACKWARD, CTL_CAM_MOVE_LEFT, CTL_CAM_MOVE_RIGHT, CTL_CAM_MOVE_UP,
@@ -659,9 +663,9 @@ static const short k_key_preset_unbound[] = {
     CTL_PIT_DISPLAY, CTL_VEHICLE_STATUS, CTL_DRIVING_AIDS, CTL_EXTRA_INFO, CTL_RACE_INFO, CTL_STANDINGS_DISPLAY,
 };
 
-/* The game's registry as it starts (sub_4A0310): its registration defaults, every other command (0, 89). The game's
-   path holds it until a profile's file is read; the bindings then carry over from one profile to the next for what a
-   file and Basic Controls do not name, as in the game. */
+/* The game's registry as it starts: its registration defaults, every other command (0, 89). The game's path holds it
+   until a profile's file is read; the bindings then carry over from one profile to the next for what a file and Basic
+   Controls do not name, as in the game. */
 static void game_registration(void) {
     size_t i;
     unbind_all();
@@ -669,10 +673,10 @@ static void game_registration(void) {
     g_bind_game = 1;
 }
 
-/* Basic Controls 1, 2, 3 without a file (sub_4A1FD0; spec_pc_entrees 2.7): the keyboard preset (k_key_preset, and the
-   30 commands it unbinds), then the pedals, the steering and the paddles: on the keyboard as the registration defaults
-   (1), or the axes X and Y and buttons 11 and 12 of the first (2) or the second (3) controller. The other 41 commands
-   are left as they are. */
+/* Basic Controls 1, 2, 3 without a file (spec_pc_entrees 2.7): the keyboard preset (k_key_preset, and the 30 commands
+   it unbinds), then the pedals, the steering and the paddles: on the keyboard as the registration defaults (1), or the
+   axes X and Y and buttons 11 and 12 of the first (2) or the second (3) controller. The other 41 commands are left as
+   they are. */
 static void game_basic_preset(int value) {
     size_t i;
     if (!g_bind_game) game_registration();
@@ -694,10 +698,10 @@ static void game_basic_preset(int value) {
 
 /* ---- the game's pairs: the devices, read once a frame ---- */
 
-/* The modes of the keys (spec_pc_entrees 4.1, spec_commandes 1.3): the fixed keys the game sets first (sub_4A6B70:
-   both Ctrl, left Alt, both Shift, [ ], the keypad's 1..9, * and /, Backspace and the arrows held; - and = repeated;
-   the rest a single press), then each binding of a key gives its key the mode of its command, in the order of the
-   game's table. While the controls page waits for an input, every key is a single press. */
+/* The modes of the keys (spec_pc_entrees 4.1, spec_commandes 1.3): the fixed keys the game sets first (both Ctrl, left
+   Alt, both Shift, [ ], the keypad's 1..9, * and /, Backspace and the arrows held; - and = repeated; the rest a single
+   press), then each binding of a key gives its key the mode of its command, in the order of the game's table. While the
+   controls page waits for an input, every key is a single press. */
 static short g_by_internal[CTL_COUNT];
 
 static void key_modes(void) {
@@ -719,8 +723,8 @@ static void key_modes(void) {
     }
 }
 
-/* The game's axis curve (spec_reglages B.2; sub_4A5DF0, sub_4A5F70) on a raw value: c the centre, h the half dead
-   zone, k+ and k- the slopes, s = 2 Sensitivity; g(y) = s y + (1 - s) y^2. */
+/* The game's axis curve (spec_reglages B.2) on a raw value: c the centre, h the half dead zone, k+ and k- the slopes, s
+   = 2 Sensitivity; g(y) = s y + (1 - s) y^2. */
 static float curve_of(const AxisK *k, float r) {
     float y;
     if (r >= k->c) {
@@ -831,21 +835,21 @@ static void dev_state(int s, PlatJoyState *out) {
     plat_joy_state(s, out);
 }
 
-/* The bindings the game reads a profile's controller file over (sub_4A3350, when the file's path is not the one read
-   last: spec_pc_entrees 14.1): Basic Controls 2 (the first controller's preset) when a first controller is plugged in,
-   else 1 (the keyboard's); the file's lines then replace theirs. A file that lacks a command, or no file at all, leaves
-   it there. */
+/* The bindings the game reads a profile's controller file over (when the file's path is not the one read last:
+   spec_pc_entrees 14.1): Basic Controls 2 (the first controller's preset) when a first controller is plugged in, else 1
+   (the keyboard's); the file's lines then replace theirs. A file that lacks a command, or no file at all, leaves it
+   there. */
 static void game_load_base(void) {
     PlatJoyInfo ji;
     tables();
     game_basic_preset(dev_info(0, &ji) ? 2 : 1);
 }
 
-/* Reads the three slots and the keyboard (sub_4A80B0): an empty slot reads nothing (half-axes 0, nothing pressed); a
-   device's axes go through the curve, a raw 0 (an axis the device lacks) reading -1 (spec_pc_entrees 3.1); buttons
-   up to min(32, max(declared, Minimum Controller Buttons)) (2.5). The keys with the frame's real time dt (4.1): down
-   for the first time "pressed" and the timer at -0.5 s; held, a single press is no longer pressed, a repeated one is
-   pressed when its timer reaches 0 and the timer goes back to -0.1 s, a held one stays pressed. */
+/* Reads the three slots and the keyboard: an empty slot reads nothing (half-axes 0, nothing pressed); a device's axes
+   go through the curve, a raw 0 (an axis the device lacks) reading -1 (spec_pc_entrees 3.1); buttons up to min(32,
+   max(declared, Minimum Controller Buttons)) (2.5). The keys with the frame's real time dt (4.1): down for the first
+   time "pressed" and the timer at -0.5 s; held, a single press is no longer pressed, a repeated one is pressed when its
+   timer reaches 0 and the timer goes back to -0.1 s, a held one stays pressed. */
 /* The steering's axis (Steer Left or Steer Right bound to a half of it): the car's rotation scales it (steering.h). */
 static int steer_axis(int s, int a) {
     static const int cmds[2] = {CTL_STEER_LEFT, CTL_STEER_RIGHT};
@@ -976,11 +980,10 @@ static void read_game(ControlState *out) {
     }
 }
 
-/* The input thread's sample of some commands (sub_4AB950 -> sub_4A6760; spec_pc_entrees 16): the three controllers read
-   now (plat_joy_sample, else the frame's reading), each command's value and its raw "down" byte: a key as the last
-   reading of the keyboard found it (the thread reads no keyboard), a button or a hat direction down, a half-axis past
-   0.5; no mode, no edge (the thread's elements keep their raw state, sub_4A7CE0). The game's path only; the test
-   word's holds count. Any thread. */
+/* The input thread's sample of some commands (spec_pc_entrees 16): the three controllers read now (plat_joy_sample,
+   else the frame's reading), each command's value and its raw "down" byte: a key as the last reading of the keyboard
+   found it (the thread reads no keyboard), a button or a hat direction down, a half-axis past 0.5; no mode, no edge
+   (the thread's elements keep their raw state). The game's path only; the test word's holds count. Any thread. */
 void controls_sample(const int *cmds, int n, float *value, unsigned char *down) {
     PlatJoyState st[PLAT_JOY_SLOTS_MAX];
     float x[PLAT_JOY_SLOTS_MAX][PLAT_JOY_AXES];
@@ -1133,8 +1136,8 @@ static void game_path(const char *player, char *out, size_t cap) {
     str_copy(out, cap, found);
 }
 
-/* The Basic Controls list of the PC (sub_4E4630): Custom, Keyboard, then the first and second controllers' names
-   ("Controller 1", "Controller 2" without one). The Vita keeps "Custom|PS Vita". */
+/* The Basic Controls list of the PC: Custom, Keyboard, then the first and second controllers' names ("Controller 1",
+   "Controller 2" without one). The Vita keeps "Custom|PS Vita". */
 static void basic_labels(void) {
     char text[200], names[2][64];
     int s;
@@ -1151,9 +1154,9 @@ static void basic_labels(void) {
     settings_basic_labels(g_game ? text : 0);
 }
 
-/* The sections of the game's controller file in its order (the keys sub_4A0310 registers in them): the game writes
-   every key of its registry (sub_4A0270, at each save of the profile, sub_45C3B0); the port keeps the file's lines and
-   adds one the file lacks at the end of its section, the section at the end of the file when there is none. */
+/* The sections of the game's controller file in its order (the keys the game registers in them): the game writes every
+   key of its registry (at each save of the profile); the port keeps the file's lines and adds one the file lacks at the
+   end of its section, the section at the end of the file when there is none. */
 static const char *const k_sections[] = {"Basic Controls", "General Controls", "Joystick", "Input", "Force Feedback"};
 
 static const char *key_section(const char *key) {
@@ -1187,8 +1190,9 @@ static void format_value(char *out, size_t cap, float v, int as_int) {
     else snprintf(out, cap, "%.5f", (double)v);
 }
 
-/* A line's key: the text before '=', trimmed, for a line that is neither a section, a comment nor blank; 0 otherwise. */
-static size_t line_key(const char *p, const char *ve, char *key, size_t cap) {
+/* A line's key: the text before '=', trimmed, for a line that is neither a section, a comment nor blank; 0 otherwise.
+   A controller file's comment starts with '/' or ';' (ini_line_key's rule is the PLR's: "//" only). */
+static size_t controls_line_key(const char *p, const char *ve, char *key, size_t cap) {
     const char *eq;
     size_t n;
     while (p < ve && (*p == ' ' || *p == '\t')) p++;
@@ -1204,22 +1208,6 @@ static size_t line_key(const char *p, const char *ve, char *key, size_t cap) {
 }
 
 /* The section a header line names ("[ Joystick ]" gives "Joystick", "[CONTROLS]" "CONTROLS"); 0 for another line. */
-static int line_section(const char *p, const char *ve, char *name, size_t cap) {
-    const char *q;
-    size_t n;
-    while (p < ve && (*p == ' ' || *p == '\t')) p++;
-    if (p >= ve || *p != '[') return 0;
-    q = memchr(p, ']', (size_t)(ve - p));
-    if (!q) return 0;
-    for (p++; p < q && *p == ' '; p++) {
-    }
-    while (q > p && q[-1] == ' ') q--;
-    n = (size_t)(q - p);
-    if (n >= cap) n = cap - 1;
-    memcpy(name, p, n);
-    name[n] = 0;
-    return 1;
-}
 
 static int blank_line(const char *p, const char *ve) {
     for (; p < ve; p++) {
@@ -1298,7 +1286,7 @@ static char *with_additions(const char *text, size_t size, AddLine *add, int nad
         const char *nl = memchr(p, '\n', (size_t)(end - p)), *next = nl ? nl + 1 : end, *ve = nl ? nl : end;
         char name[64];
         if (ve > p && ve[-1] == '\r') ve--;
-        if (line_section(p, ve, name, sizeof(name)) && section_rank(name) >= 0) have[section_rank(name)] = 1;
+        if (ini_line_section(p, ve, name, sizeof(name)) && section_rank(name) >= 0) have[section_rank(name)] = 1;
         p = next;
     }
     p = text;
@@ -1316,7 +1304,7 @@ static char *with_additions(const char *text, size_t size, AddLine *add, int nad
             p = next;
             continue;
         }
-        header = line_section(p, ve, name, sizeof(name));
+        header = ini_line_section(p, ve, name, sizeof(name));
         if (header) out_adds(&out, &n, &cap, add, done, nadd, sec, eol);
         if (header && section_rank(name) >= 0) {
             /* The game's sections before this one that the text lacks. */
@@ -1343,8 +1331,8 @@ static char *with_additions(const char *text, size_t size, AddLine *add, int nad
     return out;
 }
 
-/* A key=value line written as the game writes it (sub_4A0270: the key, its value in quotes, the comment the game
-   gives that key, none for a binding): comment "" none, else " // ...". */
+/* A key=value line written as the game writes it (the key, its value in quotes, the comment the game gives that key,
+   none for a binding): comment "" none, else " // ...". */
 static void line_with_value(char **out, size_t *n, size_t *cap, const char *p, const char *next, const char *ve, const char *value,
                             const char *comment) {
     const char *eq = memchr(p, '=', (size_t)(ve - p));
@@ -1405,7 +1393,7 @@ static void comment_in(const uint8_t *text, size_t size, const char *key, char *
         const char *nl = memchr(p, '\n', (size_t)(end - p)), *next = nl ? nl + 1 : end, *ve = nl ? nl : end;
         char k[96];
         if (ve > p && ve[-1] == '\r') ve--;
-        if (line_key(p, ve, k, sizeof(k)) && strcasecmp(k, key) == 0) {
+        if (controls_line_key(p, ve, k, sizeof(k)) && strcasecmp(k, key) == 0) {
             const char *eq = memchr(p, '=', (size_t)(ve - p)), *q = eq ? memchr(eq, '"', (size_t)(ve - eq)) : 0;
             const char *q2 = q ? memchr(q + 1, '"', (size_t)(ve - q - 1)) : 0;
             size_t len;
@@ -1463,7 +1451,7 @@ static int write_ctrl_file(const char *path, int crlf_new, int with_keys) {
         char key[96], value[48];
         int done = 0;
         if (ve > p && ve[-1] == '\r') ve--;
-        if (line_key(p, ve, key, sizeof(key))) {
+        if (controls_line_key(p, ve, key, sizeof(key))) {
             if (strncmp(key, "Control - ", 10) == 0) {
                 for (c = 0; c < CTL_COUNT && strcmp(key + 10, k_cmds[c].key) != 0; c++) {
                 }
@@ -1523,10 +1511,9 @@ static int write_ctrl_file(const char *path, int crlf_new, int with_keys) {
     return ok;
 }
 
-/* Load (sub_4C31D0 -> sub_4A0130; Basic Controls with a controller's name, sub_4E4690): the preset's keys read over the
-   current ones (sub_453790), the others keeping their values; the game writes them all into the profile's file at its
-   next save. Here: the preset's text, plus each key line of the current file that the preset lacks, at the end of its
-   section. *kept: how many such lines. */
+/* Load (Basic Controls with a controller's name): the preset's keys read over the current ones, the others keeping
+   their values; the game writes them all into the profile's file at its next save. Here: the preset's text, plus each
+   key line of the current file that the preset lacks, at the end of its section. *kept: how many such lines. */
 static char *merge_over(const uint8_t *preset, size_t np, const uint8_t *cur, size_t nc, size_t *out_n, int *kept) {
     const char *p = (const char *)cur, *end = p + nc, *eol = np && memchr(preset, '\r', np) ? "\r\n" : "\n";
     char sec[64] = "", **pkeys = 0, *out;
@@ -1539,7 +1526,7 @@ static char *merge_over(const uint8_t *preset, size_t np, const uint8_t *cur, si
             const char *nl = memchr(q, '\n', (size_t)(qe - q)), *next = nl ? nl + 1 : qe, *ve = nl ? nl : qe;
             char key[96];
             if (ve > q && ve[-1] == '\r') ve--;
-            if (line_key(q, ve, key, sizeof(key))) {
+            if (controls_line_key(q, ve, key, sizeof(key))) {
                 if (npk == cpk) {
                     cpk = cpk ? 2 * cpk : 256;
                     pkeys = xrealloc(pkeys, (size_t)cpk * sizeof(*pkeys));
@@ -1553,9 +1540,9 @@ static char *merge_over(const uint8_t *preset, size_t np, const uint8_t *cur, si
         const char *nl = memchr(p, '\n', (size_t)(end - p)), *next = nl ? nl + 1 : end, *ve = nl ? nl : end;
         char key[96], name[64];
         if (ve > p && ve[-1] == '\r') ve--;
-        if (line_section(p, ve, name, sizeof(name))) {
+        if (ini_line_section(p, ve, name, sizeof(name))) {
             str_copy(sec, sizeof(sec), name);
-        } else if (line_key(p, ve, key, sizeof(key))) {
+        } else if (controls_line_key(p, ve, key, sizeof(key))) {
             for (i = 0; i < npk && strcasecmp(pkeys[i], key) != 0; i++) {
             }
             if (i == npk) {
@@ -1615,7 +1602,7 @@ static void slots_path(const char *ctrl, char *out, size_t cap) {
 }
 
 /* A profile without a controller file of the game (none, or the port's own format): the game reads none, its bindings
-   stay Basic Controls 2 or 1 (sub_4A3350), and its next save writes the file (written here at once). */
+   stay Basic Controls 2 or 1, and its next save writes the file (written here at once). */
 static void game_missing_file(void) {
     PlatJoyInfo ji;
     if (!g_path[0] || g_game_test) {
@@ -1625,7 +1612,7 @@ static void game_missing_file(void) {
     game_load_base();
     if (write_ctrl_file(g_path, 1, 0)) slots_save();
     {
-        /* sub_4A1FD0 also sets the Basic Controls key: written with the file's keys (settings.c's hook). */
+        /* The game's defaults also set the Basic Controls key: written with the file's keys (settings.c's hook). */
         const SettingDef *basic = settings_find("APP_SPINBOX_GAMEOPT_BASICCONTROLS");
         if (basic) settings_set(basic, dev_info(0, &ji) ? 2.0f : 1.0f);
     }
@@ -1684,7 +1671,7 @@ static void game_load(const char *player) {
     }
     basic_labels();
     /* The inputs made again with the profile's file (HWInput::Restart): the keyboard's cooperative level (Keyboard
-       Flags, sub_4A8140), its force feedback effects. */
+       Flags), its force feedback effects. */
     plat_keyboard_flags((int)settings_value("Keyboard Flags", 1.0f));
     ffb_reset();
     /* Controller keys still in rfvita_options.ini (older builds) go to this file now its path is known. */
@@ -1763,10 +1750,6 @@ void controls_set_player(const char *root, const char *player) {
     game_load(player);
 }
 
-int controls_count(void) {
-    return CTL_COUNT;
-}
-
 const char *controls_name(int cmd) {
     return valid(cmd) ? k_cmds[cmd].key : "";
 }
@@ -1774,7 +1757,7 @@ const char *controls_name(int cmd) {
 const char *controls_shown_name(int cmd) {
     if (!valid(cmd)) return "";
     if (k_cmds[cmd].flags & CMD_QUICK_CHAT) {
-        /* sub_4A55B0: the player file's text of that Quick Chat, compared without case. */
+        /* The player file's text of that Quick Chat, compared without case. */
         const char *t = settings_string(k_cmds[cmd].key, "");
         if (strcasecmp(t, "/vote yes") == 0) return "Vote Yes";
         if (strcasecmp(t, "/vote no") == 0) return "Vote No";
@@ -1839,8 +1822,8 @@ static const char *button_name(int bit) {
 }
 
 /* A pair the Vita cannot press (a PC key, another device), kept from a file, is named by its pair. */
-/* The game's names (sub_4A6EB0): the key's or the controller element's, nothing for an unbound command (0, 89) nor for
-   another type. */
+/* The game's names: the key's or the controller element's, nothing for an unbound command (0, 89) nor for another
+   type. */
 static void game_binding_name(const Binding *b, char *out, size_t cap) {
     out[0] = 0;
     if (b->device == TYPE_KEY) {
@@ -1911,7 +1894,7 @@ void controls_row_text(int row, char *out, size_t cap) {
         return;
     }
     binding_name(&g_bind[g_row_cmd[row]], bind, sizeof(bind));
-    /* The command's name and the binding's ("-EMPTY-" included) through the dictionary (sub_4C0CC0). */
+    /* The command's name and the binding's ("-EMPTY-" included) through the dictionary. */
     snprintf(out, cap, "%s\t%s", lang_tr(controls_shown_name(g_row_cmd[row])), lang_tr(bind));
 }
 
@@ -1977,7 +1960,7 @@ int controls_is_axis(int cmd) {
     return valid(cmd) && is_pad(&g_bind[cmd]) && g_bind[cmd].code <= AXIS_LAST;
 }
 
-/* ---- the game's capture (spec_pc_entrees 2.8; sub_4D7150, sub_4ACFD0, sub_4ABE50, sub_4D6E00) ---- */
+/* ---- the game's capture (spec_pc_entrees 2.8) ---- */
 
 static int g_cap_center_axis = -1; /* the axis the candidate is a half of (slot * 8 + axis), -1 none */
 static float g_cap_center;         /* the Center its capture gives */
@@ -2336,7 +2319,7 @@ void controls_query_text(int line, char *out, size_t cap) {
     if (g_cap_cmd < 0) return;
     if (g_game) {
         /* The game's lines: the wait, the reserved key, the question of a binding in use; each part through the
-           dictionary, the names of the keys and the commands too (sub_4D7150). */
+           dictionary, the names of the keys and the commands too. */
         if (g_cap_state == CAP_DUPLICATE && g_cap_other >= 0) {
             if (line == 0) {
                 game_binding_name(&g_cap_new, what, sizeof(what));
@@ -2448,11 +2431,10 @@ unsigned controls_read_us(void) {
     return g_read_us;
 }
 
-/* Analog Control Filter (spec_reglages B.3.2; sub_4AD200, sub_4AD180, sub_4AD040): each input update puts the five
-   values in their histories (10 deep); a value whose bit is in the mask (1 throttle, 2 brake, 4 handbrake, 8 steering,
-   16 clutch) becomes the trimmed mean of its last Filter Samples values (3 to 10): sorted, the lowest and the highest
-   left out, the mean of the others (the median of three). Without the input thread (Fixed Rate Inputs read as 0: one
-   update a frame), one value a frame. */
+/* Analog Control Filter (spec_reglages B.3.2): each input update puts the five values in their histories (10 deep); a
+   value whose bit is in the mask (1 throttle, 2 brake, 4 handbrake, 8 steering, 16 clutch) becomes the trimmed mean of
+   its last Filter Samples values (3 to 10): sorted, the lowest and the highest left out, the mean of the others (the
+   median of three). Without the input thread (Fixed Rate Inputs read as 0: one update a frame), one value a frame. */
 void controls_analog_filter(float v[CTL_FILTERS]) {
     static float hist[CTL_FILTERS][10];
     int mask = (int)settings_value("Analog Control Filter", 0.0f), n = (int)settings_value("Filter Samples", 3.0f), k, i, j;
@@ -2501,8 +2483,8 @@ static int preset_find(const char *root, const char *name, char *found, size_t c
     return 0;
 }
 
-/* The game's order (sub_4E5700, its file list's sort 0): the file names, extension included, in ascending byte order
-   (strcmp). The Vita's list keeps its order without case. */
+/* The game's order (its file list's sort 0): the file names, extension included, in ascending byte order (strcmp). The
+   Vita's list keeps its order without case. */
 static int cmp_game(const void *a, const void *b) {
     return strcmp(((const Preset *)a)->file, ((const Preset *)b)->file);
 }
@@ -2526,7 +2508,7 @@ static int port_file(const char *path) {
     uint8_t *text = 0;
     size_t size = 0, k;
     int ok;
-    /* The game's path offers every "*.ini" of the folder, as the game lists them without opening them (sub_4E5700). */
+    /* The game's path offers every "*.ini" of the folder, as the game lists them without opening them. */
     if (g_game) return 1;
     if (!read_file(path, &text, &size)) return 0;
     text = xrealloc(text, size + 1);
@@ -2540,8 +2522,7 @@ static int port_file(const char *path) {
 }
 
 
-/* The game's current name of the list (sub_4C5650): a file's name without its folder and extension, 25 characters at
-   most. */
+/* The game's current name of the list: a file's name without its folder and extension, 25 characters at most. */
 static void preset_set_current(const char *file) {
     size_t n = strlen(file);
     if (n > 4 && strcasecmp(file + n - 4, ".ini") == 0) n -= 4;
@@ -2550,16 +2531,16 @@ static void preset_set_current(const char *file) {
     g_preset_cur[n] = 0;
 }
 
-/* PRESETS (APP_DROPDOWNSPINBOX_CONTROLLERFILE; sub_4E8BB0, sub_4E5700): the "*.ini" files of the controller folders,
-   the own copy's winning over an installation's of the same name, sorted as the game sorts them and shown as it shows
-   them (the name without its extension, in capitals). On the game's path every controller file but the Vita's own
-   ("PS Vita", the Vita pad's codes, which mean nothing to the game's devices); on the Vita's, the port's files. The
-   entry chosen before stays chosen (by name), else the first. */
+/* PRESETS (APP_DROPDOWNSPINBOX_CONTROLLERFILE): the "*.ini" files of the controller folders, the own copy's winning
+   over an installation's of the same name, sorted as the game sorts them and shown as it shows them (the name without
+   its extension, in capitals). On the game's path every controller file but the Vita's own ("PS Vita", the Vita pad's
+   codes, which mean nothing to the game's devices); on the Vita's, the port's files. The entry chosen before stays
+   chosen (by name), else the first. */
 void controls_presets_scan(void) {
     char dirs[2][PATH_CAP], *keep;
     int nd = preset_dirs(g_root, dirs), d, i;
-    /* The entry chosen: the game's current name (sub_4D0C00; the first entry when it is empty); the Vita's, the one shown
-       before, else its own file. */
+    /* The entry chosen: the game's current name (the first entry when it is empty); the Vita's, the one shown before,
+       else its own file. */
     keep = xstrdup(g_game ? g_preset_cur : controls_preset_name()[0] ? controls_preset_name() : "PS Vita");
     presets_clear();
     for (d = 0; d < nd; d++) {
@@ -2606,7 +2587,7 @@ const char *controls_preset_name(void) {
 void controls_preset_step(int dir) {
     if (g_preset_count <= 0) return;
     g_preset_pick = (g_preset_pick + dir + g_preset_count) % g_preset_count;
-    /* The spinner gives the file chosen to the game's current name (sub_4C5650), the one Load reads. */
+    /* The spinner gives the file chosen to the game's current name, the one Load reads. */
     if (g_game) preset_set_current(g_presets[g_preset_pick].file);
 }
 
@@ -2661,8 +2642,8 @@ void controls_basic(int value) {
         return;
     }
     if (value == 2 || value == 3) {
-        /* A controller's name (sub_4E4690): its own file in UserData/Controller when there is one; a "Logitech G27 Racing
-           Wheel" takes LogitechG27.ini (whose Basic Controls is 2). */
+        /* A controller's name: its own file in UserData/Controller when there is one; a "Logitech G27 Racing Wheel"
+           takes LogitechG27.ini (whose Basic Controls is 2). */
         PlatJoyInfo ji;
         if (plat_joy_info(value - 2, &ji) && ji.name[0]) {
             if (strncmp(ji.name, "Logitech G27 Racing Wheel", 25) == 0 && file_load("LogitechG27", "Basic Controls")) return;
@@ -2670,13 +2651,13 @@ void controls_basic(int value) {
         }
     }
     game_basic_preset(value);
-    ctl_log("controls: Basic Controls %d: the game's preset (sub_4A1FD0)", value);
+    ctl_log("controls: Basic Controls %d: the game's preset", value);
     controls_save();
 }
 
-/* A profile created (sub_45C600; spec_pc_entrees 1.4): its controller file (Current Control File, in its folder) gets
-   Basic Controls 2 with a first controller, 3 with only a second one, else 1 (sub_4A3430); then a "Logitech G25 Racing
-   Wheel..." or "Logitech G27 Racing Wheel..." as the first controller reads LogitechG25.ini or LogitechG27.ini of
+/* A profile created (spec_pc_entrees 1.4): its controller file (Current Control File, in its folder) gets Basic
+   Controls 2 with a first controller, 3 with only a second one, else 1; then a "Logitech G25 Racing Wheel..." or
+   "Logitech G27 Racing Wheel..." as the first controller reads LogitechG25.ini or LogitechG27.ini of
    UserData/Controller over it (the file whole: it names every key). Nothing on the Vita's path (one controller file for
    every profile). */
 int controls_new_profile(const char *root, const char *player, char *note, size_t cap) {
@@ -2710,7 +2691,7 @@ int controls_new_profile(const char *root, const char *player, char *note, size_
         value = j1 ? 2 : j2 ? 3 : 1;
         memcpy(keep, g_bind, sizeof(keep));
         keep_game = g_bind_game;
-        /* The new profile's registry starts from the registration defaults (sub_4A34B0 resets every key). */
+        /* The new profile's registry starts from the registration defaults (every key reset). */
         game_registration();
         game_basic_preset(value);
         plat_remove(to);
@@ -2727,8 +2708,8 @@ int controls_preset_load(void) {
     const SettingDef *basic = settings_find("APP_SPINBOX_GAMEOPT_BASICCONTROLS");
     if (!controls_preset_name()[0]) return 0;
     if (g_game) {
-        /* Load (sub_4C31D0): the game's current name, the file chosen last in the list (25 characters at most: a longer
-           name is not found, and nothing is loaded, as in the game); empty, the entry shown (M). */
+        /* Load: the game's current name, the file chosen last in the list (25 characters at most: a longer name is not
+           found, and nothing is loaded, as in the game); empty, the entry shown (M). */
         char name[PATH_CAP];
         if (g_preset_cur[0]) {
             str_copy(name, sizeof(name), g_preset_cur);
@@ -2777,8 +2758,8 @@ int controls_preset_save(const char *name) {
         free(text);
         if (!ok) return -1;
         if (g_game) {
-            /* sub_4CEEB0 -> sub_4A34B0: the registry's file becomes the preset saved; until the profile is read again,
-               the game writes its controller keys and bindings there (spec_pc_entrees 14.2), not in the profile's. */
+            /* The registry's file becomes the preset saved; until the profile is read again, the game writes its
+               controller keys and bindings there (spec_pc_entrees 14.2), not in the profile's. */
             str_copy(g_path, sizeof(g_path), path);
             ctl_log("controls: Save \"%s\": %s written; it is the controller file in use until the profile is read again (as the "
                     "game)", name, path);
@@ -2837,7 +2818,7 @@ float controls_axis_position(int slot, int axis) {
     return g_jp[slot][axis];
 }
 
-/* The curve at a position p over the axis's range (sub_4A61D0: the raw value p R + min, without the rule of a raw 0). */
+/* The curve at a position p over the axis's range (the raw value p R + min, without the rule of a raw 0). */
 float controls_axis_curve_at(int slot, int axis, float p) {
     const AxisK *k;
     if (slot < 0 || slot >= PLAT_JOY_SLOTS_MAX || axis < 0 || axis >= PLAT_JOY_AXES || !g_jon[slot]) return 0;

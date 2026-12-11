@@ -1,10 +1,11 @@
-/* SPDX-License-Identifier: GPL-3.0-or-later */
+/* SPDX-License-Identifier: MPL-2.0 */
+/* Copyright (c) 2026 retromodding90 and the Open-rFactor contributors */
 #pragma once
 
-/* The deformation of the cars' bodies (vehgfx.cpp: sub_58F0A0 reads the damage file's [VERTEX] keys, sub_58A010 prepares
-   each deformable instance, sub_58CF10 / sub_58CD40 put an operation in its list, sub_58A830 moves the vertices;
-   spec_deformation.md). One rule for the collision hull of the physics (physics.c: the other cars' feelers meet the
-   dented hull) and for the drawn meshes (spin.c), so that both move the same way:
+/* The deformation of the cars' bodies (the game's vehgfx.cpp reads the damage file's [VERTEX] keys, prepares each
+   deformable instance, puts an operation in its list and moves the vertices; spec_deformation.md). One rule for the
+   collision hull of the physics (physics_collision.c: the other cars' feelers meet the dented hull) and for the drawn
+   meshes (spin.c), so that both move the same way:
    - the settings: DefaultLimit, RestrictionLimit / RestrictionSphere, ForceFieldSphere, kept squared as the game keeps
      them;
    - the list of a car's operations (20 at most, in time order), what a new one or a new time asks to be done again;
@@ -18,13 +19,12 @@
 
 #define DEFORM_OPS 20
 
-/* An operation's type (the game's numbers, sub_58A830): 1 brings every vertex within 7.5 cm of its rest place (sub_58CFC0:
-   the repair at a stop, class 5), 2 puts every vertex back at its rest place (sub_58D010: the reset of a car with the
-   first argument 0, class 1, sub-type 8). Until 28 November 2026 the port took 1 for the full repair and 2 for the trim
-   (spec_deformation 3, "Corrections of 28 November 2026"). */
+/* An operation's type (the game's numbers): 1 brings every vertex within 7.5 cm of its rest place (the repair at a
+   stop, class 5), 2 puts every vertex back at its rest place (the reset of a car with the first argument 0, class 1,
+   sub-type 8). */
 enum { DEFORM_DENT = 0, DEFORM_TRIM = 1, DEFORM_REPAIR = 2 };
 
-/* An operation (sub_58CD40's 36 bytes): its type, the time it is ordered by, the point and the vector (car space; a dent
+/* An operation (the game's 36 bytes): its type, the time it is ordered by, the point and the vector (car space; a dent
    only) and the vector's length. Two operations are the same when the nine values are (the game compares them). */
 typedef struct DeformOp {
     int type;
@@ -49,7 +49,7 @@ typedef struct DeformSphere {
     float lim2;
 } DeformSphere;
 
-/* The damage file's vertex keys (sub_58F0A0 reads them on every line of the file, whatever its section; DefaultLimit and
+/* The damage file's vertex keys (the game reads them on every line of the file, whatever its section; DefaultLimit and
    RestrictionLimit 1 when absent). */
 typedef struct DeformSettings {
     float lim2;
@@ -73,17 +73,18 @@ typedef struct DeformRule {
 /* The settings from a damage file's text (0 text: the game's defaults, no sphere). Freed by deform_settings_free. */
 void deform_settings_read(DeformSettings *s, const char *text);
 void deform_settings_free(DeformSettings *s);
-/* A vertex's limit, squared (sub_58A010): DefaultLimit, or the smallest RestrictionLimit of the spheres that hold its
-   rest place when smaller. */
+/* A vertex's limit, squared: DefaultLimit, or the smallest RestrictionLimit of the spheres that hold its rest place
+   when smaller. */
 float deform_limit2(const DeformSettings *s, const float rest[3]);
 
-/* The list of operations (sub_58CD40, sub_58A830). deform_list_put: the operation joins the list at its time (after the
-   ones of the same time); one already there (the same nine values) is not added again; a repair of either kind joins
-   only a list that holds an operation (sub_58CFC0, sub_58D010: an empty list is left as it is, its time too); a full
-   list first loses a trim that follows a repair of either kind, or a full repair at its head or after another full
-   repair, else its smallest dent. Then the list is brought to the operation's time: deform_list_to. deform_list_to: the vertices of the list brought to the time t. Both fill a plan: reset (the vertices
-   go back to their rest places first) and the operations [from, n) of the list with a time up to t, to apply in order
-   (from = n: nothing). from_hint: the index to start at when t does not go back (-1: the first after the list's time). */
+/* The list of operations. deform_list_put: the operation joins the list at its time (after the ones of the same time);
+   one already there (the same nine values) is not added again; a repair of either kind joins only a list that holds an
+   operation (an empty list is left as it is, its time too); a full list first loses a trim that follows a repair of
+   either kind, or a full repair at its head or after another full repair, else its smallest dent. Then the list is
+   brought to the operation's time: deform_list_to. deform_list_to: the vertices of the list brought to the time t. Both
+   fill a plan: reset (the vertices go back to their rest places first) and the operations [from, n) of the list with a
+   time up to t, to apply in order (from = n: nothing). from_hint: the index to start at when t does not go back (-1:
+   the first after the list's time). */
 typedef struct DeformPlan {
     int reset;
     int from;
@@ -93,12 +94,12 @@ void deform_list_put(DeformList *l, const DeformOp *op, DeformPlan *plan);
 void deform_list_to(DeformList *l, float t, int from_hint, DeformPlan *plan);
 /* Whether the plan has something to do. */
 int deform_plan_any(const DeformList *l, const DeformPlan *plan);
-/* The list emptied, its time 0 (sub_58FAF0: the restart of a session). */
+/* The list emptied, its time 0 (the restart of a session). */
 void deform_list_clear(DeformList *l);
 
 /* A set of vertices one operation moves: n places (stride floats apart) and their rest places (rest_stride), each one's
    limit squared; fields: for each ForceFieldSphere f of the settings, the vertices it can reach (field_v[field_at[f] ..
-   field_at[f + 1]), sub_58A010: a rest place nearer the centre than the sphere's radius plus the vertex's limit). */
+   field_at[f + 1]): a rest place nearer the centre than the sphere's radius plus the vertex's limit). */
 typedef struct DeformSet {
     int n;
     float *pos;
@@ -114,10 +115,10 @@ typedef struct DeformSet {
    list (malloc'd, 0 when there is none); returns the list's length, -1 without memory. */
 int deform_field_lists(const DeformSettings *s, const float *rest, int rest_stride, const float *lim2, int n, int **field_at, int **field_v);
 
-/* One operation on a set (sub_58A830's cases): a dent (rule 0: the game's), the trim (type 1: every vertex within 7.5 cm
-   of its rest place), the full repair (type 2: the rest places). Returns the vertices moved by it. reach: for a dent, the
-   distance from the point within which a vertex can move (rho, with the rule's crush); a set whose every place is
-   farther needs no call. */
+/* One operation on a set: a dent (rule 0: the game's), the trim (type 1: every vertex within 7.5 cm of its rest place),
+   the full repair (type 2: the rest places). Returns the vertices moved by it. reach: for a dent, the distance from the
+   point within which a vertex can move (rho, with the rule's crush); a set whose every place is farther needs no
+   call. */
 int deform_apply(const DeformSettings *s, const DeformRule *rule, DeformSet *set, const DeformOp *op);
 float deform_reach(const DeformRule *rule, const DeformOp *op);
 /* The set back to its rest places. */

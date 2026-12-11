@@ -57,7 +57,7 @@ These readings served to understand the behaviour. No output of the exe is repro
    - Δ: left–right gap predicted at mid-stage, with the tyre torques alone.
    - A: axle torque of the previous stage. c_A = `DiffPower` under power, `DiffCoast` on coast.
    - L is brought back so as not to invert Δ. It is **not** the "per gear" cap of the AI.
-7. **Strongest differences of the port** (Corrected on 22 November 2026: the port before phase 1, ported the same day (manual "Phase 1: transmission (12 November 2026, `spec_transmission_joueur.md` §2–§5, §7.1–§7.4; inventory §4.16)"): today the player's drivetrain is the game's law of §5 at each stage (`physics.c` `trans_pass`, `trans_meshed`, the game's lock rule since 21 November 2026, `spec_multicorps.md` §21); kept as history):
+7. **Strongest differences of the port** (Corrected on 22 November 2026: the port before phase 1, ported the same day (manual "Phase 1: transmission (12 November 2026, `spec_transmission_joueur.md` §2–§5, §7.1–§7.4; inventory §4.16)"): today the player's drivetrain is the game's law of §5 at each stage (`physics_drivetrain.c` `trans_pass`, `trans_meshed`, the game's lock rule since 21 November 2026, `spec_multicorps.md` §21); kept as history):
    - clutch ramp of about 0.5 s after each upshift of the AE86, instead of a synchro of about 0.05 s;
    - efficiency 0.95 instead of `ClutchFriction`;
    - AI differential: ±336 N·m per wheel instead of ±705 N·m on the AE86 in 1st at full throttle;
@@ -527,7 +527,7 @@ Segment s = min(t_i, t_s, t_e, remaining duration R). Then:
 
 ## 6. What the port does today (`physics.c`)
 
-(Corrected on 22 November 2026: "today" is the port before phase 1, ported the same day (manual "Phase 1: transmission (12 November 2026, `spec_transmission_joueur.md` §2–§5, §7.1–§7.4; inventory §4.16)"): today the player's drivetrain is the game's law of §5 at each stage (`physics.c` `trans_pass`, `trans_meshed`, the game's lock rule since 21 November 2026, `spec_multicorps.md` §21); the "Port" values of §8 are of the same time. Kept as history.)
+(Corrected on 22 November 2026: "today" is the port before phase 1, ported the same day (manual "Phase 1: transmission (12 November 2026, `spec_transmission_joueur.md` §2–§5, §7.1–§7.4; inventory §4.16)"): today the player's drivetrain is the game's law of §5 at each stage (`physics_drivetrain.c` `trans_pass`, `trans_meshed`, the game's lock rule since 21 November 2026, `spec_multicorps.md` §21); the "Port" values of §8 are of the same time. Kept as history.)
 
 | Point | Game | Port | Difference |
 |---|---|---|---|

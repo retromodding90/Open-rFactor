@@ -1,4 +1,5 @@
-/* SPDX-License-Identifier: GPL-3.0-or-later */
+/* SPDX-License-Identifier: MPL-2.0 */
+/* Copyright (c) 2026 retromodding90 and the Open-rFactor contributors */
 /*
  * GPU memory of the Vulkan renderer (docs/PORTING_PC.md "Rendering (step C)", memory):
  *   - pages of 128 MiB (vertex and index buffers, device-local), 32 MiB (the blocks the CPU writes, host-visible) and
@@ -426,13 +427,6 @@ void vk_later_slot(int slot) {
     if (!l) return;
     l->kind = 2;
     l->slot = slot;
-}
-
-void vk_later_buffer(VkBuffer buffer) {
-    Later *l = later_add();
-    if (!l) return;
-    l->kind = 3;
-    l->buffer = buffer;
 }
 
 void vk_later_pipeline(VkPipeline pipe) {

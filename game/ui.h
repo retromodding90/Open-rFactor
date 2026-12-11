@@ -1,4 +1,6 @@
-/* SPDX-License-Identifier: GPL-3.0-or-later */
+/* SPDX-License-Identifier: MPL-2.0 */
+/* Copyright (c) 2026 retromodding90 and the Open-rFactor contributors */
+/* The menus' drawing (ui.c): the 800x600 menu space of UI.OSC put on the screen with its pictures and fonts. */
 #pragma once
 
 #include "mas.h"
@@ -20,7 +22,7 @@ void ui_rect_to_screen(int x, int y, int w, int h, float *sx, float *sy, float *
 
 int ui_surface(const char *name, int x, int y, int w, int h);
 /* The texels (u, v)..(u + w, v + h) of a menus' image, one texel a menu unit, at (x, y): a part of a picture as the
-   game's widgets draw one (sub_506C20, a slider's bar up to its thumb); 0 without it. */
+   game's widgets draw one (a slider's bar up to its thumb); 0 without it. */
 int ui_surface_part(const char *name, int x, int y, int w, int h, int u, int v);
 /* A menus' image stretched over (x, y, w, h) in menu units (floats), its texels modulated by color; 0 without it. */
 int ui_surface_tint(const char *name, float x, float y, float w, float h, unsigned color);
@@ -49,21 +51,21 @@ void ui_unclip(void);
 float ui_text_width(const char *font, const char *text);
 /* The height of the font's cell (its grid pitch) times its Scale. */
 float ui_font_height(const char *font);
-/* The game's measured height of a line (sub_5E2E70): the cell's height less 2, times the Scale. */
+/* The game's measured height of a line: the cell's height less 2, times the Scale. */
 float ui_text_height(const char *font);
 void ui_text(const char *font, float x, float y, unsigned color, const char *text);
-/* A menu text measured as the game measures it (sub_511EC0 -> sub_5E2E70): the glyphs' widths times the Scale,
-   truncated; the line's height (the cell less 2) times the Scale, truncated. */
+/* A menu text measured as the game measures it: the glyphs' widths times the Scale, truncated; the line's height (the
+   cell less 2) times the Scale, truncated. */
 void ui_text_measure(const char *font, const char *text, int *w, int *h);
-/* The game's three ways of putting a text in a box x0..x1, y0..y1 (sub_513320 'l', sub_5133C0 'r', sub_513260 'c'; whole
-   units, C divisions): left at x0 or right at x1 - width, its top at y0 unless the box is taller than the line, then
-   centred in it; centred: at the box's middle less half the text in both directions. */
+/* The game's three ways of putting a text in a box x0..x1, y0..y1 ('l', 'r', 'c'; whole units, C divisions): left at x0
+   or right at x1 - width, its top at y0 unless the box is taller than the line, then centred in it; centred: at the
+   box's middle less half the text in both directions. */
 void ui_text_place(const char *font, int x0, int y0, int x1, int y1, int just, unsigned color, const char *text);
-/* A text widget's caption (Generic_Text_Align_* and the classes built on it, APP_TextValue_*: sub_4FDED0) in its
-   rectangle, just 'l', 'c' or 'r'; the box grown around a longer text, the attribute's first Offset_Pair added. */
+/* A text widget's caption (Generic_Text_Align_* and the classes built on it, APP_TextValue_*) in its rectangle, just
+   'l', 'c' or 'r'; the box grown around a longer text, the attribute's first Offset_Pair added. */
 void ui_caption_text(const Attribute *attr, const char *font, int x, int y, int w, int h, int just, unsigned color, const char *text);
-/* A button's caption (Generic_Button_Normal and the classes built on it: sub_4FD4C0): at the attribute's first
-   Offset_Pair when it has one, else centred on the button in both directions; Caption2 plays no part. */
+/* A button's caption (Generic_Button_Normal and the classes built on it): at the attribute's first Offset_Pair when it
+   has one, else centred on the button in both directions; Caption2 plays no part. */
 void ui_caption_button(const Attribute *attr, const char *font, int x, int y, int w, int h, unsigned color, const char *text);
 /* align: 'l', 'c' or 'r'; the line is vertically centred in h (the port's own boxes). */
 void ui_text_box(const char *font, int x, int y, int w, int h, int align, unsigned color, const char *text);

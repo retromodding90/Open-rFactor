@@ -1,4 +1,5 @@
-# SPDX-License-Identifier: GPL-3.0-or-later
+# SPDX-License-Identifier: MPL-2.0
+# Copyright (c) 2026 retromodding90 and the Open-rFactor contributors
 # Lua 5.4 (https://www.lua.org, MIT licence), the menu themes' scripts (game/theme.c, theme_api.c; docs/MODDING_THEMES.md):
 # the official release fetched at a fixed version and checked by its SHA-256 (lua.org's own), shared by the PC's build and
 # the Vita's. Only the core and the five libraries a theme's sandbox opens are built (base, string, table, math, utf8,

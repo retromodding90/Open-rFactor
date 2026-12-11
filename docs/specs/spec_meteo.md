@@ -44,7 +44,7 @@
 3. **Same clock for the time of day and the weather**: H = (start + σ·t) mod 86,400.
    - σ = `RaceTimeScale` (5 in `xfg`) if `TimeScaledWeather` = 1, otherwise 1; the start = the PLR option `…StartingTime` (minutes) if it is set, otherwise the GDB.
    - The game recomputes sun, colours and fog **at each frame**. `Sky Update Frames` (150) only paces the recomputation of the static shadows.
-   - The port has neither σ nor the PLR option. Its sky pictures at dusk differ (§2.6). (Corrected on 22 November 2026: stale; since 13 November 2026 the port has the single clock with σ and the PLR's `…StartingTime` (`race.c` `weather_session_restart`, `session_start_time`; manual "Weather outside the physics (13 November 2026, `spec_meteo.md` §2 to §8, §9, §12; `spec_ia_pneus.md` §3.4; `spec_stands.md` §3.3)").)
+   - The port has neither σ nor the PLR option. Its sky pictures at dusk differ (§2.6). (Corrected on 22 November 2026: stale; since 13 November 2026 the port has the single clock with σ and the PLR's `…StartingTime` (`race_weather.c` `weather_session_restart`, `session_start_time`; manual "Weather outside the physics (13 November 2026, `spec_meteo.md` §2 to §8, §9, §12; `spec_ia_pneus.md` §3.4; `spec_stands.md` §3.3)").)
 4. **Visible rain: no effect on Brianza_JR.** In all the installed TDF, `Reaction=rain`, `spray`, `wetskid` and `wetgroove` are commented out, except **Lienz** (`rain` and `wetgroove` active, all the layouts).
    - Drops: up to **4,096 × √h** streaks at `Special FX` 4, born 8 m above the camera in a disc of 20 m, which fall at 24–27 m/s and live 0.396 s.
 5. **Sprays** (`Reaction=spray`, no installed track): one particle per car and per frame, at the centre of the car, if the car drives at more than 1 m/s on a wet surface.
@@ -408,7 +408,7 @@ Three states of fog planes (start, end, density):
 3. **Wet band**: quads per waypoint on the wet line, alpha 4·(w_off − w_on), drawn with the decals of the track.
 4. **Sprays**: emission per car of §4.3, after the update of the cars. Cut smoke and dust when W > 0 (when the smokes exist).
 5. **Rain light**: θ and P per car, test at each frame, picture of the animated texture.
-6. Wipers: as the game (§4.2): `spin.c` `spin_wipers_step`, the two front ones, endlessly, whatever the weather.
+6. Wipers: as the game (§4.2): `spin_draw.c` `spin_wipers_step`, the two front ones, endlessly, whatever the weather.
 
 ### 4.8 Check values
 
@@ -458,7 +458,7 @@ Three states of fog planes (start, end, density):
 
 ### 5.4 The port today
 
-- `sound_surface` and `sound_surface_of` (`race.c`, `sound.c`) give the sound of the TDF without taking w_on into account. No thunder.
+- `sound_surface_of` (`race_sound.c`) gives the sound of the TDF without taking w_on into account. No thunder.
 
 ### 5.5 Changes
 

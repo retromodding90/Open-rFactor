@@ -1,4 +1,6 @@
-/* SPDX-License-Identifier: GPL-3.0-or-later */
+/* SPDX-License-Identifier: MPL-2.0 */
+/* Copyright (c) 2026 retromodding90 and the Open-rFactor contributors */
+/* The results files of the game (results.h): one XML file a session, written in the game's format. */
 #include "results.h"
 
 #include "career.h"
@@ -45,10 +47,10 @@ static void buf_free(Buf *b) {
     memset(b, 0, sizeof(*b));
 }
 
-/* The game's text for its XML (sub_4846D0, spec_petits_systemes 7.4): a text without &, <, >, ", ' and without a byte
-   from 0x80 up is written as it is; otherwise & < > " ' become &amp; &lt; &gt; &quot; &apos;, and each byte from
-   0x80 up (the files' Latin-1) becomes its two UTF-8 bytes, into one buffer of the game whose writing stops once its
-   place passes 504. Applied where the game applies it: names, mod, season, track, the stream's texts. */
+/* The game's text for its XML (spec_petits_systemes 7.4): a text without &, <, >, ", ' and without a byte from 0x80 up
+   is written as it is; otherwise & < > " ' become &amp; &lt; &gt; &quot; &apos;, and each byte from 0x80 up (the files'
+   Latin-1) becomes its two UTF-8 bytes, into one buffer of the game whose writing stops once its place passes 504.
+   Applied where the game applies it: names, mod, season, track, the stream's texts. */
 static void buf_text(Buf *b, const char *s) {
     char out[520];
     size_t i, n = s ? strlen(s) : 0, k = 0;
@@ -98,8 +100,8 @@ typedef struct ResCar {
     float last_et, last_fuel; /* the line crossing that began the lap in progress (-1 none) */
     float split[2];           /* sector lines of the lap in progress, from its start (0 none) */
     int pitstops, pit_lap;
-    int driver_changes; /* <NumDriverChanges>, written when not 0 (sub_48C600) */
-    unsigned char code[8];    /* <UpgradeCode>: the vehicle's upgrade code (sub_47FB50) */
+    int driver_changes; /* <NumDriverChanges>, written when not 0 */
+    unsigned char code[8];    /* <UpgradeCode>: the vehicle's upgrade code */
     float ballast;            /* <PenaltyMass>: the multiplayer's /setmass, written when above 0 (the vehicle's +15812) */
     char drivers[4][64];      /* the vehicle's drivers (results_drivers), the first one first */
     int ndrivers, driver_cur; /* how many, and the one at the wheel */
@@ -379,9 +381,8 @@ void results_lap_pad(int slot, int laps) {
 
 void results_cross(int slot, int point, double et_s, double cross_s, float time, float fuel, int place) {
     ResCar *c = car_of(slot);
-    /* The crossing's time as the scoring keeps it, its float (sub_46C6F0: the step instant less the part of the tick
-       before the line, sub_595580); the stream's line the clock's double itself (sub_486760). Until 27 November 2026
-       both the float of the clock, then the crossing the clock of its tick. */
+    /* The crossing's time as the scoring keeps it, its float (the step instant less the part of the tick before the
+       line); the stream's line the clock's double itself. */
     float et = (float)cross_s;
     if (!g_ses.on || !c) return;
     /* The replay's timing event of this line (spec_replay 10.3): the time into the lap (the lap's time at the line, -1
@@ -437,7 +438,7 @@ void results_lap_control_fill(int slot, unsigned word) {
     }
 }
 
-/* The text of a word (sub_48C600): who drove, then each aid in use with its level. */
+/* The text of a word: who drove, then each aid in use with its level. */
 static void ctl_text(unsigned w, char *out, size_t cap) {
     static const struct {
         const char *name;
@@ -629,7 +630,7 @@ static void time4(Buf *b, float t) {
 static void driver(Buf *b, const ResultsDriver *d, const ResCar *c, int race) {
     int k;
     buf_add(b, "<Driver>\n");
-    /* The name of the driver at the wheel (sub_48C600: the vehicle's current name). */
+    /* The name of the driver at the wheel (the vehicle's current name). */
     buf_tag(b, "Name", c->ndrivers > 0 ? c->drivers[c->driver_cur] : c->name);
     buf_add(b, "<Connected>%d</Connected>\n", c->gone ? 0 : 1);
     buf_raw_tag(b, "VehFile", c->veh_file);
@@ -646,7 +647,7 @@ static void driver(Buf *b, const ResultsDriver *d, const ResCar *c, int race) {
     buf_add(b, "<Position>%d</Position>\n", d->position);
     if (race) buf_add(b, "<ClassGridPos>%d</ClassGridPos>\n", d->class_grid);
     {
-        /* The points as the game writes its numbers (sub_5BD740: one decimal, ".0" taken off). */
+        /* The points as the game writes its numbers (one decimal, ".0" taken off). */
         char pts[32], cpts[32];
         career_number(d->points, 0, pts, sizeof(pts));
         career_number(d->class_points, 0, cpts, sizeof(cpts));
@@ -671,8 +672,8 @@ static void driver(Buf *b, const ResultsDriver *d, const ResCar *c, int race) {
     if (d->status == 2) buf_raw_tag(b, "DNFReason", dnf_text(d->dnf_why));
     if (c->ballast > 0.0f) buf_add(b, "<PenaltyMass>%.1f</PenaltyMass>\n", (double)c->ballast);
     if (c->nlaps > 0 && (c->laps[c->nlaps - 1].ctl & RESULTS_CTL_SET)) {
-        /* Each run of laps with the same word, closed at a change and at the last lap (sub_48C600); the player's car, and
-           on a server a car its AI held for a departed driver (step 5, the laps of each). */
+        /* Each run of laps with the same word, closed at a change and at the last lap; the player's car, and on a
+           server a car its AI held for a departed driver (step 5, the laps of each). */
         int a = 0;
         for (k = 0; k < c->nlaps; k++) {
             unsigned w = c->laps[k].ctl & ~RESULTS_CTL_SET;
@@ -692,8 +693,8 @@ static void driver(Buf *b, const ResultsDriver *d, const ResCar *c, int race) {
         buf_add(b, "</ControlAndAids>\n");
     }
     if (c->ndrivers > 0) {
-        /* <Swap> (sub_48C600): when the driver at the wheel is not the vehicle's first, or a lap was driven by another,
-           each run of laps of one driver with his name, closed at a change and at the last lap; no line end. */
+        /* <Swap>: when the driver at the wheel is not the vehicle's first, or a lap was driven by another, each run of
+           laps of one driver with his name, closed at a change and at the last lap; no line end. */
         int any = strcmp(c->drivers[c->driver_cur], c->drivers[0]) != 0, a = 0;
         for (k = 0; k < c->nlaps && !any; k++) any = c->laps[k].driver != 0;
         for (k = 0; any && k < c->nlaps; k++) {

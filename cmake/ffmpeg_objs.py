@@ -1,4 +1,5 @@
-# SPDX-License-Identifier: GPL-3.0-or-later
+# SPDX-License-Identifier: MPL-2.0
+# Copyright (c) 2026 retromodding90 and the Open-rFactor contributors
 """The objects FFmpeg's own Makefiles build for a configured tree (cmake/ffmpeg.cmake; docs/PORTING.md, "Bink videos").
 
     python -I ffmpeg_objs.py <FFmpeg source> <configured build folder> <library>...
@@ -7,14 +8,16 @@ FFmpeg is built by its configure, then by GNU make. The machines that build the 
 VitaSDK and zig bring none), so the port's CMake compiles the objects itself; this script says which ones, read the
 way make reads them: ffbuild/config.mak (what configure enabled), then for each library its Makefile, its
 architecture's and its intrinsics' Makefiles and ffbuild/arch.mak, as the main Makefile's DOSUBDIR does, the
-objects being OBJS + OBJS-yes (+ STLIBOBJS for a static library). Only what these files use of make's language is read
-(variables, +=, :=, ?=, includes, ifdef / ifndef / ifeq / ifneq, substitution references, addprefix, addsuffix, subst,
-patsubst, filter, filter-out, sort, strip, if); rules and recipes are skipped.
+objects being OBJS + OBJS-yes, + STLIBOBJS for static libraries or + SHLIBOBJS for shared ones (configure's
+CONFIG_SHARED; a shared library's Windows resource, its version only, is left out). Only what these files use of make's
+language is read (variables, +=, :=, ?=, includes, ifdef / ifndef / ifeq / ifneq, substitution references, addprefix,
+addsuffix, subst, patsubst, filter, filter-out, sort, strip, if); rules and recipes are skipped.
 
 Prints one line per library: "<library>|<source> <source> ..." (sources relative to the FFmpeg tree, .c or .S; "@"
 before those configure made in the build folder), then
-"LIBS<library>|..." (the system's libraries it needs, EXTRALIBS-<library>), and "CFLAGS|...", "CPPFLAGS|..." and
-"ASFLAGS|..." of config.mak. Nothing is run from the FFmpeg tree: its files are read.
+"LIBS<library>|..." (the system's libraries it needs, EXTRALIBS-<library>), "DEPS<library>|..." (FFmpeg's libraries it
+links, <library>_FFLIBS), and "CFLAGS|...", "CPPFLAGS|..." and "ASFLAGS|..." of config.mak. Nothing is run from the
+FFmpeg tree: its files are read.
 """
 import os
 import re
@@ -284,6 +287,7 @@ def main():
         raise SystemExit(__doc__)
     src, bld, libs = sys.argv[1], sys.argv[2], sys.argv[3:]
     conf = config(os.path.join(bld, 'ffbuild', 'config.mak'))
+    shared = conf.get('CONFIG_SHARED') == 'yes'
     out = []
     for lib in libs:
         mk = Make(src)
@@ -302,8 +306,9 @@ def main():
         if intr:
             mk.include(os.path.join(src, 'lib' + lib, intr, 'Makefile'), optional=True)
         mk.include(os.path.join(src, 'ffbuild', 'arch.mak'))
-        objs = (mk.v.get('OBJS', '') + ' ' + mk.v.get('OBJS-yes', '') + ' ' + mk.v.get('STLIBOBJS', '') + ' ' +
-                mk.v.get('STLIBOBJS-yes', '')).split()
+        kind = 'SHLIBOBJS' if shared else 'STLIBOBJS'
+        objs = (mk.v.get('OBJS', '') + ' ' + mk.v.get('OBJS-yes', '') + ' ' + mk.v.get(kind, '') + ' ' +
+                mk.v.get(kind + '-yes', '')).split()
         srcs = []
         for o in sorted(set(objs)):
             if not o.endswith('.o'):
@@ -314,6 +319,8 @@ def main():
                     srcs.append(rel + ext)
                     break
             else:
+                if os.path.isfile(os.path.join(src, rel + '.rc')):
+                    continue  # the shared library's version resource (windres): not built here
                 if os.path.isfile(os.path.join(src, rel + '.asm')):
                     raise SystemExit('ffmpeg_objs: %s.asm needs nasm (configure with --disable-x86asm)' % rel)
                 if os.path.isfile(os.path.join(bld, rel + '.c')):
@@ -322,6 +329,7 @@ def main():
                 raise SystemExit('ffmpeg_objs: no source for %s/%s' % ('lib' + lib, o))
         out.append('%s|%s' % (lib, ' '.join(srcs)))
         out.append('LIBS%s|%s' % (lib, ' '.join(conf.get('EXTRALIBS-' + lib, '').split())))
+        out.append('DEPS%s|%s' % (lib, ' '.join(conf.get(lib + '_FFLIBS', '').split())))
     flags = Make(src)
     flags.v.update(conf)
     flags.v['SRC_PATH'] = src.replace('\\', '/')

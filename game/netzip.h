@@ -1,10 +1,6 @@
-/* SPDX-License-Identifier: GPL-3.0-or-later */
-#pragma once
-
-#include <stddef.h>
-#include <stdint.h>
-
-/* A mod archive sent whole (docs/MULTIPLAYER.md, "The downloads' speed"; the author's decision of 2 December 2026: "the
+/* SPDX-License-Identifier: MPL-2.0 */
+/* Copyright (c) 2026 retromodding90 and the Open-rFactor contributors */
+/* A mod archive sent whole (docs/MULTIPLAYER.md, "The downloads' speed"; the author's decision: "the
    same ZIP as the server's at the end", "only the parts of the client's ZIP that changed"): a zip of the server's Mods
    folder travels as it is, byte for byte, in pieces each with its SHA-256, and the client keeps every piece it already
    has. This file reads a zip's layout and checks it, without unpacking anything (a bounded reader, fuzzed by
@@ -22,6 +18,10 @@
    The pieces (netzip_pieces): each member's local header, its data from its first byte in pieces of NET_ZIP_PIECE at
    most, a descriptor's bytes, the central directory and its end in pieces of NET_ZIP_PIECE: the same member's data
    gives the same pieces in any archive, whatever its place. */
+#pragma once
+
+#include <stddef.h>
+#include <stdint.h>
 
 #define NET_ZIP_PIECE (4u << 20)          /* a piece's bytes at most */
 #define NET_ZIP_RATIO 1032u               /* deflate's largest ratio */
@@ -86,3 +86,8 @@ enum { NETZIP_HEAD = 1, NETZIP_DATA = 2, NETZIP_TAIL = 3 };
 /* The pieces of a zip read with its local headers, in the file's order, covering it whole; out may be 0 (the count
    only). The count. */
 int netzip_pieces(const NetZip *z, uint64_t size, NetZipPiece *out, int cap);
+/* The pieces of member i alone of a zip read without its local headers (netzip_read's local_headers 0), as
+   netzip_pieces gives them in the whole file: its local header read through io first (its data's place and its end kept
+   in z->m[i]). The count (out may be 0); 0 when its local header is missing, its data runs over the next member's or
+   bytes are hidden after it (a member whose pieces no other archive could have). */
+int netzip_member_pieces(const NetZipIo *io, NetZip *z, int i, NetZipPiece *out, int cap);

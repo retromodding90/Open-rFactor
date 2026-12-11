@@ -1,19 +1,5 @@
-/* SPDX-License-Identifier: GPL-3.0-or-later */
-#include "hlsl.h"
-#include "asm.h"
-#include "omni.h"
-
-#include "glview.h"
-#include "port.h"
-#include "shaders.h"
-
-#include <ctype.h>
-#include <math.h>
-#include <stdio.h>
-#include <stdlib.h>
-#include <string.h>
-#include <strings.h>
-
+/* SPDX-License-Identifier: MPL-2.0 */
+/* Copyright (c) 2026 retromodding90 and the Open-rFactor contributors */
 /*
  * A mod's DX9 shader (HLSL 2.0 .VSH / .PSH named by its GFX block), read and analysed in common code (hlsl.h). Nothing
  * of the shader is kept in the port: the player's files are read when a material asks for the shader. The analysis
@@ -28,6 +14,21 @@
  *    and (PORT_MOD_DEPTH_VERTEX) a pixel shader's depth given to the vertices.
  * The register values for each draw are computed here too (hlsl_modelview, hlsl_material).
  */
+#include "hlsl.h"
+#include "asm.h"
+#include "mat4.h"
+#include "omni.h"
+
+#include "glview.h"
+#include "port.h"
+#include "shaders.h"
+
+#include <ctype.h>
+#include <math.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <strings.h>
 
 int hlsl_ident_char(char c) {
     return isalnum((unsigned char)c) || c == '_';
@@ -346,9 +347,9 @@ static void pp_expand(const Pp *pp, const char *s, const char *end, PpOut *o, in
 
 static long pp_or(PpEx *e);
 
-/* The #if arithmetic wraps as the machine's two's complement does: a long's overflow is undefined in C, and a mod's text
-   can reach it ("- 9999999999999999998", found by the CI's fuzzing on 4 December 2026); the smallest value divided by -1
-   wraps the same way. A shader whose #if stays in range reads exactly as before. */
+/* The #if arithmetic wraps as the machine's two's complement does: a long's overflow is undefined in C, and a mod's
+   text can reach it ("- 9999999999999999998", found by the CI's fuzzing); the smallest value divided by -1 wraps the
+   same way. A shader whose #if stays in range reads exactly as before. */
 static long pp_wrap_add(long a, long b) {
     return (long)((unsigned long)a + (unsigned long)b);
 }
@@ -755,7 +756,7 @@ typedef struct HParse {
     int nst;
 } HParse;
 
-static const char *h_skip(const char *p) {
+const char *hlsl_skip_space(const char *p) {
     for (;;) {
         while (*p && isspace((unsigned char)*p)) p++;
         if (p[0] == '/' && p[1] == '/') {
@@ -771,7 +772,7 @@ static const char *h_skip(const char *p) {
     }
 }
 
-static const char *h_ident(const char *p, char *out, size_t cap) {
+const char *hlsl_read_ident(const char *p, char *out, size_t cap) {
     size_t k = 0;
     while (hlsl_ident_char(*p)) {
         if (k + 1 < cap) out[k++] = *p;
@@ -789,10 +790,10 @@ static void h_decl(const char *a, const char *b, char *type, size_t tcap, char *
     type[0] = name[0] = sem[0] = 0;
     if (out) *out = 0;
     while (p < b && n < 12) {
-        p = h_skip(p);
+        p = hlsl_skip_space(p);
         if (p >= b) break;
         if (hlsl_ident_char(*p)) {
-            p = h_ident(p, tok[n], sizeof(tok[0]));
+            p = hlsl_read_ident(p, tok[n], sizeof(tok[0]));
             n++;
         } else if (*p == ':') {
             colon = n;
@@ -830,20 +831,20 @@ static void h_structs(const char *text, HParse *ps) {
             p += 6;
             continue;
         }
-        q = h_skip(p + 6);
+        q = hlsl_skip_space(p + 6);
         if (!hlsl_ident_char(*q) || ps->nst >= (int)(sizeof(ps->st) / sizeof(ps->st[0]))) {
             p += 6;
             continue;
         }
         s = &ps->st[ps->nst];
         memset(s, 0, sizeof(*s));
-        q = h_ident(q, s->name, sizeof(s->name));
-        q = h_skip(q);
+        q = hlsl_read_ident(q, s->name, sizeof(s->name));
+        q = hlsl_skip_space(q);
         if (*q != '{') {
             p = q;
             continue;
         }
-        q = h_skip(q + 1);
+        q = hlsl_skip_space(q + 1);
         while (*q && *q != '}') {
             const char *e = strchr(q, ';'), *close = strchr(q, '}');
             if (!e || (close && close < e)) break;
@@ -852,7 +853,7 @@ static void h_structs(const char *text, HParse *ps) {
                 h_decl(q, e, m->type, sizeof(m->type), m->name, sizeof(m->name), m->sem, sizeof(m->sem), 0);
                 if (m->name[0]) s->n++;
             }
-            q = h_skip(e + 1);
+            q = hlsl_skip_space(e + 1);
         }
         ps->nst++;
         p = q;
@@ -893,7 +894,7 @@ static int h_entry(const char *text, const char *entry, HEntry *e) {
             p += el;
             continue;
         }
-        open = h_skip(p + el);
+        open = hlsl_skip_space(p + el);
         if (*open != '(') {
             p += el;
             continue;
@@ -903,11 +904,11 @@ static int h_entry(const char *text, const char *entry, HEntry *e) {
             else if (*close == ')' && --depth == 0) break;
         }
         if (!*close) return 0;
-        q = h_skip(close + 1);
+        q = hlsl_skip_space(close + 1);
         e->ret_sem[0] = 0;
         if (*q == ':') {
-            q = h_ident(h_skip(q + 1), e->ret_sem, sizeof(e->ret_sem));
-            q = h_skip(q);
+            q = hlsl_read_ident(hlsl_skip_space(q + 1), e->ret_sem, sizeof(e->ret_sem));
+            q = hlsl_skip_space(q);
         }
         if (*q != '{') {
             p = close;
@@ -1122,16 +1123,16 @@ static int pixel_depth(const char *text, const char *entry, char *sem, size_t ca
                 at = q;
                 continue;
             }
-            q = h_skip(q);
+            q = hlsl_skip_space(q);
             if (*q != '=' || q[1] == '=') {
                 at = q;
                 continue;
             }
-            q = h_ident(h_skip(q + 1), a, sizeof(a));
-            q = h_skip(q);
+            q = hlsl_read_ident(hlsl_skip_space(q + 1), a, sizeof(a));
+            q = hlsl_skip_space(q);
             if (*q != '.') break;
-            q = h_ident(h_skip(q + 1), b, sizeof(b));
-            q = h_skip(q);
+            q = hlsl_read_ident(hlsl_skip_space(q + 1), b, sizeof(b));
+            q = hlsl_skip_space(q);
             if (*q != ';') break;
             for (i = 0; i < e.np; i++) {
                 const HStruct *in = h_struct(ps, e.p[i].type);
@@ -1426,54 +1427,23 @@ void hlsl_free(HlslShader *s) {
    A register takes a row of the matrix the shader sees (the backends read them so): the game sends Direct3D's
    matrices as they are, which HLSL's column packing shows the shader transposed, that is OpenGL's. */
 
-/* m = a x b, GL column-major. */
-static void mat_mul(const float *a, const float *b, float *m) {
-    int r, c, k;
-    for (c = 0; c < 4; c++) {
-        for (r = 0; r < 4; r++) {
-            float s = 0;
-            for (k = 0; k < 4; k++) s += a[k * 4 + r] * b[c * 4 + k];
-            m[c * 4 + r] = s;
-        }
-    }
-}
-
-/* Inverse of a view: orthogonal 3x3 (a mirror allowed) and a translation. */
-static void view_inverse(const float *v, float *out) {
-    int r, c;
-    memset(out, 0, 16 * sizeof(float));
-    for (r = 0; r < 3; r++) {
-        for (c = 0; c < 3; c++) out[c * 4 + r] = v[r * 4 + c];
-    }
-    for (r = 0; r < 3; r++) out[12 + r] = -(out[r] * v[12] + out[4 + r] * v[13] + out[8 + r] * v[14]);
-    out[15] = 1;
-}
-
-/* Rows of a GL column-major matrix: row r = (m[r], m[4 + r], m[8 + r], m[12 + r]). */
-static void rows_of(const float *m, float *rows) {
-    int r, c;
-    for (r = 0; r < 4; r++) {
-        for (c = 0; c < 4; c++) rows[r * 4 + c] = m[c * 4 + r];
-    }
-}
-
 void hlsl_modelview(GfxProg *p, const float mv[16], const struct RFrame *f) {
     float inv[16], world[16], wvp[16], rows[16];
-    view_inverse(f->view, inv);
-    mat_mul(inv, mv, world);
+    m4_view_inverse(inv, f->view);
+    m4_mul_from_zero(world, inv, mv);
     /* c0-c3: world x view x projection (the game: of the object; the track's world is the identity there, and the
        port's lots have a world of their own, their origin). The shaders give the screen position as c0 x the file's
        position. */
-    mat_mul(f->proj, mv, wvp);
-    rows_of(wvp, rows);
+    m4_mul_from_zero(wvp, f->proj, mv);
+    m4_transpose(rows, wvp);
     gfx_prog_reg(p, 0, 0, rows, 4);
     /* c4-c7: the world. */
-    rows_of(world, rows);
+    m4_transpose(rows, world);
     gfx_prog_reg(p, 0, 4, rows, 4);
     /* c16-c19 the view, c20-c23 the transpose of the camera's own transform (the view's inverse): its fourth row is
        the eye. The game fills them for a shader of the BumpMap set; another that reads c16 (the mod's light flare)
        finds what the bodies drawn before it left there: the view. */
-    rows_of(f->view, rows);
+    m4_transpose(rows, f->view);
     gfx_prog_reg(p, 0, 16, rows, 4);
     gfx_prog_reg(p, 0, 20, inv, 4);
     {
@@ -1495,9 +1465,9 @@ void hlsl_material(GfxProg *p, const struct RMat *r, const struct RFrame *f, int
     fog[0] = 1.0f / span;
     fog[1] = f->fog[1] / span;
     fog[2] = fog[3] = 0;
-    /* Pixel c4 (sub_5F6F30, spec_shaders_restes 4.7): .w the percentage of the blend stage (CubeMapBlend), .z the bump
-       stage's own float (BumpScale, 1 when its file has 0), .y the reflection stage's next float (RefEnhance: 0 in every
-       file), .x 0. */
+    /* Pixel c4 (spec_shaders_restes 4.7): .w the percentage of the blend stage (CubeMapBlend), .z the bump stage's own
+       float (BumpScale, 1 when its file has 0), .y the reflection stage's next float (RefEnhance: 0 in every file), .x
+       0. */
     k[0] = 0;
     k[1] = 0;
     k[2] = r->kz;

@@ -1,15 +1,16 @@
-/* SPDX-License-Identifier: GPL-3.0-or-later */
+/* SPDX-License-Identifier: MPL-2.0 */
+/* Copyright (c) 2026 retromodding90 and the Open-rFactor contributors */
 #pragma once
 
 /* The re-simulation's copy of the player's physics (multiplayer: netreplay.c; docs/MULTIPLAYER.md, "Cheating: the
-   re-simulation"; manual, "Multiplayer: the re-simulation"). physrp.c and physrp_mb.c compile physics.c and mbody.c
-   once more, every name they give the rest of the program renamed with rp_ before it (physrp_names.h, written by
-   tools/gen_physrp.py): the copy's car, multibody, tables, aids and settings are its own, in the build's precision, and
-   nothing it does reaches the game's simulation. Its questions to the rest of the game are answered here without
-   touching the game: the player file's keys and the port's choices from the client's window (netreplay.c), the track's
-   ground and walls by the queries that write nothing (track_ground_mt, track_ground_any_mt, track_surface_mt, the
-   walls' query given), no standing water, no trigger, no garage rule (the client's setup is given whole). Main thread
-   only. */
+   re-simulation"; manual, "Multiplayer: the re-simulation"). physrp.c and physrp_mb.c compile the physics' files and
+   the multibody's once more, every name they give the rest of the program renamed with rp_ before it (physrp_names.h,
+   written by tools/gen_physrp.py): the copy's car, multibody, tables, aids and settings are its own, in the build's
+   precision, and nothing it does reaches the game's simulation. Its questions to the rest of the game are answered here
+   without touching the game: the player file's keys and the port's choices from the client's window (netreplay.c), the
+   track's ground and walls by the queries that write nothing (track_ground_mt, track_ground_any_mt, track_surface_mt,
+   the walls' query given), no standing water, no trigger, no garage rule (the client's setup is given whole). Main
+   thread only. */
 
 #include "physics.h"
 #include "port.h"

@@ -1,9 +1,5 @@
-/* SPDX-License-Identifier: GPL-3.0-or-later */
-#ifndef RFV_SPLASH_H
-#define RFV_SPLASH_H
-
-#include <stddef.h>
-
+/* SPDX-License-Identifier: MPL-2.0 */
+/* Copyright (c) 2026 retromodding90 and the Open-rFactor contributors */
 /* The rain's splashes on the ground and the cars' spray (~Rain Splashes, ~Rain Splash Veil; a function of the port, not
    of the game: PORTING "Puddles, reflections, lamps in the rain and splashes (the port's own)"). Drawing only: it reads
    the weather, the track's ground, the water's map and the cars' places, writes nothing to the simulation and draws
@@ -14,6 +10,10 @@
    laws give them for the ground it falls on. The impacts too small or too far to be told apart are drawn together as a
    veil over the wet ground and its glints (kind 7, a pass over the main view's depth), so that their light does not
    end where the quads do. */
+#ifndef RFV_SPLASH_H
+#define RFV_SPLASH_H
+
+#include <stddef.h>
 
 /* What sky_rain_draw knows of the view and the sky (sky.c), for splash_draw. */
 typedef struct SplashIn {
@@ -47,9 +47,24 @@ typedef struct SplashCar {
 } SplashCar;
 /* The cars of the frame, on the sky's clock (their velocity from their places). */
 void splash_car(const SplashCar *car, double clock);
-/* The program's text of the sky's kinds 5 (the splashes and the spray) and 7 (the splashes' veil), CG syntax (sky.c
-   sky_program_text): the bytes written. */
+/* The program's text of the sky's kinds 5 (the splashes and the spray) and 7 (the splashes' veil), 12 and 13 (the
+   same at half definition), CG syntax (sky.c sky_program_text): the bytes written. */
 size_t splash_program_text(int kind, char *out, size_t cap);
+/* ~Rain Splash Definition 2 or ~Rain Splash One Sample (splash_half.c): splash_half_begin binds the picture the
+   splashes, the spray and their veil are drawn into (1; 0 drawn in the view itself: the choices off, the machine
+   without their programs); splash_half_depth, the screen's depth copy it read; splash_half_rows, row 31 of the kinds
+   12 and 13 (a pixel of the picture to the view's); splash_half_end lays it over the view, the screen bound again. The
+   program's text of the kinds 12 and 13 (body: the splashes' or the veil's, kinds 5 and 7) and 14 (the picture laid
+   over). */
+struct GfxSkyParams;
+/* The picture's division of the view's width and height: 2 at ~Rain Splash Definition 2, 1 with ~Rain Splash One Sample
+   on a screen of several samples, 0 when the splashes are drawn in the view itself. */
+int splash_half_division(void);
+int splash_half_begin(void);
+unsigned splash_half_depth(void);
+void splash_half_rows(struct GfxSkyParams *sp);
+void splash_half_end(void);
+size_t splash_half_program_text(int kind, const char *body, char *out, size_t cap);
 /* The splashes' part of the "prof sky rain" line since the last one (its counters cleared). */
 void splash_prof_part(char *out, size_t cap);
 /* ~Rain Windscreen (rainfx_glass.c): the spray's parcels (~Spray Drops) about a car's glass: its place, axes (a row

@@ -1,4 +1,7 @@
-/* SPDX-License-Identifier: GPL-3.0-or-later */
+/* SPDX-License-Identifier: MPL-2.0 */
+/* Copyright (c) 2026 retromodding90 and the Open-rFactor contributors */
+/* The port's choices (port.h): one row per choice, its key in rfvita_options.ini and its values on the Vita and on the
+   PC, read once. */
 #include "port.h"
 
 #include "mbody.h"
@@ -7,6 +10,7 @@
 #include "settings.h"
 
 #include <math.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -33,6 +37,7 @@ static const PortDef k_port[PORT_CHOICES] = {
     [PORT_PLAYER_TYRE_THREADS] = {"~Player Tyre Threads", -1.0f, NAN, 0.0f},
     [PORT_TEXTURE_ENCODE_WORKERS] = {"~Texture Encode Workers", 0.0f, NAN, -1.0f},
     [PORT_CATCHUP_LIMIT] = {"~Catch-up Limit", 1.0f, NAN, 0.0f},
+    [PORT_LOT_RUN_LIST] = {"~Lot Run List", 160.0f, NAN, 0.0f},
     [PORT_FX_LAZY_SKID_PROBE] = {"~FX Lazy Skid Probe", 1.0f, NAN, 0.0f},
     [PORT_OCCLUSION_CULLING] = {"~Occlusion Culling", 1.0f, 0.0f, 0.0f},
     [PORT_OCCLUSION_PARTS] = {"~Occlusion Parts", 7.0f, NAN, 0.0f},
@@ -95,6 +100,7 @@ static const PortDef k_port[PORT_CHOICES] = {
     [PORT_RMAP_SECONDS] = {"~Reflection Map Seconds", 0.0f, NAN, 0.0f},
     [PORT_OPPONENT_SOUND_BANKS] = {"~Opponent Sound Banks", 1.0f, NAN, 0.0f},
     [PORT_LAZY_INSIDE_SOUNDS] = {"~Lazy Inside Sounds", 1.0f, NAN, 0.0f},
+    [PORT_OPPONENT_SOUNDS_AT_LOAD] = {"~Opponent Sounds At The Load", 0.0f, NAN, 1.0f},
     [PORT_MONO_SOUNDS] = {"~Mono Sounds", 1.0f, NAN, 0.0f},
     [PORT_STILL_TRACK_VIDEOS] = {"~Still Track Videos", 1.0f, NAN, 0.0f},
     [PORT_FOV_BELOW_34] = {"~FOV Below 34", 0.0f, NAN, 0.0f},
@@ -106,6 +112,9 @@ static const PortDef k_port[PORT_CHOICES] = {
     [PORT_AI_GRID_PARK_DECEL] = {"~AI Grid Park Deceleration", 2.0f, NAN, 2.0f},
     [PORT_SESSION_END_LIKE_RACE] = {"~Session End Like A Race", 1.0f, NAN, 1.0f},
     [PORT_SHARED_STALL_WAITS] = {"~Shared Stall Waits A Lap", 1.0f, NAN, 1.0f},
+    [PORT_FORMATION_GUIDE] = {"~Formation Guide", 1.0f, NAN, 1.0f},
+    [PORT_QUEUE_PLACES_KEPT] = {"~Queue Places Kept", 1.0f, NAN, 1.0f},
+    [PORT_SAFETY_CAR_PICKUP] = {"~Safety Car Pickup", 1.0f, NAN, 1.0f},
     [PORT_AI_CAREFUL_IN_LANE] = {"~AI Careful In Pit Lane", 1.0f, NAN, 1.0f},
     [PORT_AI_WEATHER_TYRES] = {"~AI Weather Tyre Stops", 1.0f, NAN, 1.0f},
     [PORT_ANIMATED_PIT_CREW] = {"~Animated Pit Crew", 2.0f, NAN, 2.0f},
@@ -121,7 +130,9 @@ static const PortDef k_port[PORT_CHOICES] = {
     [PORT_PIT_CREW_STOCK_PACE] = {"~Pit Crew Stock-Car Pace", 1.65f, NAN, 1.65f},
     [PORT_PIT_CREW_TEAM_COLOURS] = {"~Pit Crew Team Colours", 512.0f, NAN, 1024.0f},
     [PORT_DYNAMIC_SKY] = {"~Dynamic Sky", 0.0f, NAN, 1.0f},
+    [PORT_SKY_AFTER_SCENE] = {"~Sky After The Scene", 0.0f, NAN, 1.0f},
     [PORT_SKY_CLOUD_STEPS] = {"~Sky Cloud Steps", 0.0f, NAN, 64.0f},
+    [PORT_SKY_CLOUD_DEFINITION] = {"~Sky Cloud Definition", 1.0f, NAN, 1.0f},
     [PORT_SKY_CLOUD_VOLUME] = {"~Sky Cloud Volume", 0.0f, NAN, 1.0f},
     [PORT_SKY_VARIETY] = {"~Sky Variety", 0.0f, NAN, 1.0f},
     [PORT_SKY_CLOUD_MAP] = {"~Sky Cloud Map", 0.0f, NAN, 1.0f},
@@ -144,11 +155,13 @@ static const PortDef k_port[PORT_CHOICES] = {
     [PORT_AMBIENT_OCCLUSION] = {"~Ambient Occlusion", 0.0f, NAN, 1.0f},
     [PORT_AO_RADIUS] = {"~Ambient Occlusion Radius", 0.0f, NAN, 1.5f},
     [PORT_AO_STRENGTH] = {"~Ambient Occlusion Strength", 0.0f, NAN, 1.0f},
+    [PORT_AO_HALF] = {"~Ambient Occlusion Half", 0.0f, NAN, 1.0f},
     [PORT_MOD_SHADER_SHADOWS] = {"~Mod Shader Shadows", 0.0f, NAN, 1.0f},
     [PORT_RAIN_STREAKS] = {"~Rain Streaks", 0.0f, NAN, 1.0f},
     [PORT_WET_TRACK_LOOK] = {"~Wet Track Look", 0.0f, NAN, 1.0f},
     [PORT_WET_REFLECTIONS] = {"~Wet Reflections", 0.0f, NAN, 1.0f},
     [PORT_WET_MIRROR_VIEW] = {"~Wet Mirror View", 0.0f, NAN, 1.0f},
+    [PORT_WET_REFLECTION_STEPS] = {"~Wet Reflection Steps", 0.0f, NAN, 28.0f},
     [PORT_PUDDLES] = {"~Puddles", 0.0f, NAN, 1.0f},
     [PORT_STANDING_WATER] = {"~Standing Water", 0.0f, NAN, 0.5f},
     [PORT_RAIN_SHELTER] = {"~Rain Shelter", 0.0f, NAN, 1.0f},
@@ -175,6 +188,8 @@ static const PortDef k_port[PORT_CHOICES] = {
     [PORT_RAIN_SPLASHES] = {"~Rain Splashes", 0.0f, NAN, 1.0f},
     [PORT_RAIN_SPLASH_VEIL] = {"~Rain Splash Veil", 0.0f, NAN, 1.0f},
     [PORT_RAIN_SPLASH_PIXELS] = {"~Rain Splash Pixels", 0.0f, NAN, 3.0f},
+    [PORT_RAIN_SPLASH_DEFINITION] = {"~Rain Splash Definition", 1.0f, NAN, 1.0f},
+    [PORT_RAIN_SPLASH_ONE_SAMPLE] = {"~Rain Splash One Sample", 0.0f, NAN, 0.0f},
     [PORT_RAIN_SPLASH_BUDGET] = {"~Rain Splash Budget", 0.0f, NAN, 4000.0f},
     [PORT_RAIN_SPLASH_WORKERS] = {"~Rain Splash Workers", 0.0f, NAN, -1.0f},
     [PORT_SPRAY_DROPS] = {"~Spray Drops", 0.0f, NAN, 12000.0f},
@@ -227,9 +242,9 @@ static const PortDef k_port[PORT_CHOICES] = {
     [PORT_BEAM_IN_AIR] = {"~Beam In Air", 0.0f, NAN, 1.0f},
     [PORT_BEAM_COLOUR] = {"~Beam Colour From The Mod", 1.0f, NAN, 1.0f},
     [PORT_PROJECTOR_PER_CAR] = {"~Projector Per Car", 1.0f, NAN, 1.0f},
-    [PORT_MOD_ARCHIVES] = {"~Mod Archives", 1.0f, NAN, 2.0f},
+    [PORT_MOD_ARCHIVES] = {"~Mod Archives", 1.0f, NAN, 1.0f},
     [PORT_MOD_MENUS] = {"~Mod Menus", 0.0f, NAN, 0.0f},
-    [PORT_MODS_FOLDER_ONLY] = {"~Mods Folder Only", 1.0f, NAN, 1.0f},
+    [PORT_MODS_FOLDER_ONLY] = {0, 1.0f, NAN, 1.0f},
     [PORT_MOD_FOLDERS] = {"~Mod Folders", 1.0f, NAN, 1.0f},
     [PORT_MENU_THEME] = {"~Menu Theme", 0.0f, NAN, 0.0f},
     [PORT_THEME_SCREENS] = {"~Theme Screens", 0.0f, NAN, 0.0f},
@@ -271,6 +286,8 @@ static const PortDef k_port[PORT_CHOICES] = {
     [PORT_MP_CHEAT_CHECKS] = {"~MP Cheat Checks", 0.0f, NAN, 1.0f},
     [PORT_MP_CHEAT_KICK] = {"~MP Cheat Kick", 0.0f, NAN, 0.0f},
     [PORT_MP_USED_CARS] = {"~MP Used Cars", 1.0f, NAN, 1.0f},
+    [PORT_MP_READY_START] = {"~MP Ready Start", 1.0f, NAN, 1.0f},
+    [PORT_MP_READY_COUNTDOWN] = {"~MP Ready Countdown", 90.0f, NAN, 90.0f},
     [PORT_MP_SERVER_COPIES_DAYS] = {"~MP Server Copies Days", 30.0f, NAN, 30.0f},
     [PORT_MP_SERVER_COPIES_MAX] = {"~MP Server Copies Max", 10.0f, NAN, 10.0f},
     [PORT_DRONE_CAMERA] = {"~Drone Camera", 0.0f, NAN, 0.0f},
@@ -302,7 +319,7 @@ static const PortDef k_port[PORT_CHOICES] = {
 
 /* Short names for the log line (the keys without '~', and the others: sizes in bytes, written in KiB). */
 static const char *const k_name[PORT_CHOICES] = {
-    [PORT_VIEW_NO_CLEAR] = "views without Clear filled with the fog",
+    [PORT_MODS_FOLDER_ONLY] = "Mods folder only", [PORT_VIEW_NO_CLEAR] = "views without Clear filled with the fog",
     [PORT_MIRROR_IN_MIRROR] = "mirrors grey inside the rear view",
     [PORT_MULTIBODY_FLOAT] = "multibody in float", [PORT_PLAYER_FLOAT] = "player physics and objects in float",
     [PORT_AI_FLOAT_EVAL] = "AI evaluated in float",
@@ -326,6 +343,7 @@ void port_override(PortChoice c, float v) {
         g_override_init = 1;
     }
     if ((unsigned)c < PORT_CHOICES) g_override[c] = v;
+    settings_touch();
 }
 
 float port_fixed(PortChoice c) {
@@ -337,10 +355,29 @@ float port_fixed(PortChoice c) {
     return !isnan(d->vita_emulator) && plat_emulator_words() ? d->vita_emulator : d->vita;
 }
 
+/* Each choice's value as port_value last read it, with the settings' number it was read at (settings_serial): the
+   drawing reads some choices thousands of times a frame, the settings' table (a key's hash, its comparison) only when
+   a value may have changed. One word a choice (the number, the value's bits), read and written whole: a worker thread
+   finds either a whole entry or one of another number, read again. */
+static uint64_t g_value_seen[PORT_CHOICES];
+
 float port_value(PortChoice c) {
-    float v = port_fixed(c);
-    if ((unsigned)c >= PORT_CHOICES || !k_port[c].key) return v;
-    return settings_value(k_port[c].key, v);
+    unsigned serial;
+    uint64_t seen;
+    uint32_t bits;
+    float v;
+    if ((unsigned)c >= PORT_CHOICES || !k_port[c].key) return port_fixed(c);
+    serial = settings_serial();
+    seen = __atomic_load_n(&g_value_seen[c], __ATOMIC_ACQUIRE);
+    if (serial && (unsigned)(seen >> 32) == serial) { /* (0: never kept, the empty entries' number) */
+        bits = (uint32_t)seen;
+        memcpy(&v, &bits, sizeof(v));
+        return v;
+    }
+    v = settings_value(k_port[c].key, port_fixed(c));
+    memcpy(&bits, &v, sizeof(bits));
+    __atomic_store_n(&g_value_seen[c], (uint64_t)serial << 32 | bits, __ATOMIC_RELEASE);
+    return v;
 }
 
 int port_on(PortChoice c) {

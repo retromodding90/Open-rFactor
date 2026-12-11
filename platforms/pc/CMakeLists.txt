@@ -1,4 +1,5 @@
-# SPDX-License-Identifier: GPL-3.0-or-later
+# SPDX-License-Identifier: MPL-2.0
+# Copyright (c) 2026 retromodding90 and the Open-rFactor contributors
 # Open-rFactor, the PC version (x64, Vulkan). Built by platforms/pc/build_pc.ps1 (docs/PORTING_PC.md, "Build"), from the
 # repository's root:
 #   cmake -G Ninja -S platforms/pc -DCMAKE_TOOLCHAIN_FILE=platforms/pc/cmake/zig-toolchain.cmake
@@ -77,7 +78,9 @@ FetchContent_MakeAvailable(SDL3)
 # FFmpeg 7.1.5: the game's Bink videos (cmake/ffmpeg.cmake, shared with the Vita: the official release, its
 # SHA-256 checked; only the bink demuxer and the bink and binkaudio decoders; LGPL 2.1, docs/PORTING_PC.md "Bink
 # videos"). Configured by its own configure (Git's shell; about a minute, once per build folder) for zig cc, x86_64
-# Windows, without nasm (no x86 assembly file), then built here into three static libraries.
+# Windows, without nasm (no x86 assembly file), then built here into its three DLLs, beside rfpc.exe
+# (avformat-61.dll, avcodec-61.dll, avutil-59.dll: rfpc.exe loads them when it starts), so that the LGPL's library
+# stays apart from a program that may hold a file under other terms (docs/THIRD_PARTY_CONTENT.md).
 if(NOT RFPC_ZIG)
   set(RFPC_ZIG "$ENV{RFPC_ZIG}")
 endif()
@@ -104,7 +107,7 @@ endif()
 set(RFV_SRC_DIR "${RFPC_REPO_DIR}/game")
 include("${RFPC_REPO_DIR}/cmake/sources.cmake")
 include("${RFPC_REPO_DIR}/cmake/ffmpeg.cmake")
-rfv_ffmpeg(PATH "${_rfpc_zig_dir}" CONFIGURE
+rfv_ffmpeg(SHARED "${RFPC_DIST}" PATH "${_rfpc_zig_dir}" CONFIGURE
   --enable-cross-compile --target-os=mingw32 --arch=x86_64
   "--cc=zig cc -target x86_64-windows-gnu" "--host-cc=zig cc -target x86_64-windows-gnu"
   "--ar=zig ar" "--ranlib=zig ranlib" --nm=false --disable-x86asm)
@@ -170,6 +173,9 @@ add_custom_target(orf_version
 # The platform layer and the renderers (rfpc.exe's, and cartool.exe's and dedicated.exe's where they are built, below).
 add_library(rfpc_platform OBJECT
   src/platform/plat_pc.c
+  src/platform/plat_pc_crash.c
+  src/platform/plat_pc_vklayers.c
+  src/platform/plat_pc_sample.c
   src/platform/plat_pc_fs.c
   src/platform/plat_pc_input.c
   src/platform/plat_pc_dinput.c
@@ -182,10 +188,20 @@ add_library(rfpc_platform OBJECT
   src/gfx/gfx_pc.c
   src/gfx/gfx_null.c
   src/vulkan/vk_core.c
+  src/vulkan/vk_core_start.c
   src/vulkan/vk_mem.c
   src/vulkan/vk_frame.c
+  src/vulkan/vk_frame_checkpoints.c
+  src/vulkan/vk_frame_copies.c
+  src/vulkan/vk_frame_draw.c
+  src/vulkan/vk_frame_prepass.c
+  src/vulkan/vk_frame_rain.c
+  src/vulkan/vk_frame_record.c
+  src/vulkan/vk_frame_shadows.c
+  src/vulkan/vk_frame_targets.c
   src/vulkan/vk_tex.c
   src/vulkan/vk_prog.c
+  src/vulkan/vk_prog_glsl.c
   src/vulkan/vk_hlsl.c
   src/vulkan/vk_tone.c
   src/vulkan/vk_post.c
@@ -207,7 +223,8 @@ add_dependencies(rfpc_platform orf_version)
 # and the objects given; the same libraries and options, FFmpeg's added by the program that plays the videos (rfpc).
 function(rfpc_program name)
   add_executable(${name} $<TARGET_OBJECTS:rfpc_platform> $<TARGET_OBJECTS:rfpc_game> ${ARGN})
-  target_link_libraries(${name} PRIVATE SDL3::SDL3-static rfpc_zlib rfpc_lua shell32 winmm dinput8 dxguid gdi32 ws2_32 bcrypt iphlpapi)
+  target_link_libraries(${name} PRIVATE SDL3::SDL3-static rfpc_zlib rfpc_lua shell32 winmm dinput8 dxguid gdi32 ws2_32
+                        bcrypt iphlpapi cfgmgr32)
   # A window program (Windows' GUI subsystem): no console opens beside the game. zig cc ignores -mwindows, hence the
   # linker's own option. Its output still goes to the file or the pipe it is given, else to the console it was started
   # from (plat_pc.c console_attach).
@@ -231,7 +248,7 @@ add_custom_command(TARGET rfpc POST_BUILD
   COMMAND "${CMAKE_COMMAND}" -E copy_if_different "${RFPC_VULKAN_SDK}/Bin/glslang.dll" "${RFPC_DIST}/glslang.dll"
   VERBATIM)
 
-# The licences and notices, beside the program in licenses/ (cmake/notices.cmake: the program's GPL-3.0, the list of
+# The licences and notices, beside the program in licenses/ (cmake/notices.cmake: the program's MPL-2.0, the list of
 # THIRD_PARTY_NOTICES.md, the code kept in game/third_party and game/simmath.c's musl), then what the PC links or
 # ships: FFmpeg (LGPL 2.1: cmake/ffmpeg.cmake), SDL3 and zlib (their fetched sources), zig's runtime pieces (mingw-w64's
 # start-up code, zig's compiler_rt, LLVM's libunwind), glslang.dll (the notices of the Vulkan SDK's glslang headers).
@@ -254,9 +271,11 @@ rfv_license_notes(glslang-NOTICES.txt
   HEADERS ${RFPC_GLSLANG_HEADERS})
 # The animated pit crew's pack (packs/pitcrew, its licences in packs/pitcrew/LICENSE.md): dist/rfpc/pitcrew, the
 # default PitCrewDir (plat_pc.c). Each set's crew.ini, both models and its credits, with the pack's licence file.
+# The folder is made again at each build, so that a set taken out of the pack leaves the build too.
 set(RFPC_PITCREW "${RFPC_REPO_DIR}/packs/pitcrew")
 if(EXISTS "${RFPC_PITCREW}/LICENSE.md")
   set(RFPC_PITCREW_COPY
+    COMMAND "${CMAKE_COMMAND}" -E rm -rf "${RFPC_DIST}/pitcrew"
     COMMAND "${CMAKE_COMMAND}" -E make_directory "${RFPC_DIST}/pitcrew"
     COMMAND "${CMAKE_COMMAND}" -E copy_if_different "${RFPC_PITCREW}/LICENSE.md" "${RFPC_DIST}/pitcrew/LICENSE.md")
   file(GLOB RFPC_PITCREW_SETS LIST_DIRECTORIES true CONFIGURE_DEPENDS "${RFPC_PITCREW}/*")
@@ -340,8 +359,8 @@ else()
   message(STATUS "Open-rFactor.exe: its sources are not in this checkout (the engine alone): rfpc.exe is built")
 endif()
 
-# Car Tool, cartool.exe beside rfpc.exe: a closed program of Open-rFactor's releases (the author's decision of
-# 5 December 2026; its licence the launcher's, launcher/LICENSE.txt), which the launcher's Tools page opens
+# Car Tool, cartool.exe beside rfpc.exe: a closed program of Open-rFactor's releases (the author's decision; its
+# licence the launcher's, launcher/LICENSE.txt), which the launcher's Tools page opens
 # (docs/CAR_TOOL.md): the engine's objects (rfpc_game) and Car Tool's own files (cmake/sources.cmake,
 # RFV_SOURCES_CARTOOL), built where they are (the working repository), with rfpc.exe's libraries, options and icon.
 # rfpc.exe links Car Tool's public piece instead (Car Tool absent), so that it is exactly what the public sources build.
@@ -362,7 +381,7 @@ else()
 endif()
 
 # The dedicated server, dedicated.exe beside rfpc.exe: a closed program of Open-rFactor's releases (the author's
-# decision of 5 December 2026; its licence the launcher's, launcher/LICENSE.txt), which the launcher's Dedicated server
+# decision; its licence the launcher's, launcher/LICENSE.txt), which the launcher's Dedicated server
 # page starts (docs/MULTIPLAYER.md, "Step 5: the dedicated server, a closed program"): the engine's objects
 # (rfpc_game), its own files (cmake/sources.cmake, RFV_SOURCES_DEDICATED) and its window, built where they are (the
 # working repository), with rfpc.exe's libraries, options and icon. rfpc.exe links its public piece instead (the

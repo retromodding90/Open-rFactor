@@ -16,5 +16,5 @@ All fourteen are mono, 16 bits, 22,050 Hz PCM WAV files.
 ## Author and licence
 
 The fourteen files were recorded by the project's author, retromodding90, and are distributed under the
-**GNU General Public License, version 3 or (at your option) any later version (GPL-3.0-or-later)**, like the rest of
-the repository (`LICENSE` at its root). Nothing in this folder comes from rFactor or from any other game.
+**Mozilla Public License 2.0 (MPL-2.0)**, like the engine (`LICENSE` at the repository's root; up to version 0.8.0,
+the GPL-3.0-or-later). Nothing in this folder comes from rFactor or from any other game.

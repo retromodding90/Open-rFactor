@@ -1,8 +1,5 @@
-/* SPDX-License-Identifier: GPL-3.0-or-later */
-#pragma once
-
-#include <stddef.h>
-
+/* SPDX-License-Identifier: MPL-2.0 */
+/* Copyright (c) 2026 retromodding90 and the Open-rFactor contributors */
 /* The steering of one car, a port's file (docs/MODDING_STEERING.md; PORTING "The steering wheel's rotation and the
    power steering of each car"): the steering wheel's rotation lock to lock and the power steering. A car is one HDV
    (every VEH, livery and team, that drives it). The same format in four places, the first found wins for each value:
@@ -17,6 +14,9 @@
      rotation and the lock it gives (steer_hdv_rotation);
    else the game's: the player's Steering Wheel Range. Pure text functions: no file is opened here (the game and the
    launcher read and write). */
+#pragma once
+
+#include <stddef.h>
 
 #define STEER_SRC_NONE 0
 #define STEER_SRC_PLAYER 1 /* the player's, set in the launcher */

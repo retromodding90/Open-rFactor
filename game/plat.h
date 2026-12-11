@@ -1,9 +1,5 @@
-/* SPDX-License-Identifier: GPL-3.0-or-later */
-#pragma once
-
-#include <stddef.h>
-#include <stdint.h>
-
+/* SPDX-License-Identifier: MPL-2.0 */
+/* Copyright (c) 2026 retromodding90 and the Open-rFactor contributors */
 /* The platform layer (port tool, not in the game): everything the program asks of the machine it runs on, except the
    drawing (glview.c and the renderer, PORTING "Platform layer and the port's choices per platform"). The game's own
    code (physics, AI, the game's files, menus, the logic of the rendering, sound) calls only this and the C library. One
@@ -11,6 +7,10 @@
    with the vitaGL renderer); the PC version (platforms/pc) has its own, with the same interface.
    Return values follow the system calls they stand for: a handle >= 0 or a negative number on failure, unless said
    otherwise. */
+#pragma once
+
+#include <stddef.h>
+#include <stdint.h>
 
 /* ---- the machine ---- */
 
@@ -38,6 +38,10 @@ void plat_message_box(const char *title, const char *text);
    its compatibility switches and test words), read once, at most 255 bytes; 0 when there is none (the console, the
    PC). Its existence is what says "emulator". */
 const char *plat_emulator_words(void);
+/* A measure of the drawing's cost opens (span 0, 1 ...: the perf spans of the test word perfspan, on the session's
+   clock t0 to t1) or closes (span -1): the PC's sampling of the processor's time by function counts its samples by
+   span (rfpc's test option SampleEvery, docs/PORTING_PC.md "The processor's time by function"); nothing on the Vita. */
+void plat_profile_span(int span, float t0, float t1);
 /* The program's command line as the game reads its words (WinMain's lpCmdLine: "trace=N", "+logtime", "+fullproc"...,
    found anywhere in it; spec_pc_video 1.3, spec_finitions_pc 2), in UTF-8, the program's name left out; "" when there
    is none (the Vita). */
@@ -242,6 +246,8 @@ unsigned long long *thread_rand_state(void);
 
 /* Microseconds of a steady clock (Vita: the process time), for every measure and wait of the port. */
 uint64_t thread_now_us(void);
+/* The same clock in seconds. */
+static inline double thread_now_s(void) { return (double)thread_now_us() * 1.0e-6; }
 
 /* The calling thread sleeps. */
 void thread_sleep_us(unsigned us);
@@ -291,6 +297,10 @@ void plat_mspace_free(void *ms, void *p);
    main.c's log_line writes log.txt in plat_port_dir() (lines kept in blocks, the former runs' logs kept). Each line is
    also handed here: nothing on the Vita, the console or the debugger on a PC. */
 void plat_log_echo(const char *line);
+/* The start's step under way (main.c start_step), 0 once the first frame is drawn. The PC watches it from a thread: a
+   step that lasts is said again in the log with where the main thread is, and a crash's report names it
+   (plat_pc_crash.c). Nothing on the Vita. */
+void plat_watch_step(const char *what);
 
 /* ---- inputs ----
    The Vita's pad as one state read once per frame: the menus and the main loop read its buttons and sticks, and the
@@ -372,7 +382,7 @@ typedef struct PlatJoyInfo {
     int ffb;                           /* the device has force feedback */
     int actuators;                     /* its force feedback axes, at most 8 */
     unsigned char actuator[PLAT_JOY_AXES]; /* their axes in the device's own order (the game's enumeration of the
-                                          device's axes, sub_4A5580): rank k is the controller file's "FFB Joy[j]
+                                          device's axes): rank k is the controller file's "FFB Joy[j]
                                           Axis[k] Spring ..."; each the format's axis (PLAT_AXIS_*) whose object it is,
                                           PLAT_AXIS_NONE for an actuator none of them is. An axis a of the format is an
                                           actuator (the game's test of the object at its offset) when it is in the
@@ -495,13 +505,13 @@ const char *plat_kept_cursors_dir(void);
 /* The system's cursor shown or hidden, with shape k. Returns 1 when the machine has one (0 on the Vita). */
 int plat_cursor_show(int visible, int shape);
 
-/* The system's TrueType text, as the game's engine makes a font of a .TTF file (a PC: GDI; spec_affichage_restes 5.2,
-   sub_5E39C0 and sub_5E2160 as landmarks): the font `face` (the file's name without its extension, "ARIAL") of
-   `points` points at 96 pixels an inch (the game does not know the screen's scaling), `weight`, antialiased, the
-   default character set; the characters 32 .. last - 1 drawn white on black one by one into a picture of w x h, as
-   the engine lays them out (left to right, a new row when the widest would not fit, a gap of twice ceil(0.3 x the
-   height) after each), each one's cell kept. bgrx: 4 bytes a pixel (blue, green, red, unused), rows from the top, for
-   the caller to free(). Returns 0 when the machine has no such text (the Vita). */
+/* The system's TrueType text, as the game's engine makes a font of a .TTF file (a PC: GDI; spec_affichage_restes 5.2):
+   the font `face` (the file's name without its extension, "ARIAL") of `points` points at 96 pixels an inch (the game
+   does not know the screen's scaling), `weight`, antialiased, the default character set; the characters 32 .. last - 1
+   drawn white on black one by one into a picture of w x h, as the engine lays them out (left to right, a new row when
+   the widest would not fit, a gap of twice ceil(0.3 x the height) after each), each one's cell kept. bgrx: 4 bytes a
+   pixel (blue, green, red, unused), rows from the top, for the caller to free(). Returns 0 when the machine has no such
+   text (the Vita). */
 typedef struct PlatTtfAtlas {
     int w, h, last;
     uint8_t *bgrx;

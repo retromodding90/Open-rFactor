@@ -1,4 +1,9 @@
-/* SPDX-License-Identifier: GPL-3.0-or-later */
+/* SPDX-License-Identifier: MPL-2.0 */
+/* Copyright (c) 2026 retromodding90 and the Open-rFactor contributors */
+/* The port's dictionary (porttext.h): each text in English (the key), French, German, Italian, Spanish, Brazilian
+   Portuguese and Czech, written here in UTF-8 and given in the game's code page; the Czech without its accents, as the
+   game's own Czech dictionary writes most of its texts (code page 850 has few of its letters). Then the font and the room
+   (menu units, 800 x 600) of the place the port draws it in, for the check of porttexts. */
 #include "porttext.h"
 
 #include "common.h"
@@ -9,10 +14,6 @@
 #include <string.h>
 #include <strings.h>
 
-/* The port's dictionary (porttext.h): each text in English (the key), French, German, Italian, Spanish, Brazilian
-   Portuguese and Czech, written here in UTF-8 and given in the game's code page; the Czech without its accents, as the
-   game's own Czech dictionary writes most of its texts (code page 850 has few of its letters). Then the font and the room
-   (menu units, 800 x 600) of the place the port draws it in, for the check of porttexts. */
 enum { L_EN, L_FR, L_DE, L_IT, L_ES, L_PT, L_CS, L_COUNT };
 
 typedef struct PortText {
@@ -48,12 +49,13 @@ typedef struct PortText {
 #define WT_STEP "12fonttest", 200
 #define WT_BAND "12fonttest", 1150
 #define WT_OFF "12fonttest", 170 /* the axis's angle from the glass, under the axis's fields (the line less its label) */
+#define WT_THREE "12fonttest", 700 /* three lines of a side panel */
 #define WT_EXPORT "12fonttest", 700 /* the export's state, or why its button is greyed, under it (three lines of the panel) */
 #define WT_XTWO "12fonttest", 1070 /* two lines of the Export's window (the name's check, the hint) */
 #define WT_XROW "12fonttest", 300 /* a car's zip at the end of its row in the Export's window (its key clipped before it) */
 
 static const PortText k_text[] = {
-    /* the download box (main.c dlbox_draw) */
+    /* the download box (main_mp.c dlbox_draw) */
     {{"Files to download", "Fichiers à télécharger", "Herunterzuladende Dateien", "File da scaricare", "Archivos para descargar",
       "Arquivos para baixar", "Soubory ke stazeni"},
      "r_font_header", 620},
@@ -135,7 +137,7 @@ static const PortText k_text[] = {
       "Não há espaço livre suficiente para estes arquivos.", "Nedostatek volneho mista pro tyto soubory."},
      BOX},
     {{"Close", "Fermer", "Schließen", "Chiudi", "Cerrar", "Fechar", "Zavrit"}, "12fonttest", 170},
-    /* the download's band (main.c dlbox_draw): its speed and the time left */
+    /* the download's band (main_mp.c dlbox_draw): its speed and the time left */
     {{"%.1f MiB/s, %s left", "%.1f Mio/s, encore %s", "%.1f MiB/s, noch %s", "%.1f MiB/s, ancora %s", "%.1f MiB/s, faltan %s",
       "%.1f MiB/s, faltam %s", "%.1f MiB/s, zbyva %s"},
      SPEED},
@@ -144,7 +146,7 @@ static const PortText k_text[] = {
      SPEED},
     {{"Download", "Télécharger", "Herunterladen", "Scarica", "Descargar", "Baixar", "Stahnout"}, "12fonttest", 170},
     {{"Refuse", "Refuser", "Ablehnen", "Rifiuta", "Rechazar", "Recusar", "Odmitnout"}, "12fonttest", 170},
-    /* the creation page's boxes (main.c mpcreate_boxes) */
+    /* the creation page's boxes (main_mp.c mpcreate_boxes) */
     {{"Open this server's ports on my router (UPnP, NAT-PMP or PCP)", "Ouvrir les ports du serveur sur ma box (UPnP, NAT-PMP ou PCP)",
       "Ports des Servers am Router öffnen (UPnP, NAT-PMP oder PCP)", "Apri le porte del server sul router (UPnP, NAT-PMP o PCP)",
       "Abrir los puertos del servidor en el router (UPnP, NAT-PMP o PCP)", "Abrir as portas do servidor no roteador (UPnP, NAT-PMP ou PCP)",
@@ -167,7 +169,7 @@ static const PortText k_text[] = {
       "Encaminhe à mão UDP %d e %d para este PC no roteador para o acesso pela Internet.",
       "Pro pristup z Internetu presmerujte rucne UDP %d a %d na tento PC v routeru."},
      "12fonttest", 560},
-    /* the creation page's message (main.c), the list's last line (net.c net_list_note) */
+    /* the creation page's message (main.c), the list's last line (net_rendezvous.c net_list_note) */
     {{"Opening a server lets its players download what it runs (series, track, cars)",
       "Ouvrir un serveur permet à ses joueurs de télécharger ce qu'il utilise (série, circuit, voitures)",
       "Ein offener Server lässt seine Spieler laden, was er nutzt (Serie, Strecke, Autos)",
@@ -184,7 +186,7 @@ static const PortText k_text[] = {
       "Os jogadores não podem baixar os seus arquivos: Download de mods está desligado (lançador)",
       "Hraci nemohou stahovat jeho soubory: Stahovani modu je vypnuto (spoustec)"},
      BAND},
-    /* a series only in a folder of Mods (apps.c apps_mods_online: the multiplayer reads the archives only) */
+    /* a series only in a folder of Mods (apps_mp.c apps_mods_online: the multiplayer reads the archives only) */
     {{"This mod is a folder: Repack it on the Mods page to play online.",
       "Ce mod est un dossier : Recompresser dans la page Mods pour jouer en ligne.",
       "Dieser Mod ist ein Ordner: Neu packen auf der Seite Mods, um online zu spielen.",
@@ -269,8 +271,8 @@ static const PortText k_text[] = {
     {{"The network cannot be opened.", "Le réseau ne peut pas être ouvert.", "Das Netzwerk kann nicht geöffnet werden.",
       "La rete non può essere aperta.", "No se puede abrir la red.", "A rede não pode ser aberta.", "Sit nelze otevrit."},
      BAND},
-    /* protocol 21: this machine cannot load the server's files exactly (netdl.c client_refuse; docs/MULTIPLAYER.md, "Same
-       name, other content") */
+    /* protocol 21: this machine cannot load the server's files exactly (netdl_client.c client_refuse;
+       docs/MULTIPLAYER.md, "Same name, other content") */
     {{"%.32s differs from the server's, which cannot send it whole.", "%.32s diffère de celle du serveur, qui ne peut pas l'envoyer entière.",
       "%.32s weicht von der des Servers ab, die er nicht ganz senden kann.", "%.32s è diverso da quello del server, che non può inviarlo intero.",
       "%.32s difiere del del servidor, que no puede enviarlo entero.", "%.32s difere do do servidor, que não pode enviá-lo inteiro.",
@@ -288,6 +290,47 @@ static const PortText k_text[] = {
     {{"The server's %.40s could not be downloaded.", "%.40s du serveur n'a pas pu être téléchargé.",
       "%.40s des Servers konnte nicht heruntergeladen werden.", "Non è stato possibile scaricare %.40s del server.",
       "No se pudo descargar %.40s del servidor.", "Não foi possível baixar %.40s do servidor.", "%.40s serveru se nepodarilo stahnout."},
+     BAND},
+    /* the server that stops sending (netdl_client.c client_refuse: 30 s before the box, 60 s during the download) */
+    {{"The server stopped sending its files: nothing came for %d s.", "Le serveur a cessé d'envoyer ses fichiers : rien reçu pendant %d s.",
+      "Der Server sendet seine Dateien nicht mehr: %d s lang kam nichts.", "Il server ha smesso di inviare i suoi file: nulla ricevuto per %d s.",
+      "El servidor dejó de enviar sus archivos: nada llegó en %d s.", "O servidor parou de enviar seus arquivos: nada chegou em %d s.",
+      "Server prestal posilat sve soubory: %d s nic neprislo."},
+     BAND},
+    {{"The server stopped sending %.40s: nothing came for %d s.", "Le serveur a cessé d'envoyer %.40s : rien reçu pendant %d s.",
+      "Der Server sendet %.40s nicht mehr: %d s lang kam nichts.", "Il server ha smesso di inviare %.40s: nulla ricevuto per %d s.",
+      "El servidor dejó de enviar %.40s: nada llegó en %d s.", "O servidor parou de enviar %.40s: nada chegou em %d s.",
+      "Server prestal posilat %.40s: %d s nic neprislo."},
+     BAND},
+    /* the waiting line, from the server's acceptance until the box (netdl_client.c netdl_client_wait, main.c
+       dlbox_wait_draw) */
+    {{"Preparing the download: waiting for the server's list of files...", "Préparation du téléchargement : attente de la liste des fichiers du serveur...",
+      "Download wird vorbereitet: Warten auf die Dateiliste des Servers...", "Preparazione del download: in attesa dell'elenco dei file del server...",
+      "Preparando la descarga: esperando la lista de archivos del servidor...", "Preparando o download: aguardando a lista de arquivos do servidor...",
+      "Priprava stahovani: cekani na seznam souboru serveru..."},
+     BAND},
+    {{"Preparing the download: the list of the files of %.40s on the server...", "Préparation du téléchargement : la liste des fichiers de %.40s sur le serveur...",
+      "Download wird vorbereitet: die Dateiliste von %.40s auf dem Server...", "Preparazione del download: l'elenco dei file di %.40s sul server...",
+      "Preparando la descarga: la lista de archivos de %.40s en el servidor...", "Preparando o download: a lista de arquivos de %.40s no servidor...",
+      "Priprava stahovani: seznam souboru %.40s na serveru..."},
+     BAND},
+    {{"Preparing the download: the list of the pieces of %.40s...", "Préparation du téléchargement : la liste des morceaux de %.40s...",
+      "Download wird vorbereitet: die Liste der Teile von %.40s...", "Preparazione del download: l'elenco dei pezzi di %.40s...",
+      "Preparando la descarga: la lista de las piezas de %.40s...", "Preparando o download: a lista das partes de %.40s...",
+      "Priprava stahovani: seznam casti %.40s..."},
+     BAND},
+    {{"Preparing the download: the server prepares %.40s...", "Préparation du téléchargement : le serveur prépare %.40s...",
+      "Download wird vorbereitet: der Server bereitet %.40s vor...", "Preparazione del download: il server prepara %.40s...",
+      "Preparando la descarga: el servidor prepara %.40s...", "Preparando o download: o servidor prepara %.40s...",
+      "Priprava stahovani: server pripravuje %.40s..."},
+     BAND},
+    {{"Preparing the download: comparing with this machine's archives (%d of %d)...",
+      "Préparation du téléchargement : comparaison avec les archives de cet ordinateur (%d sur %d)...",
+      "Download wird vorbereitet: Vergleich mit den Archiven dieses Rechners (%d von %d)...",
+      "Preparazione del download: confronto con gli archivi di questo computer (%d di %d)...",
+      "Preparando la descarga: comparación con los archivos de este equipo (%d de %d)...",
+      "Preparando o download: comparação com os arquivos deste computador (%d de %d)...",
+      "Priprava stahovani: porovnani s archivy tohoto pocitace (%d z %d)..."},
      BAND},
     /* step 5: the server that moves (net.c, chat lines) */
     {{"%s takes the server over: the session goes on.", "%s reprend le serveur : la séance continue.",
@@ -350,7 +393,8 @@ static const PortText k_text[] = {
      BAND},
     {{"%s's key: %s.", "Clé de %s : %s.", "Schlüssel von %s: %s.", "Chiave di %s: %s.", "Clave de %s: %s.", "Chave de %s: %s.", "Klic hrace %s: %s."},
      BAND},
-    /* the cheating checks (net.c nc_report, netcheat.c netcheat_text: the host's screen and its administrators' chat) */
+    /* the cheating checks (net_race.c nc_report, netcheat.c netcheat_text: the host's screen and its administrators'
+       chat) */
     {{"Check: %s: %s [%d]", "Contrôle : %s : %s [%d]", "Prüfung: %s: %s [%d]", "Controllo: %s: %s [%d]", "Control: %s: %s [%d]",
       "Verificação: %s: %s [%d]", "Kontrola: %s: %s [%d]"},
      BAND},
@@ -395,7 +439,7 @@ static const PortText k_text[] = {
       "uno stato con numeri che nessuna auto ha", "un estado con números que ningún coche tiene", "um estado com números que nenhum carro tem",
       "stav s cisly, ktera zadne auto nema"},
      BAND},
-    /* the re-simulation (net.c resim_verdict, netcheat.c netcheat_text) */
+    /* the re-simulation (net_race.c resim_verdict, netcheat.c netcheat_text) */
     {{"its own commands put its car %.2f m from its states in %.1f s", "ses propres commandes mettent sa voiture à %.2f m de ses états en %.1f s",
       "seine eigenen Befehle bringen das Auto %.2f m neben seine Zustände in %.1f s", "i suoi comandi portano l'auto a %.2f m dai suoi stati in %.1f s",
       "sus propios mandos llevan su coche a %.2f m de sus estados en %.1f s", "os seus próprios comandos põem o carro a %.2f m dos seus estados em %.1f s",
@@ -410,13 +454,57 @@ static const PortText k_text[] = {
       "%.0f controlli della sua guida rifiutati di fila", "%.0f controles de su conducción rechazados seguidos",
       "%.0f verificações da sua condução recusadas seguidas", "%.0f kontrol jeho jizdy odmitnuto za sebou"},
      BAND},
-    /* the creation page's boxes of the checks (main.c mpcreate_boxes) */
+    /* the creation page's boxes of the checks (main_mp.c mpcreate_boxes) */
     {{"Check the cars for cheating", "Contrôler la triche des voitures", "Autos auf Betrug prüfen", "Controlla i trucchi delle auto",
       "Vigilar las trampas de los coches", "Verificar trapaças dos carros", "Kontrolovat podvody aut"},
      "12fonttest", 300},
     {{"Kick a driver at %d reports", "Exclure un pilote à %d signalements", "Fahrer nach %d Meldungen entfernen", "Espelli un pilota a %d segnalazioni",
       "Expulsar a un piloto a los %d avisos", "Expulsar um piloto com %d alertas", "Vyhodit jezdce po %d hlasenich"},
      "12fonttest", 250},
+    /* the start when every driver is ready (~MP Ready Start): the creation page's box and countdown (main_mp.c
+       mpcreate_ready_box), the monitor's band and button (ready_start_band), the lines said (net_ready.c) and the
+       disqualification's reason */
+    {{"Start when every driver is ready", "Départ quand tous sont prêts", "Start, wenn alle bereit sind", "Partenza quando tutti sono pronti",
+      "Salida cuando todos estén listos", "Largada quando todos estiverem prontos", "Start, az budou vsichni pripraveni"},
+     "12fonttest", 300},
+    {{"Countdown: %d s (click: change)", "Compte à rebours : %d s (clic : changer)", "Countdown: %d s (Klick: ändern)",
+      "Conto alla rovescia: %d s (clic: cambia)", "Cuenta atrás: %d s (clic: cambiar)", "Contagem: %d s (clique: mudar)",
+      "Odpocet: %d s (klik: zmenit)"},
+     "12fonttest", 250},
+    /* (the band's text beside its button, in the title bar's middle: 235 wide less the pads and the widest button, 145;
+       the check's numbers have five digits where the band shows at most 99/99 and 600 s, eight digits fewer (some 48
+       wide), and 600 s alone two fewer (some 12): rooms of 193 and 157 keep the band in the title bar up to 99 drivers;
+       past them, or in a longer text, it takes the first free row below, still over none of the page's controls) */
+    {{"%d/%d ready, %d s left", "%d/%d prêts, encore %d s", "%d/%d bereit, noch %d s", "%d/%d pronti, ancora %d s",
+      "%d/%d listos, quedan %d s", "%d/%d prontos, faltam %d s", "%d/%d hotovo, zbyva %d s"},
+     "12fonttest", 193},
+    {{"To the grid in %d s", "En grille dans %d s", "Startaufstellung in %d s", "In griglia tra %d s", "A la parrilla en %d s",
+      "Para o grid em %d s", "Na start za %d s"},
+     "12fonttest", 157},
+    {{"READY", "PRÊT", "BEREIT", "PRONTO", "LISTO", "PRONTO", "PRIPRAVEN"}, "12fonttest", 60},
+    {{"The race starts when every driver is ready: press READY",
+      "La course part quand tous les pilotes sont prêts : appuyez sur PRÊT",
+      "Das Rennen startet, wenn alle Fahrer bereit sind: BEREIT drücken",
+      "La gara parte quando tutti i piloti sono pronti: premi PRONTO",
+      "La carrera sale cuando todos los pilotos estén listos: pulsa LISTO",
+      "A corrida larga quando todos os pilotos estiverem prontos: aperte PRONTO",
+      "Zavod odstartuje, az budou vsichni jezdci pripraveni: stisknete PRIPRAVEN"},
+     BAND},
+    {{"Ready: waiting for the other drivers", "Prêt : en attente des autres pilotes", "Bereit: warte auf die anderen Fahrer",
+      "Pronto: in attesa degli altri piloti", "Listo: esperando a los demás pilotos", "Pronto: aguardando os outros pilotos",
+      "Pripraven: cekani na ostatni jezdce"},
+     BAND},
+    {{"Every driver is ready: to the grid", "Tous les pilotes sont prêts : en grille", "Alle Fahrer sind bereit: in die Startaufstellung",
+      "Tutti i piloti sono pronti: in griglia", "Todos los pilotos están listos: a la parrilla", "Todos os pilotos estão prontos: para o grid",
+      "Vsichni jezdci jsou pripraveni: na start"},
+     BAND},
+    {{"The countdown is over: to the grid", "Le compte à rebours est fini : en grille", "Der Countdown ist abgelaufen: in die Startaufstellung",
+      "Il conto alla rovescia è finito: in griglia", "La cuenta atrás terminó: a la parrilla", "A contagem regressiva acabou: para o grid",
+      "Odpocet skoncil: na start"},
+     BAND},
+    {{"Not ready for the start", "Pas prêt pour le départ", "Nicht bereit für den Start", "Non pronto per la partenza", "No listo para la salida",
+      "Não estava pronto para a largada", "Nepripraven ke startu"},
+     BAND},
     /* the wiper tool's editor (wipertool.c): its toolbar, its wizard, its panels, its bars, its boxes, its messages */
     {{"Select (1)", "Choisir (1)", "Wahl (1)", "Scegli (1)", "Elegir (1)", "Escolher (1)", "Vyber (1)"}, WT_TOOL},
     {{"Move (2)", "Bouger (2)", "Schieben (2)", "Sposta (2)", "Mover (2)", "Mover (2)", "Posun (2)"}, WT_TOOL},
@@ -601,6 +689,164 @@ static const PortText k_text[] = {
     {{"Make it the port's", "Au portage seul", "Nur für den Port", "Solo del port", "Solo del port", "Só do port", "Jen portu"}, WT_HALF},
     {{"Make it the game's", "En faire un du jeu", "Zum Spiel machen", "Rendila del gioco", "Hacerla del juego", "Torná-la do jogo", "Udelat hernim"}, WT_HALF},
     {{"Remove this blade", "Supprimer ce balai", "Wischer entfernen", "Togli la spazzola", "Quitar escobilla", "Remover palheta", "Odebrat stierac"}, WT_HALF},
+    {{"Blade %d: the cockpit's, turns in Open-rFactor only",
+      "Balai %d : celui du cockpit, tourne dans Open-rFactor seulement",
+      "Wischer %d: der des Cockpits, nur in Open-rFactor",
+      "Spazzola %d: quella dell'abitacolo, gira solo in Open-rFactor",
+      "Escobilla %d: la de la cabina, solo gira en Open-rFactor", "Palheta %d: a do cockpit, gira só no Open-rFactor",
+      "Stierac %d: kokpitu, jen v Open-rFactor"},
+     WT_TWO},
+    {{"Same as outside", "Comme l'extérieur", "Wie außen", "Come l'esterno", "Como el exterior", "Como o exterior",
+      "Jako venku"},
+     WT_HALF},
+    {{"Wizard: blade %d (cockpit)", "Assistant : balai %d (cockpit)", "Assistent: Wischer %d (Cockpit)",
+      "Procedura: spazzola %d (abitacolo)", "Asistente: escobilla %d (cabina)", "Assistente: palheta %d (cockpit)",
+      "Pruvodce: stierac %d (kokpit)"},
+     WT_LINE},
+    {{"Blade %d", "Balai %d", "Wischer %d", "Spazzola %d", "Escobilla %d", "Palheta %d", "Stierac %d"}, WT_LINE},
+    {{"Blade %d (cockpit)", "Balai %d (cockpit)", "Wischer %d (Cockpit)", "Spazzola %d (abitacolo)",
+      "Escobilla %d (cabina)", "Palheta %d (cockpit)", "Stierac %d (kokpit)"},
+     WT_LINE},
+    {{"Blade %d (cockpit): turns the cockpit's own wiper, in Open-rFactor only",
+      "Balai %d (cockpit) : fait tourner l'essuie-glace du cockpit, dans Open-rFactor seulement",
+      "Wischer %d (Cockpit): dreht den Wischer des Cockpits, nur in Open-rFactor",
+      "Spazzola %d (abitacolo): fa girare il tergicristallo dell'abitacolo, solo in Open-rFactor",
+      "Escobilla %d (cabina): gira el limpiaparabrisas de la cabina, solo en Open-rFactor",
+      "Palheta %d (cockpit): gira o limpador do cockpit, só no Open-rFactor",
+      "Stierac %d (kokpit): otaci stierac kokpitu, jen v Open-rFactor"},
+     WT_THREE},
+    {{"Outside version", "Extérieur", "Außen", "Esterno", "Exterior", "Exterior", "Venku"}, WT_HALF},
+    {{"Cockpit version", "Cockpit", "Cockpit", "Abitacolo", "Cabina", "Cockpit", "Kokpit"}, WT_HALF},
+    {{"Remove this version", "Supprimer la version", "Version entfernen", "Togli la versione", "Quitar la versión",
+      "Remover a versão", "Odebrat verzi"},
+     WT_HALF},
+    {{"Advanced", "Avancé", "Erweitert", "Avanzate", "Avanzado", "Avançado", "Pokrocile"}, WT_HALF},
+    {{"Blade %d seen from the cockpit", "Balai %d vu du cockpit", "Wischer %d aus dem Cockpit",
+      "Spazzola %d dall'abitacolo", "Escobilla %d desde la cabina", "Palheta %d vista do cockpit",
+      "Stierac %d z kokpitu"},
+     WT_LINE},
+    {{"The port's drawn blade is seen from the cockpit as from outside: nothing to set here.",
+      "Le balai dessiné par le portage se voit du cockpit comme de l'extérieur : rien à régler ici.",
+      "Der vom Port gezeichnete Wischer sieht im Cockpit aus wie außen: hier nichts einzustellen.",
+      "La spazzola disegnata dal port si vede dall'abitacolo come da fuori: niente da regolare qui.",
+      "La escobilla dibujada por el port se ve desde la cabina como desde fuera: nada que ajustar aquí.",
+      "A palheta desenhada pelo port é vista do cockpit como de fora: nada a ajustar aqui.",
+      "Stierac kresleny portem je z kokpitu videt jako zvenku: neni co nastavit."},
+     WT_TEXT},
+    {{"Choose this blade's piece first, on the tab Outside.",
+      "Choisissez d'abord la pièce de ce balai, dans l'onglet Extérieur.",
+      "Wählen Sie zuerst das Teil dieses Wischers, im Reiter Außen.",
+      "Scegli prima il pezzo di questa spazzola, nella scheda Esterno.",
+      "Elija primero la pieza de esta escobilla, en la pestaña Exterior.",
+      "Escolha primeiro a peça desta palheta, na aba Exterior.",
+      "Nejdriv vyberte dil tohoto stierace, na karte Venku."},
+     WT_TEXT},
+    {{"The cockpit does not draw this blade.", "Le cockpit ne dessine pas ce balai.",
+      "Das Cockpit zeichnet diesen Wischer nicht.", "L'abitacolo non disegna questa spazzola.",
+      "La cabina no dibuja esta escobilla.", "O cockpit não desenha esta palheta.", "Kokpit tento stierac nekresli."},
+     WT_TEXT},
+    {{"The cockpit shows this blade as it is outside (the same piece).",
+      "Le cockpit montre ce balai tel qu'il est dehors (la même pièce).",
+      "Das Cockpit zeigt diesen Wischer wie außen (dasselbe Teil).",
+      "L'abitacolo mostra questa spazzola come fuori (lo stesso pezzo).",
+      "La cabina muestra esta escobilla como fuera (la misma pieza).",
+      "O cockpit mostra esta palheta como fora (a mesma peça).",
+      "Kokpit ukazuje tento stierac jako venku (stejny dil)."},
+     WT_TEXT},
+    {{"The cockpit's model has a wiper of its own: %s. It stays still until it is set here.",
+      "Le modèle du cockpit a son propre essuie-glace : %s. Il reste immobile tant qu'il n'est pas réglé ici.",
+      "Das Cockpit-Modell hat einen eigenen Wischer: %s. Er steht still, bis er hier eingestellt ist.",
+      "Il modello dell'abitacolo ha un tergicristallo proprio: %s. Resta fermo finché non è regolato qui.",
+      "El modelo de la cabina tiene su propio limpiaparabrisas: %s. Queda quieto hasta ajustarlo aquí.",
+      "O modelo do cockpit tem o seu próprio limpador: %s. Fica parado até ser ajustado aqui.",
+      "Model kokpitu ma vlastni stierac: %s. Stoji, dokud ho tady nenastavite."},
+     WT_TEXT},
+    {{"Set the cockpit's wiper", "Régler l'essuie-glace du cockpit", "Cockpit-Wischer einstellen",
+      "Regola il tergicristallo dell'abitacolo", "Ajustar el limpiaparabrisas de la cabina",
+      "Ajustar o limpador do cockpit", "Nastavit stierac kokpitu"},
+     WT_LINE},
+    {{"Another piece: click it", "Une autre pièce : la cliquer", "Ein anderes Teil: anklicken",
+      "Un altro pezzo: cliccalo", "Otra pieza: haga clic en ella", "Outra peça: clique nela",
+      "Jiny dil: kliknete na nej"},
+     WT_LINE},
+    {{"Click it in the view", "Cliquez-le dans la vue", "In der Ansicht anklicken", "Cliccalo nella vista",
+      "Haga clic en la vista", "Clique nele na vista", "Kliknete v pohledu"},
+     WT_LINE},
+    {{"Click the cockpit's wiper", "Cliquer l'essuie-glace du cockpit", "Cockpit-Wischer anklicken",
+      "Clicca il tergicristallo dell'abitacolo", "Clic en el limpiaparabrisas de la cabina",
+      "Clicar no limpador do cockpit", "Kliknout na stierac kokpitu"},
+     WT_LINE},
+    {{"No wiper of its own found in the cockpit's model: when it has one, click it in the view.",
+      "Aucun essuie-glace propre trouvé dans le modèle du cockpit : s'il en a un, cliquez-le dans la vue.",
+      "Kein eigener Wischer im Cockpit-Modell gefunden: hat es einen, klicken Sie ihn in der Ansicht an.",
+      "Nessun tergicristallo proprio nel modello dell'abitacolo: se ne ha uno, cliccalo nella vista.",
+      "No hay limpiaparabrisas propio en el modelo de la cabina: si tiene uno, haga clic en él en la vista.",
+      "Nenhum limpador próprio no modelo do cockpit: se tiver um, clique nele na vista.",
+      "V modelu kokpitu neni vlastni stierac: pokud nejaky ma, kliknete na nej v pohledu."},
+     WT_TEXT},
+    {{"A cockpit version turns the cockpit's own copy of the wiper with the outside blade, in Open-rFactor only.",
+      "Une version cockpit fait tourner la copie de l'essuie-glace du cockpit avec le balai extérieur, dans "
+      "Open-rFactor seulement.",
+      "Eine Cockpit-Version dreht die Kopie des Wischers im Cockpit mit dem äußeren Wischer, nur in Open-rFactor.",
+      "Una versione abitacolo fa girare la copia del tergicristallo dell'abitacolo con la spazzola esterna, solo in "
+      "Open-rFactor.",
+      "Una versión cabina gira la copia del limpiaparabrisas de la cabina con la escobilla exterior, solo en "
+      "Open-rFactor.",
+      "Uma versão cockpit gira a cópia do limpador do cockpit com a palheta externa, só no Open-rFactor.",
+      "Verze kokpitu otaci kopii stierace v kokpitu spolu s vnejsim stieracem, jen v Open-rFactor."},
+     WT_TEXT},
+    {{"Tab Cockpit: this blade has no cockpit version yet; the right panel makes it of the cockpit's own wiper.",
+      "Onglet Cockpit : ce balai n'a pas encore de version cockpit ; le panneau de droite la crée avec l'essuie-glace "
+      "du cockpit.",
+      "Reiter Cockpit: dieser Wischer hat noch keine Cockpit-Version; das rechte Feld macht sie aus dem Wischer des "
+      "Cockpits.",
+      "Scheda Abitacolo: questa spazzola non ha ancora una versione abitacolo; il pannello a destra la crea dal "
+      "tergicristallo dell'abitacolo.",
+      "Pestaña Cabina: esta escobilla aún no tiene versión cabina; el panel derecho la crea con el limpiaparabrisas "
+      "de la cabina.",
+      "Aba Cockpit: esta palheta ainda não tem versão cockpit; o painel à direita a cria com o limpador do cockpit.",
+      "Karta Kokpit: tento stierac jeste nema verzi kokpitu; pravy panel ji vytvori ze stierace kokpitu."},
+     WT_TEXT},
+    {{"Left: the cockpit's own wiper", "Gauche : l'essuie-glace du cockpit", "Links: der Wischer des Cockpits",
+      "Sinistro: il tergicristallo dell'abitacolo", "Izquierdo: el limpiaparabrisas de la cabina",
+      "Esquerdo: o limpador do cockpit", "Levé: stierac kokpitu"},
+     WT_HINT},
+    {{"Now the cockpit version of %s: the cockpit no longer draws that blade",
+      "Désormais la version cockpit de %s : le cockpit ne dessine plus ce balai",
+      "Jetzt die Cockpit-Version von %s: das Cockpit zeichnet diesen Wischer nicht mehr",
+      "Ora la versione abitacolo di %s: l'abitacolo non disegna più quella spazzola",
+      "Ahora la versión cabina de %s: la cabina ya no dibuja esa escobilla",
+      "Agora a versão cockpit de %s: o cockpit não desenha mais essa palheta",
+      "Ted verze kokpitu pro %s: kokpit uz ten stierac nekresli"},
+     WT_MSG},
+    {{"The motion of %s: its pivot, axis, angles and speed",
+      "Le mouvement de %s : son pivot, son axe, ses angles et sa vitesse",
+      "Die Bewegung von %s: Drehpunkt, Achse, Winkel und Tempo", "Il movimento di %s: perno, asse, angoli e velocità",
+      "El movimiento de %s: pivote, eje, ángulos y velocidad", "O movimento de %s: pivô, eixo, ângulos e velocidade",
+      "Pohyb z %s: cep, osa, uhly a rychlost"},
+     WT_MSG},
+    {{"Already %s", "Déjà : %s", "Schon: %s", "Già: %s", "Ya es: %s", "Já é: %s", "Uz: %s"}, WT_MSG},
+    {{"The cockpit version removed: the cockpit draws the outside blade again",
+      "Version cockpit supprimée : le cockpit dessine de nouveau le balai extérieur",
+      "Cockpit-Version entfernt: das Cockpit zeichnet wieder den äußeren Wischer",
+      "Versione abitacolo tolta: l'abitacolo disegna di nuovo la spazzola esterna",
+      "Versión cabina quitada: la cabina vuelve a dibujar la escobilla exterior",
+      "Versão cockpit removida: o cockpit volta a desenhar a palheta externa",
+      "Verze kokpitu odebrana: kokpit znovu kresli vnejsi stierac"},
+     WT_MSG},
+    {{"The cockpit's own wiper now turns with %s", "L'essuie-glace du cockpit tourne maintenant avec %s",
+      "Der Wischer des Cockpits dreht sich jetzt mit %s", "Il tergicristallo dell'abitacolo ora gira con %s",
+      "El limpiaparabrisas de la cabina ahora gira con %s", "O limpador do cockpit agora gira com %s",
+      "Stierac kokpitu se ted otaci s %s"},
+     WT_MSG},
+    {{"Not a piece of the cockpit's own model: click the cockpit's wiper",
+      "Pas une pièce du modèle du cockpit : cliquez l'essuie-glace du cockpit",
+      "Kein Teil des Cockpit-Modells: klicken Sie den Wischer des Cockpits an",
+      "Non è un pezzo del modello dell'abitacolo: clicca il tergicristallo dell'abitacolo",
+      "No es una pieza del modelo de la cabina: haga clic en el limpiaparabrisas de la cabina",
+      "Não é uma peça do modelo do cockpit: clique no limpador do cockpit",
+      "Neni dil modelu kokpitu: kliknete na stierac kokpitu"},
+     WT_MSG},
     {{"Car's piece", "Pièce de la voiture", "Teil des Autos", "Pezzo dell'auto", "Pieza del coche", "Peça do carro", "Dil auta"}, WT_HALF},
     {{"Piece: the port's drawn blade", "Pièce : balai dessiné par le portage", "Teil: vom Port gezeichneter Wischer", "Pezzo: spazzola disegnata dal port",
       "Pieza: escobilla dibujada por el port", "Peça: palheta desenhada pelo port", "Dil: stierac kresleny portem"},
@@ -616,6 +862,9 @@ static const PortText k_text[] = {
      WT_TWO},
     {{"Glass:", "Vitre :", "Scheibe:", "Vetro:", "Cristal:", "Vidro:", "Sklo:"}, "12fonttest", 43},
     {{"Windscreen", "Pare-brise", "Front", "Parabrezza", "Parabrisas", "Para-brisa", "Predni"}, WT_GLASS},
+    {{"Seen:", "Vu :", "Sicht:", "Vista:", "Vista:", "Vista:", "Pohled:"}, "12fonttest", 43},
+    {{"Both", "Les deux", "Beide", "Entrambe", "Ambas", "Ambas", "Obe"}, WT_GLASS},
+    {{"Outside", "Extérieur", "Außen", "Esterno", "Exterior", "Exterior", "Venku"}, WT_GLASS},
     {{"Rear window", "Lunette", "Heck", "Lunotto", "Luneta", "Traseiro", "Zadni"}, WT_GLASS},
     {{"Click it", "Cliquez-la", "Anklicken", "Cliccalo", "Clic en él", "Clique nele", "Kliknete"}, WT_GLASS},
     {{"Other", "Autre", "Andere", "Altro", "Otro", "Outro", "Jine"}, WT_GLASS},
@@ -688,8 +937,13 @@ static const PortText k_text[] = {
       "Levé: sklo, ktere stierac stira"},
      WT_HINT},
     {{"Left: select", "Gauche : choisir", "Links: wählen", "Sinistro: scegli", "Izquierdo: elegir", "Esquerdo: escolher", "Levé: vybrat"}, WT_HINT},
-    {{"Right: look around", "Droit : regarder autour", "Rechts: umsehen", "Destro: guardati intorno", "Derecho: mirar alrededor", "Direito: olhar em volta",
-      "Pravé: rozhlizet se"},
+    {{"Right: look around   Middle or Shift+right: move the view   Wheel: nearer",
+      "Droit : regarder autour   Milieu ou Maj+droit : déplacer la vue   Molette : approcher",
+      "Rechts: umsehen   Mitte oder Umschalt+rechts: Ansicht schieben   Rad: näher",
+      "Destro: guardati intorno   Centrale o Maiusc+destro: sposta la vista   Rotella: avvicina",
+      "Derecho: mirar alrededor   Central o Mayús+derecho: mover la vista   Rueda: acercar",
+      "Direito: olhar em volta   Meio ou Shift+direito: mover a vista   Roda: aproximar",
+      "Pravé: rozhlizet se   Prostredni nebo Shift+pravé: posun pohledu   Kolecko: priblizit"},
      WT_RIGHT},
     {{"Right: turn around   Middle or Shift+right: move the view   Wheel: zoom to the pointer",
       "Droit : tourner autour   Milieu ou Maj+droit : déplacer la vue   Molette : zoom vers le pointeur",
@@ -905,7 +1159,15 @@ static const PortText k_text[] = {
       "Elija la escobilla: haga clic en el limpiaparabrisas del coche", "Escolha a palheta: clique no limpador do carro",
       "Vyberte stierac: kliknete na nej na aute"},
      WT_MSG},
-    {{"Already blade %d", "Déjà le balai %d", "Schon Wischer %d", "Già la spazzola %d", "Ya es la escobilla %d", "Já é a palheta %d", "Uz stierac %d"}, WT_MSG},
+    {{"The game draws its wipers from outside only: the cockpit's blade turns in Open-rFactor only",
+      "Le jeu ne dessine ses essuie-glaces que de l'extérieur : le balai du cockpit tourne dans Open-rFactor "
+      "seulement",
+      "Das Spiel zeichnet seine Wischer nur von außen: der Wischer des Cockpits dreht sich nur in Open-rFactor",
+      "Il gioco disegna i tergicristalli solo da fuori: la spazzola dell'abitacolo gira solo in Open-rFactor",
+      "El juego dibuja sus limpiaparabrisas solo desde fuera: la escobilla de la cabina solo gira en Open-rFactor",
+      "O jogo desenha seus limpadores só de fora: a palheta do cockpit gira só no Open-rFactor",
+      "Hra kresli sve stierace jen zvenku: stierac kokpitu se toci jen v Open-rFactor"},
+     WT_MSG},
     {{"Blade: the instance %s (already a piece of its own)", "Balai : l'instance %s (déjà une pièce à part)",
       "Wischer: die Instanz %s (schon ein eigenes Teil)", "Spazzola: l'istanza %s (già un pezzo a sé)", "Escobilla: la instancia %s (ya una pieza propia)",
       "Palheta: a instância %s (já uma peça própria)", "Stierac: instance %s (uz samostatny dil)"},
@@ -986,8 +1248,7 @@ static const PortText k_text[] = {
       "Guardado; no se pudieron hacer los archivos del mod: %s", "Salvo; os arquivos do mod não puderam ser feitos: %s",
       "Ulozeno; soubory modu nelze vytvorit: %s"},
      WT_MSG},
-    /* the export into the mod's files, the step "Save and export" (wipertool.c export_panel, export_act; the launcher's
-       "Wipers per car" until 5 December 2026) */
+    /* the export into the mod's files, the step "Save and export" (wipertool_panels.c export_panel, export_act) */
     {{"Export into the mod", "Exporter dans le mod", "In den Mod exportieren", "Esporta nel mod", "Exportar al mod", "Exportar para o mod",
       "Exportovat do modu"},
      WT_LINE},
@@ -1072,8 +1333,8 @@ static const PortText k_text[] = {
     {{"Taken out of %s (Mods folder).", "Retiré de %s (dossier Mods).", "Aus %s entfernt (Ordner Mods).", "Tolto da %s (cartella Mods).",
       "Quitado de %s (carpeta Mods).", "Retirado de %s (pasta Mods).", "Odebrano z %s (slozka Mods)."},
      WT_MSG},
-    /* the Export's window (wipertool.c export_box): its lines, a car's state in its list, the name's check and the hint
-       (two lines of the window), its button */
+    /* the Export's window (wipertool_panels.c export_box): its lines, a car's state in its list, the name's check and
+       the hint (two lines of the window), its button */
     {{"Export the wipers into a zip of Mods", "Exporter les essuie-glaces dans un zip de Mods", "Die Wischer in ein Zip von Mods exportieren",
       "Esporta i tergicristalli in uno zip di Mods", "Exportar los limpiaparabrisas a un zip de Mods", "Exportar os limpadores para um zip de Mods",
       "Exportovat sterace do zipu v Mods"},
@@ -1212,7 +1473,7 @@ static const PortText k_text[] = {
       "Dron: de vuelta detrás del coche", "Drone: de volta atrás do carro", "Dron: zpet za auto"},
      BAND},
     /* the cars in use (protocol 19, ~MP Used Cars): CLIENT TEAM SELECT's refusal of a car another driver has on the server
-       (apps.c mp_used_message, the page's message line) */
+       (apps_mp.c mp_used_message, the page's message line) */
     {{"%s drives this vehicle on this server: choose another one.", "%s pilote déjà cette voiture sur ce serveur : choisissez-en une autre.",
       "%s fährt dieses Fahrzeug schon auf diesem Server: wählen Sie ein anderes.", "%s guida già questa auto su questo server: scegline un'altra.",
       "%s ya conduce este coche en este servidor: elija otro.", "%s já pilota este carro neste servidor: escolha outro.",

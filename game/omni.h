@@ -1,8 +1,5 @@
-/* SPDX-License-Identifier: GPL-3.0-or-later */
-#pragma once
-
-#include "gfx.h"
-
+/* SPDX-License-Identifier: MPL-2.0 */
+/* Copyright (c) 2026 retromodding90 and the Open-rFactor contributors */
 /*
  * The scene's lights as the game keeps them (spec_eclairage.md, read in the exe): every Light= block of the SCN
  * (directional, omni, volume, spot), the omni lights that light the objects whose mesh asks for them (GMT flag
@@ -12,6 +9,9 @@
  * Common code: the track (track.c) gives the SCN's lights and asks for its meshes' lists; the cars (spin.c) ask for
  * their instances'; the programs read a list as GfxMatParams.op / oc / on (omni_params).
  */
+#pragma once
+
+#include "gfx.h"
 
 #define OMNI_LIST GFX_OMNI_MAX
 
@@ -30,9 +30,9 @@ void omni_clear(void);
    second value of Range, 100 without), Intensity (1 without), Active, Moveable. Other types are not kept. */
 void omni_scene_light(const char *name, int type, const float pos[3], const float color[3], float range, float intensity, int active,
                       int moveable);
-/* A group's Light line (spec_scene_reflets 6, sub_5CF650, sub_5EE7C0): the scene's light of that name (upper case), the
-   directional ones searched before the omni ones; an omni light found is taken out of the scene's list and lights
-   nothing any more. 1 when one is taken. Before any list is made (the scene's load). */
+/* A group's Light line (spec_scene_reflets 6): the scene's light of that name (upper case), the directional ones
+   searched before the omni ones; an omni light found is taken out of the scene's list and lights nothing any more. 1
+   when one is taken. Before any list is made (the scene's load). */
 int omni_take(const char *name);
 /* The first directional light's Intensity (the materials' light block, spec 7): 1 without one. */
 float omni_sun_intensity(void);

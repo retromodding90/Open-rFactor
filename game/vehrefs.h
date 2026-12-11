@@ -1,12 +1,12 @@
-/* SPDX-License-Identifier: GPL-3.0-or-later */
+/* SPDX-License-Identifier: MPL-2.0 */
+/* Copyright (c) 2026 retromodding90 and the Open-rFactor contributors */
+/* The files a VEH and its HDV name, found as the game finds them (spec_shared.md 1 and 1.1). Shared by the catalogue
+   (content.c), the physics' files and the PC harness: file access goes through fsutil.h only. */
 #pragma once
 
 #include <stddef.h>
 
 #include "fsutil.h"
-
-/* The files a VEH and its HDV name, found as the game finds them (spec_shared.md 1 and 1.1). Shared by the catalogue
-   (content.c), the physics (physics.c) and the PC harness: file access goes through fsutil.h only. */
 
 /* ---- the game's recursive listing (spec_shared 1.1.3, 1.1.6) ----
    In each folder its sub-folders first (recursively), then its own files, each kind in the order the PC's file system

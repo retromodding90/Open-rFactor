@@ -1,4 +1,7 @@
-/* SPDX-License-Identifier: GPL-3.0-or-later */
+/* SPDX-License-Identifier: MPL-2.0 */
+/* Copyright (c) 2026 retromodding90 and the Open-rFactor contributors */
+/* The menus' applications (apps.c and apps_*.c): the game's UI pages run as the game runs them, the profile and the
+   series to start on, the session started from the menus, and the test words that pick in them. */
 #pragma once
 
 #include "menu.h"
@@ -13,7 +16,7 @@ void apps_init_timing(char *out, size_t cap);
 /* Test only: the first visible car owned (1) or not (0) becomes the menu's car; the career pages' state on one line. */
 void apps_test_pick(int owned);
 void apps_test_line(char *out, size_t cap);
-/* 1 when there is no profile yet (no *.PLR under UserData): the menus open FIRST_PROFILE_PAGE (sub_4EA230). */
+/* 1 when there is no profile yet (no *.PLR under UserData): the menus open FIRST_PROFILE_PAGE. */
 int apps_first_start(void);
 /* The profile's series at the start (modfs.h modfs_select, before the menus read their files): the full path of the rFm
    the first profile's Game Description names under GamesDir ("" none). */
@@ -153,6 +156,10 @@ int apps_take_request(void);
    replay rename...). 0: the OSC actions follow (Do_Page, Run_Code, Do_Last_Page, SimulateClick); -1: they are skipped,
    the handler having opened another page itself (nav_open) or refused (spec_menus_seance_options 1.2). */
 int apps_button(const char *kind);
+/* The multiplayer's test words of the pages (mpsay's): "#page:NAME" opens that page, "#row:KIND:N" presses row N of
+   the page's list KIND, "#shot:NAME" writes the screen to <port dir>/mp_NAME.tga and logs the page's buttons as they
+   are drawn and its texts of the server's rules. 1 when the text was one of them. */
+int apps_mp_test_say(const char *text);
 /* The monitor's DRIVE button (APP_BUTTON_TOREALTIME): the car prepared from the garage's setup, then the drive asked of
    the main loop; the test word "redrive=T" presses it. */
 void apps_test_drive(void);
@@ -209,11 +216,11 @@ int apps_net_session_on(void);
 /* The server's track (protocol 21): the visible track whose GDB's file name is the server's (its stem exactly, never a
    part of a name), the session's archive's first; 1 picked, 0 none. */
 int apps_net_pick_track(const char *gdb_stem);
-/* The folders of Mods offline only (modfs.h modfs_set_folders; the user's decision of 4 December 2026): online 1 (the
-   multiplayer's mode, a server, a client) mounts the archives of Mods again without the folders and reads the lists
-   again; the series in use only in a folder is then replaced (the profile keeps it) and the message given; online 0
-   brings them back with the player's series. At the menus, while nothing loads (main.c). 1 when the lists were read
-   again (a folder in Mods), 0 nothing changed (~Mod Folders 0, no folder, already so). */
+/* The folders of Mods offline only (modfs.h modfs_set_folders; the user's decision): online 1 (the multiplayer's mode,
+   a server, a client) mounts the archives of Mods again without the folders and reads the lists again; the series in
+   use only in a folder is then replaced (the profile keeps it) and the message given; online 0 brings them back with
+   the player's series. At the menus, while nothing loads (main.c). 1 when the lists were read again (a folder in Mods),
+   0 nothing changed (~Mod Folders 0, no folder, already so). */
 int apps_mods_online(int online);
 /* The series (its rFm file) only in a folder of Mods that no server can run (the message "This mod is a folder"), ""
    none: the player's offline series when the multiplayer took the folders away, or the profile's at the start of the
@@ -255,33 +262,46 @@ int apps_replay_pick(int index);
 int apps_replay_describe(char *out, size_t cap);
 const char *apps_replay_path(void);
 int apps_replay_prepare(char *gdb, size_t gcap, char *veh, size_t vcap, int *player_slot, int *slots, int cap, int *n);
-/* The picked replay's vehicles take the levels of the upgrade codes their entries record (sub_480A90;
-   phys_set_upgrade_code), the player's entry as the player's car, the others as AI cars; the codes of before forgotten.
-   Returns how many entries gave a code; log (when given) a line on each. */
+/* The picked replay's vehicles take the levels of the upgrade codes their entries record (phys_set_upgrade_code), the
+   player's entry as the player's car, the others as AI cars; the codes of before forgotten. Returns how many entries
+   gave a code; log (when given) a line on each. */
 int apps_replay_upgrade_codes(void (*log)(const char *line));
 /* The replay's AI entry nth (the field's order): its upgrade code (8 bytes); 0 outside a replay's field. */
 int apps_ai_upgrade_code(int nth, unsigned char *code);
 
 /* The game mode (GAME_MODE_*, nav.h), set by the main loop every frame. */
 void apps_set_game_mode(int mode);
-/* The game mode the menus last gave (dword_755B88: 1 Testing, 2 Quick Race, 3 Race Weekend, 4 championship, 6 replay). */
+/* The game mode the menus last gave (1 Testing, 2 Quick Race, 3 Race Weekend, 4 championship, 6 replay). */
 int apps_get_game_mode(void);
 /* Test words (autotest.txt): the mode of the run, for the menus and this module at once (the weekend's field is drawn in
    it, even when the load is asked in the same frame), the player file's Settings Type left as it is. */
 void apps_test_game_mode(int mode);
 /* Call when a page becomes current. */
 void apps_page_shown(const Page *page);
+/* Port choice ~Mod Menus 1: 1 once after a series opened (open_mod) changed files under UIData, or named another
+   menus' file (apps_menus_file), its menus to be read again (main.c menus_reload); 0 otherwise. */
+int apps_menus_changed(void);
+/* The menus' file as the game reads it (spec_reglages E.4): OptionsDir + OSCFile, the current rFm's ConfigOverrides
+   first (GTPC's VLM_PTC.rfm: OptionsDir=UIDATA\PTC\), with the port's choice ~Mod Menus 1; with 0, or when that file
+   is not there, UIData's UI.OSC. 1 when a file was found. */
+int apps_menus_file(const char *root, char *out, size_t cap);
+/* The menus' file just read (main.c, at the start and at each reading again): a series that names another one has its
+   menus read again. */
+void apps_menus_read(const char *path);
+/* The menus read again (main.c menus_reload): the widgets' states kept for the old ones let go of (the sliders', the
+   text boxes'), with the menus' videos and the pictures read from files. */
+void apps_widgets_forget(void);
 
 /* Opponent page: class filter (Select All / None / Invert) and the cars that pass it, including AI_ONLY.
    The field size is the Opponents spinner, or Championship Opponents in a championship, capped by the rFm.
    0 when every class is off. */
 void apps_ai_filter(int mode);
 int apps_ai_count(void);
-/* A new weekend's field, before the weekend is built (sub_472580): the season's entries in a championship, nothing for
-   a private Test Day, else the game's draw of the mode's opponents (spec_carriere 4). */
+/* A new weekend's field, before the weekend is built: the season's entries in a championship, nothing for a private
+   Test Day, else the game's draw of the mode's opponents (spec_carriere 4). */
 void apps_weekend_field(void);
 /* The kiosk's session without the local player's car ([AUTOLAUNCH] QuickRace, spec_petits_systemes 9): the draw does
-   not take the player's vehicle (sub_472580 with byte_73476D = 0). */
+   not take the player's vehicle. */
 void apps_set_no_player(int on);
 /* The dedicated program (main.c, spec_multijoueur 7.4): no showroom car, the menus draw nothing. */
 void apps_set_dedicated(int on);
@@ -293,8 +313,8 @@ int apps_champ_first_session(void);
 int apps_champ_grid(int *grid_of_slot, int cap);
 /* Starting Pos 105 ("Selected Season"): the grid from the GDB's Qualifying list (slot 0 the player, 1 + d the entry d). */
 int apps_season_grid(int *grid_of_slot, int cap);
-/* Leaving a session of the championship (sub_4BDA30), before the session is unloaded: the race processed for the
-   season, the player file and the career saved. Nothing outside a championship. */
+/* Leaving a session of the championship, before the session is unloaded: the race processed for the season, the player
+   file and the career saved. Nothing outside a championship. */
 void apps_champ_leave(void);
 /* Test only ("champtest"): pick an rFm season by name with its first owned vehicle; the season in a line. */
 int apps_test_season(const char *name);
@@ -305,7 +325,6 @@ void apps_test_gains(void (*log)(const char *line));
 void apps_champ_test_line(char *out, size_t cap);
 /* The opponents' vehicle filter of the mode (the results' VehiclesAllowed). */
 const char *apps_opponent_filter(void);
-int apps_ai_car(int nth, char *label, size_t cap);
 /* nth car in the opponent pool: vehicle label, team and first class. */
 int apps_ai_info(int nth, char *name, size_t ncap, char *team, size_t tcap, char *cls, size_t ccap);
 /* nth opponent's .veh folder and DefaultLivery. 0 when that car has no livery line. */
@@ -316,11 +335,11 @@ int apps_ai_file(int nth, char *path, size_t cap);
 int apps_driver_nationality(const char *driver, char *out, size_t cap);
 /* The player's profile name and the selected vehicle's team and class. */
 void apps_driver(char *name, size_t ncap, char *team, size_t tcap, char *cls, size_t ccap);
-/* A line of the session's chat for the chat boxes (APP_SELBOX_MULTIPLAYERCHAT, sub_4BD200): its ARGB colour, 0 the font's. */
+/* A line of the session's chat for the chat boxes (APP_SELBOX_MULTIPLAYERCHAT): its ARGB colour, 0 the font's. */
 void apps_chat_add(const char *line, unsigned argb);
 /* The career's credits, and an amount written as the game does ("12,345"). */
 int apps_career_money(void);
-/* A fine's or a disqualification's debit, at once (sub_46EE70): Money += round(-FineMoneyMult x x); the credits taken. */
+/* A fine's or a disqualification's debit, at once: Money += round(-FineMoneyMult x x); the credits taken. */
 int apps_career_debit(float x);
 void apps_money_text(int value, char *out, size_t cap);
 const char *apps_season_name(void);
@@ -329,9 +348,9 @@ const char *apps_season_name(void);
    merges these levels' HDV= lines into the HDV (spec_physique_inventaire 3.3). In a multiplayer session whose server
    has Fixed Upgrades, the levels of the class package the installed ones score (spec_multijoueur 9.4). */
 int apps_upgrade_levels(const char **types, int *levels, int cap);
-/* The upgrade code of the multiplayer's ready message (sub_52C6E0, spec_multijoueur 9.4): the owned car's installed
-   levels, or with the server's Fixed Upgrades its class package's (its name in package, "" none); zeros for a car not
-   owned. Returns 0 not owned, 1 the installed levels, 2 a class package. */
+/* The upgrade code of the multiplayer's ready message (spec_multijoueur 9.4): the owned car's installed levels, or with
+   the server's Fixed Upgrades its class package's (its name in package, "" none); zeros for a car not owned. Returns 0
+   not owned, 1 the installed levels, 2 a class package. */
 int apps_net_ready_code(unsigned char *code, char *package, size_t pcap);
 /* Test word "mpeditgrid=T" (main.c): Edit Grid on the host's page; stage 0 the page opened and every car moved to the
    right pane (the order reversed), stage 1 its Accept; out says the panes and the grid. 1 done. */

@@ -10,15 +10,19 @@ What helps:
   your `log.txt` and your machine; or a **difference with the real game**, with evidence from the real game (a video,
   telemetry, a screenshot) and what the port does instead. Never attach a file of the game, nor anything taken from one.
 - **Report a security flaw privately**, never in an issue: [SECURITY.md](../SECURITY.md).
-- **Fork it**: the engine is GPL-3.0-or-later with the additional terms of [NOTICE](../NOTICE): keep the mention
-  "Open-rFactor, by retromodding90" and the address of this repository, and mark your version as modified
-  (`game/project.h`). The manuals in `docs/` explain each part.
+- **Fork it**: the engine is under the MPL-2.0 (from version 0.8.1 on; up to 0.8.0, the GPL-3.0-or-later), with the
+  rule on the project's name of [NOTICE](../NOTICE): keep the mention "Open-rFactor, by retromodding90" and the address
+  of this repository, say that your version is modified and by whom, and do not present it as Open-rFactor
+  (`game/project.h`). The manuals in `docs/` explain each part; [ARCHITECTURE.md](ARCHITECTURE.md) is the code's map
+  (the folders, how the parts talk, where to change what).
 
 ## Building and checking
 
 [README.md](../README.md), "Build rfpc from source", builds `rfpc.exe`. Before changing the game's behaviour in a fork, the
 physics bench (`tools/simtest/README.md`) and the smoke run (`tools/smoke.py`) give the references to compare with: the
-same inputs give the same race, down to the byte, with any number of worker threads.
+same inputs give the same race, down to the byte, with any number of worker threads. `python -I tools/check_all.py` runs
+every check in one command, each one skipped with its reason where the machine cannot run it
+([ARCHITECTURE.md](ARCHITECTURE.md), "The checks in one command").
 
 ### The checks GitHub runs
 

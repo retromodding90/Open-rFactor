@@ -1,10 +1,5 @@
-/* SPDX-License-Identifier: GPL-3.0-or-later */
-#pragma once
-
-#include "menu.h"
-
-#include <stddef.h>
-
+/* SPDX-License-Identifier: MPL-2.0 */
+/* Copyright (c) 2026 retromodding90 and the Open-rFactor contributors */
 /* Menu themes (port choice ~Menu Theme; docs/MODDING_THEMES.md, manual "Menu themes (port choice)"): the menus, the
    monitor and the loading screen drawn by a theme, a folder of Lua scripts (theme.ini, main.lua...) of the themes'
    folder (plat_themes_dir). The theme draws every page of UI.OSC and the port's own pages with its own layout and acts on
@@ -13,6 +8,11 @@
    (its script's file and line in log.txt, a message on the screen) gives the game's menus back for the rest of the run.
    Lua 5.4 runs in a sandbox (base without the loading of files or binary chunks, string, table, math, utf8), with a
    memory limit and a time limit per call. */
+#pragma once
+
+#include "menu.h"
+
+#include <stddef.h>
 
 /* What a widget is for a theme (theme_api.c's "type"). */
 enum {
@@ -96,8 +96,11 @@ void theme_start(const char *game_root, const ThemeHost *host, void (*log)(const
 /* 1 while a theme draws the menus. */
 int theme_active(void);
 /* The frame's input, handed to the theme (on_input); what it leaves, the defaults: Enter, Escape, the pad as the game's
-   menus read it (docs/MODDING_THEMES.md, "The theme's life"). */
+   menus read it, the download box's answers while it asks them (docs/MODDING_THEMES.md, "The theme's life"). */
 void theme_input(const ThemeInput *in);
+/* Where the theme drew its own button of that name in the last frame drawn (ui.region(name, ...): "go", "dl:yes",
+   "dl:no"); 0 when it declared none (or no theme runs). For the tests that press it there (main.c's "mpdlprobe"). */
+int theme_region(const char *name, float *x, float *y, float *w, float *h);
 /* The frame of the menus or the monitor drawn by the theme (on_frame), between glview_begin and the swap: 0 when no
    theme draws (stopped now: the game's menus draw this frame). */
 int theme_draw(void);

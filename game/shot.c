@@ -1,4 +1,6 @@
-/* SPDX-License-Identifier: GPL-3.0-or-later */
+/* SPDX-License-Identifier: MPL-2.0 */
+/* Copyright (c) 2026 retromodding90 and the Open-rFactor contributors */
+/* The Screenshot command (shot.h): the next frame's picture read back and written as a file. */
 #include "shot.h"
 
 #include "common.h"
@@ -516,7 +518,7 @@ const char *shot_poll(void) {
     g_s.threaded = 0;
     g_s.busy = 0;
     if (g_s.ok) {
-        if (!g_s.sound) hud_message(lang_tr("Screen Saved"), 3); /* sub_48EFD0 */
+        if (!g_s.sound) hud_message(lang_tr("Screen Saved"), 3);
         str_copy(g_s.said, sizeof(g_s.said), g_s.path);
     }
     return g_s.said;

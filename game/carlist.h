@@ -1,8 +1,5 @@
-/* SPDX-License-Identifier: GPL-3.0-or-later */
-#pragma once
-
-#include "common.h"
-
+/* SPDX-License-Identifier: MPL-2.0 */
+/* Copyright (c) 2026 retromodding90 and the Open-rFactor contributors */
 /* Car Tool's list of the cars (carlist.c; PORTING "Car Tool (the port's own)"): every car of the copy, its mods'
    archives and folders included, as the launcher's lists show them (orf_cars.h's rule, read here from the game's own
    catalogue and series): a car is one HDV, every VEH that drives it; its series are the installed rFm files (but those
@@ -10,6 +7,9 @@
    rule) under the rFm's VehiclesDir; sorted by its first folder under VehiclesDir, its second, then its name, without
    case. Each with the vehicle Car Tool loads: one that the first of its series takes (a car of no series: one that a
    series taking every vehicle takes, else its first). */
+#pragma once
+
+#include "common.h"
 
 #define CARLIST_MODS 32
 

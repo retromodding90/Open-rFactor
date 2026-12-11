@@ -1,4 +1,7 @@
-/* SPDX-License-Identifier: GPL-3.0-or-later */
+/* SPDX-License-Identifier: MPL-2.0 */
+/* Copyright (c) 2026 retromodding90 and the Open-rFactor contributors */
+/* The game's pictures decoded (image.c): a texture file to RGBA as the game reads it, its magenta key, the alpha the
+   stages take, the texels read back. */
 #pragma once
 
 #include "common.h"
@@ -8,6 +11,18 @@ typedef struct Image {
     int height;
     uint8_t *rgba;
 } Image;
+
+/* The texel at (x, y) of an RGBA image as a word, red in its low byte: image_rgb_at without the alpha (0x00BBGGRR),
+   image_rgba_at with it (0xAABBGGRR). */
+static inline uint32_t image_rgb_at(const Image *img, int x, int y) {
+    const uint8_t *p = img->rgba + ((size_t)y * img->width + x) * 4;
+    return (uint32_t)p[0] | (uint32_t)p[1] << 8 | (uint32_t)p[2] << 16;
+}
+
+static inline uint32_t image_rgba_at(const Image *img, int x, int y) {
+    const uint8_t *p = img->rgba + ((size_t)y * img->width + x) * 4;
+    return (uint32_t)p[0] | (uint32_t)p[1] << 8 | (uint32_t)p[2] << 16 | (uint32_t)p[3] << 24;
+}
 
 /* BMP / TGA (JPEG, PNG) as RGBA. Bright magenta texels are made transparent (the UI, the HUD and the gauges rely on it).
    Every kind the game's D3DX reads is read as it reads it, every other one refused (spec_materiaux_textures 12): a TGA
@@ -114,15 +129,15 @@ void image_dxt_roundtrip(uint8_t *rgba, int w, int h);
    file's first bytes are read. */
 int image_auto_dxt_format(const char *name, const uint8_t *data, size_t size);
 /* The depth of each channel (red, green, blue, alpha) of the texture a picture file is first loaded into (its own
-   format, sub_5CD150), which Compressed Textures copies into the DXT one: 5 5 5 1 for a 16-bit file (A1R5G5B5), 5 6 5
-   for R5G6B5, 4 4 4 4 for A4R4G4B4 (what the decoders widened by copying bits), 8 for everything else. */
+   format), which Compressed Textures copies into the DXT one: 5 5 5 1 for a 16-bit file (A1R5G5B5), 5 6 5 for R5G6B5, 4
+   4 4 4 for A4R4G4B4 (what the decoders widened by copying bits), 8 for everything else. */
 void image_dxt_source_bits(const uint8_t *data, size_t size, int bits[4]);
-/* A picture's levels made a DDS of format DDS_DXT1 or DDS_DXT5 in memory, as the game's Direct3D makes it
-   (sub_5F2B70): `levels` levels (0: the whole chain down to 1 x 1) of src[0]'s size, level k from the source's level
-   min(k, nsrc - 1) (a picture has one, a DDS its stored levels) with D3DX's triangle filter (a level of the same size is
-   read as it is), every texel read as D3DX reads the file (bits: image_dxt_source_bits, 0 for 8 bits), then encoded as
-   d3dx9_30 encodes (d3dxdxt.c, both bit for bit; DXT1 takes its three colours and transparent black where a texel's alpha
-   is under 0.5, a colour key's holes). malloc'd (0 without room), its size in *out_size. */
+/* A picture's levels made a DDS of format DDS_DXT1 or DDS_DXT5 in memory, as the game's Direct3D makes it: `levels`
+   levels (0: the whole chain down to 1 x 1) of src[0]'s size, level k from the source's level min(k, nsrc - 1) (a
+   picture has one, a DDS its stored levels) with D3DX's triangle filter (a level of the same size is read as it is),
+   every texel read as D3DX reads the file (bits: image_dxt_source_bits, 0 for 8 bits), then encoded as d3dx9_30 encodes
+   (d3dxdxt.c, both bit for bit; DXT1 takes its three colours and transparent black where a texel's alpha is under 0.5,
+   a colour key's holes). malloc'd (0 without room), its size in *out_size. */
 uint8_t *image_dxt_dds(const Image *src, int nsrc, const int *bits, int format, int levels, size_t *out_size);
 /* The worker pool image_dxt_dds splits a level's blocks over (jobs.h; 0: the calling thread alone). The bands of block
    rows are independent and each block lands where the one thread put it: the same bytes whatever the pool. */
@@ -131,6 +146,10 @@ void image_dxt_jobs(struct Jobs *jobs);
 /* The same for a texture of 4 bits a channel (A4R4G4B4): each channel to the nearest of 16 levels, widened back to 8
    bits (x 17), in place. */
 void image_rgba4444(uint8_t *rgba, int w, int h);
+/* An RGBA picture of w x h halved (2x2 box, the edges clamped: a side of 1 stays 1) into a new block (malloc), its size
+   in ow, oh; 0 when memory is short. The levels the port makes of a picture (the PC's renderer, the Vita's
+   fallback). */
+uint8_t *image_halved(const uint8_t *src, int w, int h, int *ow, int *oh);
 /* Halves an RGBA image (2x2 box) up to skip times while width > 16 and height > 16: the game's mip skip for a
    texture that is not a DDS. */
 void image_skip(Image *image, int skip);

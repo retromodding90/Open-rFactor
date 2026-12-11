@@ -1,4 +1,5 @@
-/* SPDX-License-Identifier: GPL-3.0-or-later */
+/* SPDX-License-Identifier: MPL-2.0 */
+/* Copyright (c) 2026 retromodding90 and the Open-rFactor contributors */
 /* The game's automatic director (camera.h; spec_cameras 1.10). Own code after the behaviour read in the exe. */
 #include "camera.h"
 
@@ -13,7 +14,7 @@ static struct {
     int changes;
 } g_dir;
 
-/* sub_435FA0: bounds kept (lo at least 0; hi above lo, else lo + 5), then a countdown of lo + rand % (hi - lo). */
+/* Bounds kept (lo at least 0; hi above lo, else lo + 5), then a countdown of lo + rand % (hi - lo). */
 static void rearm(int lo, int hi) {
     int span;
     g_dir.lo = lo > 0 ? lo : 0;

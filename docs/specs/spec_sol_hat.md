@@ -308,7 +308,7 @@ is smaller; without `BumpWavelen` the block keeps k = 2π/0.1. `Sink` is stored 
 - `gmt.c` reads the triangle list of the GMT (game geometry); `track.c` gives the `HATTarget` triangles to
   `hat_build` in the game's order; `hat.c` builds the ground (§2 to §3.6) and answers the queries (§4.1, §4.2);
   `track_surface` (the highest under y), `track_ground` (`sub_554130`), `track_ground_any` (`sub_5541F0`);
-  `physics.c` does the probes of §4.3 (`mb_probe`, `mb_contact`) and the relief of §4.4.
+  `physics_multibody.c` does the probes of §4.3 (`mb_probe`, `mb_contact`) and the relief of §4.4.
 - Declared differences: §7.
 
 ## 6. Check values

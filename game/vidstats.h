@@ -1,9 +1,10 @@
-/* SPDX-License-Identifier: GPL-3.0-or-later */
+/* SPDX-License-Identifier: MPL-2.0 */
+/* Copyright (c) 2026 retromodding90 and the Open-rFactor contributors */
 #pragma once
 
 /*
- * The game's frame counter and texture memory gauge (spec_affichage_restes 5; sub_48D840, sub_48D990, sub_48DA40,
- * sub_48F620, sub_602890, sub_5FF5E0 as landmarks). Common code over glview.h, display.h and plat.h.
+ * The game's frame counter and texture memory gauge (spec_affichage_restes 5). Common code over glview.h, display.h and
+ * plat.h.
  *
  * Ctrl+F (the left Ctrl held, F pressed) at the end of a frame: the counter hidden <-> shown, and a count of states e
  * (mod 4) that shows the gauge for 2 and 3: from the start, the counter alone, the gauge alone, both, none. The counter:

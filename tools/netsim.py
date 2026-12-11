@@ -1,4 +1,5 @@
-# SPDX-License-Identifier: GPL-3.0-or-later
+# SPDX-License-Identifier: MPL-2.0
+# Copyright (c) 2026 retromodding90 and the Open-rFactor contributors
 """The multiplayer's loss and latency simulator (docs/MULTIPLAYER.md, "How every step is tried"): a UDP relay on the
 loopback between the clients and a server, which delays, drops, duplicates and reorders the datagrams each way.
 

@@ -1,4 +1,5 @@
-/* SPDX-License-Identifier: GPL-3.0-or-later */
+/* SPDX-License-Identifier: MPL-2.0 */
+/* Copyright (c) 2026 retromodding90 and the Open-rFactor contributors */
 /* The steering wheel's rotation and the power steering of the player's car (steering.h). */
 #include "steering.h"
 
@@ -93,21 +94,6 @@ void steering_reset(void) {
 }
 
 /* path under the folder root (no case, either slash), 0 when it is not under it. */
-static const char *under(const char *path, const char *root) {
-    size_t n = strlen(root), i;
-    if (!n) return 0;
-    for (i = 0; i < n; i++) {
-        char a = path[i], b = root[i];
-        if (!a) return 0;
-        if (a == '\\') a = '/';
-        if (b == '\\') b = '/';
-        if (a >= 'A' && a <= 'Z') a = (char)(a - 'A' + 'a');
-        if (b >= 'A' && b <= 'Z') b = (char)(b - 'A' + 'a');
-        if (a != b) return 0;
-    }
-    if (path[n] != '/' && path[n] != '\\') return 0;
-    return path + n + 1;
-}
 
 static char *text_of(const char *path) {
     uint8_t *d = 0;
@@ -148,7 +134,7 @@ static int modder_file(const char *hdv_path, const char *vabs, SteerFile *f, cha
         }
         first = 0;
         /* up to VehiclesDir included */
-        if (!vabs[0] || !under(dir, vabs)) break;
+        if (!vabs[0] || !path_under(dir, vabs)) break;
         parent_of(dir, path, sizeof(path));
         if (!path[0] || !strcmp(path, dir)) break;
         str_copy(dir, sizeof(dir), path);
@@ -168,7 +154,7 @@ static int pack_file(const char *hdv_path, SteerFile *f, char *where, size_t cap
         size_t n = strlen(root);
         while (n && (root[n - 1] == '/' || root[n - 1] == '\\')) n--;
         snprintf(base, sizeof(base), "%.*s/" STEER_PACK_VEHICLES, (int)n, root);
-        rel = under(hdv_path, base);
+        rel = path_under(hdv_path, base);
     }
     if (!rel || modfs_from_archive(hdv_path)) return 0;
     steer_pack_name(rel, name, sizeof(name));
@@ -200,7 +186,7 @@ void steering_car(void) {
     steering_reset();
     if (!on() || !hdv || !hdv[0]) return;
     g_car.loaded = 1;
-    rel = under(hdv, vabs);
+    rel = path_under(hdv, vabs);
     if (!rel) rel = hdv;
     /* the player's: the launcher's file for this HDV. The launcher keys every car of the copy by its path under the
        game's GameData/Vehicles (its scan of the whole copy); an rFm may name its own VehiclesDir (the Shift Street mod's,
@@ -214,7 +200,7 @@ void steering_car(void) {
             size_t n = strlen(root);
             while (n && (root[n - 1] == '/' || root[n - 1] == '\\')) n--;
             snprintf(base, sizeof(base), "%.*s/" STEER_PACK_VEHICLES, (int)n, root);
-            keys[0] = under(hdv, base);
+            keys[0] = path_under(hdv, base);
         }
         for (k = 0; k < 2 && !have_p; k++) {
             if (!keys[k] || (k == 1 && keys[0] && !strcasecmp(keys[0], keys[1]))) continue;

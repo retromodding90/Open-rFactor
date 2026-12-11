@@ -482,11 +482,11 @@ Advised order. Each stage is tested alone.
      - no human obstacle marks: skip the block of lines 7089–7141 and put its AI marks;
      - pair subject to the rate `AI to AI Collision Rate`;
      - `g_player_rival` taken from this `Bot`, and not from `phys_body`.
-6. **`race.c`, while the AI drives**:
+6. **`race_pits.c`, while the AI drives**:
    - do not call `phys_step`, nor `pit_update` for the player's stop (it is the AI that drives), nor `aid_context`, `player_crash_recovery` (the AI has `crash_recovery`), nor the accumulation `g_speeding` and the player's flag rules (§4.9);
    - pose, velocity, gear, revs, fuel and steering for the drawing, the camera, the HUD, the cockpit, the timing (`timing`), the sound (`car_sound`) and the replay: read on this `Bot` or its copy, like a watched AI (`ai_dash`).
 7. **`race.c`, drawing**: `state->steer` = steering command of the AI. The mode `Steering Wheel` 1 / 2 of `spin.c` must ignore the player's car under the AI: pass `spin.c` an indicator "driven by the player".
-8. **Results** (`race.c` `player_aids`, `results.c`):
+8. **Results** (`race_results.c` `player_aids`, `results.c`):
    - lap word of §3.4, updated at 1 Hz (AI → bit 0; player → bit 1 and maxima of the effective levels) and at the switches, reset to 0 at each lap;
    - at the writing, grouping into elements `ControlAndAids startLap/endLap` with `PlayerControl` / `AIControl` / `MixedControl` / `UnknownControl` and the aids.
 9. **Later**:
@@ -535,7 +535,7 @@ That is, **per AI car**, about 0.28 + 0.10 + 0.10 + 0.04 ≈ **0.5 ms per step o
 - **While the AI drives the player's car**:
   - the core of the simulation does **one more controller** (the player's `Bot`, 40 Hz), its AI physics passes (3 per tick for the rTrainer, `AIMinPassesPerTick`) and two more state copies per tick (`phys_state_load` / `save`, about 10 KiB): **about +0.5 ms per step**, like one more AI;
   - but the player's full step, multibody at 360 Hz, **no longer runs** (the game's rule, §4.1): **−3.9 ms**. Balance **≈ −3.4 ms per step**, about −7 ms per frame at 2.1 steps per frame (PORTING's estimate for the parallel mode).
-- **When the player drives**: zero cost apart from the "pending" state and the following of the waypoint of the player's car, which `ai.c` already partly does (`player_line`, `nearest_branch`).
+- **When the player drives**: zero cost apart from the "pending" state and the following of the waypoint of the player's car, which `ai_laps.c` already partly does (`player_line`, `nearest_branch`).
 - **Switches**: negligible one-off costs (one pose, a few copies). The AI copy of the player's car is built at the start of the session, like an AI of the same HDV (perf tables already built for vehicle 0).
 - **Rendering**: unchanged. The car, its cockpit and its textures are not reloaded; the steering wheel stays drawn even with `Steering Wheel` = 2, which costs one more mesh in the cockpit view.
 
@@ -614,8 +614,8 @@ What remains outside the command: the readers of `No AI Control` that do not tak
 ## 12. What remains of `No AI Control`, third pass (16 November 2026, copy `p2_3`)
 
 - **Lap quota in qualifying** (`sub_46A5C0`): already ported (messages "Enter Pits To Avoid Exceeding Lap Allowance", disqualification "n Laps", `spec_seances` §5).
-- **Line of the standings** (`sub_4E3400`) [H]: in qualifying (5) and in a race (7), the laps column is "laps/limit", the limit "--" without a limit (2³¹ − 1); the laps are **capped at the limit only with `No AI Control` = 0**; in the other sessions, the laps alone. Ported (`apps.c` `monitor_row`, `race_lap_limit`).
-- **After-race sequence** [H]: the HUD's module 18, "CLASSIFICATION" (`sub_51A7F0`: 60 s), is posted when a car takes the flag in the lead (`sub_4BD950`), and every 5 laps of the leader (`sub_4BB640`, laps ≡ 2 mod 5). `sub_51BF50`: at the start, title 2 s if the leader is still driving; then the lines of the cars that have at least the leader's laps (taken once), 6 per page; a pause of 2 s (`sub_51B600`) when the lines finish a page, are the whole field, or reach the player's line (once, unless cars behind are still driving). Finished (`sub_51A9C0`) at its 60 s, or outside a pause when the leader has finished, the lines reach the player's place and the player has finished, or when the whole field is shown. Finished, with `No AI Control` = 0, the leader and the player finished: the player's car to the AI, track cameras (mode 10) on the leader, the module 16 (winner's banner, `sub_51BD30`: time and average of the watched car that finished first, 20 s); taken up at every frame; otherwise the module ends. Ported (`race.c` `classif_start`, `classif_step`); the drawing of the modules 16 and 18 is in the HUD (INVENTAIRE §5).
+- **Line of the standings** (`sub_4E3400`) [H]: in qualifying (5) and in a race (7), the laps column is "laps/limit", the limit "--" without a limit (2³¹ − 1); the laps are **capped at the limit only with `No AI Control` = 0**; in the other sessions, the laps alone. Ported (`apps_lists.c` `monitor_row`, `race_lap_limit`).
+- **After-race sequence** [H]: the HUD's module 18, "CLASSIFICATION" (`sub_51A7F0`: 60 s), is posted when a car takes the flag in the lead (`sub_4BD950`), and every 5 laps of the leader (`sub_4BB640`, laps ≡ 2 mod 5). `sub_51BF50`: at the start, title 2 s if the leader is still driving; then the lines of the cars that have at least the leader's laps (taken once), 6 per page; a pause of 2 s (`sub_51B600`) when the lines finish a page, are the whole field, or reach the player's line (once, unless cars behind are still driving). Finished (`sub_51A9C0`) at its 60 s, or outside a pause when the leader has finished, the lines reach the player's place and the player has finished, or when the whole field is shown. Finished, with `No AI Control` = 0, the leader and the player finished: the player's car to the AI, track cameras (mode 10) on the leader, the module 16 (winner's banner, `sub_51BD30`: time and average of the watched car that finished first, 20 s); taken up at every frame; otherwise the module ends. Ported (`race_start.c` `classif_start`, `classif_step`); the drawing of the modules 16 and 18 is in the HUD (INVENTAIRE §5).
 - **Start of a service** (`sub_562CA0`) [H]: player's car, once per stop, with `No AI Control` = 0: `pfnAPC(0x13)` or `0x12` according to `sub_41BDD0` (an interface action, that of the display of the service: without a rule effect) [M on the meaning].
 
 ## 13. The car handed to the AI in its garage: when it leaves (18 November 2026, copy `p2_3`, outputs `g01.txt` to `g14.txt`)
@@ -672,7 +672,7 @@ At each change of phase 0, 2, 3 and 4 (and on getting into the car, `sub_480D90`
 
 Consequence for the reconnaissance: the player's car that waits under the AI in its garage is put on its cell at the procedure, like a car of the AI, engine running, and waits there for the green (state 0).
 
-Complement of 27 November 2026 (copy `p2_ai8`): the starter "started at once" is `sub_595480` with 1 on the object of a vehicle of the AI's type (and the remote's): its engine's speed (+0x3178) under its idle (+0x3188) becomes the idle, nothing else (neither the starter's timer +0x31E0 nor the fuel); for the player's own car (type 0) `sub_56BDD0` with 1 on the full model: its ignition on (+10126) and its engine under its idle at the idle. Every vehicle of the list gets it at the phase's placing, the cars not moved too (`sub_47FA60` calls it after the AI's reset whether the car was moved or not). The real game's race 043: the player's car handed to the AI on the grid walk with its engine stopped runs at its idle, 4,037.5 rpm, from the lights' launch (1.55 s), before its first blip (`spec_drapeaux` §3.6). Port (27 November 2026): `ai.c` `ai_engines_start` (`physics.c` `phys_ai_engine_now`), `race.c` `phase_engines` (the player's car, `phys_engine_start` immediate), at the lights' launch (`start_lights`) and at the formation's start (`procedure_go`); until then the port left that engine stopped through the lights, and its own starter ran it 1.2 s after the green.
+Complement of 27 November 2026 (copy `p2_ai8`): the starter "started at once" is `sub_595480` with 1 on the object of a vehicle of the AI's type (and the remote's): its engine's speed (+0x3178) under its idle (+0x3188) becomes the idle, nothing else (neither the starter's timer +0x31E0 nor the fuel); for the player's own car (type 0) `sub_56BDD0` with 1 on the full model: its ignition on (+10126) and its engine under its idle at the idle. Every vehicle of the list gets it at the phase's placing, the cars not moved too (`sub_47FA60` calls it after the AI's reset whether the car was moved or not). The real game's race 043: the player's car handed to the AI on the grid walk with its engine stopped runs at its idle, 4,037.5 rpm, from the lights' launch (1.55 s), before its first blip (`spec_drapeaux` §3.6). Port (27 November 2026): `ai_laps.c` `ai_engines_start` (`physics_service.c` `phys_ai_engine_now`), `race_start.c` `phase_engines` (the player's car, `phys_engine_start` immediate), at the lights' launch (`start_lights`) and at the formation's start (`procedure_go`); until then the port left that engine stopped through the lights, and its own starter ran it 1.2 s after the green.
 
 ### 13.5 The exit at red under the AI (`sub_560490`) [H]
 
@@ -680,7 +680,7 @@ The mark "in the pits" (+2032 of the pit object) is set by the placement in the 
 
 ### 13.6 Port (rfvita, 18 November 2026, branch `worktree-agent-a6ab1fa2fd0f702d7`)
 
-- `ai.c` `phase_state` (`sub_427E40`, the phase pushed by `race.c` into `AiRace.phase`, the type of the start into `AiRace.form_type`); `pl_reset` (`sub_42D560(-1)`) takes the state from the phase; the state 0 of the player's car is `ST_GRID` wherever it is, with its physics (brake 1); at the green outside a race, a new reset (`g_pl_phase`, line `reloc: … why=green-reset`); in formation, a waiting car takes the mode of the formation; `pl_type_ai` (`sub_59F670` alone) for `AI Controls Driver`, the finish and the classification; `ai_player_to_slot` and `ai_form_teleport` put the car down like an AI at the procedure and at the lights; `ai_player_session` sets the state 0 back at each placement.
+- `ai_player.c` `phase_state` (`sub_427E40`, the phase pushed by `race.c` into `AiRace.phase`, the type of the start into `AiRace.form_type`); `pl_reset` (`sub_42D560(-1)`) takes the state from the phase; the state 0 of the player's car is `ST_GRID` wherever it is, with its physics (brake 1); at the green outside a race, a new reset (`g_pl_phase`, line `reloc: … why=green-reset`); in formation, a waiting car takes the mode of the formation; `pl_type_ai` (`sub_59F670` alone) for `AI Controls Driver`, the finish and the classification; `ai_player_to_slot` and `ai_form_teleport` put the car down like an AI at the procedure and at the lights; `ai_player_session` sets the state 0 back at each placement.
 - `race.c`: the procedure keeps the AI on the car (taken up without a message, put on its cell); `AI Controls Driver` taken on getting into the car before the procedure; the exit at red under the AI in a race disqualifies without a message (`timing`); the line `aitoggle: bot` carries `phase=`, `exit=` (exit light) and `status=`.
 - What remains approximated: the states 17 / 25 of phase 1 (reconnaissance with a rolling start or a formation, `Panoz.rfm`, `Jacksonville500`, `Orchard_Lake_Oval`): the port has no formation outside the formation; the car then drives from its garage in the state 6 of the lane (without a limit, without the straight-line way out), without the formation's law (`sub_423C40`). [M]
 - Settled on 21 November 2026 (`spec_formation.md` §9): the states 17 and 25 of phase 1 read in the exe (the files of the race's loading, the file law on cars parked in their garages, the grid slot's one-point branch, the pit exit's line taking 24 and 25 to 6) and ported; the handover in phase 3 gives 17 or 25 at once.
@@ -699,7 +699,7 @@ Port (commit f612706): `begin_stop` outside a race (service at the stall without
 - `sub_59F670`, when the car becomes of the AI's type, sets the object's +0x31E0 to the full model's +0x291C (`dbl_B1D84C`). Both are the **starter's timer**, not the launch rpm (§10.2 is corrected here): +0x291C is set by `sub_56BDD0` (StarterTiming[0] + StarterTiming[1] nu + StarterTiming[2]) and run down by `sub_577170`; +0x31E0 is set by `sub_595480` (the same sum, for a vehicle of the AI's type) and run down by `sub_597890` (an engine stopped, the car under 5 m/s: the sound past StarterTiming[2], the idle at 0).
 - Effect: a car handed to the AI while the player's starter is cranking (the engine started on getting in, 3.7 s for the BMW F1 2007) gets its engine running under the AI when the time left runs out. Real game: `rfvita_telem_021.csv` (rTrainer, StarterTiming 1.5 s): handed over at 1.17 s with the engine off, engine at idle at 1.52 s.
 - Port before: the object's timer at 0: a car handed to the AI before its engine had started stayed in its garage, engine off, for the whole session (Montreal, `cmd=Toggle_AI_Control@3`).
-- Port (rfvita, 20 November 2026): `physics.c` `phys_player_to_ai`. The port still copies the full model's launch rpm to the object at the first switch (the reading of §10.2); not reviewed. *Corrected on 23 November 2026 (`spec_ai_physics` §36.3)*: the object's launch speed and clutch rate are those of every object, drawn when the vehicle is prepared (the player's first at a session's load); the port draws them for the player's vehicle at the session's load (`phys_player_launch`) and gives them to the object at the first switch.
+- Port (rfvita, 20 November 2026): `physics_ai_control.c` `phys_player_to_ai`. The port still copies the full model's launch rpm to the object at the first switch (the reading of §10.2); not reviewed. *Corrected on 23 November 2026 (`spec_ai_physics` §36.3)*: the object's launch speed and clutch rate are those of every object, drawn when the vehicle is prepared (the player's first at a session's load); the port draws them for the player's vehicle at the session's load (`phys_player_launch`) and gives them to the object at the first switch.
 
 ## 16. The human player's car's place: the 40 Hz object's position (complement of 21 November 2026, copy `p2_3`) [H]
 
@@ -718,7 +718,7 @@ Port (commit f612706): `begin_stop` outside a race (service at the stall without
   the objects' positions, with their raw distances), Vehicle Removal (`sub_5A0DA0`), and the AI controller's readers of
   the other cars (`spec_peloton`, the others "by their CG"). The crossing time of a timing line (`sub_595580`)
   interpolates from two other points of the car (one of them R): not read further.
-- Port (rfvita, 21 November 2026): `physics.c` `phys_place_offset`; `ai.c` `g_pl_x` (the human car's place, set at each
+- Port (rfvita, 21 November 2026): `physics_aero.c` `phys_place_offset`; `ai.c` `g_pl_x` (the human car's place, set at each
   tick), `bot_point`, `bot_lap_s`, `ent_point`, `ai_point`, `ai_player_timing` (the triggers by the origin, the lap
   distance at the place); `race.c` `place_of`, `player_place`, `player_score`. Before: the human car's origin in all
   these readers, and the AI cars' origins in the lap distances, the blue flag, the steward and the incidents.
@@ -744,8 +744,8 @@ Port (commit f612706): `begin_stop` outside a race (service at the stall without
   `AI Controls Driver` or while the interface is shown (`byte_AB8ADC`; then `sub_59F670(1, 0)`, without a reset: its
   state 0 taken as the race's 6 where it stands, §13.3). The same at the end of a stop outside a race with the status
   not 0 (a session over, a qualifying's laps done).
-- Port (rfvita, branch `pitback`, 21 November 2026): `ai.c` `begin_stop` (a race's stop with the player's status not 0:
-  no service, the garage), `serve_home`, `ai_player_home`, `AiRace.player_status`; `race.c` `toggle_ai` (the car given
+- Port (rfvita, branch `pitback`, 21 November 2026): `ai_pits.c` `begin_stop` (a race's stop with the player's status not 0:
+  no service, the garage), `serve_home`, `ai_player_home`, `AiRace.player_status`; `race_control.c` `toggle_ai` (the car given
   back to the player in its garage, without a message). Not ported: the return to the AI with `AI Controls Driver` (the
   AI keeps the car parked). Measures: `docs/PORTING.md`, "The player's car handed to the AI at the end of its stop: its
   garage, or back to the player (the game's rule)".
@@ -764,8 +764,8 @@ Port (commit f612706): `begin_stop` outside a race (service at the stall without
   rest of the flow, the information, its end at R).
 - In a race the stop ends as every AI's (`spec_stands` §13): the state 12, the exit permission, the way out of the
   stall, back on the track.
-- Port (rfvita, branch `pitshow`): `race.c` `pit_ai_object`, `pit_object_in`, `pit_object_out`, `crew_step`,
-  `pit_timer_say`; `ai.c` the flow of every AI car's service, `ai_player_stop_view`. Measures: `docs/PORTING.md`, "The
+- Port (rfvita, branch `pitshow`): `race_control.c` `pit_ai_object`, `race_pits.c` `pit_object_in`, `pit_object_out`, `crew_step`,
+  `pit_timer_say`; `ai_player.c` the flow of every AI car's service, `ai_player_stop_view`. Measures: `docs/PORTING.md`, "The
   player's car under the AI at its stop: the crew, the stop's information and the fuel's flow (the game's rule)".
 - After its stop, in its garage (22 November 2026, copy `p2_crew`, `spec_stands` §14.7): the pit object stays in the
   state 4 marked in the lane and the crew shown where the service left it; the return to the monitor and the Drive
@@ -854,13 +854,13 @@ repair, the crew, the information), then the stop ends as an AI's stop (§17, `s
 
 ### 19.6 Port (openrfactor, branch `fix/crew-wheel-ai-stop`, 26 November 2026)
 
-- `ai.c` `pl_reset`: the car's point R (not its origin), in 3D, against the stall and the garage's spot; at the stall
+- `ai_player.c` `pl_reset`: the car's point R (not its origin), in 3D, against the stall and the garage's spot; at the stall
   with the stop under way, the state 2 without the rest of the reset (no line lock drawn); with the service under way,
   `pl_serve_on`: the AI's stop takes the player's service's times (start, end with the crew's minimum stop, tyre lines
   and jacks' time, the minimum stop's holds, fuel's flow), puts its tyres and repair on the AI's car, counts its relay
   as `sub_427AC0`; at its end the way out (race) or the garage (outside a race) as after an AI's stop.
   `ai_player_serving`, `svc_kept`, `svc_lines` (the service's tyre lines for the jacks' law).
-- `race.c`: `ai_switch` gives the service under way (`pit_service_view`), its repair put on the full model, its jacks
+- `race_control.c`: `ai_switch` gives the service under way (`pit_service_view`), its repair put on the full model, its jacks
   off it; the pit object keeps its state 3 and its times (`g_pit_kept`), `pit_ai_object` posts the information and ends
   the service at its end (`service_done` without touching the full model); the car's approach flag (`g_pl_approach`:
   the entry line outside the formation, cleared by the exit line, the placements and the AI's stop); the approach: the

@@ -1,8 +1,5 @@
-/* SPDX-License-Identifier: GPL-3.0-or-later */
-#pragma once
-
-#include <stddef.h>
-
+/* SPDX-License-Identifier: MPL-2.0 */
+/* Copyright (c) 2026 retromodding90 and the Open-rFactor contributors */
 /* The server's plausibility checks of the cars its clients drive (port choice ~MP Cheat Checks; docs/MULTIPLAYER.md,
    "Cheating"; manual, "Multiplayer: the cheating checks"). The game checks none of a received car's values: a state is
    taken when it is the sender's own car's and newer, a crossing as it came (spec_multijoueur 12.1, 12.2). The port's
@@ -17,6 +14,9 @@
    Pure arithmetic over the states and the world's answers given to it: no game file, no machine, nothing of the
    simulation read or written (the world's questions are the track's and the AIW's, which write nothing). net.c owns one
    per slot of a car a client drives. */
+#pragma once
+
+#include <stddef.h>
 
 enum {
     NETCHEAT_JUMP = 1, /* a move longer than its speeds allow, to no place the game puts a car */

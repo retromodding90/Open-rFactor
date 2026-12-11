@@ -1,10 +1,11 @@
-# SPDX-License-Identifier: GPL-3.0-or-later
+# SPDX-License-Identifier: MPL-2.0
+# Copyright (c) 2026 retromodding90 and the Open-rFactor contributors
 """What a function of the simulation reads and writes, from clang's JSON AST (port tool, stage E; PORTING "Simulation
 spread over several threads"). Two steps:
 
   python -m ziglang cc -target x86_64-windows-gnu -std=gnu11 -fsyntax-only -Xclang -ast-dump=json -I game
-      game/physics.c > physics.json          (with cmd /c ... > file on Windows: PowerShell's > writes UTF-16)
-  python -I tools/simscan.py scan physics.json game/physics.c physics.pkl [--region=NAME:FIRST-LAST ...]
+      game/physics_ai.c > physics_ai.json    (with cmd /c ... > file on Windows: PowerShell's > writes UTF-16)
+  python -I tools/simscan.py scan physics_ai.json game/physics_ai.c physics_ai.pkl [--region=NAME:FIRST-LAST ...]
   python -I tools/simscan.py query ROOT a.pkl [b.pkl ...] [--stop=f1,f2] [--show=summary|writes|reads|escapes|pwrites|bot|calls|path:NAME]
 
 scan: per function of the file (and per REGION:NAME, the statements between two lines, whatever function holds them),
@@ -17,8 +18,9 @@ branch runs: a function reached is a function that may run.
 
 Use: a function run off the steps' thread (stage E) must reach no write (writes, pwrites other than its own results)
 and read only what nothing changes meanwhile; for example
-  python -I tools/simscan.py query phys_ai_ahead physics.pkl track.pkl --stop=track_surface,track_height
-must show no write, and its reads must all be constants or values set before the steps (see the manual)."""
+  python -I tools/simscan.py query phys_ai_ahead physics.pkl physics_ai.pkl ... track.pkl
+      --stop=track_surface,track_height
+(a .pkl for each of the physics' files, physics*.c) must show no write, and its reads must all be constants or values set before the steps (see the manual)."""
 import bisect
 import json
 import pickle

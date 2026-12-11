@@ -1,4 +1,5 @@
-# SPDX-License-Identifier: GPL-3.0-or-later
+# SPDX-License-Identifier: MPL-2.0
+# Copyright (c) 2026 retromodding90 and the Open-rFactor contributors
 """The PC version's build check (.github/workflows/build-pc.yml): rfpc.exe (and Open-rFactor.exe, where its sources are:
 the working repository; the public one holds the engine alone) built from the repository alone, as
 platforms/pc/build_pc.ps1 builds them, without any warning and without any file of the game.
@@ -25,7 +26,8 @@ build_pc.ps1 itself: SDL3, zlib and FFmpeg fetched at their versions and checked
 (platforms/pc/CMakeLists.txt, cmake/ffmpeg.cmake), the window's crates of Cargo.lock (--locked), dist/Open-rFactor.exe
 packed (where the launcher's sources are). Every line the configuration and the build print is read (build/pc/ci-build.log keeps them): a warning, of a
 compiler, a linker, cargo, CMake or the script, fails the check as an error does. FFmpeg's configure writes its own two
-notes (threads off, no pkg-config: as chosen) to its configure.log, not read. Then dist/rfpc/rfpc.exe must be there,
+notes (threads off, no pkg-config: as chosen) to its configure.log, not read. Then dist/rfpc/rfpc.exe must be there
+with FFmpeg's three DLLs beside it (avformat, avcodec, avutil),
 and with the launcher's sources dist/rfpc/Open-rFactor.exe and dist/Open-rFactor.exe too, with Car Tool's
 (game/cartool.c) dist/rfpc/cartool.exe, with the dedicated server's (game/dedicated.c) dist/rfpc/dedicated.exe. In a build folder already built, only what is built
 again is seen: the CI's is new (but for its caches, cargo's target folder and FFmpeg's configuration).
@@ -43,6 +45,9 @@ import tempfile
 import time
 import urllib.request
 import zlib
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from helpers import file_sha256  # noqa: E402
 
 HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 PC = os.path.join(HERE, "platforms", "pc")
@@ -96,14 +101,6 @@ def sdk_ready(d):
     except OSError:
         return False
     return all(os.path.isfile(os.path.join(d, p)) for p in SDK_NEEDED)
-
-
-def sha256_of(path):
-    h = hashlib.sha256()
-    with open(path, "rb") as f:
-        for block in iter(lambda: f.read(1 << 20), b""):
-            h.update(block)
-    return h.hexdigest()
 
 
 def download(url, path, size, sha256):
@@ -235,7 +232,7 @@ def vulkan_sdk(a):
         shutil.rmtree(tmp, ignore_errors=True)
     files = sum(len(fs) for _, _, fs in os.walk(dest))
     print("ci_pc: the Vulkan SDK's files are in %s: %d files, Vulkan headers %s, glslang.dll SHA-256 %s" %
-          (dest, files, VULKAN_SDK_VERSION.split(".")[2], sha256_of(os.path.join(dest, "Bin", "glslang.dll"))))
+          (dest, files, VULKAN_SDK_VERSION.split(".")[2], file_sha256(os.path.join(dest, "Bin", "glslang.dll"))))
     return 0
 
 
@@ -357,11 +354,17 @@ def build(a):
     outputs = []
     cartool = os.path.isfile(os.path.join(HERE, "game", "cartool.c"))
     dedicated = os.path.isfile(os.path.join(HERE, "game", "dedicated.c"))
-    for rel in (("dist/rfpc/rfpc.exe",) + (("dist/rfpc/Open-rFactor.exe", "dist/Open-rFactor.exe") if launcher else ()) +
+    # FFmpeg's shared libraries beside rfpc.exe (cmake/ffmpeg.cmake), each one's major version in its name
+    rfpc_dir = os.path.join(HERE, "dist", "rfpc")
+    names = sorted(os.listdir(rfpc_dir)) if os.path.isdir(rfpc_dir) else []
+    ffmpeg = tuple("dist/rfpc/" + next((n for n in names if re.fullmatch(lib + r"-\d+\.dll", n)), lib + "-N.dll")
+                   for lib in ("avformat", "avcodec", "avutil"))
+    for rel in (("dist/rfpc/rfpc.exe",) + ffmpeg +
+                (("dist/rfpc/Open-rFactor.exe", "dist/Open-rFactor.exe") if launcher else ()) +
                 (("dist/rfpc/cartool.exe",) if cartool else ()) + (("dist/rfpc/dedicated.exe",) if dedicated else ())):
         p = os.path.join(HERE, rel)
         if os.path.isfile(p):
-            outputs.append((rel, os.path.getsize(p), sha256_of(p)))
+            outputs.append((rel, os.path.getsize(p), file_sha256(p)))
             print("ci_pc: %s, %d bytes, SHA-256 %s" % outputs[-1])
         else:
             print("ci_pc: %s was not made" % rel)

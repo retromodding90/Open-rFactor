@@ -1,4 +1,6 @@
-/* SPDX-License-Identifier: GPL-3.0-or-later */
+/* SPDX-License-Identifier: MPL-2.0 */
+/* Copyright (c) 2026 retromodding90 and the Open-rFactor contributors */
+/* The spotter (spotter.h): the game's commentary script read, its triggers checked and its messages played. */
 #include "spotter.h"
 
 #include "ai.h"
@@ -10,9 +12,11 @@
 #include "prof.h"
 #include "profile.h"
 #include "rfm.h"
+#include "scalar.h"
 #include "settings.h"
 #include "sndfmt.h"
 #include "track.h"
+#include "vec3.h"
 
 #include <float.h>
 #include <math.h>
@@ -60,7 +64,7 @@ static int g_mas_total;
 /* The variable that failed (the game's -3.71288e-237). */
 static const double k_bad = -3.71288e-237;
 
-/* The queue (sub_54FC90): events by priority, with their inputs and the clock of their asking. */
+/* The queue: events by priority, with their inputs and the clock of their asking. */
 typedef struct Entry {
     Event *ev;
     double in[3];
@@ -83,7 +87,7 @@ static int g_clip_count, g_clip_next;
 /* The spotter's own draws (the sound never draws in the simulation's generator). */
 static unsigned g_seed = 0x9E3779B9u;
 
-/* The trigger's state (sub_550B90's object): last look, last phrase, the interval before saying it again. */
+/* The trigger's state (the game's trigger object): last look, last phrase, the interval before saying it again. */
 static float g_look_at;
 static char g_said[64];
 static float g_again;
@@ -132,23 +136,11 @@ void spotter_take_log(void (*emit)(const char *line)) {
     g_log_len = 0;
 }
 
-static float uniform(void) {
-    g_seed = g_seed * 1664525u + 1013904223u;
-    return (float)(g_seed >> 8) / 16777216.0f;
-}
-
-/* The game's normal table's draw (flt_B24054, spec_annexes 11.3). */
+/* The game's normal table's draw (spec_annexes 11.3). */
 static float normal(void) {
-    float a = uniform(), b = uniform();
+    float a = lcg_unit(&g_seed), b = lcg_unit(&g_seed);
     if (a < 1e-7f) a = 1e-7f;
     return sqrtf(-2.0f * logf(a)) * cosf(6.2831853f * b);
-}
-
-static char *dup_text(const char *s) {
-    size_t n = strlen(s ? s : "");
-    char *d = malloc(n + 1);
-    if (d) memcpy(d, s ? s : "", n + 1);
-    return d;
 }
 
 static Node *node_add(Node **list, int *count, int *cap) {
@@ -191,7 +183,7 @@ static void load_mas_names(int index) {
             g_mas_names[index] = calloc(count, 64);
             plat_seek(fd, 0x20, PLAT_SEEK_SET);
             for (i = 0; g_mas_names[index] && i < count && plat_read(fd, rec, 0x100) == 0x100; i++) {
-                /* The member's whole name (sub_547900 compares it with _stricmp, mas.h). */
+                /* The member's whole name (the game compares it with _stricmp, mas.h). */
                 mas_member_name(rec, g_mas_names[index][i], 64, 0);
                 g_mas_count[index]++;
             }
@@ -200,8 +192,8 @@ static void load_mas_names(int index) {
     plat_close(fd);
 }
 
-/* A File of the script, found when the script is read (sub_548BB0): in the archives opened, in their order, then as a
-   loose file from the game's root. */
+/* A File of the script, found when the script is read: in the archives opened, in their order, then as a loose file
+   from the game's root. */
 static int clip_find(const char *file, char *out, size_t cap) {
     int m, i;
     for (m = 0; m < g_mas_total; m++) {
@@ -215,7 +207,7 @@ static int clip_find(const char *file, char *out, size_t cap) {
     return resolve_from(g_root, file, out, cap);
 }
 
-/* A number of a Value: '0'..'9', '.', '-', '+', 'e', 'E' (sub_54F250). */
+/* A number of a Value: '0'..'9', '.', '-', '+', 'e', 'E'. */
 static int numeric(char c) {
     return (c >= '0' && c <= '9') || c == '.' || c == '-' || c == '+' || c == 'e' || c == 'E';
 }
@@ -251,8 +243,8 @@ static int value_range(const char *text, double *lo, double *hi) {
 
 static double eval_variable(const Event *e, const char *expr);
 
-/* One block of the script into list (sub_54F250): the event's properties, Volume for the files that follow in this
-   block (a nested block starts from it, its changes stay inside), Variable, Value, File, PlayEvent. */
+/* One block of the script into list: the event's properties, Volume for the files that follow in this block (a nested
+   block starts from it, its changes stay inside), Variable, Value, File, PlayEvent. */
 static void parse_block(Event *e, const ScriptNode *n, Node **list, int *count, int *cap, float volume) {
     for (; n; n = n->next) {
         const char *k = n->key ? n->key : "", *v = n->value ? n->value : "";
@@ -270,7 +262,7 @@ static void parse_block(Event *e, const ScriptNode *n, Node **list, int *count, 
             Node *x = node_add(list, count, cap);
             if (!x) return;
             x->type = NODE_VARIABLE;
-            x->text = dup_text(v);
+            x->text = str_dup(v);
             if (eval_variable(e, v) == k_bad) note("Unknown variable \"%s\" in commentary script", v);
             parse_block(e, n->child, &x->kids, &x->count, &x->cap, volume);
         } else if (strcasecmp(k, "Value") == 0) {
@@ -296,7 +288,7 @@ static void parse_block(Event *e, const ScriptNode *n, Node **list, int *count, 
             x = node_add(list, count, cap);
             if (!x) return;
             x->type = NODE_FILE;
-            x->text = dup_text(path);
+            x->text = str_dup(path);
             x->volume = volume;
         } else if (strcasecmp(k, "PlayEvent") == 0) {
             Node *x;
@@ -307,7 +299,7 @@ static void parse_block(Event *e, const ScriptNode *n, Node **list, int *count, 
             x = node_add(list, count, cap);
             if (!x) return;
             x->type = NODE_EVENT;
-            x->text = dup_text(v);
+            x->text = str_dup(v);
         } else {
             note("Unknown label \"%s\" in commentary script", k);
         }
@@ -318,7 +310,7 @@ static int event_cmp(const void *a, const void *b) {
     return strcmp((*(Event *const *)a)->name, (*(Event *const *)b)->name);
 }
 
-/* By name: the events sorted with strcmp, searched by halves with a comparison that ignores case (sub_54EA50). */
+/* By name: the events sorted with strcmp, searched by halves with a comparison that ignores case. */
 static Event *event_find(const char *name) {
     int hi = g_event_count, lo = 0;
     while (lo < hi) {
@@ -330,7 +322,7 @@ static Event *event_find(const char *name) {
     return 0;
 }
 
-/* One file of the order of spec_son 10.1 (sub_550010): 1 read. */
+/* One file of the order of spec_son 10.1: 1 read. */
 static int script_open(const char *path) {
     uint8_t *text = 0;
     size_t size = 0;
@@ -366,7 +358,7 @@ static int script_open(const char *path) {
                 free(e);
                 continue;
             }
-            e->name = dup_text(v);
+            e->name = str_dup(v);
             parse_block(e, n->child, &e->nodes, &e->count, &e->cap, 1.0f);
             if (g_event_count == g_event_cap) {
                 int nc = g_event_cap ? g_event_cap + g_event_cap / 8 + 4 : 32;
@@ -441,8 +433,8 @@ void spotter_load(const char *root) {
 
 static float g_path_pred = 1.0f;
 
-/* "Path Prediction" of the profile's Multiplayer.ini (the network's options, sub_447130: 1 by default, 0 to 1): the
-   weight of the AI path in the extrapolation the spotter looks with. */
+/* "Path Prediction" of the profile's Multiplayer.ini (the network's options, 1 by default, 0 to 1): the weight of the
+   AI path in the extrapolation the spotter looks with. */
 static float path_prediction(void) {
     char dir[PATH_CAP], path[PATH_CAP];
     uint8_t *text = 0;
@@ -483,32 +475,29 @@ void spotter_restart(void) {
     g_wait = 0;
 }
 
-/* The stream's stop empties its list of files (sub_5485C0). Until 23 November 2026 the port kept the rest of the event
-   being read: back at the monitor (or out of the track) during a phrase, its last files played at the monitor or at the
-   next session's start, as if the spotter finished his sentence. */
+/* The stream's stop empties its list of files. */
 void spotter_stream_stopped(void) {
     if (g_spotlog && g_clip_next < g_clip_count) note("spot: the stream stopped, %d file%s of the event dropped", g_clip_count - g_clip_next,
                                                      g_clip_count - g_clip_next == 1 ? "" : "s");
     g_clip_count = g_clip_next = 0;
 }
 
-/* Sound::Post (sub_54FE10): the stream deleted, the events and the queue emptied (count 0). The events' last plays and
-   the waits are set again at the next session's start (spotter_restart, Sound::Restart). Until 23 November 2026 the
-   port kept the queue from one track to the next: a phrase asked before leaving was said in the next race. */
+/* Sound::Post: the stream deleted, the events and the queue emptied (count 0). The events' last plays and the waits are
+   set again at the next session's start (spotter_restart, Sound::Restart). */
 void spotter_post(void) {
     if (g_spotlog && g_queued) note("spot: the track left, %d event%s of the queue dropped", g_queued, g_queued == 1 ? "" : "s");
     g_queued = 0;
     spotter_stream_stopped();
 }
 
-/* ---- playing an event (sub_54F040, sub_54ED80) ---- */
+/* ---- playing an event ---- */
 
 /* round(x) with halves to even (the FPU's fistp). */
 static long round_even(double x) {
     return (long)rint(x);
 }
 
-/* A variable (spec_son 10.3, sub_54E630). */
+/* A variable (spec_son 10.3). */
 static double eval_variable(const Event *e, const char *expr) {
     if (strncasecmp(expr, "INPUT", 5) == 0 && expr[5] >= '1' && expr[5] <= '3') {
         double in = e->in[expr[5] - '1'], x = 1, y = 0, z = 0;
@@ -543,7 +532,7 @@ static double eval_variable(const Event *e, const char *expr) {
         }
         return in;
     }
-    if (strcasecmp(expr, "RANDOM") == 0) return (double)uniform();
+    if (strcasecmp(expr, "RANDOM") == 0) return (double)lcg_unit(&g_seed);
     if (strcasecmp(expr, "SESSION") == 0) return (double)g_session;
     {
         double v;
@@ -590,7 +579,7 @@ static void play_nodes(Event *e, const Node *n, int count, double var, int depth
     }
 }
 
-/* ---- the queue (sub_54FC90, sub_54E980, sub_54F0C0) ---- */
+/* ---- the queue ---- */
 
 static int stream_busy(void) {
     return audio_stream_busy(AUDIO_STREAM_VOICE) || g_clip_next < g_clip_count;
@@ -631,7 +620,7 @@ static void queue_ask(Event *ev, double in1, double in2, double in3, int forced)
     queue_purge();
     if (!(forced && detail > 0)) {
         if (ev->detail > detail) return;
-        if (uniform() > ev->probability) return;
+        if (lcg_unit(&g_seed) > ev->probability) return;
     }
     for (at = 0; at < g_queued; at++) {
         if (g_queue[at].ev->priority < ev->priority) break;
@@ -677,33 +666,13 @@ static void clips_feed(void) {
     g_clip_next++;
 }
 
-/* ---- the cars around (spec_son 10.7; CommTrigger.cpp, sub_550B90) ---- */
+/* ---- the cars around (spec_son 10.7; CommTrigger.cpp) ---- */
 
 void spotter_box(const float lo[3], const float hi[3], const float cg[3], SpotCar *out) {
     out->front = -(lo[2] + cg[2]) + 0.05f;
     out->rear = hi[2] + cg[2] + 0.05f;
     out->left = (hi[0] + cg[0]) * 0.75f;
     out->right = -(lo[0] + cg[0]) * 0.75f;
-}
-
-static float dot3(const float a[3], const float b[3]) {
-    return a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
-}
-
-static void cross3(const float a[3], const float b[3], float out[3]) {
-    float x = a[1] * b[2] - a[2] * b[1], y = a[2] * b[0] - a[0] * b[2], z = a[0] * b[1] - a[1] * b[0];
-    out[0] = x;
-    out[1] = y;
-    out[2] = z;
-}
-
-static int unit3(float v[3]) {
-    float n = sqrtf(dot3(v, v));
-    if (!(n > 0)) return 0;
-    v[0] /= n;
-    v[1] /= n;
-    v[2] /= n;
-    return 1;
 }
 
 /* The compact state's steps (spec_replay 3.1): what the network's extrapolation starts from. */
@@ -729,9 +698,9 @@ static int path_pt(int w, PathPt *out) {
     d[0] = b.x - a.x;
     d[1] = b.y - a.y;
     d[2] = b.z - a.z;
-    out->len = sqrtf(dot3(d, d));
+    out->len = sqrtf(v3_dot(d, d));
     memcpy(out->dir, d, sizeof(d));
-    if (!unit3(out->dir)) out->dir[2] = -1.0f;
+    if (!v3_made_unit(out->dir, 0.0f)) out->dir[2] = -1.0f;
     out->n[0] = a.nx;
     out->n[1] = a.ny;
     out->n[2] = a.nz;
@@ -747,8 +716,8 @@ static float path_speed(const PathPt *p) {
     return h.v_prof;
 }
 
-/* The path's velocity at a point (sub_5BFC60), from the waypoint start: back while the point projects before it,
-   forward while past its segment; then the blend of the two central directions times the profile's speeds. */
+/* The path's velocity at a point, from the waypoint start: back while the point projects before it, forward while past
+   its segment; then the blend of the two central directions times the profile's speeds. */
 static int path_velocity(int start, const float pt[3], float out[3]) {
     PathPt w, n, nn, pv;
     float s, t, d[3], d0[3], d1[3], v0, v1;
@@ -756,14 +725,14 @@ static int path_velocity(int start, const float pt[3], float out[3]) {
     out[0] = out[1] = out[2] = 0;
     if (start < 0 || !path_pt(start, &w)) return 0;
     for (k = 0; k < 3; k++) d[k] = pt[k] - w.p[k];
-    s = dot3(d, w.dir);
+    s = v3_dot(d, w.dir);
     while (s < 0 && guard++ < 4096) {
         PathPt b;
         if (w.prev == start || w.prev < 0 || !path_pt(w.prev, &b)) break;
         start = w.prev;
         w = b;
         for (k = 0; k < 3; k++) d[k] = pt[k] - w.p[k];
-        s = dot3(d, w.dir);
+        s = v3_dot(d, w.dir);
     }
     if (s > w.len) {
         do {
@@ -771,7 +740,7 @@ static int path_velocity(int start, const float pt[3], float out[3]) {
             if (!path_pt(w.next, &f)) break;
             w = f;
             for (k = 0; k < 3; k++) d[k] = pt[k] - w.p[k];
-            s = dot3(d, w.dir);
+            s = v3_dot(d, w.dir);
         } while (s > w.len && guard++ < 4096);
     }
     t = w.len > 0 ? s / w.len : 0;
@@ -782,8 +751,8 @@ static int path_velocity(int start, const float pt[3], float out[3]) {
         d1[i] = nn.p[i] - w.p[i];
         d0[i] = n.p[i] - pv.p[i];
     }
-    unit3(d1);
-    unit3(d0);
+    v3_unit(d1, 0.0f);
+    v3_unit(d0, 0.0f);
     v0 = path_speed(&w);
     v1 = path_speed(&n);
     for (i = 0; i < 3; i++) out[i] = d0[i] * v0 + (d1[i] * v1 - d0[i] * v0) * t;
@@ -796,7 +765,7 @@ static int near_wp(const float p[3]) {
     return h.wp;
 }
 
-/* One car at one of the two moments (sub_550860): its predicted origin and the spotter's frame there (columns x, z). */
+/* One car at one of the two moments: its predicted origin and the spotter's frame there (columns x, z). */
 typedef struct Rec {
     const SpotCar *car;
     float pos[2][3], ax[2][3], az[2][3];
@@ -804,7 +773,7 @@ typedef struct Rec {
     unsigned char inside[2], outside[2];
 } Rec;
 
-/* The network's extrapolation of the car's compact state by dt (sub_5C0B30, spec_son 10.7), then its frame. */
+/* The network's extrapolation of the car's compact state by dt (spec_son 10.7), then its frame. */
 static void predict(const SpotCar *c, const float acc_in[3], int k, Rec *r) {
     static const float k_dt[2] = {0.3f, 1.8f};
     float dt = k_dt[k], adt = fabsf(dt);
@@ -831,8 +800,8 @@ static void predict(const SpotCar *c, const float acc_in[3], int k, Rec *r) {
         dv[i] = (d1[i] - d0[i]) / dt;
         n[i] = v[i] - d0[i];
     }
-    vv = dot3(v, v);
-    diff = sqrtf(dot3(n, n) / (vv + 0.01f));
+    vv = v3_dot(v, v);
+    diff = sqrtf(v3_dot(n, n) / (vv + 0.01f));
     kk = g_path_pred - diff;
     if (kk < 0) kk = 0;
     sc = kk * (dt - h);
@@ -845,16 +814,16 @@ static void predict(const SpotCar *c, const float acc_in[3], int k, Rec *r) {
         up[i] = c->rot[3 + i];
         wl[i] = (c->rot[i] * w[0] + c->rot[3 + i] * w[1] + c->rot[6 + i] * w[2]) * rs;
     }
-    nrm = sqrtf(dot3(wl, wl));
+    nrm = sqrtf(v3_dot(wl, wl));
     if (nrm > 0) {
         float ax[3], cr[3], cs = cosf(nrm), sn = sinf(nrm), d;
         for (i = 0; i < 3; i++) ax[i] = wl[i] / nrm;
-        cross3(ax, up, cr);
-        d = dot3(ax, up);
+        v3_cross(cr, ax, up);
+        d = v3_dot(ax, up);
         for (i = 0; i < 3; i++) up[i] = up[i] * cs + cr[i] * sn + ax[i] * d * (1.0f - cs);
     }
-    /* The frame (sub_5506A0): z back along twice the unit velocity plus the nearest point's direction, y the up plus the
-       point's normal. */
+    /* The frame: z back along twice the unit velocity plus the nearest point's direction, y the up plus the point's
+       normal. */
     wp = near_wp(r->pos[k]);
     {
         PathPt pp;
@@ -864,7 +833,7 @@ static void predict(const SpotCar *c, const float acc_in[3], int k, Rec *r) {
             memcpy(wn, pp.n, sizeof(wn));
         }
         memcpy(head, vn, sizeof(head));
-        if (unit3(head)) {
+        if (v3_made_unit(head, 0.0f)) {
             for (i = 0; i < 3; i++) head[i] *= 2.0f;
         }
         for (i = 0; i < 3; i++) {
@@ -873,29 +842,29 @@ static void predict(const SpotCar *c, const float acc_in[3], int k, Rec *r) {
         }
     }
     for (i = 0; i < 3; i++) n[i] = -head[i];
-    if (!unit3(n)) {
+    if (!v3_made_unit(n, 0.0f)) {
         n[0] = n[1] = 0;
         n[2] = -1.0f;
     }
     memcpy(u, usum, sizeof(u));
-    if (!unit3(u)) {
+    if (!v3_made_unit(u, 0.0f)) {
         u[0] = u[2] = 0;
         u[1] = 1.0f;
     }
-    cross3(u, n, x);
-    unit3(x);
-    cross3(x, u, z);
+    v3_cross(x, u, n);
+    v3_unit(x, 0.0f);
+    v3_cross(z, x, u);
     memcpy(r->ax[k], x, sizeof(x));
     memcpy(r->az[k], z, sizeof(z));
 }
 
-/* The gaps of o seen from the player's record s at moment k (sub_550A60); returns the side gap. */
+/* The gaps of o seen from the player's record s at moment k; returns the side gap. */
 static float gaps(const Rec *s, Rec *o, int k, int keep) {
     float d[3], x, z, gz = 0, gx = 0, g;
     int i;
     for (i = 0; i < 3; i++) d[i] = o->pos[k][i] - s->pos[k][i];
-    x = dot3(s->ax[k], d);
-    z = dot3(s->az[k], d);
+    x = v3_dot(s->ax[k], d);
+    z = v3_dot(s->az[k], d);
     if (z >= 0) {
         g = z - s->car->rear - o->car->front;
         if (g >= 0) gz = g;
@@ -975,9 +944,9 @@ static void look(const SpotFrame *f) {
     str_copy(prev, sizeof(prev), g_said);
     g_said[0] = 0;
     if (!pl->present || !f->racing) return;
-    speed2 = dot3(pl->vel, pl->vel);
+    speed2 = v3_dot(pl->vel, pl->vel);
     if (speed2 < 225.0f) return;
-    alig = -dot3(pl->vel, pl->rot + 6) / sqrtf(speed2);
+    alig = -v3_dot(pl->vel, pl->rot + 6) / sqrtf(speed2);
     if (alig < 0.9f) return;
     memset(&me, 0, sizeof(me));
     me.car = pl;
@@ -1003,7 +972,7 @@ static void look(const SpotFrame *f) {
             d[k] = c->pos[k] - pl->pos[k];
             rel[k] = c->vel[k] - pl->vel[k];
         }
-        if (sqrtf(dot3(d, d)) > behind + 30.0f + 0.5f * (sqrtf(dot3(rel, rel)) + plv)) continue;
+        if (sqrtf(v3_dot(d, d)) > behind + 30.0f + 0.5f * (sqrtf(v3_dot(rel, rel)) + plv)) continue;
         memset(o, 0, sizeof(*o));
         o->car = c;
         predict(c, acc, 0, o);

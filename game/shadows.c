@@ -1,15 +1,21 @@
-/* SPDX-License-Identifier: GPL-3.0-or-later */
+/* SPDX-License-Identifier: MPL-2.0 */
+/* Copyright (c) 2026 retromodding90 and the Open-rFactor contributors */
+/* The game's shadows (shadows.h): the scene's casters and the cars' maps made from the sun, kept in pages, and
+   projected on the scene. */
 #include "shadows.h"
 
 #include "common.h"
 #include "display.h"
 #include "glview.h"
+#include "mat4.h"
 #include "port.h"
 #include "prof.h"
+#include "projcam.h"
 #include "settings.h"
 #include "shaders.h"
 #include "spin.h"
 #include "track.h"
+#include "vec3.h"
 
 #include <math.h>
 #include <stdio.h>
@@ -69,12 +75,8 @@ static int g_pool_page[POOL_PAGES]; /* the pool's pages (g_page's), 0: not made 
 
 /* ---- the shadows ---- */
 
-/* The sun's camera of a map (spec_ombres 3.2): right, up, forward, the apex 5 000 m before the centre, the tangent of
-   the half opening, the planes' distances from the apex. */
-typedef struct Cam {
-    float r[3], u[3], f[3], a[3], c[3];
-    float tanh, near_d, far_d, radius;
-} Cam;
+/* The sun's camera of a map (spec_ombres 3.2, cam_make): right, up, forward, the apex 5 000 m before the centre, the
+   tangent of the half opening, the planes' distances from the apex (projcam.h). */
 
 enum { K_FIXED, K_MOVING };
 typedef struct Caster {
@@ -90,7 +92,7 @@ typedef struct Caster {
     Cell use;          /* moving: the cell of this frame */
     int use_side;      /* moving: the game's size of that map (a cache level's, else its own) */
     int use_map;       /* moving: a map this frame (not the blot alone at night) */
-    Cam cam;
+    ProjCam cam;
 } Caster;
 #define CASTERS_MAX 2048
 static Caster *g_cast;
@@ -106,7 +108,7 @@ typedef struct CarShadow {
     Cell use;
     int use_side;
     int use_map;
-    Cam cam;
+    ProjCam cam;
 } CarShadow;
 static CarShadow g_car[GAME_SLOTS + 1];
 static int g_car_n;
@@ -121,7 +123,7 @@ static int g_lv_used[4];
    choice), the receivers it takes, the car's axes for its blot (0: the world's), its distance to the eye squared; the
    caster or the car it comes from. */
 typedef struct Pick {
-    const Cam *cam;
+    const ProjCam *cam;
     const ShadowSpec *spec;
     Cell cell;
     int side, map;
@@ -158,48 +160,6 @@ static struct {
 } g_st;
 
 /* ---- small maths ---- */
-
-static float dot3(const float a[3], const float b[3]) {
-    return a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
-}
-
-static void cross3(const float a[3], const float b[3], float out[3]) {
-    out[0] = a[1] * b[2] - a[2] * b[1];
-    out[1] = a[2] * b[0] - a[0] * b[2];
-    out[2] = a[0] * b[1] - a[1] * b[0];
-}
-
-static int norm3(float v[3]) {
-    float l = sqrtf(dot3(v, v));
-    if (!(l > 1e-8f)) return 0;
-    v[0] /= l;
-    v[1] /= l;
-    v[2] /= l;
-    return 1;
-}
-
-/* GL column-major out = a x b. */
-static void mat_mul(float out[16], const float a[16], const float b[16]) {
-    float t[16];
-    int r, c;
-    for (c = 0; c < 4; c++) {
-        for (r = 0; r < 4; r++) {
-            t[c * 4 + r] = a[r] * b[c * 4] + a[4 + r] * b[c * 4 + 1] + a[8 + r] * b[c * 4 + 2] + a[12 + r] * b[c * 4 + 3];
-        }
-    }
-    memcpy(out, t, sizeof(t));
-}
-
-/* The view's inverse (its 3x3 is orthonormal: the transpose). */
-static void view_inverse(const float v[16], float out[16]) {
-    int i, j;
-    memset(out, 0, 16 * sizeof(float));
-    for (i = 0; i < 3; i++) {
-        for (j = 0; j < 3; j++) out[j * 4 + i] = v[i * 4 + j];
-    }
-    for (i = 0; i < 3; i++) out[12 + i] = -(out[i] * v[12] + out[4 + i] * v[13] + out[8 + i] * v[14]);
-    out[15] = 1.0f;
-}
 
 /* ---- the scene ---- */
 
@@ -403,12 +363,11 @@ static int pool_page(int k, int w, int h) {
         if (g_page[idx].t.h > h) h = g_page[idx].t.h;
     }
     {
-        /* Made at once for what any frame can ask when the maps' side is capped: ~Max Shadows maps of the cap's side
-           (2 048 x 128 on the Vita). Before, it was made 1 024 wide at the first frame of each race and made again
-           2 048 wide at the second: a target, its GXM render target and vitaGL's depth made and destroyed for nothing,
-           and in Vita3K the second making came one frame before the emulator's own OpenGL errors begin (PORTING
-           "Second loading of a track in Vita3K: render targets"). The maps and their places in the row are
-           the same. */
+        /* Made at once for what any frame can ask when the maps' side is capped: ~Max Shadows maps of the cap's side (2
+           048 x 128 on the Vita). Made 1 024 wide at the first frame of each race and again 2 048 wide at the second, a
+           target, its GXM render target and vitaGL's depth would be made and destroyed for nothing, and in Vita3K the
+           second making comes one frame before the emulator's own OpenGL errors begin (PORTING "Second loading of a
+           track in Vita3K: render targets"). The maps and their places in the row are the same. */
         int cap = (int)port_value(PORT_SHADOW_MAP_MAX_SIZE), most = (int)port_value(PORT_MAX_SHADOWS);
         if (cap > 0) {
             int span = most > 0 && most * cap < POOL_WIDTH_MAX ? most * cap : POOL_WIDTH_MAX;
@@ -483,10 +442,10 @@ static Cell cache_take(int i) {
 /* ---- the sun's camera ---- */
 
 /* Looking along d with no roll (the game sets it by a pitch asin(d.y) and a yaw atan2(-d.x, d.z)). */
-static int cam_make(Cam *k, const float centre[3], float radius, const float dir[3]) {
+static int cam_make(ProjCam *k, const float centre[3], float radius, const float dir[3]) {
     float d[3] = {dir[0], dir[1], dir[2]}, h;
     int i;
-    if (!norm3(d) || !(radius > 0.0f)) return 0;
+    if (!v3_made_unit(d, 1e-8f) || !(radius > 0.0f)) return 0;
     memcpy(k->f, d, sizeof(d));
     h = sqrtf(d[0] * d[0] + d[2] * d[2]);
     if (h > 1e-6f) {
@@ -500,9 +459,9 @@ static int cam_make(Cam *k, const float centre[3], float radius, const float dir
         k->u[1] = 0.0f;
         k->u[2] = d[1] < 0.0f ? 1.0f : -1.0f;
     }
-    cross3(k->f, k->u, k->r);
-    norm3(k->r);
-    memcpy(k->c, centre, sizeof(k->c));
+    v3_cross(k->r, k->f, k->u);
+    v3_unit(k->r, 1e-8f);
+    memcpy(k->point, centre, sizeof(k->point));
     for (i = 0; i < 3; i++) k->a[i] = centre[i] - 5000.0f * d[i];
     k->radius = radius;
     k->tanh = 1.3f * radius / 5000.0f;
@@ -511,7 +470,7 @@ static int cam_make(Cam *k, const float centre[3], float radius, const float dir
     return 1;
 }
 
-static void cam_view(const Cam *k, float m[16]) {
+static void cam_view(const ProjCam *k, float m[16]) {
     memset(m, 0, 16 * sizeof(float));
     m[0] = k->r[0];
     m[4] = k->r[1];
@@ -522,37 +481,10 @@ static void cam_view(const Cam *k, float m[16]) {
     m[2] = -k->f[0];
     m[6] = -k->f[1];
     m[10] = -k->f[2];
-    m[12] = -dot3(k->r, k->a);
-    m[13] = -dot3(k->u, k->a);
-    m[14] = dot3(k->f, k->a);
+    m[12] = -v3_dot(k->r, k->a);
+    m[13] = -v3_dot(k->u, k->a);
+    m[14] = v3_dot(k->f, k->a);
     m[15] = 1.0f;
-}
-
-/* The volume's planes, inside where n.p + d >= 0. */
-static void cam_planes(const Cam *k, float pl[6][4]) {
-    float n[3];
-    int i, j;
-    for (j = 0; j < 4; j++) {
-        const float *ax = j < 2 ? k->r : k->u;
-        float s = (j & 1) ? 1.0f : -1.0f;
-        for (i = 0; i < 3; i++) n[i] = k->f[i] * k->tanh + s * ax[i];
-        norm3(n);
-        memcpy(pl[j], n, sizeof(n));
-        pl[j][3] = -dot3(n, k->a);
-    }
-    memcpy(pl[4], k->f, sizeof(float) * 3);
-    pl[4][3] = -(dot3(k->f, k->a) + k->near_d);
-    for (i = 0; i < 3; i++) pl[5][i] = -k->f[i];
-    pl[5][3] = dot3(k->f, k->a) + k->far_d;
-}
-
-static void cam_corners(const Cam *k, float out[8][3]) {
-    int c, i;
-    for (c = 0; c < 8; c++) {
-        float z = (c & 4) ? k->far_d : k->near_d, h = z * k->tanh;
-        float sx = (c & 1) ? h : -h, sy = (c & 2) ? h : -h;
-        for (i = 0; i < 3; i++) out[c][i] = k->a[i] + k->f[i] * z + k->r[i] * sx + k->u[i] * sy;
-    }
 }
 
 /* A point's texture coordinates from a camera: q.x = (sx / 2t) x + (ox + sx / 2) z, q.y = (sy / 2t) y + (oy + sy / 2) z,
@@ -572,10 +504,10 @@ static void cam_texture(const float r[3], const float u[3], const float f[3], co
         w[i * 4 + 1] = row[1][i];
         w[i * 4 + 3] = row[2][i];
     }
-    w[12] = -dot3(row[0], a);
-    w[13] = -dot3(row[1], a);
-    w[15] = -dot3(row[2], a);
-    mat_mul(out, w, inv_view);
+    w[12] = -v3_dot(row[0], a);
+    w[13] = -v3_dot(row[1], a);
+    w[15] = -v3_dot(row[2], a);
+    m4_mul(out, w, inv_view);
 }
 
 /* ---- the frame's sun ---- */
@@ -587,7 +519,7 @@ static void sun_frame(void) {
     memset(&g_sun, 0, sizeof(g_sun));
     if (g_level <= 0 || !track_shadow_env(&e)) return;
     memcpy(d, e.light_dir, sizeof(d));
-    if (!norm3(d)) {
+    if (!v3_made_unit(d, 1e-8f)) {
         d[0] = 0.0f;
         d[1] = -1.0f;
         d[2] = 0.0f;
@@ -639,16 +571,16 @@ static int in_reach(const float c[3], float lod_out, const float eye[3], float b
     return 1;
 }
 
-static int cam_seen(const Cam *k) {
+static int cam_seen(const ProjCam *k) {
     float corners[8][3];
-    cam_corners(k, corners);
+    projcam_corners(k, corners);
     return !track_points_out_of_view(corners, 8);
 }
 
 /* ---- the maps ---- */
 
 /* The cell opened for a map: its view, cleared, no depth, both faces. */
-static void cell_open(const Cell *c, const Cam *k, int *bound_page) {
+static void cell_open(const Cell *c, const ProjCam *k, int *bound_page) {
     static const float clear[4] = {0, 0, 0, 0};
     const Page *p = &g_page[c->page];
     GfxView3D v;
@@ -846,6 +778,46 @@ static int pool_draw(Pick *pick, int n, ShadowsCarDraw draw_car, void *ctx, int 
 
 static unsigned g_targets_epoch; /* gfx_targets_epoch when the fixed maps were last asked again */
 
+/* The fixed maps to make, in the order of the load, within Shadow Updates (all of them at the scene's first
+   frame); one that is not seen waits. With ~Shadow Maps Each Frame only its camera is taken here: its map is
+   drawn by every frame that projects it. The count of maps drawn. */
+static int fixed_maps_update(const float eye[3], float lod_bias, int budget, int *page) {
+    int i, made = 0, count = 0;
+    for (i = 0; i < g_cast_n && (budget < 0 || count < budget); i++) {
+        Caster *k = &g_cast[i];
+        ProjCam cam;
+        float at[3];
+        if (k->kind != K_FIXED) continue;
+        k->off = !track_shadow_caster_pose(k->tc, at);
+        if (k->off || !k->pending) continue;
+        if (!in_reach(k->c, k->spec.lod_out, eye, lod_bias, 0) || !cam_make(&cam, k->c, k->r, g_sun.dir) || !cam_seen(&cam)) continue;
+        if (g_sun.dyn && !k->spec.blot) continue;
+        if ((g_sun.night || g_sun.dyn) && k->spec.blot) {
+            /* The blot alone: only its camera follows. */
+            k->cam = cam;
+            k->pending = 0;
+            continue;
+        }
+        if (!g_pool) {
+            if (k->cell.page < 0) {
+                int side = cell_cap(spec_side(&k->spec));
+                k->cell = cell_take(side, fixed_waiting(side));
+                if (k->cell.page < 0) continue;
+            }
+            cell_open(&k->cell, &cam, page);
+            track_shadow_caster_draw(k->tc, g_light_view);
+            made++;
+            g_st.drawn_maps++;
+        }
+        k->cam = cam;
+        k->drawn = 1;
+        k->pending = 0;
+        count++;
+        g_st.fixed_maps++;
+    }
+    return made;
+}
+
 int shadows_update(const float eye[3], float lod_bias, ShadowsCarDraw draw_car, void *ctx) {
     uint64_t t0 = prof_now();
     int i, made = 0, page = -1, budget, signal;
@@ -870,44 +842,7 @@ int shadows_update(const float eye[3], float lod_bias, ShadowsCarDraw draw_car, 
         g_st.update_us += prof_now() - t0;
         return 0;
     }
-    /* The fixed maps to make, in the order of the load, within Shadow Updates (all of them at the scene's first
-       frame); one that is not seen waits. With ~Shadow Maps Each Frame only its camera is taken here: its map is
-       drawn by every frame that projects it. */
-    if (shadows_fixed_allowed()) {
-        int count = 0;
-        for (i = 0; i < g_cast_n && (budget < 0 || count < budget); i++) {
-            Caster *k = &g_cast[i];
-            Cam cam;
-            float at[3];
-            if (k->kind != K_FIXED) continue;
-            k->off = !track_shadow_caster_pose(k->tc, at);
-            if (k->off || !k->pending) continue;
-            if (!in_reach(k->c, k->spec.lod_out, eye, lod_bias, 0) || !cam_make(&cam, k->c, k->r, g_sun.dir) || !cam_seen(&cam)) continue;
-            if (g_sun.dyn && !k->spec.blot) continue;
-            if ((g_sun.night || g_sun.dyn) && k->spec.blot) {
-                /* The blot alone: only its camera follows. */
-                k->cam = cam;
-                k->pending = 0;
-                continue;
-            }
-            if (!g_pool) {
-                if (k->cell.page < 0) {
-                    int side = cell_cap(spec_side(&k->spec));
-                    k->cell = cell_take(side, fixed_waiting(side));
-                    if (k->cell.page < 0) continue;
-                }
-                cell_open(&k->cell, &cam, &page);
-                track_shadow_caster_draw(k->tc, g_light_view);
-                made++;
-                g_st.drawn_maps++;
-            }
-            k->cam = cam;
-            k->drawn = 1;
-            k->pending = 0;
-            count++;
-            g_st.fixed_maps++;
-        }
-    }
+    if (shadows_fixed_allowed()) made += fixed_maps_update(eye, lod_bias, budget, &page);
     /* The moving maps, at every frame they are seen: the track's moveable casters, then the cars. */
     if (shadows_moving_allowed()) {
         memset(g_lv_used, 0, sizeof(g_lv_used));
@@ -915,7 +850,7 @@ int shadows_update(const float eye[3], float lod_bias, ShadowsCarDraw draw_car, 
             Caster *k = i < g_cast_n ? &g_cast[i] : 0;
             CarShadow *c = k ? 0 : &g_car[i - g_cast_n];
             const ShadowSpec *spec = k ? &k->spec : &c->spec;
-            Cam cam;
+            ProjCam cam;
             Cell cell = {-1, 0, 0};
             float centre[3], radius, d2;
             int side = spec_side(spec), map = !((g_sun.night || g_sun.dyn) && spec->blot);
@@ -1035,13 +970,13 @@ void shadows_count(int track, unsigned draws, unsigned tris) {
 
 static void project(const Pick *pk, const float view[16], const float inv[16]) {
     ShadowProj p;
-    const Cam *k = pk->cam;
+    const ProjCam *k = pk->cam;
     float lw[3];
     int j, has_map = pk->cell.page >= 0, side = 0;
     memset(&p, 0, sizeof(p));
     p.owner_car = pk->owner;
     p.mobile = pk->mobile;
-    cam_planes(k, p.plane);
+    projcam_planes(k, p.plane);
     p.blot = pk->spec->blot != 0;
     p.blot_tex = pk->spec->blot;
     if (has_map) {
@@ -1080,7 +1015,7 @@ static void project(const Pick *pk, const float view[16], const float inv[16]) {
         for (j = 0; j < 3; j++) {
             f[j] = -ay[j];
             u[j] = -az[j];
-            a[j] = k->c[j] + 5000.0f * ay[j];
+            a[j] = k->point[j] + 5000.0f * ay[j];
         }
         cam_texture(ax, u, f, a, k->tanh, 0.5f / w, 0.5f / w, 1.0f, 1.0f, inv, p.sp.amb);
         p.sp.k[1] = 1.0f;
@@ -1091,7 +1026,7 @@ static void project(const Pick *pk, const float view[16], const float inv[16]) {
     for (j = 0; j < 3; j++) lw[j] = -k->f[j];
     for (j = 0; j < 3; j++) p.sp.dir[j] = view[j] * lw[0] + view[4 + j] * lw[1] + view[8 + j] * lw[2];
     p.sp.dir[3] = 1.0f;
-    for (j = 0; j < 3; j++) p.sp.centre[j] = view[j] * k->c[0] + view[4 + j] * k->c[1] + view[8 + j] * k->c[2] + view[12 + j];
+    for (j = 0; j < 3; j++) p.sp.centre[j] = view[j] * k->point[0] + view[4 + j] * k->point[1] + view[8 + j] * k->point[2] + view[12 + j];
     p.sp.centre[3] = k->radius;
     {
         /* Port tool "~Shadow Debug" (rfvita_options.ini, 0): 1 the fixed receivers' tests off, 2 the whole volume
@@ -1146,7 +1081,7 @@ int shadows_view_pass(const float eye[3], const float view[16], float lod_bias) 
         n = collect_picks(eye, lod_bias, pick);
     }
     if (n > 0) {
-        view_inverse(view, inv);
+        m4_view_inverse(inv, view);
         /* The view's planes moved by +0.0004 and +0.01, as the game's pass sets them; depth tested, not written; the
            view's own culling; the scene's fog. */
         glview_projection_planes(glview_scene_near_plane() + 0.0004f, glview_scene_far_plane() + 0.01f, proj);
@@ -1174,7 +1109,7 @@ int shadows_view_pass(const float eye[3], const float view[16], float lod_bias) 
    Its scene has every shadow and the blur, whatever the PLR; no cache, no time of day. spin.c draws the car's casters
    into the map and the receivers with the program; the map, the light's camera and the parameters are made here. */
 static GlTarget g_room_t;
-static Cam g_room_cam;
+static ProjCam g_room_cam;
 static int g_room_ok;
 
 void shadows_room_free(void) {
@@ -1238,7 +1173,7 @@ void shadows_room_end(void) {
 int shadows_room_project(const ShadowSpec *spec, const float view[16], const float ambient[3], const float light[3], const float rot[9],
                          ShadowProj *p) {
     static const float no_fog[4] = {0, 0, 0, 0}, black[3] = {0, 0, 0};
-    const Cam *k = &g_room_cam;
+    const ProjCam *k = &g_room_cam;
     float inv[16], proj[16], w, side = (float)g_room_t.w;
     int ai[3], di[3], j;
     if (!g_room_ok || !g_room_t.tex) return 0;
@@ -1252,8 +1187,8 @@ int shadows_room_project(const ShadowSpec *spec, const float view[16], const flo
     memset(p, 0, sizeof(*p));
     p->owner_car = -1000;
     p->mobile = 1;
-    cam_planes(k, p->plane);
-    view_inverse(view, inv);
+    projcam_planes(k, p->plane);
+    m4_view_inverse(inv, view);
     p->map = g_room_t.tex;
     if (gfx_target_basic_flipped() ^ ((shadows_debug() & 64) != 0)) cam_texture(k->r, k->u, k->f, k->a, k->tanh, 0.0f, 1.0f, 1.0f, -1.0f, inv, p->sp.tex);
     else cam_texture(k->r, k->u, k->f, k->a, k->tanh, 0.0f, 0.0f, 1.0f, 1.0f, inv, p->sp.tex);
@@ -1269,7 +1204,7 @@ int shadows_room_project(const ShadowSpec *spec, const float view[16], const flo
         for (j = 0; j < 3; j++) {
             f[j] = -rot[3 + j];
             u[j] = -rot[6 + j];
-            a[j] = k->c[j] + 5000.0f * rot[3 + j];
+            a[j] = k->point[j] + 5000.0f * rot[3 + j];
         }
         cam_texture(rot, u, f, a, k->tanh, 0.5f / side, 0.5f / side, 1.0f, 1.0f, inv, p->sp.amb);
         p->sp.k[1] = 1.0f;
@@ -1278,7 +1213,7 @@ int shadows_room_project(const ShadowSpec *spec, const float view[16], const flo
     }
     for (j = 0; j < 3; j++) p->sp.dir[j] = -(view[j] * k->f[0] + view[4 + j] * k->f[1] + view[8 + j] * k->f[2]);
     p->sp.dir[3] = 0.0f;
-    for (j = 0; j < 3; j++) p->sp.centre[j] = view[j] * k->c[0] + view[4 + j] * k->c[1] + view[8 + j] * k->c[2] + view[12 + j];
+    for (j = 0; j < 3; j++) p->sp.centre[j] = view[j] * k->point[0] + view[4 + j] * k->point[1] + view[8 + j] * k->point[2] + view[12 + j];
     p->sp.centre[3] = k->radius;
     /* The pass's planes (+0.0004, +0.01), no fog in the showroom. */
     glview_projection_planes(glview_scene_near_plane() + 0.0004f, glview_scene_far_plane() + 0.01f, proj);

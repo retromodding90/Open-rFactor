@@ -1,4 +1,7 @@
-/* SPDX-License-Identifier: GPL-3.0-or-later */
+/* SPDX-License-Identifier: MPL-2.0 */
+/* Copyright (c) 2026 retromodding90 and the Open-rFactor contributors */
+/* The game's frame counter and texture memory gauge (vidstats.h; spec_affichage_restes 5). Written from the spec's
+   prose; the game's routines it follows: docs/specs/exe_map.md. */
 #include "vidstats.h"
 
 #include "display.h"
@@ -11,9 +14,6 @@
 #include <stdlib.h>
 #include <string.h>
 
-/* The game's frame counter and texture memory gauge (vidstats.h; spec_affichage_restes 5). Written from the spec's
-   prose: the sub_ numbers are landmarks only. */
-
 /* The counter's font: ARIAL.TTF 12 points, weight 800, white on black, the characters 32 .. 57 only (flag 0x80000: a
    picture of 256 x 64, a quarter of the 256 x 256 of a font of 20 points at most). */
 #define FONT_POINTS 12
@@ -23,8 +23,8 @@
 #define FONT_H 64
 
 static struct {
-    /* The counter (sub_48D840): made (0 until the first frame of a scene), its mode (0 hidden, 2 the frames a second;
-       1 and 3 exist in the game but nothing chooses them), its frames, its clock, its text, its place. */
+    /* The counter: made (0 until the first frame of a scene), its mode (0 hidden, 2 the frames a second; 1 and 3 exist
+       in the game but nothing chooses them), its frames, its clock, its text, its place. */
     int made, mode, frames;
     uint64_t t0;
     char text[16];
@@ -58,8 +58,8 @@ void vidstats_restart(void) {
     g_vs.e = 0;
 }
 
-/* The counter's mode (sub_48D990): its clock started again, its least and most set back, its frames to 0; mode 2 at
-   x = trunc(Xz + Wz / 1024 x 992) (modes 1 and 3: x 900). Its text stays as it was. */
+/* The counter's mode: its clock started again, its least and most set back, its frames to 0; mode 2 at x = trunc(Xz +
+   Wz / 1024 x 992) (modes 1 and 3: x 900). Its text stays as it was. */
 static void set_mode(int mode) {
     const UiZone *z = display_zone();
     double sx = (double)z->w * 0.0009765625;
@@ -72,9 +72,9 @@ static void set_mode(int mode) {
     else if (mode == 1 || mode == 3) g_vs.x = (int)(sx * 900.0 + (double)z->x);
 }
 
-/* The font's texture (sub_5E2160): each texel of the system's picture of the characters: the background's colour
-   (black) transparent black, the text's colour (white) opaque white, any other (a smoothed edge) its colour with the
-   alpha 0.59 G + 0.30 R + 0.11 B. */
+/* The font's texture: each texel of the system's picture of the characters: the background's colour (black) transparent
+   black, the text's colour (white) opaque white, any other (a smoothed edge) its colour with the alpha 0.59 G + 0.30 R
+   + 0.11 B. */
 static void make_font(void) {
     uint8_t *rgba;
     int i, n;
@@ -102,9 +102,9 @@ static void make_font(void) {
     g_vs.cells.bgrx = 0;
 }
 
-/* The text (sub_5E3FF0 with the place in pixels): each character's cell from (x + 0.5, y + 0.5) of Direct3D 9, the
-   pixels' edge one pixel on in the port, its size times (Wz / 1024, Hz / 768), white; the pen on by trunc(cell's width x
-   Wz / 1024). Characters outside 32 .. 57 draw nothing. */
+/* The text (with the place in pixels): each character's cell from (x + 0.5, y + 0.5) of Direct3D 9, the pixels' edge
+   one pixel on in the port, its size times (Wz / 1024, Hz / 768), white; the pen on by trunc(cell's width x Wz / 1024).
+   Characters outside 32 .. 57 draw nothing. */
 static void draw_text(const char *s, int x, int y) {
     const UiZone *z = display_zone();
     float sx = (float)z->w * 0.0009765625f, sy = (float)z->h * 0.0013020834f;
@@ -125,12 +125,12 @@ static void draw_text(const char *s, int x, int y) {
     }
 }
 
-/* The gauge (sub_602890, sub_5FF5E0): four rectangles cleared on the screen W x H from its origin, with the place's
-   fractions 0.004 and 0.005: black (trunc(0.004 W), trunc(0.005 H), trunc(0.0834 W), trunc(0.02 H)), white (trunc(0.006
-   W), trunc(0.007 H), trunc(0.08 W), trunc(0.01 H)), the bar over the white one's height from its left, trunc(m / m0 x
-   0.08 x W) long, green while the engine never emptied its textures (the port never does: yellow after one, red after
-   two in the game), and red (left of the white, trunc(0.0178 H), its width, trunc(0.004 H)) when a texture or a buffer
-   was made since the last frame. Single floats times doubles, truncated toward zero. */
+/* The gauge: four rectangles cleared on the screen W x H from its origin, with the place's fractions 0.004 and 0.005:
+   black (trunc(0.004 W), trunc(0.005 H), trunc(0.0834 W), trunc(0.02 H)), white (trunc(0.006 W), trunc(0.007 H),
+   trunc(0.08 W), trunc(0.01 H)), the bar over the white one's height from its left, trunc(m / m0 x 0.08 x W) long,
+   green while the engine never emptied its textures (the port never does: yellow after one, red after two in the game),
+   and red (left of the white, trunc(0.0178 H), its width, trunc(0.004 H)) when a texture or a buffer was made since the
+   last frame. Single floats times doubles, truncated toward zero. */
 static void gauge(void) {
     double w = display_screen_w(), h = display_screen_h();
     double fx = (double)0.004f, fy = (double)0.005f;
@@ -170,7 +170,7 @@ void vidstats_frame(void) {
         }
     }
     g_vs.was_f = down[0x21];
-    /* The counter (sub_48DA40): a frame more; at a second or more, the frames kept (and, shown, written), counted again. */
+    /* The counter: a frame more; at a second or more, the frames kept (and, shown, written), counted again. */
     if (g_vs.made) {
         g_vs.frames++;
         if ((float)(thread_now_us() - g_vs.t0) * 1e-6f >= 1.0f) {

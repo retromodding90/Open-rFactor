@@ -1,4 +1,7 @@
-/* SPDX-License-Identifier: GPL-3.0-or-later */
+/* SPDX-License-Identifier: MPL-2.0 */
+/* Copyright (c) 2026 retromodding90 and the Open-rFactor contributors */
+/* The game's sound files (sndfmt.c): WAV samples as interleaved 16-bit PCM, the .sfx files' entries and the sound
+   scripts. */
 #pragma once
 
 #include <stddef.h>
@@ -81,10 +84,6 @@ typedef struct Sfx {
 void sfx_defaults(Sfx *sfx);
 /* Parses on top of what sfx already holds: the game reads default.sfx first and the car's file over it. */
 void sfx_parse(Sfx *sfx, const char *text);
-/* Copies every sample key the car file left empty from base, except engine layers and their RPM tables. */
-void sfx_fill_missing(Sfx *sfx, const Sfx *base);
-/* Engine layers without a complete RPM table get ranges spread evenly over idle..max. */
-void sfx_infer_rpm(Sfx *sfx, float idle_rpm, float max_rpm);
 
 /* The game's script files (the commentary script, spotter.c): Key=Value pairs with nested { } blocks. */
 typedef struct ScriptNode {

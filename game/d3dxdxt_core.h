@@ -1,4 +1,5 @@
-/* SPDX-License-Identifier: GPL-3.0-or-later AND MIT */
+/* SPDX-License-Identifier: MPL-2.0 AND MIT */
+/* Copyright (c) 2026 retromodding90 and the Open-rFactor contributors */
 /* Parts derived from DirectXTex (BC.cpp; Copyright (c) Microsoft Corporation, MIT licence): THIRD_PARTY_NOTICES.md. */
 /* The body of d3dxdxt.c's encoder, compiled twice (no include guard): ENC(name) names a function of this copy; zadd,
    zsub, zmul, zdiv and zq are the operations of the loops that convert (rounding toward zero), RZ_ON / RZ_OFF bracket
@@ -127,8 +128,6 @@ static C3 ENC(lerp)(C3 a, C3 b, float s) {
     return o;
 }
 
-static void ENC(put16)(uint8_t *o, unsigned v) { o[0] = (uint8_t)v, o[1] = (uint8_t)(v >> 8); }
-
 /* The colour block (8 bytes); key: DXT1, texels with an alpha under 0.5 are transparent black (three colours). */
 static void ENC(colour_block)(uint8_t *out, const float px[16][4], int key) {
     int steps = 4, i, nkey = 0;
@@ -160,7 +159,7 @@ static void ENC(colour_block)(uint8_t *out, const float px[16][4], int key) {
     cd.r = nmul(b.r, LUMINV.r), cd.g = nmul(b.g, LUMINV.g), cd.b = nmul(b.b, LUMINV.b);
     wa = ENC(enc565)(cc), wb = ENC(enc565)(cd);
     if (steps == 4 && wa == wb) {
-        ENC(put16)(out, wa), ENC(put16)(out + 2, wb);
+        write_le16(out, wa), write_le16(out + 2, wb);
         memset(out + 4, 0, 4);
         return;
     }
@@ -168,10 +167,10 @@ static void ENC(colour_block)(uint8_t *out, const float px[16][4], int key) {
     a.r = nmul(cc.r, LUM.r), a.g = nmul(cc.g, LUM.g), a.b = nmul(cc.b, LUM.b);
     b.r = nmul(cd.r, LUM.r), b.g = nmul(cd.g, LUM.g), b.b = nmul(cd.b, LUM.b);
     if ((steps == 3) == (wa <= wb)) {
-        ENC(put16)(out, wa), ENC(put16)(out + 2, wb);
+        write_le16(out, wa), write_le16(out + 2, wb);
         st[0] = a, st[1] = b;
     } else {
-        ENC(put16)(out, wb), ENC(put16)(out + 2, wa);
+        write_le16(out, wb), write_le16(out + 2, wa);
         st[0] = b, st[1] = a;
     }
     if (steps == 3) {

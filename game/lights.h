@@ -1,8 +1,5 @@
-/* SPDX-License-Identifier: GPL-3.0-or-later */
-#pragma once
-
-#include "gfx.h"
-
+/* SPDX-License-Identifier: MPL-2.0 */
+/* Copyright (c) 2026 retromodding90 and the Open-rFactor contributors */
 /*
  * The headlights' beams (spec_phares.md §6; PORTING "Headlights (the game's rule)").
  *
@@ -14,10 +11,19 @@
  * fog, depth tested with the view's planes moved by +0.0008 / +0.01. Per view, at most Max Headlights beams, the nearest
  * to the camera first, the watched car's always kept; in the rear view only with the driving and onboard cameras.
  *
- * race.c gives the cars of the frame (lights_frame_begin, lights_car) while it prepares the views; track.c runs the
- * pass at the end of each 3D view (lights_view_pass), the receivers drawn by track_project (the track's lots and
+ * race.c gives the cars of the frame (lights_frame_begin, lights_car) while it prepares the views; track_draw.c runs
+ * the pass at the end of each 3D view (lights_view_pass), the receivers drawn by track_project (the track's lots and
  * moveable objects) and spin_project (the cars' parts drawn in that view).
  */
+#pragma once
+
+#include "gfx.h"
+
+/* The luminance of a linear RGB colour (Rec. 709's weights): the measure of the natural light (lights.c), of the sky's
+   light (sky.c) and of the scene's light (track.c). */
+static inline float light_luminance(const float rgb[3]) {
+    return 0.2126f * rgb[0] + 0.7152f * rgb[1] + 0.0722f * rgb[2];
+}
 
 /* A beam as the receivers see it in the view being drawn. */
 typedef struct LightsBeam {
@@ -42,8 +48,8 @@ typedef struct LightsBeam {
    triangles they were found from, 0 none. stencil: ~Beam Light's smooth copy of the projected picture (its brightness
    low-passed over a compression block and held to 1 from 0.3 up, with mips; PORTING "Headlight beams as light (port
    choice)"), 0 none. colour: the lamps' colour (~Beam Colour From The Mod: its projector picture's when the mod tinted
-   it, else the warm white; spin.c beam_colour), 0 when not read. fixed: -1 the headlights switch it (the car has both
-   head lamp instances, HLIGHTDS and HLIGHTPS); else its Active= for good, 1 on, 0 off (spec_phares 6.1). */
+   it, else the warm white; spin_projectors.c beam_colour), 0 when not read. fixed: -1 the headlights switch it (the car
+   has both head lamp instances, HLIGHTDS and HLIGHTPS); else its Active= for good, 1 on, 0 off (spec_phares 6.1). */
 typedef struct LightsProjector {
     int valid;
     float pos[3], dir[3];
@@ -139,10 +145,11 @@ void lights_receiver_blend(const LightsBeam *lb, int blended);
    bottom), each with the camera its pass drew it with: nothing without ~Beam In Air, a beam of the main view, a
    depth's copy or enough light. */
 void lights_air_draw(int views, const float *rect);
-/* The program's text of the beams in the air (sky.c sky_program_text part 6, GfxProgFeat.sky 6). */
+/* The program's text of the beams in the air (sky_program.c sky_program_text part 6, GfxProgFeat.sky 6). */
 size_t lights_air_text(char *out, size_t cap);
-/* The main view's picture k of `views` (the frame's last pictures, in the order drawn: race.c main_views): the eye, the
-   view matrix and the projection its pass drew it with; 0 when the frame has not that many (sky.c sky_post_frame). */
+/* The main view's picture k of `views` (the frame's last pictures, in the order drawn: race_draw.c main_views): the
+   eye, the view matrix and the projection its pass drew it with; 0 when the frame has not that many (sky.c
+   sky_post_frame). */
 int lights_view_camera(int views, int k, float eye[3], float view[16], float proj[16]);
 /* The natural light the scene is lit by (lux: the hour's under the weather, as the beams' exposure finds it), *adapt
    the game's law's power (0 none); the clear day's (the GDB's full day). */

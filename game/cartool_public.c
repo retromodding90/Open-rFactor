@@ -1,7 +1,8 @@
-/* SPDX-License-Identifier: GPL-3.0-or-later */
+/* SPDX-License-Identifier: MPL-2.0 */
+/* Copyright (c) 2026 retromodding90 and the Open-rFactor contributors */
 /* Car Tool's public piece (cartool.h; docs/CAR_TOOL.md; PORTING "Car Tool (the port's own)"): Car Tool is a closed
    program of Open-rFactor's releases, cartool.exe beside rfpc.exe, opened by the launcher's Tools page (the author's
-   decision of 5 December 2026). rfpc.exe and the Vita link this file instead of Car Tool's own (cmake/sources.cmake,
+   decision). rfpc.exe and the Vita link this file instead of Car Tool's own (cmake/sources.cmake,
    RFV_SOURCES_CARTOOL_PUBLIC): the interface main.c calls, with Car Tool absent. +cartool, +wipertool and the test word
    wtscript= say so once in the log, and the game goes on as without them. */
 #include "cartool.h"

@@ -169,18 +169,18 @@ Changed by the port (each a port choice, reasoned in its step):
 | Library | Licence | Size (approx.) | For | Notes |
 |---|---|---|---|---|
 | Juliusz Chroboczek's `dht` | MIT | one C file of about 3,000 lines | step 4: the BitTorrent DHT | first named by the plan; used by Transmission; not taken (below): the port's own node, `game/netdht.c` |
-| The port's own DHT node (`game/netdht.c`) | GPL-3.0 (ours) | about 1,250 lines | step 4: the BitTorrent DHT | taken (1 December 2026): BEP 5's four queries, BEP 42's identifier made from the public address, the routing table, the lookups, the tokens, the stored addresses; its reader written to the protocol's rules (a fixed table of bencoded values, nothing allocated from a message) and fuzzed as a whole node; `plat.h`'s addresses only, no socket and no `struct sockaddr` in common code (jech's library takes the system's socket structures and calls the user's `sendto`; its parser is the hand-written `memmem` kind that had out-of-bounds faults); the same code for the Vita and Android; both families since 1 December 2026 (BEP 32: one node per family on one socket, siblings) |
+| The port's own DHT node (`game/netdht.c`) | MPL-2.0 (ours) | about 1,250 lines | step 4: the BitTorrent DHT | taken (1 December 2026): BEP 5's four queries, BEP 42's identifier made from the public address, the routing table, the lookups, the tokens, the stored addresses; its reader written to the protocol's rules (a fixed table of bencoded values, nothing allocated from a message) and fuzzed as a whole node; `plat.h`'s addresses only, no socket and no `struct sockaddr` in common code (jech's library takes the system's socket structures and calls the user's `sendto`; its parser is the hand-written `memmem` kind that had out-of-bounds faults); the same code for the Vita and Android; both families since 1 December 2026 (BEP 32: one node per family on one socket, siblings) |
 | ENet | MIT | about 6,000 lines of C | step 2: reliable and ordered messages over UDP | mature, small; but its own packet format and limits, and a second header to fuzz |
-| The port's own reliable layer over UDP | GPL-3.0 (ours) | a few hundred lines | step 2: the same | one header, one parser, the bounds we choose; proposed (below) |
+| The port's own reliable layer over UDP | MPL-2.0 (ours) | a few hundred lines | step 2: the same | one header, one parser, the bounds we choose; proposed (below) |
 | Monocypher | CC0-1.0 or BSD-2-Clause | one C file of about 3,000 lines | steps 3 and 5: X25519 key exchange, XChaCha20-Poly1305, BLAKE2b, Argon2, Ed25519 signatures | small, portable C99, no allocation, audited (2020); proposed |
 | libsodium | ISC | far larger, its own build | the same | broader and also audited; heavier to build on the Vita and Android |
 | A portable SHA-256 | public domain or our own | about 200 lines | step 3: manifests | the PC already has one through Windows' BCrypt (`orf_sha256`), not available on the Vita and Android; checked against FIPS 180-4's vectors |
 | miniupnpc, libnatpmp | BSD-3-Clause | small C libraries | step 4: opening a port on the player's own router (UPnP IGD, NAT-PMP / PCP) | not taken: their sockets block and are the system's (no `plat.h`, no Vita), miniupnpc's discovery multicasts to the whole LAN; the port's own `game/netgate.c` (below) |
-| The port's own router client (`game/netgate.c`) | GPL-3.0 (ours) | about 900 lines | step 4: the same | taken: PCP's MAP (asked again with no preference for the public port), NAT-PMP's mapping, UPnP IGD's SSDP (sent to the gateway's own address), its description and SOAP over `plat.h`'s TCP (v2's AddAnyPortMapping, the table read back), never blocking, one step a frame; only the default gateway asked, every answer bounded and fuzzed |
+| The port's own router client (`game/netgate.c`) | MPL-2.0 (ours) | about 900 lines | step 4: the same | taken: PCP's MAP (asked again with no preference for the public port), NAT-PMP's mapping, UPnP IGD's SSDP (sent to the gateway's own address), its description and SOAP over `plat.h`'s TCP (v2's AddAnyPortMapping, the table read back), never blocking, one step a frame; only the default gateway asked, every answer bounded and fuzzed |
 | libtorrent-rasterbar | BSD-3-Clause | large C++ | later: mods by BitTorrent | only if the simple transfer of step 3 is not enough; a big attack surface |
 | libFuzzer / AFL++ | Apache-2.0 (tools, not shipped) | — | every step: fuzzing | a Linux CI job with clang; zig cc for the shipped builds |
 
-All are compatible with the project's GPL-3.0-or-later; each one added gets its notice in `licenses/` and its row in
+All are compatible with the project's MPL-2.0; each one added gets its notice in `licenses/` and its row in
 `THIRD_PARTY_NOTICES.md` (`cmake/notices.cmake`), at a fixed version with its SHA-256, vendored like `game/third_party`.
 
 **Taken**: the port's own reliable layer over UDP (one format, one parser to fuzz, the game's rates kept exactly),
@@ -279,7 +279,7 @@ this step: the password's answer below is a keyed hash, the encrypted channel co
 
 The code: `game/net.c` (the session), `game/netproto.c` (the messages' readers and writers), `game/netrel.c` (the
 reliable layer), `game/nethash.c` (SHA-256, SipHash-2-4), `game/netcar.c` (the remote cars' extrapolation and springs),
-the remote cars of `game/ai.c` (`ai_set_remote`), `plat.h`'s network and its PC implementation
+the remote cars of `game/ai_tick.c` (`ai_set_remote`), `plat.h`'s network and its PC implementation
 (`platforms/pc/src/platform/plat_pc_net.c`); the tools `tools/netfuzz/` (fuzz targets), `tools/netsim.py` (the loss
 and latency simulator), `tools/netgap.py` (the gaps). The manual's section "Multiplayer (step 2)" describes each piece
 and how it was tried; the PC manual's "The network (multiplayer)" the sockets, the ports and Windows' firewall.
@@ -717,10 +717,11 @@ code; what follows is what the port does now.
   its last byte comes, the whole file's SHA-256 on the way (never read again), the layout and the rules once more on the
   whole file, and only then gives it its name (an older one of that name kept until then; since protocol 21 never
   over the player's own, "Same name, other content").
-- **Never send what the client has**: every zip of the client's `Mods` is mapped the same way (from the join on, by a
-  thread, through the cache of the maps); a piece with the same count and SHA-256 in any of them (the older one of that
-  name, another version, another name) or in the part a download that stopped kept is taken from there; only the rest
-  comes from the server.
+- **Never send what the client has**: every zip of the client's `Mods` is mapped the same way (by a thread, through the
+  cache of the maps; since 7 December 2026 once the maps of the archives to download are here, and of a zip without a
+  map in the cache only its members of a compressed size the server's archives have: "The wait before the box",
+  below); a piece with the same count and SHA-256 in any of them (the older one of that name, another version, another
+  name) or in the part a download that stopped kept is taken from there; only the rest comes from the server.
 - **An archive with a program**, or whose layout does not pass: its items' files go one by one as in step 3 (the allowed
   types only, one zip per item, a zip's deflated members as the server's archive holds them, never compressed again), and
   the box says why. A mod installed as folders on the server: the same, item by item.
@@ -773,7 +774,7 @@ and 1 h 10 min.
 ### Mods folder only: what a host offers (3 December 2026)
 
 The user's wish of 3 December 2026: only the mods of the `Mods` folder count, "offline as online, the dedicated server
-too"; rFactor's own content stays (port choice `~Mods Folder Only`, PC 1, Vita 1; the manual's "Mods folder only (port
+too"; rFactor's own content stays (`PORT_MODS_FOLDER_ONLY`, PC 1, Vita 1, without a switch since 8 December 2026; the manual's "Mods folder only (port
 choice)"). Nothing of the multiplayer handles it: the filter is in the file layer every reader goes through
 (`modfs.c`), so the session reads the same catalogue as the menus.
 - **A host offers only that catalogue**: its series, its track and its field's cars are rFactor's own or an archive's
@@ -860,6 +861,13 @@ account", made the rule, with its fingerprint beside it, since two `C1.zip` can 
   read by the game and off the list: its reader has no fuzz target yet, so it is not added (remaining).
 - **Protocol 21**: a client of protocol 20 lists the server under its own name and cannot join it, as between any two
   versions.
+- **The categories of `Mods`** (10 December 2026; `docs/MODS.md`, "The categories of the Mods folder"): the player's
+  own archive of the server's name is found at the top of `Mods` or in `Mods/Series` or `Mods/Locations`
+  (`modfs_find_archive`, the first place that has the name), and is the one compared and read for the session
+  (`netdl_client.c` `client_want`: its path under `Mods`, `Series/C1.zip`, kept in `CArc.own`); a download's copy goes
+  where it went (`Mods/<name>` when no place has that name, else `Mods/Servers/...`). The server's index lists the zips
+  of every place. A server sends names, never paths: the protocol is unchanged, and a server and a client of before
+  play together.
 
 How it was tried (5 December 2026, on the loopback: a dedicated server and one client, two copies marked by the
 installer, the user's C1 copied, the other C1 made of Brianza_JR's files under `C1/C1/`; each load of a track logs its
@@ -948,12 +956,69 @@ same name that cannot be sent whole play together, and nobody on track downloads
   134 members were the same both ways (read from the player's archive); the program and the `Thumbs.db` never left the
   server. Not tried: a host migration with such an archive (three programs at once).
 
+#### The wait before the box (7 December 2026)
+
+The real trial of 5 December 2026 (about 21:35, two PCs): the tester never joined the user's dedicated server (the track
+C1 Outer, protocol 22). The server accepted him, made the map of `C1_outer.zip` (412 MiB, missing on his side: sent
+whole) and the manifest of the 56 members of `rFactor SSTR.zip` that differed (30.2 MiB, one part), then nothing more
+went either way: his client never showed its box, nothing on his screen said what it waited for, and he left after 20
+to 60 s, eleven times. The manual's "Multiplayer: same name, other content" describes the code.
+
+- **The cause, on the client**: an archive sent whole takes its pieces from the player's own zips first ("Never send
+  what the client has", above), and the box waited for that index. The index hashed each zip of the player's `Mods`
+  whole, from the join on: the tester's `rFactor SSTR.zip` is 47,911 MiB, minutes of SHA-256 before the box, and a join
+  left before the end saved no map in the cache, so the next join began again from the start. Reproduced on the
+  loopback with `main`: the client's archive of the server's name had one stored member of 24 GiB more, the server's
+  track was missing here; the server sent the map and the directory, the client then logged nothing and showed no box
+  in 45 s. Waited for, its index took 134.3 s, and the box came then.
+- **The fix**: a piece of the server's archive is a member's local header or a slice of its data from its first byte,
+  so a member of the player's gives one only when its compressed size is the same (a member that grew at its end
+  could give its first slices: given up, they come from the server). The client now waits for the maps of the
+  archives it downloads, gathers their members' compressed sizes, and of each of its zips reads only the members of
+  those sizes (their local headers and data hashed, nothing else); a zip whose whole map is in the cache of the maps is
+  read from there, as before. In the same trial the index took 0.0 s (30 pieces of the 22 sizes, 0.0 MiB read), the box
+  came at once, and the track (108.4 MiB) and the 16 members (2.0 MiB) came in 1.4 s.
+- **The waiting line**: from the server's acceptance until the box, the download's band says what the join waits for:
+  "Preparing the download: waiting for the server's list of files...", "...the list of the files of rFactor SSTR.zip
+  on the server...", "...the list of the pieces of C1_outer.zip...", "...the server prepares rFactor SSTR.zip...",
+  "...comparing with this machine's archives (1 of 3)..." (the port's texts in the game's languages), under a theme
+  too.
+- **A server that stops sending**: nothing of the server's files for 30 s before the box, or for 60 s during the
+  download, ends the join on JOIN FAILURE PAGE with the reason: "The server stopped sending its files: nothing came for
+  30 s." or "The server stopped sending C1_outer.zip: nothing came for 60 s.", and nothing more is asked of it. Before,
+  the join went on without the files after 30 s, and the download waited 60 s more for each file still to come. The
+  time this machine spends on its own index does not count.
+- **The box under a theme**: the seven themes draw the box (`ui.download`) and answer it with the mouse; its keys now
+  answer it under each of them: Enter and the pad's Start download, Escape and the pad's Circle refuse (a theme that
+  leaves them to the port, as `desk` and `timing` do: Enter and Escape with `~MP Box Keys`, as the box without a theme),
+  never the page under the box or the EXIT button. Before, four themes took Enter and Escape without answering, and two
+  let Start reach EXIT and Escape the page under the box.
+- **Protocol 22 and the network's identity (7a2ec07c) unchanged**: nothing that travels changed; a server of `main`
+  serves this client (below).
+- **Tried** (7 December 2026, 127.0.0.1 only; `captures/mp_download_stall/` outside the repository): two unmarked
+  roots of rFactor 1's own content, a server and a client; a mod made of the F1 2000 series, `MPDiff.zip`, in two
+  versions of one name, both with a program (A, 211 members, 71.3 MiB; B without one car, with 3 members changed and 2
+  added), and a large B with one stored member of 24 GiB more (a sparse file); the Bryce Canyon track (108.4 MiB) on
+  the server alone, sent whole; for several archives, the series alone (sent whole) and two archives of the same name
+  on each side.
+
+| Trial | `main` | This change |
+|---|---|---|
+| Server A and the track; client the large B | no box in 45 s, the log silent after the directory's comparison; waited for: its index 134.3 s, then the box | its index 0.0 s (30 pieces, 0.0 MiB read), the box at once; 108.4 MiB and 16 members (2.0 MiB) in 1.4 s; on track |
+| The same, a server of `main` | | the same: the box at once, 110.4 MiB in 0.6 s, on track |
+| Server A and the track; client B | its index 0.3 s, the box | the box at once; 110.4 MiB in 0.6 s, 5 of its members hidden, on track; joined again: nothing downloaded, on track |
+| Server B and the track; client A | | the box at once; 108.4 MiB and 5 members (0.0 MiB) in 0.6 s, 16 of its members hidden, on track; joined again: nothing downloaded |
+| Two archives sent whole (the series, 57.2 MiB, and the track) and two of the same name (14 members, 2.0 MiB; 1 member) | | one box of four lines, 167.6 MiB in 1.0 s, on track; joined again: nothing downloaded |
+| A server that stops after its offer (`mpdlbad=4`) | | the waiting lines (the directory, the map, "the server prepares MPDiff.zip"), then JOIN FAILURE PAGE: "The server stopped sending its files: nothing came for 30 s." |
+| A server that stops the track's pieces halfway (`mpdlbad=5`) | | JOIN FAILURE PAGE after 60 s: "The server stopped sending Bryce_Canyon_v2.0_for_rFactor_by_KittX.z: nothing came for 60 s." (the members' part not asked) |
+| The box without a theme and under the seven themes (`mpdlprobe`) | | drawn under each (a picture of each); the six answers as pressed (the mouse, Enter, Start: Download; the mouse, Escape, Circle: Refuse), then refused: "Joining needs the server's Bryce_Canyon_v2.0_for_rFactor_by_KittX.z." |
+
 ### The servers' copies cleaned (5 December 2026)
 
 The author's request of 5 December 2026: the copies of `Mods/Servers` (above) were never deleted, so a player who joins
 many servers would keep every archive he was ever sent (the user's `C1.zip` alone: 412.1 MiB). Now each copy has a note
 beside it, and the game deletes the copies it no longer needs. The note: `game/srvnote.c`; the rules: `game/srvcopy.c`;
-the launcher's line and button: `platforms/pc/launcher/mods.c`. The protocol is unchanged (21).
+the launcher's line and button: `platforms/pc/launcher/mods_servers.c`. The protocol is unchanged (21).
 
 - **Each copy has its note.** When a download makes a copy (an archive whole, `Servers/<16 hex>/<name>`, or an item's
   files that differ, `Servers/<the download's key>/<item> (downloaded).zip`), the game writes `copy.ini` in its folder:
@@ -1611,16 +1676,16 @@ file by file, is `spec_multijoueur` §7.2 (read in `rFactor Dedicated.exe`: `sub
   when it is missing), its `Multiplayer.ini`, its `Dedicated<rFm>.ini` and its `rfvita_options.ini` (the port's network
   choices for that server only), no longer the player's first profile (`game/apps.c` `apps_profile_want`,
   `game/main.c`). The list's `[SETTINGS]` `MaxClients=` is the room (`game/netded.c`, `net.c`); its AI drive the
-  classes the server allows (`MULTI Allowed Vehicles`, the career's `MultiPlayerFilter`: `apps.c` `pool_fill`); every
+  classes the server allows (`MULTI Allowed Vehicles`, the career's `MultiPlayerFilter`: `apps_field.c` `pool_fill`); every
   server's practice 1, qualifying and warm-up take `Multiplayer.ini`'s lengths and qualifying's laps (`Practice 1
   Time`, `Qualifying Time`, `Warmup Time`, `Qualifying Laps`; `race.c` `build_sessions`, `spec_seances` §3.1).
 - **The page** (`platforms/pc/launcher/dedicated.c`; `docs/PORTING_PC.md` §61.2): every key of §7.2 with the game's
   values, bounds and defaults, in the files above, a line changed in place; the series from the copy and its `Mods`
-  archives (`~Mods Folder Only` applied), its classes, its circuits chosen and ordered; Start (no window) and Stop; its
+  archives (the mods installed loose left out), its classes, its circuits chosen and ordered; Start (no window) and Stop; its
   state, its drivers and its log; the administrator's next session, restarts, an AI added, a driver kicked, a message.
 - **The channel** between the page and the running server is two files of its run folder (`dedicated.status` written
   each second, `dedicated.cmd` taken each second as its administrator's chat line: `main.c` `ded_channel`): nothing is
-  opened on the network for it, and the commands are the ones an administrator already has (`net.c` `command_host`).
+  opened on the network for it, and the commands are the ones an administrator already has (`net_admin.c` `command_host`).
 - **Left**: a client's own car checked against the classes allowed (the AI's are); the running page's "Go To Next
   Race" and "Ban" (the votes have them); `~Host Migration` is not on the page (a dedicated server has no host to
   replace).
@@ -1760,7 +1825,7 @@ cars jumped on the client, and the remote cars had neither their smoke and spark
 ### Step 5: no migration on a dedicated server (3 December 2026)
 
 The author's rule of 3 December 2026: "the migration is useful only for the servers made from the game, not from the
-dedicated one", and, the same day, "no, we never migrate to a dedicated server". The code: `game/net.c`'s `mg_on`, the
+dedicated one", and, the same day, "no, we never migrate to a dedicated server". The code: `game/net_migrate.c`'s `mg_on`, the
 gate of every piece of the server that moves.
 - **A server of the dedicated program** (`rfpc --Headless 1 +dedicated`, the launcher's "Dedicated server") names no
   backup, sends no state and never passes itself on; a client of a server whose information carries the dedicated bit
@@ -1783,7 +1848,7 @@ Two machines, a host and its only client: the client is the backup, and no other
 is gone or its own line is cut. After 10 s of silence it takes the server over (`MG_SURE`), and when only its own line
 was cut, two servers run: the host's, its AI holding the client's car (`~MP Car Hold`), and the backup's, its AI holding
 the host's. The rule now: **the first server goes on**; the other one closes and its machine joins the first again
-(`game/net.c`, "step 5's rest: the two machines' return"; protocol 16).
+(`game/net_migrate.c`, "step 5's rest: the two machines' return"; protocol 16).
 - **Who asks.** Only a server a backup took over alone (no client said the server was gone, the server never said so:
   `mg_backup_frame`) keeps the first server's address, its session identifier, the key that signed the session
   (`SESSION`'s session key) and the epoch, and asks that address each 2 s for 10 minutes whether the session is still
@@ -1822,7 +1887,7 @@ The game's host of a server opened from the game is a node like the others (`spe
 slot as a participant's; Driver Hot Swap (`sub_461870`: `Allow Hotswaps`, a car of more than one driver under the
 player's control), the swap (`sub_528670`, `sub_528A10`, `sub_52D580`), the pit menu's DRIVER line (`sub_560670`) and
 Passenger Select (`sub_52AE90`) test nothing of the host. The port's server kept its own car out of the swaps since step
-2 (its slot 0 always the host's). Now, on a player's server (`game/net.c`, "passengers and driver swaps"):
+2 (its slot 0 always the host's). Now, on a player's server (`game/net_swap.c`, "passengers and driver swaps"):
 - **A spectator rides the host's car** as any participant's ("You are now riding with: <host>", "is now riding with
   you."); the host's pit menu's DRIVER line lists him (`host_own_drivers`, as a client's car lists its riders).
 - **The host hands it over**: his Driver Hot Swap (the server's `Allow Hotswaps`, his own `Driver Hotswap Delay`) or the
@@ -1933,7 +1998,7 @@ it is given as a program, not as sources. The launcher (`Open-rFactor.exe`) and 
   | Piece | Where | Why |
   |---|---|---|
   | The program: its start without a player and its profile (`+profile`), its pace at `Dedicated Target Rate`, the circuit loaded then the server opened, its end, the watcher of `dedicated.stop`, the launcher's channel (`dedicated.status`, `dedicated.cmd`), its window's state and buttons | closed, `game/dedicated.c` (until then `main.c`'s "Step 5: the dedicated server") | only the dedicated program runs them |
-  | The circuit list, the pause without players, the automatic advance from session to session and from circuit to circuit, the votes (their call, their cast, their tick, their actions), `/shutdownserver`, the window's Boot, Ban, Add AI, restarts and next session, the ban list's line | closed, `game/dedicated_server.c` (until then `net.c`'s "the dedicated server") | the game offers votes on a dedicated server only ("Voting not available on non-dedicated servers", `spec_multijoueur` §5.2); a server of the game advances by its host (`net.c` `host_auto_advance`, public) |
+  | The circuit list, the pause without players, the automatic advance from session to session and from circuit to circuit, the votes (their call, their cast, their tick, their actions), `/shutdownserver`, the window's Boot, Ban, Add AI, restarts and next session, the ban list's line | closed, `game/dedicated_server.c` (until then `net.c`'s "the dedicated server") | the game offers votes on a dedicated server only ("Voting not available on non-dedicated servers", `spec_multijoueur` §5.2); a server of the game advances by its host (`net_race.c` `host_auto_advance`, public) |
   | The rules that need no session: the list's file, a vote's line, the yes needed, a circuit's name matched, a session's end | closed, `game/netded.c` (its two fuzz targets of `tools/netfuzz` leave the public tree with it) | the dedicated server's only |
   | The server's window | closed, `platforms/pc/src/platform/plat_pc_server.c` and its interface `game/dedicated_window.h` (out of `plat.h`; the Vita's empty stubs gone) | the dedicated program's only |
   | A server without a car of its own: `net_ded_set` and its conditions (no host car, the dedicated bit of the server's information, never moved, its chat as the system's, the results' `<Dedicated>`) | public, `net.c` | the clients read the dedicated bit (the list, the votes' pages, no migration toward a dedicated server: `spec_multijoueur` §8.6); the session's code is the host's, shared with a server of the game |
@@ -2145,6 +2210,200 @@ parts torn off) and, since protocol 15, the effects; no dent and no hub.
   listed the server by its name ("answers with protocol 20 ... listed by its name, its join will be refused");
   `tools/netfuzz`: the self-test passed, then 180 s, 58,304,003 inputs, no fault.
 
+### The time of day and the weather: always the server's (11 December 2026)
+
+The author's report (7 December 2026, note `a_faire_lundi_2026-12-07_course_mp.md` §5): the time is not the same for
+every player; during a race each player has the time of his own options.
+
+**What the game does** (`spec_multijoueur` §9.1 and §12): the session's type, clock, weather and rules are the
+server's; its weather goes to every machine (class 1, the state recorded when it changes or 2.5 s after the last,
+`spec_meteo`), and a client's own options (`MULTI Weather`, `RaceStartingTime`, `RaceTimeScale`, the sessions'
+starting times) are not the session's. The port's server does the same (step 3, "The weather"; `net_race.c`
+`host_weather`: the setup with its seed, Weather mode, starting time, time scale and clouds at each session to every
+client and to each joiner, then its state).
+
+**The port's bug, reproduced first** (main 79863b2b, the loopback, Brianza_JR, OWChallenge06, the server's Weather
+mode 6, the clients' profiles mode 0 and other starting times: 05:00 for every session, the race's time scale 1; the
+steward line's `wx=` and the `mpgap weather` lines compared second by second): a client in the session from the
+practice had the server's time, scale, air, rain and clouds in every session, the race too (210 s compared, 0
+different; his own starting times only in the first second of his join, before the server's setup). In the race, a joiner is refused a car as the game does ("Not Ready In Time For Race",
+§8.3), and the port's server then returned before it sent him anything: neither the weather's setup nor its states nor
+the cars. The refused joiner watched an empty track under his own weather: his own Weather mode and seed (the server
+raining, clouds 1.00, rain 0.31, air 20.4 °C; the client dry, clouds 0, rain 0, air 26.9 °C: 15 samples of 5 s
+compared, every one different; two joiners of another run, 37 and 18 samples, every one of another seed). His time of
+day was the server's (the race's starting time and scale are in the server's rules, his clock the server's: a joiner
+100 s into the race read 14:08 as the server did), but what he saw was not: the sky, the light and the rain of his own
+weather.
+
+**The fix** (`net_cars.c` `send_watcher_state`): a race's joiner refused a car gets what a spectator gets: every car of
+the session, the session's state, race control, the weather's setup and state, the hubs, the wait for the start (below)
+and the names. After it (`feat/mp-server-time-ready`, the same tests): a game-hosted race's joiner refused a car had
+the server's time, scale, air, rain and clouds at each of 81 s compared (0 different), and the cars; on a dedicated
+server two race's joiners 246 s and 81 s (0 different), and its two clients of other options (`RaceStartingTime` 05:00;
+`MULTI Weather` 1) 561 s and 551 s through the practice, the qualifying, the warm-up and the race (0 different but the
+join's first second, the air 25.44 °C against 25.90 °C before the setup arrived).
+
+### The start when every driver is ready (11 December 2026)
+
+The author's request (7 December 2026, note §3): a Ready button; the race starts only when every driver is ready, all
+reaching the grid at the same moment; a countdown set by the server (90 s, the host and the launcher's Dedicated page
+set it); a driver not ready at its end stays in his garage, disqualified.
+
+**What the game does** (`spec_multijoueur` §8.9, §8.3, §2): the race starts on the session's clock whoever is in his
+car: with the walkthrough, phase 2 at once (its end at the latest 300 s later);
+otherwise a formation or a rolling start at 35 s of the session's clock, a standing start's lights once 32 s have
+passed. A driver who joins during the race gets no car ("Not Ready In Time For Race") until the next session. The game
+has no Ready button, no countdown and no setting for either. The port did the same on a game-hosted server.
+
+**A port bug on the dedicated server**: the kiosk's rule (`race_session.c`: a session without a player begins the
+race's procedure at its load, as the port's offline runs without a driver need) also ran on the dedicated server,
+which has no player of its own: its race's procedure began at the race's load (main's dedicated server: the lights
+at 3.00 s, the green at 8.90 s) instead of at the game's 32 or 35 s, so a client still at his monitor was left behind. Fixed: the dedicated server follows the game's
+clock rule (`race_net.c` `net_host_rule`), the kiosk's rule left to offline runs.
+
+**What the port does** (port choices `~MP Ready Start`, PC 1, Vita 1, and `~MP Ready Countdown`, PC 90, Vita 90, 10 to
+600 s; hidden in the launcher's port choices; protocol 23):
+- **The server decides** (`net_ready.c`), with its own choice and countdown at the race's start, for every platform:
+  the drivers waited for are the session's human drivers with a machine in it (the host's player, each client with a
+  car; not a spectator, an AI or a car held for a driver who left, `~MP Car Hold`). Each says he is ready by DRIVE at
+  the monitor or the band's READY button; a driver already in his car is ready. Once all are ready (and not before 3 s
+  ahead of the game's own start: 32 s standing, 35 s formation or rolling, 0 with the walkthrough), every ready driver
+  gets into his car at the same moment, and the game's procedure begins 3 s later (the game's clock rule kept: never
+  before 32 or 35 s). At the countdown's end the ready ones get in, and those not ready stay in their garages,
+  disqualified ("Not ready for the start"); the race then starts as above.
+- **The messages** (protocol 23, `netproto.c`): a driver's Ready to the server (`NET_EV_READY`: the session's serial,
+  ready or not) and the wait from the server to every client at each change and to each joiner (`NET_EV_START`: the
+  serial, waiting, all ready or the countdown over, the countdown, its end on the session's clock, the drivers waited
+  for and the ready ones, one bit a slot). The readers are bounded (ready 0 or 1; state 0 to 2; countdown 10 to 600 s;
+  the end within 10^7 s; a ready driver always waited for; no slot past the last) and fuzzed (`tools/netfuzz`, the
+  target `events` with their round trips and refusals in the self-test). A server of protocol 22 stays listed by its
+  name; a join between 22 and 23 gives the game's "Incompatible game versions.".
+- **A joiner during the countdown** gets a car (the game refuses one in a race) and is waited for too; after the
+  outcome the game's refusal is back, and the refused joiner watches with the server's weather (above).
+- **The screens**: on the monitor and the grid pages (`MONITOR...`, `MPCLIENTGRID...`, `MPHOSTGRID...`) a small band
+  with the READY button (lit green once pressed; pressed again, not ready) and "1/3 ready, 72 s left", once all are
+  ready "To the grid in 3 s". The band never hides one of the game's controls or texts (`main_mp.c`
+  `ready_band_place`): it takes the first row from the page's top where no gizmo of the layer or the page stands (the
+  pictures of the decoration aside), centred in that row's free stretch; on every page it is shown on, the title bar's
+  middle (x 411 to 646 of the 800 x 600 menus, 235 wide), between the track's name and LEAVE TRACK, both seen and
+  usable (its width measured with every driver ready and the whole countdown left, so it keeps its place while the
+  time runs down; up to 99 drivers it fits there in the seven languages, past them it takes the first free row
+  below). A press on READY is its own (`main.c` `menus_boxes`: the pad's Cross, the mouse's or the touch's press taken
+  from the page while it is held), and a press elsewhere never reaches it; Escape and Enter are the page's as in the
+  game. The chat box says once a session what the band means ("The race starts when every driver is ready: press
+  READY"); the messages "Ready: waiting for the other drivers", "Every driver is ready: to the grid", "The countdown is
+  over: to the grid" and "Not ready for the start" (the disqualification's reason). The texts in the game's seven
+  languages (`porttext.c`).
+- **The host's page** (MULTIPLAYER_CREATEGAME): the box "Start when every driver is ready" and "Countdown: 90 s
+  (click: change)" (30, 60, 90, 120, 180, 300 s; another number written in the options' file kept until then).
+- **The dedicated server**: its window's list says READY or not ready after each driver's name during the wait, and
+  its status "Waiting: 1/2 ready, 1:12 left"; the launcher's Dedicated page has
+  the two settings ("The race starts when every driver is ready", "The start's countdown (s): the drivers not ready
+  then disqualified"), in its 26 languages.
+- **A server taken over** (`~Host Migration`): the new server goes on with the wait its backup last received (the same
+  drivers, ready ones and end), its drivers given 10 s to come back first (the end moved by as much if it was nearer).
+- **The drivers' return** (`~MP Car Hold`): one who left is not waited for meanwhile (his car held by the AI); back
+  for his held car he takes it as before, the wait sent to him with the rest, and in his car he counts as ready.
+- **The AI**: not waited for; its cars stay on the grid as the game places them.
+- With `~MP Ready Start 0`: the game's start exactly (the server's clock rule; a race's joiner refused a car).
+
+Test words: `mpready=T` (this machine's driver says Ready at the race's clock T); the log's "net: ready start:" lines
+(the server's wait, each Ready, its outcome; a client's copy of each wait received) and, in a test, "ready band:" (the
+band's place and its button's, for the clicks of a test's `window.txt`).
+
+**How it was tried** (11 December 2026, the loopback only): the logs and pictures outside the repository.
+- **A game-hosted race** (the host, 3 AI, a standing start without the walkthrough, a 60 s countdown): the host in his
+  car from the start (the test's `drive`: ready at 0.0 s), Client1 joined during the countdown and said Ready at 15.0
+  s, Client2 joined during it and never did. The countdown ended at 60.0 s: Client1 got in at 59.99 s, Client2 was
+  disqualified at 59.98 s ("Not ready for the start", DQ in the list, no DRIVE) and stayed in his garage; the
+  procedure began at 63.0 s, the lights at 66.0 s, the green at 72.33 s. Client3, joined at 110 s, was refused a car
+  ("Not Ready In Time For Race") and watched with the server's weather (81 s, 0 different).
+- **A dedicated server** (2 AI, 1-minute practice, qualifying and warm-up, a 120 s countdown, the window's list): its
+  two clients said Ready at 10.0 and 25.0 s; every driver ready at 29.0 s (3 s before the game's 32 s), both in their
+  cars at 28.99 and 28.98 s, the procedure at 32.00 s, the lights at 35.00 s, the green at 41.55 s (main's dedicated
+  server: the lights at 3.00 s). Client3 and Client4, joined after the start, refused, with the server's weather.
+- **The server passed during the countdown** (`~Host Migration`; the host gone without a word at 25 s, `mpvanish`):
+  Client1, the backup, took the server at 26.0 s and went on with the wait (its end 90.3 s); Client3 said Ready at
+  45.0 s; at 90.3 s Client1 and Client3 got in (90.27 and 90.25 s) and Client2 was disqualified (90.26 s), the
+  procedure at 93.37 s, the green at 101.50 s; Client1 leaving at 150 s passed the server to Client3, nothing decided
+  again.
+- **The joiners during the countdown**: Client2 of the first run, Client2 and Client3 of the third: each got a car and
+  was waited for.
+- **The pictures** (1280 x 720, a window, the game's language in a test root's `Config.ini`, English and Italian): the
+  band and the READY button before and after the press (lit green), the band once every driver is ready (its first
+  form, "to the grid in 0:07") and the host in his car on the grid at 30 s, the client's band, the disqualified client's
+  monitor (DQ in the list, "Disqualified: Not ready for the start" / "Squalificato: Non pronto per la partenza" in the
+  chat box, no DRIVE), the host's page with its new row, the dedicated server's window during the wait.
+- **The band's place and its clicks** (the test's `window.txt` clicks; a headless host never ready, two clients in
+  windows, Client2 ready at 5 s, a 180 s countdown; English and Italian at 1280 x 720, English at 800 x 600): the band
+  on MONITORPAGE at 441,0 174 x 19 in English (its button 445,1 56 x 17) and 432,0 193 x 19 in Italian (436,1 57 x 17),
+  in the title bar's middle with BRIANZA JUNIOR and LEAVE TRACK / LASCIA LA PISTA seen whole in every picture. One click
+  on READY: one Ready sent (54.3 s in English, 53.5 s in Italian, 54.0 s at 800 x 600), the button lit, "2/3 ready";
+  a click on the page's Autoscroll then Escape: Autoscroll became "No Autoscroll", the page stayed the monitor (it has
+  no Escape target in the game), READY unchanged; a click on LEAVE TRACK: Client1 left ("session closed: left", the
+  server "Client1 dropped: left", the AI holding his car) and Client2's band went from "2/3 ready" to "1/2 ready". The
+  grid pages (MPCLIENTGRID, MPHOSTGRID and their IRC pages, and MONITOR MAXIMIZED), which the session's menus do not
+  open from the monitor, were checked from `UI.OSC`'s gizmos with the same rule: the same free stretch, x 411 to 646 of
+  the title bar.
+- `tools/netfuzz`: the self-test with the new seeds passed (178 seeds), then 180 s: 31,355,644 inputs, no fault (the
+  events' payloads 2,244,928, 549,145 accepted).
+- Not tried: a driver back for his held car during the countdown, a Vita (the same code; the Vita3K's network is not
+  the loopback of these runs).
+
+### The car each driver follows (11 December 2026)
+
+The author's request (11 December 2026): the guide of the formation and the caution (`~Formation Guide`, a green chevron
+over the car the player must follow) online too.
+
+**What the game does** (`spec_formation` §3.3, `spec_safetycar` §3.5): every car is in the formation's two files by its
+place, the player's like the others, and in a caution's queue by its counter; each driver is told the car he follows
+("Formation Lap: Stay Behind <name> (In Left Line)", "Stay Behind The Safety Car" for a head behind it).
+
+**What the port did online**: the queue is the server's (a client runs no caution of its own; its queue holds its car
+alone), and the server sent no driver the car he follows: a client got no "Stay Behind" message, and its chevron went to
+the safety car (the guide was turned off on a client). **A port bug** on the server: a remote driver's car was in none
+of the formation's files (they take the cars on their grid slots by their state, and a remote car's state is its
+machine's, on the track): the server's queue held its host and its AI alone (6 cars of 7). Corrected
+(`ai_formation.c` `files_make`): on a server a remote car on its slot is in the files like the others; a client's files
+keep its own car alone.
+
+**What the port does** (protocol 24):
+- **The server** (game-hosted or dedicated: `net_race.c` `host_follow`, each frame beside the race control) gives each
+  remote driver the car his steward has him follow while a queue holds the field (the race's formation, a caution;
+  `race_net.c` `race_net_follow_of`, `ai_yellow.c` `ai_queue_follow`): the car's slot, the safety car's slot (104) for
+  a head behind it, or none; his file and whether the first file is in use (the message's line). It is sent at each
+  change and to a joiner (or a server taken over: every client), and none once the queue is over.
+- **The message** (`NET_EV_FOLLOW`, `netproto.c`, reliable, the server to the clients: each keeps its own slot's): the
+  session's serial, the car's slot, the file, the first file's use. A companion of the race control (`NET_EV_CONTROL`,
+  sent to every client, whose payload is already 161 of the event's 176 bytes) rather than a part of it: it is one
+  driver's. The reader is bounded (the event's slot a driver's, never 104; the car a slot of the session or none, never
+  the driver's own; the file 0 or 1) and fuzzed (`tools/netfuzz`, the target `events`, its round trips and refusals in
+  the self-test). A server of protocol 23 stays listed by its name; a join between 23 and 24 gives the game's
+  "Incompatible game versions.".
+- **A client** (`race_net.c` `race_net_queue_view`): its "Stay Behind" message, its reminders every 15 s and the
+  guide's chevron name the server's car, in the session the server's race control is applied to; where that car is
+  comes from this machine's view of it.
+
+**How it was tried** (11 December 2026, the loopback only, Mills_Long, F1 2000 RVR, a rolling formation behind the
+safety car, `Formation Lap` 2, a caution forced 120 s after the green (`yellow`); the test pilot `mppilot` with
+`pilotgap=30` drives each driver; the logs and pictures outside the repository):
+- **A game-hosted race** (the host, 5 AI, Client1 in Italian, 7th of 7 on the grid): the server's queue held 7 cars
+  (6 before the correction); the server told Client1 "follows slot 4, file 0, the first file in use" at 52.02 s (the
+  formation's start) and none at the green (181.47 s); Client1's message "Giro Di Formazione: Stai Dietro Alexander
+  Wurz (Nella Linea Di Sinistra)" at 52.03 s and every 15 s after, and its chevron over Wurz's car (its picture at 55 s,
+  zoomed: the chevron's tip over the left file's nearest car, whose label is Wurz's).
+- **A dedicated server** (no AI, 1-minute practice, qualifying and warm-up; Client1 in English, Client2 in Italian, a
+  file each): both heads behind the safety car; the server told Client1 "follows 104, file 0" and Client2 "follows
+  104, file 1" at 35.00 s (the formation's start) and none at the green (143.33 s); Client1's message "Formation Lap:
+  Stay Behind The Safety Car (In Left Line)" at 36.02 s, Client2's "Giro Di Formazione: Stai Dietro La Safety Car
+  (Nella Linea Di Destra)" at 35.08 s; Client1's chevron over the safety car (its picture at 55 s, zoomed: the tip
+  over the "Safety Car" label, the car below it).
+- `tools/netfuzz`: the self-test with the new seeds passed (179 seeds), then 120 s: 21,625,234 inputs, no fault (the
+  events' payloads 1,606,627, 394,434 accepted).
+- **What is left**: a client's own rules of the queue (`race_stewards.c` `queue_judge`: "Warning: Driving Too Slow", the
+  tail, the passes' penalties) still judge its car against its own queue, which holds its car alone behind the safety
+  car (`docs/ROADMAP.md`, "Online: a client's own rules of the queue"). Not tried: a Vita (the same code).
+
 ### Step 5: the inventory
 
 | `spec_multijoueur` | What the game does | The port |
@@ -2283,7 +2542,7 @@ report and each watch's margins kept with the work's captures, outside the repos
 
 The step's second part: the server runs again, now and then, a short stretch of a client's driving in its own copy of
 the player's physics and compares where the car went with what the client said (`game/netreplay.c`, `netrpwin.c`,
-`physrp.c`, `physrp_mb.c`; `net.c` "the re-simulation"; manual, "Multiplayer: the re-simulation"); protocol 17 (two new
+`physrp.c`, `physrp_mb.c`; `net_race.c` "the re-simulation"; manual, "Multiplayer: the re-simulation"); protocol 17 (two new
 messages, `RPASK` and `RPWIN`).
 
 **What the game does** (`spec_multijoueur` §12.1, §12.2): each machine simulates its own car; the server keeps the
@@ -2292,11 +2551,12 @@ can do from an honest one.
 
 **The port's choices** (beyond the game; under `~MP Cheat Checks`, the first part's switch, with its reports and
 `~MP Cheat Kick`):
-- **The copy**: `physics.c` and `mbody.c` compiled a second time with their names renamed (`physrp_names.h`, written by
-  `tools/gen_physrp.py`), in the build's precision, beside the game's own; the car's files and setup loaded as the
-  server has them, the player file's keys and the port's choices the physics reads taken from the client; its questions
-  to the game (ground, walls, line, weather, wake) answered from the window; nothing of the game's simulation touched.
-  The PC's only: the Vita never hosts and keeps the 2.2 MiB it would take.
+- **The copy**: the physics' files (`physics*.c` but the harness's `physics_harness.c`) and the multibody's files (`mbody.c`, `mbody_unrolled.c`, `mbody_vector.c`) compiled a
+  second time with their names renamed (`physrp_names.h`, written by `tools/gen_physrp.py`), in the build's precision,
+  beside the game's own; the car's files and setup loaded as the server has them, the player file's keys and the port's
+  choices the physics reads taken from the client; its questions to the game (ground, walls, line, weather, wake)
+  answered from the window; nothing of the game's simulation touched. The PC's only: the Vita never hosts and keeps the
+  2.2 MiB it would take.
 - **What travels**: nothing until the server asks (`RPASK`: a past span of 2 to 3 s, each client every 15 to 30 s after
   its last verdict); the client answers with its window (`RPWIN`, deflated, in parts of 1 KiB on the reliable layer at a
   tenth of its usable upload, 4 KiB/s at most): its physics' signature, keys, choices and setup, the car's whole state
@@ -2356,11 +2616,11 @@ work's captures, outside the repository (`SW` the self-test, `RH` honest, `RC` t
 
 - **A Vita's car** (step 6): a Vita's window carries its physics' signature (the walk's layout and the precision), so a
   PC server leaves it unjudged today ("another physics"). The plan: the PC server builds the copy a second time in
-  float, the Vita's precision (`physics.c` and `mbody.c` without `RFV_DEFINITIONS_PC`, their names given another prefix
-  by `tools/gen_physrp.py`; 2.6 MiB more on the server), and replays a Vita's window on it, chosen by the signature;
-  first the PC's float build measured against the Vita's own runs, call by call (the harness's float build is the Vita's
-  arithmetic, `-ffp-contract=off` on both; the C library's `sinf`, `powf` and others are the point to check), and the
-  Vita's recorder measured there (its 3.7 MiB while it drives, the hash of the car at each call).
+  float, the Vita's precision (the physics' files and the multibody's without `RFV_DEFINITIONS_PC`, their names given
+  another prefix by `tools/gen_physrp.py`; 2.6 MiB more on the server), and replays a Vita's window on it, chosen by the
+  signature; first the PC's float build measured against the Vita's own runs, call by call (the harness's float build is
+  the Vita's arithmetic, `-ffp-contract=off` on both; the C library's `sinf`, `powf` and others are the point to check),
+  and the Vita's recorder measured there (its 3.7 MiB while it drives, the hash of the car at each call).
 - **What the copy cannot replay**, refused and confirmed by the server's own view (or counted toward the six in a row):
   a contact with another car or an object (the other side's motion is not the copy's), a draw of the game's tables (the
   window could carry the random state), the port's water on the track (the client's puddles and wet cells: the window

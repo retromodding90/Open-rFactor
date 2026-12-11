@@ -1,4 +1,7 @@
-/* SPDX-License-Identifier: GPL-3.0-or-later */
+/* SPDX-License-Identifier: MPL-2.0 */
+/* Copyright (c) 2026 retromodding90 and the Open-rFactor contributors */
+/* The game's Bink videos (movie.h), written from spec_pc_video 4.7, 9.9 and 9.15 (prose; the game's routines it
+   follows: docs/specs/exe_map.md). */
 #include "movie.h"
 
 #include "audio.h"
@@ -13,6 +16,7 @@
 #include "plat.h"
 #include "port.h"
 #include "rfm.h"
+#include "scalar.h"
 #include "settings.h"
 #include "ui.h"
 
@@ -21,9 +25,6 @@
 #include <stdlib.h>
 #include <string.h>
 #include <strings.h>
-
-/* The game's Bink videos (movie.h), written from spec_pc_video 4.7, 9.9 and 9.15 (prose; the sub_ numbers are
-   landmarks only). */
 
 static char g_root[PATH_CAP];
 static void (*g_log)(const char *line);
@@ -45,17 +46,17 @@ static int g_none;
 
 void movie_none(void) {
     g_none = 1;
-    say("movie: none in the dedicated program (rFactor Dedicated.exe has no video player: its Bink opener, sub_5DA390, "
-        "returns nothing): no start video, no menu background, no championship video, no video texture");
+    say("movie: none in the dedicated program (rFactor Dedicated.exe has no video player: its Bink opener returns "
+        "nothing): no start video, no menu background, no championship video, no video texture");
 }
 
 void movie_set_library(const MasLibrary *lib) {
     g_library = lib;
 }
 
-/* A video of the menus, as the game opens one (sub_5E5980, sub_5DE270): the path; when it gives no file, the file's
-   own name (what follows the last separator) in the archives the engine holds open, read whole and played from
-   memory. In the menus those archives are the OSC's Source_MAS ones. */
+/* A video of the menus, as the game opens one: the path; when it gives no file, the file's own name (what follows the
+   last separator) in the archives the engine holds open, read whole and played from memory. In the menus those archives
+   are the OSC's Source_MAS ones. */
 static BinkFile *open_video(const char *path, int sound) {
     BinkFile *b = g_none ? 0 : bink_open(path, sound);
     const char *s, *t, *name;
@@ -81,15 +82,10 @@ static BinkFile *open_video(const char *path, int sound) {
     return b;
 }
 
-static float clamp01(float v) {
-    return v < 0.0f ? 0.0f : v > 1.0f ? 1.0f : v;
-}
-
-/* ---- the frames on textures ----
-   The game copies each frame into a texture the GPU draws (sub_510640: A8R8G8B8, a square at least as large as the
-   video, the video's part sampled; the port: a texture of the video's own size, the same texels). The CPU writes a
-   texture in place (gfx_tex_face): three of them in turn, a frame going to one the GPU no longer reads (the cockpit's
-   faces do the same: while frame M is built the GPU has finished frame M - 3). */
+/* ---- the frames on textures ---- The game copies each frame into a texture the GPU draws (A8R8G8B8, a square at least
+   as large as the video, the video's part sampled; the port: a texture of the video's own size, the same texels). The
+   CPU writes a texture in place (gfx_tex_face): three of them in turn, a frame going to one the GPU no longer reads
+   (the cockpit's faces do the same: while frame M is built the GPU has finished frame M - 3). */
 #define PICS 3
 typedef struct Pictures {
     GlTex tex[PICS];
@@ -166,18 +162,7 @@ static int game_file(const char *rel, char *out, size_t cap) {
     return g_root[0] && rel[0] && resolve_from(g_root, rel, out, cap);
 }
 
-/* A folder key of Config.ini (the current rFm's ConfigOverrides first) with its trailing separator. */
-static void config_dir(const char *key, const char *fallback, char *out, size_t cap) {
-    size_t n;
-    rfm_config_value(g_root, key, fallback, out, cap);
-    n = strlen(out);
-    if (n > 0 && out[n - 1] != '\\' && out[n - 1] != '/' && n + 1 < cap) {
-        out[n] = '\\';
-        out[n + 1] = 0;
-    }
-}
-
-/* ---- the full-screen videos (sub_48F2E0) ---- */
+/* ---- the full-screen videos ---- */
 
 /* The first key of the game's keyboard held (its DIK code), 0 for none. */
 static int key_down(void) {
@@ -210,8 +195,8 @@ static void full_draw(void *ctx) {
     if (c->p) glview_draw_tex(pics_tex(c->p), c->x, c->y, c->w, c->h);
 }
 
-/* One picture presented through the limiter (sub_510580: every picture of a video goes through Max Framerate); a frame
-   decoded goes onto its texture once the picture is begun (the PC's renderer opens its frame there). */
+/* One picture presented through the limiter (every picture of a video goes through Max Framerate); a frame decoded goes
+   onto its texture once the picture is begun (the PC's renderer opens its frame there). */
 static void full_present(FullCtx *c) {
     glview_begin();
     if (c->p) pics_put(c->p);
@@ -291,8 +276,8 @@ int movie_play(const char *path) {
     }
     t0 = thread_now_us();
     while (1) {
-        /* One frame (sub_5E5CE0): decoded when its time has come (the video's own rate, in real time; at most one a
-           turn, none skipped), else the one on the screen drawn again. */
+        /* One frame: decoded when its time has come (the video's own rate, in real time; at most one a turn, none
+           skipped), else the one on the screen drawn again. */
         uint64_t due = t0 + (uint64_t)((double)decoded * 1000000.0 / fps);
         if (!pics.pending && thread_now_us() >= due) {
             int f = bink_next(b, pics.rgba);
@@ -362,7 +347,7 @@ int movie_play(const char *path) {
 int movie_play_dir(const char *name, int play_movies) {
     char dir[128], rel[PATH_CAP], path[PATH_CAP];
     if (play_movies && settings_value("Play Movies", 1.0f) < 0.5f) return 0;
-    config_dir("MovieDir", "MovieFiles\\", dir, sizeof(dir));
+    rfm_config_folder(g_root, "MovieDir", "MovieFiles\\", dir, sizeof(dir));
     snprintf(rel, sizeof(rel), "%s%s", dir, name);
     if (!game_file(rel, path, sizeof(path))) {
         char line[PATH_CAP + 64];
@@ -410,7 +395,7 @@ static void folders_line(void) {
     for (i = 0; rfm && i < rfm->config_count; i++) {
         if (strcasecmp(rfm->config_key[i], "MovieDir") == 0) from_rfm = 1;
     }
-    config_dir("MovieDir", "MovieFiles\\", dir, sizeof(dir));
+    rfm_config_folder(g_root, "MovieDir", "MovieFiles\\", dir, sizeof(dir));
     bik_list(dir, list, sizeof(list));
     if (from_rfm) {
         size_t n;
@@ -426,8 +411,8 @@ static void folders_line(void) {
         snprintf(line, sizeof(line), "movie: MovieDir %s (Config.ini): %s", dir, list);
     }
     say(line);
-    config_dir("GamesDir", "rFm\\", games, sizeof(games));
-    config_dir("OptionsAnim", "UIData\\Movies\\", anim, sizeof(anim));
+    rfm_config_folder(g_root, "GamesDir", "rFm\\", games, sizeof(games));
+    rfm_config_folder(g_root, "OptionsAnim", "UIData\\Movies\\", anim, sizeof(anim));
     bik_list(games, games_list, sizeof(games_list));
     bik_list(anim, anim_list, sizeof(anim_list));
     rel[0] = 0;
@@ -518,7 +503,7 @@ void movie_championship_start(void) {
     movie_play_dir("Championship.bik", 1);
 }
 
-/* ---- the menus' animated backgrounds (Generic_BinkAnimation and the widgets above it, sub_505640) ---- */
+/* ---- the menus' animated backgrounds (Generic_BinkAnimation and the widgets above it) ---- */
 
 #define ANIMS 4
 typedef struct Anim {
@@ -561,7 +546,7 @@ void movie_widgets_frame(void) {
     int i;
     g_loop++;
     for (i = 0; i < ANIMS; i++) {
-        /* Not drawn in the frame before: its widget is gone (sub_508020 closes it). */
+        /* Not drawn in the frame before: its widget is gone (the game closes it). */
         if (g_anim[i].used && g_loop - g_anim[i].drawn > 1u) anim_free(&g_anim[i]);
     }
     /* The "prof movie:" line every 5 s while backgrounds play (the menus have no block of measures of their own). */
@@ -583,7 +568,7 @@ static int widget_file(const Gizmo *g, char *out, size_t cap) {
         /* GamesDir + the current rFm's file name without its extension (+ "_logo"), whatever Caption1 says. */
         rfm = rfm_current();
         if (rfm && rfm->stem[0]) {
-            config_dir("GamesDir", "rFm\\", dir, sizeof(dir));
+            rfm_config_folder(g_root, "GamesDir", "rFm\\", dir, sizeof(dir));
             snprintf(out, cap, "%s%s%s.bik", dir, rfm->stem, strcasecmp(g->kind, "APP_PICTURE_TEAMTHEMELOGOBINK") == 0 ? "_logo" : "");
         }
         return 1;
@@ -625,7 +610,7 @@ static Anim *anim_open(const Gizmo *g, const char *rel) {
     rel2[0] = 0;
     if (!found) {
         char dir[128];
-        config_dir("OptionsAnim", "UIData\\Movies\\", dir, sizeof(dir));
+        rfm_config_folder(g_root, "OptionsAnim", "UIData\\Movies\\", dir, sizeof(dir));
         snprintf(rel2, sizeof(rel2), "%s%s", dir, rel);
         found = game_file(rel2, path, sizeof(path));
     }
@@ -724,9 +709,9 @@ int movie_widget_draw(const Gizmo *g, int w, int h) {
     }
     if (a->missing || !a->b) return 1;
     /* At the gizmo's place, at the video's own size in the menus' units: the game names the widget's surface after the
-       video and gives it the video's width and height when it opens it (sub_506810: "binkASurf", sub_515950), whatever
-       the gizmo's Width_Height. The real game (21 November 2026 capture, OWChallenge06's 800 x 336 banner, gizmo 515 x
-       147 at 0, 0) shows the whole video over the top of the page's background, the left panel and the bar over it. */
+       video and gives it the video's width and height when it opens it ("binkASurf"), whatever the gizmo's
+       Width_Height. The real game (a capture: OWChallenge06's 800 x 336 banner, gizmo 515 x 147 at 0, 0) shows the
+       whole video over the top of the page's background, the left panel and the bar over it. */
     (void)w;
     (void)h;
     ui_rect_to_screen(g->x, g->y, bink_width(a->b), bink_height(a->b), &sx, &sy, &sw, &sh);
@@ -734,12 +719,11 @@ int movie_widget_draw(const Gizmo *g, int w, int h) {
     return 1;
 }
 
-/* ---- a material's video (the scene's *.BIK textures) ----
-   The game (sub_5D1B20, sub_5D1350, sub_5E6030): a texture named *.BIK is a Bink file opened without sound, its
-   texture the video's size; each time a material takes the texture for a draw, and only with Play Movies, the next
-   frame is decoded when the video's own clock says it is due (BinkWait) and copied into the texture; Bink goes back
-   to the first frame after the last. Here one step a picture of the game at most (the texture is taken many times a
-   picture), on the widgets' three textures in turn. */
+/* ---- a material's video (the scene's *.BIK textures) ---- The game: a texture named *.BIK is a Bink file opened
+   without sound, its texture the video's size; each time a material takes the texture for a draw, and only with Play
+   Movies, the next frame is decoded when the video's own clock says it is due (BinkWait) and copied into the texture;
+   Bink goes back to the first frame after the last. Here one step a picture of the game at most (the texture is taken
+   many times a picture), on the widgets' three textures in turn. */
 #define MATVIDS 8
 typedef struct MatVideo {
     char name[64];

@@ -1,9 +1,9 @@
 # Engineer: licences
 
 - The theme's scripts, texts and description (`*.lua`, `lang/*.txt`, `theme.ini`, `FONTS.txt`, `THEME.md`, `LICENSE.md`):
-  Open-rFactor's licence, GPL-3.0-or-later (the repository's `LICENSE`).
+  Open-rFactor's licence, MPL-2.0 (the repository's `LICENSE`).
 - The theme's pictures, drawn for Open-rFactor (shapes, procedural noise and strokes, the theme's own fonts: no picture
-  of a game, of a maker or of anyone else), GPL-3.0-or-later:
+  of a game, of a maker or of anyone else), MPL-2.0:
   - `preview.png`: the theme's picture in the launcher (a sketch of its main menu);
   - `images/carbon.png`, `images/carbon_lo.png`: the carbon fibre weave behind the pages (the design's pattern of
     20-pixel cells, its grain);

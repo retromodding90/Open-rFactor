@@ -1,28 +1,15 @@
-/* SPDX-License-Identifier: GPL-3.0-or-later */
+/* SPDX-License-Identifier: MPL-2.0 */
+/* Copyright (c) 2026 retromodding90 and the Open-rFactor contributors */
 /* The steering of one car: its file's text, the HDV's own words, the power steering's boost (steerfile.h). */
 #include "steerfile.h"
+#include "carfile.h"
+#include "textspan.h"
 
 #include <ctype.h>
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-
-static void copy_str(char *out, size_t cap, const char *s, size_t n) {
-    if (!cap) return;
-    if (n >= cap) n = cap - 1;
-    memcpy(out, s, n);
-    out[n] = 0;
-}
-
-static int key_eq(const char *a, size_t n, const char *b) {
-    size_t i;
-    if (strlen(b) != n) return 0;
-    for (i = 0; i < n; i++) {
-        if (tolower((unsigned char)a[i]) != tolower((unsigned char)b[i])) return 0;
-    }
-    return 1;
-}
 
 static int src_of(const char *v) {
     if (!strncmp(v, "player", 6)) return STEER_SRC_PLAYER;
@@ -73,23 +60,23 @@ void steer_file_parse(const char *text, SteerFile *f) {
             /* the value ends at a comment */
             while (ve < e && *ve != ';' && !(ve[0] == '/' && ve + 1 < e && ve[1] == '/')) ve++;
             while (ve > vs && (ve[-1] == ' ' || ve[-1] == '\t' || ve[-1] == '"')) ve--;
-            copy_str(v, sizeof(v), vs, (size_t)(ve - vs));
+            str_copy_n(v, sizeof(v), vs, (size_t)(ve - vs));
             if (ks < ke && *ks != ';' && *ks != '/') {
                 size_t n = (size_t)(ke - ks);
-                if (key_eq(ks, n, "Rotation")) f->rotation = (float)atof(v);
-                else if (key_eq(ks, n, "PowerSteering")) f->ps = atoi(v) != 0;
-                else if (key_eq(ks, n, "PowerSteeringAssist")) f->ps_assist = (float)atof(v);
-                else if (key_eq(ks, n, "PowerSteeringSpeed")) f->ps_speed = (float)atof(v);
-                else if (key_eq(ks, n, "RotationSource")) f->rot_src = src_of(v);
-                else if (key_eq(ks, n, "PowerSteeringSource")) f->ps_src = src_of(v);
-                else if (key_eq(ks, n, "HDV")) copy_str(f->hdv, sizeof(f->hdv), v, strlen(v));
-                else if (key_eq(ks, n, "Vehicle")) copy_str(f->vehicle, sizeof(f->vehicle), v, strlen(v));
-                else if (key_eq(ks, n, "Name")) copy_str(f->name, sizeof(f->name), v, strlen(v));
-                else if (key_eq(ks, n, "Date")) copy_str(f->date, sizeof(f->date), v, strlen(v));
-                else if (key_eq(ks, n, "Equivalent")) copy_str(f->equivalent, sizeof(f->equivalent), v, strlen(v));
-                else if (key_eq(ks, n, "Category")) copy_str(f->category, sizeof(f->category), v, strlen(v));
-                else if (key_eq(ks, n, "RotationConfidence")) f->rot_conf = conf_of(v);
-                else if (key_eq(ks, n, "PowerSteeringConfidence")) f->ps_conf = conf_of(v);
+                if (str_eq_n_ci(ks, n, "Rotation")) f->rotation = (float)atof(v);
+                else if (str_eq_n_ci(ks, n, "PowerSteering")) f->ps = atoi(v) != 0;
+                else if (str_eq_n_ci(ks, n, "PowerSteeringAssist")) f->ps_assist = (float)atof(v);
+                else if (str_eq_n_ci(ks, n, "PowerSteeringSpeed")) f->ps_speed = (float)atof(v);
+                else if (str_eq_n_ci(ks, n, "RotationSource")) f->rot_src = src_of(v);
+                else if (str_eq_n_ci(ks, n, "PowerSteeringSource")) f->ps_src = src_of(v);
+                else if (str_eq_n_ci(ks, n, "HDV")) str_copy_n(f->hdv, sizeof(f->hdv), v, strlen(v));
+                else if (str_eq_n_ci(ks, n, "Vehicle")) str_copy_n(f->vehicle, sizeof(f->vehicle), v, strlen(v));
+                else if (str_eq_n_ci(ks, n, "Name")) str_copy_n(f->name, sizeof(f->name), v, strlen(v));
+                else if (str_eq_n_ci(ks, n, "Date")) str_copy_n(f->date, sizeof(f->date), v, strlen(v));
+                else if (str_eq_n_ci(ks, n, "Equivalent")) str_copy_n(f->equivalent, sizeof(f->equivalent), v, strlen(v));
+                else if (str_eq_n_ci(ks, n, "Category")) str_copy_n(f->category, sizeof(f->category), v, strlen(v));
+                else if (str_eq_n_ci(ks, n, "RotationConfidence")) f->rot_conf = conf_of(v);
+                else if (str_eq_n_ci(ks, n, "PowerSteeringConfidence")) f->ps_conf = conf_of(v);
             }
         }
         p = e;
@@ -123,18 +110,7 @@ size_t steer_file_text(const SteerFile *f, char *out, size_t cap) {
 }
 
 void steer_file_name(const char *hdv_rel, char *out, size_t cap) {
-    size_t o = 0;
-    const char *s = hdv_rel, *dot = strrchr(hdv_rel, '.');
-    while (*s == '\\' || *s == '/') s++;
-    for (; *s && (!dot || s < dot) && o + 5 < cap; s++) {
-        char c = *s;
-        if (c == '\\' || c == '/' || c == ':' || c == '*' || c == '?' || c == '"' || c == '<' || c == '>' || c == '|') c = '_';
-        out[o++] = c;
-    }
-    if (cap) {
-        out[o] = 0;
-        if (o + 5 <= cap) memcpy(out + o, ".ini", 5);
-    }
+    car_file_ini_name(hdv_rel, out, cap);
 }
 
 void steer_pack_name(const char *hdv_rel, char *out, size_t cap) {
@@ -174,10 +150,10 @@ static int controls_line(const char *t, const char *key, char *val, size_t vcap,
         if (*s == '[') {
             const char *c = s + 1;
             while (c < e && *c == ' ') c++;
-            in_controls = (size_t)(e - c) >= 8 && key_eq(c, 8, "CONTROLS");
+            in_controls = (size_t)(e - c) >= 8 && str_eq_n_ci(c, 8, "CONTROLS");
         } else if (in_controls) {
             size_t kl = strlen(key);
-            if ((size_t)(e - s) > kl && key_eq(s, kl, key)) {
+            if ((size_t)(e - s) > kl && str_eq_n_ci(s, kl, key)) {
                 const char *q = s + kl, *cm;
                 while (q < e && (*q == ' ' || *q == '\t')) q++;
                 if (q < e && *q == '=') {
@@ -185,8 +161,8 @@ static int controls_line(const char *t, const char *key, char *val, size_t vcap,
                     cm = q;
                     while (cm + 1 < e && !(cm[0] == '/' && cm[1] == '/')) cm++;
                     if (!(cm + 1 < e)) cm = e;
-                    copy_str(val, vcap, q, (size_t)(cm - q));
-                    if (cm < e) copy_str(comment, ccap, cm + 2, (size_t)(e - cm - 2));
+                    str_copy_n(val, vcap, q, (size_t)(cm - q));
+                    if (cm < e) str_copy_n(comment, ccap, cm + 2, (size_t)(e - cm - 2));
                     return 1;
                 }
             }
@@ -222,7 +198,7 @@ static int comment_rotation(const char *comment, float *wheel, float *lock) {
     char c[400];
     const char *p;
     *wheel = *lock = 0;
-    copy_str(c, sizeof(c), comment, strlen(comment));
+    str_copy_n(c, sizeof(c), comment, strlen(comment));
     lower(c);
     for (p = c; *p; p++) {
         char *end;

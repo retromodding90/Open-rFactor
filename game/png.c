@@ -1,15 +1,16 @@
-/* SPDX-License-Identifier: GPL-3.0-or-later */
-#include "png.h"
-
-#include <stdlib.h>
-#include <string.h>
-#include <zlib.h>
-
+/* SPDX-License-Identifier: MPL-2.0 */
+/* Copyright (c) 2026 retromodding90 and the Open-rFactor contributors */
 /* PNG (the W3C's PNG specification, ISO/IEC 15948): the critical chunks IHDR, PLTE, IDAT and IEND and the ancillary
    tRNS (transparency); every other chunk is skipped (the colour space chunks too: a glTF image is sRGB, read as it is
    stored). The image data (the IDAT chunks, one zlib stream) is inflated a row at a time, each row unfiltered against
    the row above (the five filters of filter method 0) and written as RGBA: only the picture and two rows are held. The
    chunks' CRC is not checked (the zlib stream's Adler-32 checks the image data). Written for the port. */
+#include "png.h"
+#include "byteorder.h"
+
+#include <stdlib.h>
+#include <string.h>
+#include <zlib.h>
 
 #define PNG_SIDE_MAX 16384
 
@@ -17,10 +18,6 @@ static const uint8_t k_sig[8] = {0x89, 'P', 'N', 'G', 0x0D, 0x0A, 0x1A, 0x0A};
 
 int png_is(const uint8_t *data, size_t size) {
     return data && size >= 8 && memcmp(data, k_sig, 8) == 0;
-}
-
-static uint32_t be32(const uint8_t *p) {
-    return (uint32_t)p[0] << 24 | (uint32_t)p[1] << 16 | (uint32_t)p[2] << 8 | (uint32_t)p[3];
 }
 
 typedef struct Png {
@@ -40,7 +37,7 @@ typedef struct Png {
 /* The next IDAT chunk's bytes given to the inflater; 0 when the data ends (no IDAT left before IEND). */
 static int feed(Png *p) {
     while (p->at + 12 <= p->size) {
-        uint32_t len = be32(p->data + p->at);
+        uint32_t len = read_be32(p->data + p->at);
         const uint8_t *type = p->data + p->at + 4;
         size_t body = p->at + 8;
         if (len > p->size - body - 4) return 0;
@@ -179,9 +176,9 @@ static int header(Png *p) {
     static const int k_channels[7] = {1, 0, 3, 1, 2, 0, 4};
     const uint8_t *d = p->data;
     int ok_depth;
-    if (!png_is(d, p->size) || p->size < 33 || be32(d + 8) != 13 || memcmp(d + 12, "IHDR", 4) != 0) return 0;
-    p->w = (int)be32(d + 16) > 0 ? (int)be32(d + 16) : 0;
-    p->h = (int)be32(d + 20) > 0 ? (int)be32(d + 20) : 0;
+    if (!png_is(d, p->size) || p->size < 33 || read_be32(d + 8) != 13 || memcmp(d + 12, "IHDR", 4) != 0) return 0;
+    p->w = (int)read_be32(d + 16) > 0 ? (int)read_be32(d + 16) : 0;
+    p->h = (int)read_be32(d + 20) > 0 ? (int)read_be32(d + 20) : 0;
     p->depth = d[24];
     p->type = d[25];
     p->interlace = d[28];
@@ -197,7 +194,7 @@ static int header(Png *p) {
     p->bpp = (p->channels * p->depth + 7) / 8;
     p->at = 33;
     while (p->at + 12 <= p->size) {
-        uint32_t len = be32(d + p->at);
+        uint32_t len = read_be32(d + p->at);
         const uint8_t *type = d + p->at + 4, *body = d + p->at + 8;
         if (len > p->size - p->at - 12) return 0;
         if (memcmp(type, "IDAT", 4) == 0) return p->type != 3 || p->npal > 0;

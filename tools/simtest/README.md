@@ -1,6 +1,6 @@
 # Physics harness (`tools/simtest`)
 
-A host program that runs the port's physics (`physics.c`, `mbody.c`, `weather.c` and what they need) without the rest
+A host program that runs the port's physics (`physics*.c`, `mbody.c`, `weather.c` and what they need) without the rest
 of the game: the player's car on a flat plane with an optional wall, the AI's physics, tyres, collisions, the
 transmission, the aids. Each mode prints its measures; `refs.sh` writes the outputs of 32 modes, and comparing them
 before and after a change shows what the change does to the simulation.
@@ -18,9 +18,9 @@ tools/simtest/build.sh game build/sim.exe
 ```
 
 The command is fixed: `-O1 -Wall -ffp-contract=off -DPHYS_HARNESS` (no FMA, so the PC computes as the console's VFPv3),
-`sim.c` with `physics.c`, `mbody.c`, `weather.c`, `garage.c`, `common.c`, `vehrefs.c` and `simmath.c`. Extra flags are
-passed after the output name. Build outside the repository's tracked folders (`build/`, or here: the
-outputs are ignored).
+`sim.c` with `physics.c` and its `physics_*.c`, `mbody.c`, `mbody_unrolled.c`, `mbody_vector.c`, `weather.c`,
+`garage.c`, `common.c`, `vehrefs.c` and `simmath.c`. Extra flags are passed after the output name. Build outside the
+repository's tracked folders (`build/`, or here: the outputs are ignored).
 
 This builds the Vita's precision (float). The PC's build gives the common code `RFV_DEFINITIONS_PC` of
 `cmake/sources.cmake`: `MB_DOUBLE` (the multibody in double, as the game: `PORT_MULTIBODY_FLOAT`) and `PHYS_DOUBLE` (the

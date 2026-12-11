@@ -233,7 +233,7 @@ At each step, the input layer returns: steering, throttle, brake, handbrake, clu
    - **downshift**: refused from reverse; **if Neutral is bound**, refused also from 1st.
    - Consequence: with a Neutral key, the sequence is R ← N → 1; neutral is reached from 1st or reverse only by Neutral. Without a Neutral key: R ↔ N ↔ 1 ↔ 2…
 
-**Port: partial.** `main.c` gives `in.shift` on the edge of the press, Shift Up taking priority if both are pressed; `physics.c` `trans_controls` applies the filters of `spec_aides.md` §9. Missing: "both together = nothing", `Alternate Neutral Activation`, the rule "Neutral bound".
+**Port: partial.** `main.c` gives `in.shift` on the edge of the press, Shift Up taking priority if both are pressed; `physics_drivetrain.c` `trans_controls` applies the filters of `spec_aides.md` §9. Missing: "both together = nothing", `Alternate Neutral Activation`, the rule "Neutral bound".
 
 ### 4.3 Reverse Gear, First … Seventh Gear (H)
 
@@ -266,7 +266,7 @@ Reminder of the new facts:
 - arming also requires the brake hold not to be in mode 2 already (stop in the pits);
 - the message "Launch control is not available on this vehicle" is set again at each step as long as the command is held on a car without `LaunchEfficiency`.
 
-**Port: partial.** `physics.c` has the state machine (`launch_step`, `phys_launch_control`) and `sound.c` the sound (`SOUND_EV_LAUNCH`); no `CTL_*` action calls it, the sound is not triggered, the condition "hold ≠ 2" is missing.
+**Port: partial.** `physics_drivetrain.c` has the state machine (`launch_step`, `phys_launch_control`) and `sound.c` the sound (`SOUND_EV_LAUNCH`); no `CTL_*` action calls it, the sound is not triggered, the condition "hold ≠ 2" is missing.
 
 ---
 
@@ -274,7 +274,7 @@ Reminder of the new facts:
 
 Behaviour: `spec_hud.md` §6, §8; `spec_lcd_tableau.md` §2.2; `spec_stands.md`. Additions and corrections:
 
-- **Pit Request** (`sub_562EE0`, edge): stop state 0 or 4 → request (removes "Pitstop Unrequested" exactly, shows "Pitstop Requested"); state 1 → cancellation (the reverse); states 2 and 3 (in the lane, at the service) → nothing. Messages only if the car is in type 0. **Port: complete** (`race.c` `pit_update`).
+- **Pit Request** (`sub_562EE0`, edge): stop state 0 or 4 → request (removes "Pitstop Unrequested" exactly, shows "Pitstop Requested"); state 1 → cancellation (the reverse); states 2 and 3 (in the lane, at the service) → nothing. Messages only if the car is in type 0. **Port: complete** (`race_pits.c` `pit_update`).
 - **Direct pages** (internal 126 to 132): confirmed **H** by the key objects: the key `Control - Vehicle Status` is binding 128, which opens **page 4 (aids)** and writes `HUD MFD` = 3; `Control - Driving Aids` is binding 129, **page 3 (state)**, `HUD MFD` = 4. In the game's menu, binding 128 is shown "Driving Aids" and 129 "Vehicle Status" (§1.1): the menu's label follows the effect, only the file's key is crossed. **Port: complete** (`hud.c` `hud_commands`, table `page_value`).
 - **Display Mode** (edge + repeat): `spec_hud.md` §6. **Port: complete** (`step_page`).
 - **Toggle HUD Stats Bar / Tachometer / Cycle HUD MFDs**: `spec_hud.md` §6. **Port: complete**.
@@ -294,7 +294,7 @@ Behaviour: `spec_hud.md` §6, §8; `spec_lcd_tableau.md` §2.2; `spec_stands.md`
 - Effect: the rear share r = min + step × notch is applied **at once** to the brake distribution (`spec_freins_moteur.md` §3). Message "Brake Bias (F:R) a:b" with a = 100 − 100·r and b = 100·r, one decimal, after removing the messages containing "Brake Bias (F:R)". No sound.
 - The garage value is not rewritten (the garage's notch stays that of the loaded setup, M).
 
-**Port: absent.** `physics.c` reads `RearBrake` (`set_val`), without a command; `garage.c` changes only the garage.
+**Port: absent.** `physics_files.c` reads `RearBrake` (`set_val`), without a command; `garage.c` changes only the garage.
 
 ### 6.2 Increment / Decrement / Temporary Boost (H, `sub_56C1F0`, `sub_56C1B0`)
 
@@ -369,7 +369,7 @@ Edge (one press runs the starter for the drawn duration, `spec_freins_moteur.md`
 - **Rear Look** is active if the command is held **or** if `Alternate Rearlook Activation` = 1 (default) and Look Left **and** Look Right are held together. It is forced to 0 for the internal cameras 5 and 6.
 - The "Cam Tilt / Turn" terms count in the looks only **outside** the free view (§10.4).
 
-**Port: complete** (`main.c`, `race.c` `glance_step`). `Alternate Rearlook Activation` is not read (§17).
+**Port: complete** (`main.c`, `race_session.c` `glance_step`). `Alternate Rearlook Activation` is not read (§17).
 
 ---
 
@@ -377,7 +377,7 @@ Edge (one press runs the starter for the drawn duration, `spec_freins_moteur.md`
 
 ### 10.1 Driving, Onboard, Swingman, Spectator, Tracking, Push To change camera view
 
-`spec_cameras.md` §1.1 to §1.10. Port: **Driving, Onboard, Swingman, Tracking complete** (`race.c` `press_driving` … `press_tracking`, buttons of the monitor); **Spectator partial** (no free view, §10.4); **Push To change camera view = Camera Change** (§1.9 of `spec_cameras.md`, own lock `byte_74EFE4`) **absent**.
+`spec_cameras.md` §1.1 to §1.10. Port: **Driving, Onboard, Swingman, Tracking complete** (`race_cameras.c` `press_driving` … `press_tracking`, buttons of the monitor); **Spectator partial** (no free view, §10.4); **Push To change camera view = Camera Change** (§1.9 of `spec_cameras.md`, own lock `byte_74EFE4`) **absent**.
 
 ### 10.2 View Next / Previous / Original Vehicle (H, `sub_43B830`, `sub_435E00`, `sub_43B8C0`)
 
@@ -386,7 +386,7 @@ Edge (one press runs the starter for the drawn duration, `spec_freins_moteur.md`
 - Effect of the change of focus: `spec_cameras.md` §5.2.5 (no reload; onboard cameras of the new car reloaded; LOD; HUD of that car). The game also reads the onboard index again (`sub_436620`).
 - Work in the car as at the monitor (camera handler). Each of the three first leaves the spectator mode and turns off the free view, like Driving / Onboard / Swingman / Tracking.
 
-**Port: absent in the car.** The port follows an AI only at the monitor (`race.c` `follow_set`, `g_watch` chosen in the list); `race_watch_next` serves the replay's button and walks the order of the AIs, not the places.
+**Port: absent in the car.** The port follows an AI only at the monitor (`race_cameras.c` `follow_set`, `race.c` `g_watch` chosen in the list); `race_watch_next` serves the replay's button and walks the order of the AIs, not the places.
 
 ### 10.3 Swingman Up / Down / Left / Right / Zoom In / Zoom Out / Reset
 
@@ -423,7 +423,7 @@ Edge (one press runs the starter for the drawn duration, `spec_freins_moteur.md`
 - During the pause (and outside the exit menu): "PAUSED" is set again **at every frame** (so it stays shown); the frame's simulation time is 0 (physics, AI, clock frozen); the rendering and the cameras go on (the free view runs on the real time).
 - The exit menu and the instant replay set the same pause in single player.
 
-**Port: absent** (the port freezes the session only under the exit menu, `main.c` `g_drive_paused`).
+**Port: absent** (the port freezes the session only under the exit menu, `main_drive_tests.c` `g_drive_paused`).
 
 ### 11.3 Time Acceleration (H, `sub_48F620`, `sub_48E3B0`)
 
@@ -592,7 +592,7 @@ Keys of the **PLR** tied to the commands: `Driver Hotswap Delay` (3.0 s, §14), 
 | Absent, to port | 65 | 8–14, 15, 16, 25, 28–32, 37, 39, 40, 41, 44, 51–54, 55, 56, 57–67 (aids, decision), 68, 72, 92–94, 100–106, 107–121, 124 |
 | Not applicable on the Vita | 24 | 17, 18, 73, 74–85, 86–91, 122, 123, 125 |
 
-What the port already has: the list of the 133 names and their lines in `PS Vita.ini` (`controls.c` `k_cmds`, `read_bindings` / `write_bindings`), the waiting for an input and the duplicates (`controls_feed_capture`), 44 `CTL_*` actions read by `controls_read` (edge = value > 0.5 after ≤ 0.5, for the buttons **and** the axes), `main.c` `drive_frame` → `RaceInput` / `HudInput`, the digital ramps, the launch control machine (`physics.c`), the sound voices of the horn, the seat, the mirror, the screenshot (`sound.c`), `Seat=` / `Mirror=` in `career.c`.
+What the port already has: the list of the 133 names and their lines in `PS Vita.ini` (`controls.c` `k_cmds`, `read_bindings` / `write_bindings`), the waiting for an input and the duplicates (`controls_feed_capture`), 44 `CTL_*` actions read by `controls_read` (edge = value > 0.5 after ≤ 0.5, for the buttons **and** the axes), `main_drive.c` `drive_frame` → `RaceInput` / `HudInput`, the digital ramps, the launch control machine (`physics.c`), the sound voices of the horn, the seat, the mirror, the screenshot (`sound.c`), `Seat=` / `Mirror=` in `career.c`.
 
 ### 20.2 Common principles (for all the batches)
 
@@ -618,7 +618,7 @@ What the port already has: the list of the 133 names and their lines in `PS Vita
   - generic test word `cmd=` (§20.7).
 - Depends on: nothing. Run-time cost: < 0.02 ms per frame (the unbound commands read nothing).
 
-**Batch 1 — Gearbox, clutch, onboard settings** (`physics.c` only)
+**Batch 1 — Gearbox, clutch, onboard settings** (`physics_drivetrain.c` only)
 - Clutch pedal (§3.2) in `trans_controls` and the starter; direct gears and neutral on release (§4.3); sequential rules "Neutral bound" and bounds (§4.2); TC Override (§4.5); Launch Control: condition "hold ≠ 2", sound events on arming and on launch (§4.6); limiter: conditions (ignition, car with a limiter), "not available" message, drawn sound (§6.3); brake bias (§6.1) with its messages; boost: notches, Temporary Boost, factors k_T / k_P recomputed (§6.2).
 - The messages go through the existing mechanism (`phys_take_message`); the repeat timers of the bias follow the **frame** time (called by the dispatcher of batch 0).
 - Depends on: batch 0. Possible in parallel with batches 2 and 5. Cost: < 5 µs per step. Harness `sim.exe wall` unchanged; a harness mode that chains R, N, 1, 2 by direct gears and two notches of bias is advised.
@@ -868,7 +868,7 @@ sound; the box holds "Exit To Monitor, Instant Replay, Cancel". Read again to se
   lines in a French game (the same session's monitor in French, 27 November 2026): an observation that beats the
   reading; what makes the lookup miss there is not found, and the port draws the English names.
 
-The port (27 November 2026, `race.c` `paused_car_commands`, `race_commands_frame`, `exit_items`; `main.c` `car_input`,
+The port (27 November 2026, `race.c` `paused_car_commands`, `race_commands_frame`, `exit_items`; `main_drive.c` `car_input`,
 `exit_menu_frame`): the Headlights command acts in the pause; the frames of the box read the controls and run the
 commands as a paused frame does (with the port's choice `~Exit Box Keys`, the Vita's, the pad is the box's and its frames
 read none); Restart Race is offered in phases 3 and 5 to 8 (the port offered it under the lights and not in the formation).
@@ -945,7 +945,7 @@ Every VEH of `GameData/Vehicles` (2,608; 2,589 loaded, the others left out by th
 
 ### 23.8 The port (23 November 2026)
 
-The availability already was the game's (§23.7). Differences corrected (`race.c`: `car_commands`, `limiter_autopit`, `pit_vp`, `say_pit_speed_limit`, `pit_lane_in`, `race_start_drive`, `timing`; `physics.c`: `load_engine`):
+The availability already was the game's (§23.7). Differences corrected (`race_control.c`: `car_commands`, `limiter_autopit`, `pit_vp`, `say_pit_speed_limit`, `pit_lane_in`, `race_start_drive`, `timing`; `physics_files.c`: `load_engine`):
 1. the command also turned the switch over with Autopit;
 2. with Autopit, the switch stayed on out of the lane on a car with a limiter, and Autopit's changes were silent;
 3. the port put the switch off at the lane's exit (a rule of the first port, without a source; it also prevented the hint);

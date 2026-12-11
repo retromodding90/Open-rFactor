@@ -1,4 +1,5 @@
-/* SPDX-License-Identifier: GPL-3.0-or-later */
+/* SPDX-License-Identifier: MPL-2.0 */
+/* Copyright (c) 2026 retromodding90 and the Open-rFactor contributors */
 #pragma once
 
 /* What the PC's own files share (the platform layer, the renderer); never included by the common code. */
@@ -10,18 +11,22 @@
 
 struct SDL_Window;
 
-/* ---- settings: rfpc.ini beside rfpc.exe, then the command line (plat_pc.c) ----
-   rfpc.ini holds "Key=Value" lines (';' or '#' start a comment, [sections] are ignored); the command line gives
-   "--key value" or "--key" (1) for the same keys, and wins. Keys: GameRoot, RunDir, the window (Width, Height,
-   Fullscreen, Display, Refresh), Config.ini's display keys read over (WidescreenUI, FSAA, VSync, SubViews,
-   ShaderLevel: gfx_pc.c), Validation, Headless, QuitAfter (tests: frames before the program ends itself),
-   TestVolume, and the options off by default (ExclusiveFullscreen, Tearing, NoFocusPause, FFBRecord with FFBRecordMarkKey and
-   FFBRecordMarkButton; ControllerHotPlug, on since 27 November 2026; docs/PORTING_PC.md). pc_setting_given: 1 when the key was given (a value, even 0). */
+/* ---- settings: rfpc.ini beside rfpc.exe, then the command line (plat_pc.c) ---- rfpc.ini holds "Key=Value" lines (';'
+   or '#' start a comment, [sections] are ignored); the command line gives "--key value" or "--key" (1) for the same
+   keys, and wins. Keys: GameRoot, RunDir, the window (Width, Height, Fullscreen, Display, Refresh), Config.ini's
+   display keys read over (WidescreenUI, FSAA, VSync, SubViews, ShaderLevel: gfx_pc.c), Validation, Headless, QuitAfter
+   (tests: frames before the program ends itself), TestVolume, TestWindowed (tests: a full screen drawn in a window),
+   and the options off by default (ExclusiveFullscreen, Tearing, NoFocusPause, NoOverlays, FFBRecord with
+   FFBRecordMarkKey and FFBRecordMarkButton; ControllerHotPlug, on; docs/PORTING_PC.md). pc_setting_given: 1 when the
+   key was given (a value, even 0). */
 const char *pc_setting(const char *key, const char *def);
 int pc_setting_int(const char *key, int def);
 int pc_setting_given(const char *key);
 /* 1 in a test run (an autotest.txt in the port's folder): TestVolume, no single instance, the log's cap (Headless). */
 int pc_test_run(void);
+/* 1 when the test run's autotest.txt holds that word: the platform's own test words, read before the game reads the
+   file ("crashtest=render": vk_core.c). */
+int pc_test_word(const char *word);
 /* 1 for the dedicated program (dedicated.exe), or rfpc.exe given the game's word +dedicated (which it only answers):
    no controller, no sound device, no single instance's mutex. */
 int pc_dedicated(void);
@@ -34,9 +39,34 @@ const char *pc_exe_dir(void);
 void pc_log(const char *fmt, ...);
 /* main.c's writer, given to the renderer (glview_set_log); the lines kept so far are written then. */
 void pc_log_attach(void (*fn)(const char *line));
+/* The report of a crash in log.txt (and crash.dmp), installed at the start (plat_pc_crash.c). */
+void pc_crash_install(void);
+/* A part of the start's step under way (plat_pc_crash.c; the window and the renderer's: the Vulkan layers, the window,
+   the Vulkan instance...), said in log.txt as the steps are and watched as one, so that a crash or a part that lasts
+   names "<the step>: <the part>". Nothing once the start is over (a device made again after a loss is no start). */
+void pc_watch_substep(const char *what);
+
+/* ---- the Vulkan layers the loader adds by itself (plat_pc_vklayers.c) ----
+   pc_vk_layers_start: the loader and each implicit layer (the overlays of other programs, the driver's own) written to
+   log.txt before Vulkan starts; with the option NoOverlays (the launcher's "Start without overlays"), all of them
+   turned off for this program alone, in its own environment. pc_vk_module_named: for the crash report, what a module
+   of the process is to Vulkan, in words ("the Vulkan layer VK_LAYER_X (...), its library ..." 1, "the Vulkan loader,
+   ..." 2), 0 when neither; nothing is allocated. */
+void pc_vk_layers_start(void);
+int pc_vk_module_named(const wchar_t *path, char *out, size_t cap);
+/* The processor's time by function (plat_pc_sample.c, a test tool: option SampleEvery): started at plat_start, each
+   thread_create's thread watched from its start under its name, the report written at plat_exit. */
+void pc_sample_init(void);
+void pc_sample_thread_self(const char *name);
+void pc_sample_thread_end(void);
+void pc_sample_report(void);
 
 /* An error the player must see (no game folder, no Vulkan): a message box, and the log. */
 void pc_fatal(const char *title, const char *text);
+/* Why the renderer refused this machine, in one short sentence for the player (vk_core.c: the card, its Vulkan, what it
+   lacks), said by gfx_init's message box; printf-like. pc_gfx_refusal_text: that sentence, "" when none was given. */
+void pc_gfx_refusal(const char *fmt, ...);
+const char *pc_gfx_refusal_text(void);
 /* A function plat_exit calls before the program ends (the renderer's shutdown: its validation report). */
 void pc_on_exit(void (*fn)(void));
 
@@ -46,6 +76,8 @@ void pc_on_exit(void (*fn)(void));
    closest to Width x Height at Refresh Hz), Display (0 the primary). Without Width, Height or Fullscreen: the desktop
    in borderless full screen (spec_pc_video 7.2). 0 on failure. */
 struct SDL_Window *pc_window_open(void);
+/* Option RenderScale (1 by default): the surface's pixels over the window's (plat_pc_input.c). */
+float pc_render_scale(void);
 
 /* Option UseConfigVideoMode (off by default; plat_pc_vidmode.c, spec_pc_video 2.1, 9.13): the mode Config.ini's
    VideoMode names in the game's own list of the VideoDriver adapter's modes, built with Direct3D 9 as the game builds
@@ -65,8 +97,15 @@ struct SDL_Window *pc_window(void);
 int pc_window_windowed(void);
 /* 1 with the exclusive full screen of the options (ExclusiveFullscreen, UseConfigVideoMode in full screen). */
 int pc_window_exclusive(void);
-/* 1 once the window was asked to close: the next plat_pad_read ends the program. */
-int pc_quit_requested(void);
+/* The exclusive full screen's order (docs/PORTING_PC.md, "The start's safety: Vulkan's layers, the exclusive full
+   screen and the safe start"): pc_window_open leaves a window that starts in full screen borderless at the desktop's
+   mode, its display mode only chosen (pc_window_exclusive_pending 1); vkg_init sets it once Vulkan is made and has
+   shown a first picture (pc_window_exclusive_apply: 1 when the display's mode was set). pc_window_exclusive_set: 1 once
+   the window has its exclusive mode, from then on the swapchain's exclusive mode is the program's to take (vk_core.c).
+   */
+int pc_window_exclusive_pending(void);
+int pc_window_exclusive_apply(void);
+int pc_window_exclusive_set(void);
 /* The surface without a window (Headless): Width x Height, else 1280 x 720. */
 void pc_surface_default(int *w, int *h);
 /* Tests: a capture asked by the test commands (window.txt), its name copied into name; 1 once. */

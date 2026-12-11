@@ -1,4 +1,5 @@
-/* SPDX-License-Identifier: GPL-3.0-or-later */
+/* SPDX-License-Identifier: MPL-2.0 */
+/* Copyright (c) 2026 retromodding90 and the Open-rFactor contributors */
 /*
  * Vulkan's base on the PC (docs/PORTING_PC.md "Window, display and Vulkan (step D2)"): the instance (with the Khronos
  * validation layer and its synchronisation checks on request), the GPU and its queue, the device with what the renderer
@@ -9,6 +10,7 @@
 #include "vk_int.h"
 
 #include "../platform/pc.h"
+#include "orf_vidmode.h"
 
 #include <SDL3/SDL.h>
 #include <SDL3/SDL_vulkan.h>
@@ -44,12 +46,12 @@ VK_DEVICE(VK_DEFINE)
 VkCore VC;
 
 /* The device lost (a reset of the GPU or of the program's work by its driver: on Windows the driver's own events in the
-   System log). The game, under Direct3D 9, meets it at its presentation (sub_5FF150, spec_finitions_pc 6.3):
-   D3DERR_DEVICELOST, then, at each presentation, TestCooperativeLevel; once it says D3DERR_DEVICENOTRESET, the game lets
-   its video memory go, calls Reset with the same parameters, restores its render targets (cleared) and its buffers,
-   Direct3D 9 its managed textures, and it draws again; the session never stops. rfpc does the same with Vulkan: the loss
-   is noted here (once a loss), nothing more is drawn, and at the frame's end the device is made again with everything
-   it held (vk_frame.c). 18 November 2026: a picture frozen at Orchard Lake, nvlddmkm event 153 x 93 at the same second. */
+   System log). The game, under Direct3D 9, meets it at its presentation (spec_finitions_pc 6.3): D3DERR_DEVICELOST,
+   then, at each presentation, TestCooperativeLevel; once it says D3DERR_DEVICENOTRESET, the game lets its video memory
+   go, calls Reset with the same parameters, restores its render targets (cleared) and its buffers, Direct3D 9 its
+   managed textures, and it draws again; the session never stops. rfpc does the same with Vulkan: the loss is noted here
+   (once a loss), nothing more is drawn, and at the frame's end the device is made again with everything it held
+   (vk_frame.c). A loss seen on a PC: a picture frozen at Orchard Lake, nvlddmkm event 153 x 93 at the same second. */
 void vk_core_lost(VkResult r, const char *where, unsigned frame) {
     if (r != VK_ERROR_DEVICE_LOST || VC.lost) return;
     VC.lost = 1;
@@ -424,6 +426,19 @@ static int layer_has_extension(const char *layer, const char *name) {
     return found;
 }
 
+/* A line of log.txt: the lead, then the names given, separated by commas. What the instance and the device are asked
+   is said before they are made: a crash inside them (an overlay's layer, the driver) leaves the request in the log. */
+static void names_log(const char *lead, const char *const *names, uint32_t n) {
+    char line[1024];
+    size_t at = (size_t)snprintf(line, sizeof(line), "%s", lead);
+    uint32_t i;
+    for (i = 0; i < n && at < sizeof(line); i++) {
+        at += (size_t)snprintf(line + at, sizeof(line) - at, "%s%s", i ? ", " : "", names[i]);
+    }
+    if (!n && at < sizeof(line)) snprintf(line + at, sizeof(line) - at, "none");
+    pc_log("%s", line);
+}
+
 static int make_instance(int validation) {
     uint32_t sdl_n = 0, n = 0, version = VK_API_VERSION_1_0;
     const char *const *sdl_ext = SDL_Vulkan_GetInstanceExtensions(&sdl_n);
@@ -465,7 +480,7 @@ static int make_instance(int validation) {
         }
     }
     /* The diagnostic option Checkpoints: a messenger of its own (with or without the validation layer) for the driver's
-       report of the GPU addresses it binds (the device's VK_EXT_device_address_binding_report, make_device). */
+       report of the GPU addresses it binds (the device's VK_EXT_device_address_binding_report, extensions_choose). */
     VC.messenger_for_report = 0;
     if (pc_setting_int("Checkpoints", 0)) {
         if (validation) VC.messenger_for_report = 1;
@@ -476,7 +491,11 @@ static int make_instance(int validation) {
     }
     if (vkEnumerateInstanceVersion) vkEnumerateInstanceVersion(&version);
     if (version < VK_API_VERSION_1_3) {
-        pc_log("vulkan: the loader gives Vulkan %u.%u, 1.3 is needed", VK_API_VERSION_MAJOR(version), VK_API_VERSION_MINOR(version));
+        pc_log("vulkan: the loader gives Vulkan %u.%u, 1.3 is needed: update the graphics driver (it brings the "
+               "loader)",
+               VK_API_VERSION_MAJOR(version), VK_API_VERSION_MINOR(version));
+        pc_gfx_refusal("This computer's Vulkan is %u.%u; Open-rFactor needs Vulkan 1.3.", VK_API_VERSION_MAJOR(version),
+                       VK_API_VERSION_MINOR(version));
         return 0;
     }
     memset(&app, 0, sizeof(app));
@@ -505,6 +524,12 @@ static int make_instance(int validation) {
     ci.ppEnabledLayerNames = layers;
     ci.enabledExtensionCount = n;
     ci.ppEnabledExtensionNames = ext;
+    {
+        char lead[160];
+        snprintf(lead, sizeof(lead), "vulkan: the instance asked: Vulkan 1.3 (the loader's %u.%u.%u), its extensions: ",
+                 VK_API_VERSION_MAJOR(version), VK_API_VERSION_MINOR(version), VK_API_VERSION_PATCH(version));
+        names_log(lead, ext, n);
+    }
     r = vkCreateInstance(&ci, 0, &VC.instance);
     if (r != VK_SUCCESS) {
         pc_log("vulkan: vkCreateInstance failed (%s)", vk_result_name(r));
@@ -545,12 +570,23 @@ static int device_has(VkPhysicalDevice gpu, const char *name) {
     return found;
 }
 
-/* The GPU: a discrete one first, then an integrated one, then any; Vulkan 1.3, drawing and showing on the window. */
+/* A card pick_gpu leaves out, said in log.txt with what to do, and kept as the message box's sentence when no card is
+   left (the last one said). */
+static void card_refused(const VkPhysicalDeviceProperties *props, const char *why, const char *todo) {
+    uint32_t v = props->apiVersion;
+    pc_log("vulkan: %s (Vulkan %u.%u.%u, driver %u) left out: %s; %s", props->deviceName, VK_API_VERSION_MAJOR(v),
+           VK_API_VERSION_MINOR(v), VK_API_VERSION_PATCH(v), props->driverVersion, why, todo);
+    pc_gfx_refusal("The graphics card %s cannot run Open-rFactor: %s.", props->deviceName, why);
+}
+
+/* The GPU: a discrete one first, then an integrated one, then any; Vulkan 1.3, drawing and showing on the window. Each
+   card left out is said with its reason (card_refused). */
 static int pick_gpu(void) {
     uint32_t n = 0, i, best_score = 0;
     VkPhysicalDevice *all;
     if (vkEnumeratePhysicalDevices(VC.instance, &n, 0) != VK_SUCCESS || !n) {
-        pc_log("vulkan: no GPU");
+        pc_log("vulkan: no GPU: the graphics driver gives no card to Vulkan; update the graphics driver");
+        pc_gfx_refusal("No graphics card of this computer can be used through Vulkan.");
         return 0;
     }
     all = calloc(n, sizeof(*all));
@@ -563,7 +599,17 @@ static int pick_gpu(void) {
         VkQueueFamilyProperties fam[32];
         uint32_t nf = 32, f, score;
         vkGetPhysicalDeviceProperties(all[i], &props);
-        if (props.apiVersion < VK_API_VERSION_1_3 || !device_has(all[i], VK_KHR_SWAPCHAIN_EXTENSION_NAME)) continue;
+        if (props.apiVersion < VK_API_VERSION_1_3) {
+            card_refused(&props, "its driver gives Vulkan 1.2 or older, Vulkan 1.3 is needed",
+                         "update the graphics driver (a card whose maker gives no Vulkan 1.3 driver cannot run the "
+                         "PC version)");
+            continue;
+        }
+        if (!device_has(all[i], VK_KHR_SWAPCHAIN_EXTENSION_NAME)) {
+            card_refused(&props, "it cannot show pictures in a window (no VK_KHR_swapchain)",
+                         "update the graphics driver");
+            continue;
+        }
         vkGetPhysicalDeviceQueueFamilyProperties(all[i], &nf, fam);
         for (f = 0; f < nf; f++) {
             VkBool32 present = VK_FALSE;
@@ -571,7 +617,11 @@ static int pick_gpu(void) {
             vkGetPhysicalDeviceSurfaceSupportKHR(all[i], f, VC.surface, &present);
             if (present) break;
         }
-        if (f == nf) continue;
+        if (f == nf) {
+            card_refused(&props, "none of its queues both draws and shows on this window",
+                         "plug the screen into this card, or update the graphics driver");
+            continue;
+        }
         score = props.deviceType == VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU ? 3 : props.deviceType == VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU ? 2 : 1;
         if (score > best_score) {
             best_score = score;
@@ -583,7 +633,8 @@ static int pick_gpu(void) {
         }
     }
     free(all);
-    if (!VC.gpu) pc_log("vulkan: no GPU with Vulkan 1.3 can draw on the window");
+    if (!VC.gpu) pc_log("vulkan: no GPU with Vulkan 1.3 can draw on the window (each card's reason above)");
+    else pc_gfx_refusal("%s", ""); /* (a card left out, another one taken: nothing to say) */
     return VC.gpu != 0;
 }
 
@@ -604,29 +655,8 @@ static unsigned image_samples(VkFormat f, VkImageUsageFlags usage) {
     return (unsigned)p.sampleCounts;
 }
 
-/* FSAA (Config.ini) as the screen's samples (spec_pc_video 1.5, 7.2): 2, 3, 4, 6, 16 as they are, the game's masked
-   types; 3 and 6 have no such count in Vulkan (powers of two only): none, as the game when the card did not announce
-   the type (spec_finitions_pc 3.2); 32 to 36, the driver's non-maskable qualities 0 to 4, to 2, 4, 8, 8, 16 (the port's
-   choice: their meaning was the driver's); 0, 1, 5, 7 to 15, 37 and more: none, as the game (it had no mode for them).
-   A count the GPU lacks: none, as the game when the card refused the mode. */
-static int fsaa_samples(int fsaa) {
-    switch (fsaa) {
-    case 2: return 2;
-    case 3: return 3;
-    case 4: return 4;
-    case 6: return 6;
-    case 16: return 16;
-    case 32: return 2;
-    case 33: return 4;
-    case 34: return 8;
-    case 35: return 8;
-    case 36: return 16;
-    default: return 1;
-    }
-}
-
 static void choose_samples(int fsaa) {
-    int want = fsaa_samples(fsaa), k;
+    int want = orf_fsaa_samples(fsaa), k;
     char have[64];
     size_t n = 0;
     VC.fsaa = fsaa;
@@ -644,104 +674,139 @@ static void choose_samples(int fsaa) {
     else pc_log("vulkan: FSAA %d: %d samples asked, the GPU has %s: no anti-aliasing (as the game when the card refused)", fsaa, want, have);
 }
 
-static int make_device(void) {
-    float prio = 1.0f;
-    const char *ext[12];
-    uint32_t next = 0;
-    VkDeviceQueueCreateInfo q;
-    VkDeviceCreateInfo ci;
+/* The device's features and extensions, as the GPU has them and as the renderer asks for them: each chain of
+   structures (pNext) points into this one, which stays where it is until the device is made. */
+typedef struct DeviceAsk {
     VkPhysicalDeviceFeatures2 have, want;
     VkPhysicalDeviceVulkan12Features have12, want12;
     VkPhysicalDeviceVulkan13Features have13, want13;
     VkPhysicalDeviceFaultFeaturesEXT have_fault, want_fault;
     VkPhysicalDeviceRobustness2FeaturesEXT have_r2, want_r2;
     VkPhysicalDeviceAddressBindingReportFeaturesEXT have_ab, want_ab;
-    int robust = pc_setting_int("Robustness", 0) & 7, has_r2 = 0;
-    VkResult r;
-    VC.fault = VC.host_import = VC.checkpoints = VC.robust = VC.addr_report = 0;
-    memset(&have_ab, 0, sizeof(have_ab));
-    have_ab.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ADDRESS_BINDING_REPORT_FEATURES_EXT;
-    memset(&want_ab, 0, sizeof(want_ab));
-    want_ab.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ADDRESS_BINDING_REPORT_FEATURES_EXT;
-    memset(&have_r2, 0, sizeof(have_r2));
-    have_r2.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ROBUSTNESS_2_FEATURES_EXT;
-    VC.host_align = 0;
-    memset(&have_fault, 0, sizeof(have_fault));
-    have_fault.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FAULT_FEATURES_EXT;
-    memset(&have13, 0, sizeof(have13));
-    have13.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_FEATURES;
-    memset(&have12, 0, sizeof(have12));
-    have12.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES;
-    have12.pNext = &have13;
-    memset(&have, 0, sizeof(have));
-    have.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2;
-    have.pNext = &have12;
-    if (robust && device_has(VC.gpu, VK_EXT_ROBUSTNESS_2_EXTENSION_NAME)) {
-        has_r2 = 1;
-        have_fault.pNext = &have_r2;
+    const char *ext[12];
+    uint32_t next;
+    int robust, has_r2; /* the diagnostic option Robustness (rfpc.ini); the GPU has VK_EXT_robustness2 for it */
+} DeviceAsk;
+
+/* The features the renderer cannot do without, each by its Vulkan name: 0 when the card lacks one, said in log.txt with
+   every one it lacks and kept for the message box (pc_gfx_refusal). */
+static int features_needed(const DeviceAsk *d) {
+    const struct {
+        int has;
+        const char *name;
+    } need[] = {
+        {d->have.features.textureCompressionBC, "textureCompressionBC"},
+        {d->have.features.samplerAnisotropy, "samplerAnisotropy"},
+        {d->have12.bufferDeviceAddress, "bufferDeviceAddress"},
+        {d->have12.descriptorIndexing, "descriptorIndexing"},
+        {d->have12.runtimeDescriptorArray, "runtimeDescriptorArray"},
+        {d->have12.descriptorBindingPartiallyBound, "descriptorBindingPartiallyBound"},
+        {d->have12.descriptorBindingSampledImageUpdateAfterBind, "descriptorBindingSampledImageUpdateAfterBind"},
+        {d->have12.descriptorBindingUpdateUnusedWhilePending, "descriptorBindingUpdateUnusedWhilePending"},
+        {d->have13.dynamicRendering, "dynamicRendering"},
+        {d->have13.synchronization2, "synchronization2"},
+    };
+    char lacks[512];
+    size_t n = 0, k;
+    lacks[0] = 0;
+    for (k = 0; k < sizeof(need) / sizeof(need[0]); k++) {
+        if (!need[k].has && n < sizeof(lacks))
+            n += (size_t)snprintf(lacks + n, sizeof(lacks) - n, "%s%s", n ? ", " : "", need[k].name);
     }
-    if (device_has(VC.gpu, VK_EXT_DEVICE_FAULT_EXTENSION_NAME)) have13.pNext = &have_fault;
-    else if (has_r2) have13.pNext = &have_r2;
+    if (!n) return 1;
+    pc_log("vulkan: %s left out: it lacks %s, which the renderer needs; update the graphics driver (if the newest "
+           "driver still lacks it, the card cannot run the PC version)", VC.device_name, lacks);
+    pc_gfx_refusal("The graphics card %s lacks Vulkan features Open-rFactor needs (%s).", VC.device_name, lacks);
+    return 0;
+}
+
+/* The features the GPU has (the chain of d->have); 0 when it lacks one the renderer needs (features_needed). */
+static int features_read(DeviceAsk *d) {
+    VC.fault = VC.host_import = VC.checkpoints = VC.robust = VC.addr_report = 0;
+    memset(&d->have_ab, 0, sizeof(d->have_ab));
+    d->have_ab.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ADDRESS_BINDING_REPORT_FEATURES_EXT;
+    memset(&d->want_ab, 0, sizeof(d->want_ab));
+    d->want_ab.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ADDRESS_BINDING_REPORT_FEATURES_EXT;
+    memset(&d->have_r2, 0, sizeof(d->have_r2));
+    d->have_r2.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ROBUSTNESS_2_FEATURES_EXT;
+    VC.host_align = 0;
+    memset(&d->have_fault, 0, sizeof(d->have_fault));
+    d->have_fault.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FAULT_FEATURES_EXT;
+    memset(&d->have13, 0, sizeof(d->have13));
+    d->have13.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_FEATURES;
+    memset(&d->have12, 0, sizeof(d->have12));
+    d->have12.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES;
+    d->have12.pNext = &d->have13;
+    memset(&d->have, 0, sizeof(d->have));
+    d->have.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2;
+    d->have.pNext = &d->have12;
+    if (d->robust && device_has(VC.gpu, VK_EXT_ROBUSTNESS_2_EXTENSION_NAME)) {
+        d->has_r2 = 1;
+        d->have_fault.pNext = &d->have_r2;
+    }
+    if (device_has(VC.gpu, VK_EXT_DEVICE_FAULT_EXTENSION_NAME)) d->have13.pNext = &d->have_fault;
+    else if (d->has_r2) d->have13.pNext = &d->have_r2;
     /* (the address report's feature, asked first in the chain) */
     if (VC.messenger_for_report && device_has(VC.gpu, VK_EXT_DEVICE_ADDRESS_BINDING_REPORT_EXTENSION_NAME)) {
-        have_ab.pNext = have.pNext;
-        have.pNext = &have_ab;
+        d->have_ab.pNext = d->have.pNext;
+        d->have.pNext = &d->have_ab;
     }
-    vkGetPhysicalDeviceFeatures2(VC.gpu, &have);
-    if (!have.features.textureCompressionBC || !have.features.samplerAnisotropy || !have12.bufferDeviceAddress ||
-        !have12.descriptorIndexing || !have12.runtimeDescriptorArray || !have12.descriptorBindingPartiallyBound ||
-        !have12.descriptorBindingSampledImageUpdateAfterBind || !have12.descriptorBindingUpdateUnusedWhilePending ||
-        !have13.dynamicRendering || !have13.synchronization2) {
-        pc_log("vulkan: the GPU lacks a feature the renderer needs (BC textures, anisotropy, buffer addresses, descriptor indexing, "
-               "dynamic rendering, synchronization2)");
-        return 0;
-    }
-    memset(&want13, 0, sizeof(want13));
-    want13.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_FEATURES;
-    want13.dynamicRendering = VK_TRUE;
-    want13.synchronization2 = VK_TRUE;
+    vkGetPhysicalDeviceFeatures2(VC.gpu, &d->have);
+    return features_needed(d);
+}
+
+/* The features the renderer asks for (the chain of d->want): the ones it needs, and those of the GPU it uses. */
+static void features_want(DeviceAsk *d) {
+    memset(&d->want13, 0, sizeof(d->want13));
+    d->want13.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_FEATURES;
+    d->want13.dynamicRendering = VK_TRUE;
+    d->want13.synchronization2 = VK_TRUE;
     /* discard in SPIR-V 1.6 (required by Vulkan 1.3) */
-    want13.shaderDemoteToHelperInvocation = have13.shaderDemoteToHelperInvocation;
-    memset(&want12, 0, sizeof(want12));
-    want12.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES;
-    want12.pNext = &want13;
-    want12.bufferDeviceAddress = VK_TRUE;
-    want12.descriptorIndexing = VK_TRUE;
-    want12.runtimeDescriptorArray = VK_TRUE;
-    want12.descriptorBindingPartiallyBound = VK_TRUE;
-    want12.descriptorBindingSampledImageUpdateAfterBind = VK_TRUE;
-    want12.descriptorBindingUpdateUnusedWhilePending = VK_TRUE;
-    want12.scalarBlockLayout = have12.scalarBlockLayout;
-    memset(&want, 0, sizeof(want));
-    want.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2;
-    want.pNext = &want12;
-    want.features.textureCompressionBC = VK_TRUE;
-    want.features.samplerAnisotropy = VK_TRUE;
-    want.features.shaderInt64 = have.features.shaderInt64;
+    d->want13.shaderDemoteToHelperInvocation = d->have13.shaderDemoteToHelperInvocation;
+    memset(&d->want12, 0, sizeof(d->want12));
+    d->want12.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES;
+    d->want12.pNext = &d->want13;
+    d->want12.bufferDeviceAddress = VK_TRUE;
+    d->want12.descriptorIndexing = VK_TRUE;
+    d->want12.runtimeDescriptorArray = VK_TRUE;
+    d->want12.descriptorBindingPartiallyBound = VK_TRUE;
+    d->want12.descriptorBindingSampledImageUpdateAfterBind = VK_TRUE;
+    d->want12.descriptorBindingUpdateUnusedWhilePending = VK_TRUE;
+    d->want12.scalarBlockLayout = d->have12.scalarBlockLayout;
+    memset(&d->want, 0, sizeof(d->want));
+    d->want.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2;
+    d->want.pNext = &d->want12;
+    d->want.features.textureCompressionBC = VK_TRUE;
+    d->want.features.samplerAnisotropy = VK_TRUE;
+    d->want.features.shaderInt64 = d->have.features.shaderInt64;
     /* The sun's cascades keep their casters toward the sun (game/gfx.h gfx_sun_cascade_begin). */
-    want.features.depthClamp = have.features.depthClamp;
-    VC.depth_clamp = have.features.depthClamp != 0;
-    /* The wet look's probe (vk_frame.c WETP: the "wet:" lines of log.txt): its pixels keep the nearest fragment's
-       depth by an atomic minimum and its counts by a store, in a buffer the pixel programs write. */
-    VC.frag_atomics = have.features.fragmentStoresAndAtomics != 0;
-    want.features.fragmentStoresAndAtomics = have.features.fragmentStoresAndAtomics;
-    ext[next++] = VK_KHR_SWAPCHAIN_EXTENSION_NAME;
+    d->want.features.depthClamp = d->have.features.depthClamp;
+    VC.depth_clamp = d->have.features.depthClamp != 0;
+    /* The wet look's probe (vk_frame.c vk_wet_probe: the "wet:" lines of log.txt): its pixels keep the nearest
+       fragment's depth by an atomic minimum and its counts by a store, in a buffer the pixel programs write. */
+    VC.frag_atomics = d->have.features.fragmentStoresAndAtomics != 0;
+    d->want.features.fragmentStoresAndAtomics = d->have.features.fragmentStoresAndAtomics;
+}
+
+/* The extensions the device is made with (d->ext), each with the features it brings. */
+static void extensions_choose(DeviceAsk *d) {
+    d->ext[d->next++] = VK_KHR_SWAPCHAIN_EXTENSION_NAME;
     if (device_has(VC.gpu, VK_EXT_MEMORY_BUDGET_EXTENSION_NAME)) {
-        ext[next++] = VK_EXT_MEMORY_BUDGET_EXTENSION_NAME;
+        d->ext[d->next++] = VK_EXT_MEMORY_BUDGET_EXTENSION_NAME;
         VC.has_budget = 1;
     }
     /* The exclusive full screen of the options (ExclusiveFullscreen, UseConfigVideoMode with WindowedMode=0) asked of
        the driver itself, as Direct3D 9's exclusive mode of the game: the swapchain application-controlled, the mode
        acquired at each swapchain and again after Alt-Tab (spec_finitions_pc 3). */
-    if (VC.fse && device_has(VC.gpu, VK_EXT_FULL_SCREEN_EXCLUSIVE_EXTENSION_NAME)) ext[next++] = VK_EXT_FULL_SCREEN_EXCLUSIVE_EXTENSION_NAME;
+    if (VC.fse && device_has(VC.gpu, VK_EXT_FULL_SCREEN_EXCLUSIVE_EXTENSION_NAME)) d->ext[d->next++] = VK_EXT_FULL_SCREEN_EXCLUSIVE_EXTENSION_NAME;
     else VC.fse = 0;
     /* What the driver says of a loss (log.txt), when it can say it. */
-    memset(&want_fault, 0, sizeof(want_fault));
-    want_fault.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FAULT_FEATURES_EXT;
-    if (have_fault.deviceFault) {
-        ext[next++] = VK_EXT_DEVICE_FAULT_EXTENSION_NAME;
-        want_fault.deviceFault = VK_TRUE;
-        want13.pNext = &want_fault;
+    memset(&d->want_fault, 0, sizeof(d->want_fault));
+    d->want_fault.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FAULT_FEATURES_EXT;
+    if (d->have_fault.deviceFault) {
+        d->ext[d->next++] = VK_EXT_DEVICE_FAULT_EXTENSION_NAME;
+        d->want_fault.deviceFault = VK_TRUE;
+        d->want13.pNext = &d->want_fault;
         VC.fault = 1;
     }
     /* The blocks the CPU writes in the program's own memory, imported: their addresses, which the common code keeps,
@@ -756,7 +821,7 @@ static int make_device(void) {
         p2.pNext = &hp;
         vkGetPhysicalDeviceProperties2(VC.gpu, &p2);
         if (hp.minImportedHostPointerAlignment && hp.minImportedHostPointerAlignment <= (64u << 10)) {
-            ext[next++] = VK_EXT_EXTERNAL_MEMORY_HOST_EXTENSION_NAME;
+            d->ext[d->next++] = VK_EXT_EXTERNAL_MEMORY_HOST_EXTENSION_NAME;
             VC.host_import = 1;
             VC.host_align = hp.minImportedHostPointerAlignment;
         }
@@ -764,51 +829,62 @@ static int make_device(void) {
     /* The diagnostic option Checkpoints (rfpc.ini, off: nothing of it is made): a mark before each draw, to name the work
        the GPU was doing when it lost the device (docs/PORTING_PC.md "The crashes of 25 November"). */
     if (pc_setting_int("Checkpoints", 0) && device_has(VC.gpu, VK_NV_DEVICE_DIAGNOSTIC_CHECKPOINTS_EXTENSION_NAME)) {
-        ext[next++] = VK_NV_DEVICE_DIAGNOSTIC_CHECKPOINTS_EXTENSION_NAME;
+        d->ext[d->next++] = VK_NV_DEVICE_DIAGNOSTIC_CHECKPOINTS_EXTENSION_NAME;
         VC.checkpoints = 1;
     }
     /* With Checkpoints too: the driver reports each range of GPU addresses it binds and lets go of (the messenger's
        address journal, vk_core_addr_report), so that a fault's address names what held it. */
-    if (VC.messenger_for_report && have_ab.reportAddressBinding) {
-        ext[next++] = VK_EXT_DEVICE_ADDRESS_BINDING_REPORT_EXTENSION_NAME;
-        want_ab.reportAddressBinding = VK_TRUE;
-        want_ab.pNext = want.pNext;
-        want.pNext = &want_ab;
+    if (VC.messenger_for_report && d->have_ab.reportAddressBinding) {
+        d->ext[d->next++] = VK_EXT_DEVICE_ADDRESS_BINDING_REPORT_EXTENSION_NAME;
+        d->want_ab.reportAddressBinding = VK_TRUE;
+        d->want_ab.pNext = d->want.pNext;
+        d->want.pNext = &d->want_ab;
         VC.addr_report = 1;
         if (!g_addr) g_addr = calloc(ADDR_RING, sizeof(AddrEvent));
         if (!g_addr) VC.addr_report = 0;
     }
-    /* The diagnostic option Robustness (rfpc.ini, 0: off, as the game's Direct3D 9 never asked for it; docs/PORTING_PC.md
-       "The losses of 25 November in the evening, and the crash at the next load"): the GPU bounds the accesses it
-       covers, so that a loss gone with it names the kind of access (buffers 1: vertices, indices; images 2: a texel
-       outside its image; 4: a null descriptor reads zeros). The buffer addresses the programs read (the arena's blocks)
-       are not covered. */
-    memset(&want_r2, 0, sizeof(want_r2));
-    want_r2.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ROBUSTNESS_2_FEATURES_EXT;
-    if ((robust & 1) && have.features.robustBufferAccess) {
-        want.features.robustBufferAccess = VK_TRUE;
-        want_r2.robustBufferAccess2 = have_r2.robustBufferAccess2;
+}
+
+/* The diagnostic option Robustness (rfpc.ini, 0: off, as the game's Direct3D 9 never asked for it; docs/PORTING_PC.md
+   "The losses of 25 November in the evening, and the crash at the next load"): the GPU bounds the accesses it
+   covers, so that a loss gone with it names the kind of access (buffers 1: vertices, indices; images 2: a texel
+   outside its image; 4: a null descriptor reads zeros). The buffer addresses the programs read (the arena's blocks)
+   are not covered. */
+static void robustness_choose(DeviceAsk *d) {
+    memset(&d->want_r2, 0, sizeof(d->want_r2));
+    d->want_r2.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ROBUSTNESS_2_FEATURES_EXT;
+    if ((d->robust & 1) && d->have.features.robustBufferAccess) {
+        d->want.features.robustBufferAccess = VK_TRUE;
+        d->want_r2.robustBufferAccess2 = d->have_r2.robustBufferAccess2;
         VC.robust |= 1;
     }
-    if ((robust & 2) && (have13.robustImageAccess || have_r2.robustImageAccess2)) {
-        want13.robustImageAccess = have13.robustImageAccess;
-        want_r2.robustImageAccess2 = have_r2.robustImageAccess2;
+    if ((d->robust & 2) && (d->have13.robustImageAccess || d->have_r2.robustImageAccess2)) {
+        d->want13.robustImageAccess = d->have13.robustImageAccess;
+        d->want_r2.robustImageAccess2 = d->have_r2.robustImageAccess2;
         VC.robust |= 2;
     }
-    if ((robust & 4) && have_r2.nullDescriptor) {
-        want_r2.nullDescriptor = VK_TRUE;
+    if ((d->robust & 4) && d->have_r2.nullDescriptor) {
+        d->want_r2.nullDescriptor = VK_TRUE;
         VC.robust |= 4;
     }
-    if (has_r2 && (want_r2.robustBufferAccess2 || want_r2.robustImageAccess2 || want_r2.nullDescriptor)) {
-        ext[next++] = VK_EXT_ROBUSTNESS_2_EXTENSION_NAME;
-        want_r2.pNext = want13.pNext;
-        want13.pNext = &want_r2;
+    if (d->has_r2 && (d->want_r2.robustBufferAccess2 || d->want_r2.robustImageAccess2 || d->want_r2.nullDescriptor)) {
+        d->ext[d->next++] = VK_EXT_ROBUSTNESS_2_EXTENSION_NAME;
+        d->want_r2.pNext = d->want13.pNext;
+        d->want13.pNext = &d->want_r2;
     }
-    if (robust)
-        pc_log("vulkan: diagnostic option Robustness %d: buffers %s, images %s, null descriptors %s", robust,
-               !(VC.robust & 1) ? "off" : want_r2.robustBufferAccess2 ? "bounded (robustBufferAccess2)" : "bounded (robustBufferAccess)",
-               !(VC.robust & 2) ? "off" : want_r2.robustImageAccess2 ? "bounded (robustImageAccess2)" : "bounded (robustImageAccess)",
+    if (d->robust)
+        pc_log("vulkan: diagnostic option Robustness %d: buffers %s, images %s, null descriptors %s", d->robust,
+               !(VC.robust & 1) ? "off" : d->want_r2.robustBufferAccess2 ? "bounded (robustBufferAccess2)" : "bounded (robustBufferAccess)",
+               !(VC.robust & 2) ? "off" : d->want_r2.robustImageAccess2 ? "bounded (robustImageAccess2)" : "bounded (robustImageAccess)",
                (VC.robust & 4) ? "allowed (nullDescriptor)" : "off");
+}
+
+/* The device made with what d asks for; 0 when the driver refuses it. */
+static int device_create(DeviceAsk *d) {
+    float prio = 1.0f;
+    VkDeviceQueueCreateInfo q;
+    VkDeviceCreateInfo ci;
+    VkResult r;
     memset(&q, 0, sizeof(q));
     q.sType = VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO;
     q.queueFamilyIndex = VC.family;
@@ -816,16 +892,23 @@ static int make_device(void) {
     q.pQueuePriorities = &prio;
     memset(&ci, 0, sizeof(ci));
     ci.sType = VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO;
-    ci.pNext = &want;
+    ci.pNext = &d->want;
     ci.queueCreateInfoCount = 1;
     ci.pQueueCreateInfos = &q;
-    ci.enabledExtensionCount = next;
-    ci.ppEnabledExtensionNames = ext;
+    ci.enabledExtensionCount = d->next;
+    ci.ppEnabledExtensionNames = d->ext;
+    names_log("vulkan: the device asked, its extensions: ", d->ext, d->next);
     r = vkCreateDevice(VC.gpu, &ci, 0, &VC.device);
     if (r != VK_SUCCESS) {
         pc_log("vulkan: vkCreateDevice failed (%s)", vk_result_name(r));
         return 0;
     }
+    return 1;
+}
+
+/* The device's functions, and those of the extensions it was made with (an extension whose functions are missing is
+   left off). */
+static void device_functions_load(void) {
 #define LOAD(f) f = (PFN_##f)vkGetDeviceProcAddr(VC.device, #f);
     VK_DEVICE(LOAD)
 #undef LOAD
@@ -841,16 +924,32 @@ static int make_device(void) {
     vk_cmd_checkpoint = VC.checkpoints ? (PFN_vkCmdSetCheckpointNV)vkGetDeviceProcAddr(VC.device, "vkCmdSetCheckpointNV") : 0;
     vk_checkpoint_data = VC.checkpoints ? (PFN_vkGetQueueCheckpointDataNV)vkGetDeviceProcAddr(VC.device, "vkGetQueueCheckpointDataNV") : 0;
     if (!vk_cmd_checkpoint || !vk_checkpoint_data) VC.checkpoints = 0;
+}
+
+/* The depth buffer of the game's Direct3D 9 (D24X8: 24 bits, no stencil, spec_pc_video 1.8), else D24S8 (the same
+   depth), else 32-bit float with the same projection (GPUs without D24, AMD's). */
+static void depth_format_choose(void) {
+    VkFormatFeatureFlags f = VK_FORMAT_FEATURE_DEPTH_STENCIL_ATTACHMENT_BIT | VK_FORMAT_FEATURE_TRANSFER_DST_BIT;
+    if (format_ok(VK_FORMAT_X8_D24_UNORM_PACK32, f)) VC.depth_format = VK_FORMAT_X8_D24_UNORM_PACK32;
+    else if (format_ok(VK_FORMAT_D24_UNORM_S8_UINT, f)) VC.depth_format = VK_FORMAT_D24_UNORM_S8_UINT;
+    else VC.depth_format = VK_FORMAT_D32_SFLOAT;
+}
+
+/* The device on the GPU chosen, with its queue, its functions and the depth buffer's format; 0 when it cannot be made. */
+static int make_device(void) {
+    DeviceAsk d;
+    d.robust = pc_setting_int("Robustness", 0) & 7;
+    d.has_r2 = 0;
+    d.next = 0;
+    if (!features_read(&d)) return 0;
+    features_want(&d);
+    extensions_choose(&d);
+    robustness_choose(&d);
+    if (!device_create(&d)) return 0;
+    device_functions_load();
     vkGetDeviceQueue(VC.device, VC.family, 0, &VC.queue);
     vkGetPhysicalDeviceMemoryProperties(VC.gpu, &VC.memprops);
-    /* The depth buffer of the game's Direct3D 9 (D24X8: 24 bits, no stencil, spec_pc_video 1.8), else D24S8 (the same
-       depth), else 32-bit float with the same projection (GPUs without D24, AMD's). */
-    {
-        VkFormatFeatureFlags f = VK_FORMAT_FEATURE_DEPTH_STENCIL_ATTACHMENT_BIT | VK_FORMAT_FEATURE_TRANSFER_DST_BIT;
-        if (format_ok(VK_FORMAT_X8_D24_UNORM_PACK32, f)) VC.depth_format = VK_FORMAT_X8_D24_UNORM_PACK32;
-        else if (format_ok(VK_FORMAT_D24_UNORM_S8_UINT, f)) VC.depth_format = VK_FORMAT_D24_UNORM_S8_UINT;
-        else VC.depth_format = VK_FORMAT_D32_SFLOAT;
-    }
+    depth_format_choose();
     return 1;
 }
 
@@ -896,10 +995,33 @@ void vk_core_fse_lost(void) {
     pc_log("vulkan: VK_EXT_full_screen_exclusive: the exclusive mode lost (asked again with the focus)");
 }
 
+/* The swapchain's format and colour space, a pair the surface gives: 8 bits per channel without sRGB conversion (the
+   game's colours are already the display's), BGRA first, then RGBA, else the surface's first pair. */
+static VkSurfaceFormatKHR surface_format_choose(const VkSurfaceFormatKHR *formats, uint32_t n) {
+    static const VkFormat wanted[2] = {VK_FORMAT_B8G8R8A8_UNORM, VK_FORMAT_R8G8B8A8_UNORM};
+    uint32_t i, k;
+    for (k = 0; k < 2; k++) {
+        for (i = 0; i < n; i++) {
+            int plain = formats[i].colorSpace == VK_COLOR_SPACE_SRGB_NONLINEAR_KHR;
+            if (formats[i].format == wanted[k] && plain) return formats[i];
+        }
+    }
+    return formats[0];
+}
+
+/* The swapchain's composite alpha: opaque, as the game's picture is, when the surface allows it (Windows' always
+   does), else the first one it allows. */
+static VkCompositeAlphaFlagBitsKHR composite_alpha_choose(VkCompositeAlphaFlagsKHR allowed) {
+    uint32_t bit;
+    if (!allowed || (allowed & VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR)) return VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR;
+    for (bit = 1; !(allowed & bit); bit <<= 1) continue;
+    return (VkCompositeAlphaFlagBitsKHR)bit;
+}
+
 /* The swapchain at the window's drawable size: 0 when the window has no area (minimised). */
 static int make_swapchain(void) {
     VkSurfaceCapabilitiesKHR caps;
-    VkSurfaceFormatKHR formats[64];
+    VkSurfaceFormatKHR formats[64], surface_format;
     VkPresentModeKHR modes[16];
     uint32_t nf = 64, nm = 16, i, count;
     VkSwapchainCreateInfoKHR ci;
@@ -918,14 +1040,8 @@ static int make_swapchain(void) {
     }
     if (vkGetPhysicalDeviceSurfaceFormatsKHR(VC.gpu, VC.surface, &nf, formats) < 0 || !nf) return 0;
     vkGetPhysicalDeviceSurfacePresentModesKHR(VC.gpu, VC.surface, &nm, modes);
-    VC.format = formats[0].format;
-    for (i = 0; i < nf; i++) {
-        /* 8 bits per channel, no sRGB conversion: the game's colours are already the display's. */
-        if (formats[i].format == VK_FORMAT_B8G8R8A8_UNORM && formats[i].colorSpace == VK_COLOR_SPACE_SRGB_NONLINEAR_KHR) {
-            VC.format = formats[i].format;
-            break;
-        }
-    }
+    surface_format = surface_format_choose(formats, nf);
+    VC.format = surface_format.format;
     /* The game's rule (spec_pc_video 1.6): in full screen VSync=1 waits for the vertical retrace (FIFO) and VSync=0
        presents at once, tearing (IMMEDIATE, else MAILBOX); in a window VSync is not read and the picture goes at once,
        the compositor showing it whole (MAILBOX, else IMMEDIATE). Option Tearing: IMMEDIATE first in a window too. */
@@ -959,20 +1075,24 @@ static int make_swapchain(void) {
     ci.sType = VK_STRUCTURE_TYPE_SWAPCHAIN_CREATE_INFO_KHR;
     ci.surface = VC.surface;
     ci.minImageCount = count;
-    ci.imageFormat = VC.format;
-    ci.imageColorSpace = VK_COLOR_SPACE_SRGB_NONLINEAR_KHR;
+    ci.imageFormat = surface_format.format;
+    ci.imageColorSpace = surface_format.colorSpace;
     ci.imageExtent = VC.extent;
     ci.imageArrayLayers = 1;
-    ci.imageUsage = VK_IMAGE_USAGE_TRANSFER_DST_BIT;
+    /* The renderer only copies its picture in (a blit); a colour attachment too, as nearly every program asks it: an
+       overlay's layer draws its own picture over the program's, in its swapchain's pictures (every surface allows
+       it). */
+    ci.imageUsage = VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT;
     ci.imageSharingMode = VK_SHARING_MODE_EXCLUSIVE;
     ci.preTransform = caps.currentTransform;
-    ci.compositeAlpha = VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR;
+    ci.compositeAlpha = composite_alpha_choose(caps.supportedCompositeAlpha);
     ci.presentMode = mode;
     ci.clipped = VK_TRUE;
     ci.oldSwapchain = old;
-    /* The exclusive full screen (VC.fse): while the window is in full screen, the swapchain's exclusive mode is the
-       program's to take (application-controlled) on the window's monitor; a window keeps the driver's default. */
-    VC.fse_app = VC.fse && (SDL_GetWindowFlags(VC.window) & SDL_WINDOW_FULLSCREEN);
+    /* The exclusive full screen (VC.fse): once the window is in full screen in its display mode (set after the first
+       picture: pc_window_exclusive_set), the swapchain's exclusive mode is the program's to take
+       (application-controlled) on the window's monitor; a window keeps the driver's default. */
+    VC.fse_app = VC.fse && (SDL_GetWindowFlags(VC.window) & SDL_WINDOW_FULLSCREEN) && pc_window_exclusive_set();
     VC.fse_held = 0;
     {
         VkSurfaceFullScreenExclusiveInfoEXT fs;
@@ -1028,20 +1148,39 @@ int vk_core_swapchain_ready(void) {
 /* What vk_core_init was asked, for a device made again. */
 static int g_validation_asked;
 
-/* Instance, surface, GPU, device, samples, swapchain (vk_core_init, and again after a loss: vk_core_remake). */
+/* Test word "crashtest=render" (autotest.txt, a port tool): a write at address 0 once the Vulkan device is made, at the
+   start only, to see the crash report and the launcher's safe start at work on the window and the renderer's step
+   (docs/PORTING_PC.md, "The start's safety: Vulkan's layers, the exclusive full screen and the safe start"). The
+   address is read from a variable, so that the compiler keeps the write. */
+static void crash_test_render(void) {
+    static volatile uintptr_t zero;
+    static int read;
+    if (read++ || !pc_test_word("crashtest=render")) return;
+    pc_log("vulkan: test word crashtest=render: a write at address 0");
+    *(volatile int *)zero = 0;
+}
+
+/* Instance, surface, GPU, device, samples, swapchain (vk_core_init, and again after a loss: vk_core_remake); each a
+   part of the start's step (pc_watch_substep, nothing after the start). */
 static int core_make(int validation, int fsaa) {
     uint64_t t0 = SDL_GetTicksNS(), t1, t2, t3, t4;
+    pc_watch_substep("the Vulkan instance");
     if (!make_instance(validation)) return 0;
     t1 = SDL_GetTicksNS();
+    pc_watch_substep("the window's Vulkan surface");
     if (!SDL_Vulkan_CreateSurface(VC.window, VC.instance, 0, &VC.surface)) {
         pc_log("vulkan: no surface for the window (%s)", SDL_GetError());
         VC.surface = 0;
         return 0;
     }
     t2 = SDL_GetTicksNS();
+    pc_watch_substep("the graphics card's choice");
     if (!pick_gpu()) return 0;
+    vk_core_card_log();
     t3 = SDL_GetTicksNS();
+    pc_watch_substep("the Vulkan device");
     if (!make_device()) return 0;
+    crash_test_render();
     t4 = SDL_GetTicksNS();
     pc_log("vulkan: made in %.1f ms: instance %.1f, surface %.1f, GPU chosen %.1f, device %.1f", (double)(t4 - t0) / 1e6, (double)(t1 - t0) / 1e6,
            (double)(t2 - t1) / 1e6, (double)(t3 - t2) / 1e6, (double)(t4 - t3) / 1e6);
@@ -1057,6 +1196,7 @@ static int core_make(int validation, int fsaa) {
                           : "",
            VC.robust ? ", the GPU's accesses bounded (diagnostic option Robustness)" : "");
     choose_samples(fsaa);
+    pc_watch_substep("the swapchain");
     make_swapchain();
     return 1;
 }
@@ -1069,7 +1209,9 @@ int vk_core_init(struct SDL_Window *window, int validation, int vsync, int teari
     g_validation_asked = validation;
     vkGetInstanceProcAddr = (PFN_vkGetInstanceProcAddr)SDL_Vulkan_GetVkGetInstanceProcAddr();
     if (!vkGetInstanceProcAddr) {
-        pc_log("vulkan: no Vulkan loader (%s)", SDL_GetError());
+        pc_log("vulkan: no Vulkan loader (%s): install or update the graphics driver (it brings vulkan-1.dll)",
+               SDL_GetError());
+        pc_gfx_refusal("Vulkan is not installed on this computer.");
         return 0;
     }
 #define LOAD(f) f = (PFN_##f)vkGetInstanceProcAddr(0, #f);
@@ -1117,9 +1259,7 @@ static void instance_part_drop(void) {
 
 /* The device lost: what belongs to the device is let go of (the swapchain, the device), as the game's Reset keeps its
    Direct3D 9 object and lets its device's resources go; the instance, the surface and the GPU stay for the device made
-   again (vk_core_remake). Before 25 November in the evening the instance went too: about a second more for each loss
-   (loading the driver again: instance 1,006 ms of 1,045), for nothing a lost device asks. The counts (validation
-   messages, losses) are kept. */
+   again (vk_core_remake). The counts (validation messages, losses) are kept. */
 void vk_core_drop(void) {
     device_part_drop();
 }
@@ -1190,9 +1330,4 @@ void vk_core_shutdown(void) {
     device_part_drop();
     instance_part_drop();
     if (VC.validation) pc_log("vulkan: validation: %u errors, %u warnings", VC.errors, VC.warnings);
-}
-
-void vk_core_messages(unsigned *errors, unsigned *warnings) {
-    *errors = VC.errors;
-    *warnings = VC.warnings;
 }

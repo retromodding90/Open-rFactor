@@ -1,4 +1,5 @@
-# SPDX-License-Identifier: GPL-3.0-or-later
+# SPDX-License-Identifier: MPL-2.0
+# Copyright (c) 2026 retromodding90 and the Open-rFactor contributors
 # Writes build_id.h, the identities the caches on the card are keyed with: a hash of every source file (the common code's,
 # SRC_DIR, and the platform's, PLATFORM_SRC_DIR) and of
 # CMakeLists.txt (the port's version) and a hash of the vitaGL archive linked in, for the compiled shaders (any change of

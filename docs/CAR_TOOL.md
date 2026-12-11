@@ -75,7 +75,7 @@ the module again, its work kept.
 ## The list: one rule with the launcher
 
 The launcher's lists read the cars through `platforms/pc/shared/orf_cars.c`, a part of the launcher, which is a closed
-program; the engine, `rfpc`, is GPL and does not link it. Car Tool rebuilds the same list from what the engine already
+program; the engine, `rfpc`, is free software and does not link it. Car Tool rebuilds the same list from what the engine already
 holds, the game's
 own catalogue of the vehicles (`content.h`: every VEH of the copy, the mods' archives and folders mounted by `modfs.c`)
 and the series (`rfm.h`), with the same rule (`game/carlist.c`):
@@ -88,7 +88,7 @@ and the series (`rfm.h`), with the same rule (`game/carlist.c`):
 - the car loaded is a VEH of its first series (a series taking every vehicle comes last), opened as the game opens it.
 
 The tree of the list (the groups, the search, the rows' text) is the launcher's own `cartree.c`, shared: it moved to
-`game/cartree.c` (GPL, no dependency), and the launcher's lists build it from `orf_cars.c` as before.
+`game/cartree.c` (MPL-2.0, no dependency), and the launcher's lists build it from `orf_cars.c` as before.
 
 ## Export and Undo: the wipers into a zip of Mods
 

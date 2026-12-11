@@ -1,9 +1,5 @@
-/* SPDX-License-Identifier: GPL-3.0-or-later */
-#pragma once
-
-#include <stddef.h>
-#include <stdint.h>
-
+/* SPDX-License-Identifier: MPL-2.0 */
+/* Copyright (c) 2026 retromodding90 and the Open-rFactor contributors */
 /* The game's ground (its "HAT", htree.cpp; PORTING "Curved ground (the game's rule)", spec_sol_hat): the triangles of
    the scene's HATTarget meshes are cut in four, their heights smoothed, the pieces put back together where they agree,
    and every triangle left carries a surface of the second degree through its corners and the middles of its sides,
@@ -11,9 +7,13 @@
    (x, z) whose surface is nearest a height, none higher than a reach above it; the triangle found last time is tried
    first. Everything here is computed in double, in the game's order of operations (the build is checked against the
    files the game writes, UserData/LOG/HAT). Nothing of the machine: track.c gives the triangles and asks. */
+#pragma once
+
+#include <stddef.h>
+#include <stdint.h>
 
 /* The version of what hat_build makes and of HatTri: part of the key of the port's cache of a track's ground
-   (track.c ground_key). Raise it with any change of the build's result or of the structures kept in the file. */
+   (track_gdb.c ground_key). Raise it with any change of the build's result or of the structures kept in the file. */
 #define HAT_VERSION 2u
 
 /* One triangle of a HATTarget mesh, as the scene gives them: instances in the scene's order, each mesh's triangles
@@ -61,12 +61,12 @@ typedef struct Hat {
     unsigned peak_kib;
 } Hat;
 
-/* Builds the ground from the n triangles of the scene. dry and sink: the terrain blocks' Dry and Sink (a triangle
-   whose block has Dry 0 is left out, as in the game). planes: 0 the game's ground; 1 (port, when memory is short or
-   for a comparison) the triangles the game keeps, as they are, each one carrying its plane (no smoothing, no cut:
-   the flat ground the port had before), Sink and the flags as for the game's. check: when not 0, receives the array
-   of the HatCheck of the triangles (hat_check_free). alloc: the caller's allocator (0: malloc; the blocks are freed
-   with free). Returns 0 when memory runs short (nothing is left allocated). */
+/* Builds the ground from the n triangles of the scene. dry and sink: the terrain blocks' Dry and Sink (a triangle whose
+   block has Dry 0 is left out, as in the game). planes: 0 the game's ground; 1 (port, when memory is short or for a
+   comparison) the triangles the game keeps, as they are, each one carrying its plane (no smoothing, no cut: a flat
+   ground), Sink and the flags as for the game's. check: when not 0, receives the array of the HatCheck of the triangles
+   (hat_check_free). alloc: the caller's allocator (0: malloc; the blocks are freed with free). Returns 0 when memory
+   runs short (nothing is left allocated). */
 typedef void *(*HatAlloc)(size_t bytes);
 int hat_build(Hat *hat, const HatIn *in, int n, const float *dry, const float *sink, int ter_count, int planes, HatCheck **check,
               HatAlloc alloc);
@@ -82,12 +82,12 @@ typedef int (*HatIo)(void *ctx, void *buf, size_t bytes);
 int hat_write(const Hat *hat, HatIo out, void *ctx);
 int hat_read(Hat *hat, HatIo in, void *ctx, HatAlloc alloc);
 
-/* The game's query (sub_5533A0 over the triangles under the point): the triangle under (x, z) whose surface is nearest
-   y, above or below, none higher than y + up; the first one met keeps a tie. hint (1 + a triangle, 0 none) is tried
-   first and kept, without looking at any other, while (x, z) is inside it and its surface is not higher than y + up,
-   unless keep_flagged is 0 and the triangle is flagged. pit_on: 0, or the table that tells whether a pit object is
-   there (a triangle of a pit object that is not is passed over; port). Returns 1 + the triangle (0: none) and its
-   surface's height; tests counts the triangles looked at. Reads the ground only. */
+/* The game's query (over the triangles under the point): the triangle under (x, z) whose surface is nearest y, above or
+   below, none higher than y + up; the first one met keeps a tie. hint (1 + a triangle, 0 none) is tried first and kept,
+   without looking at any other, while (x, z) is inside it and its surface is not higher than y + up, unless
+   keep_flagged is 0 and the triangle is flagged. pit_on: 0, or the table that tells whether a pit object is there (a
+   triangle of a pit object that is not is passed over; port). Returns 1 + the triangle (0: none) and its surface's
+   height; tests counts the triangles looked at. Reads the ground only. */
 int hat_query(const Hat *hat, double x, double y, double z, double up, int hint, int keep_flagged, const unsigned char *pit_on, double *h,
               unsigned *tests);
 /* The surface's normal at (x, z) in a triangle: (-dh/dx, 1, -dh/dz), normed (the game computes it with x and z

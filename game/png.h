@@ -1,11 +1,11 @@
-/* SPDX-License-Identifier: GPL-3.0-or-later */
-#pragma once
-
-#include "image.h"
-
+/* SPDX-License-Identifier: MPL-2.0 */
+/* Copyright (c) 2026 retromodding90 and the Open-rFactor contributors */
 /* PNG pictures: the animated pit crew's maps (the format glTF exporters write by default; docs/PORTING.md "PNG images in
    a crew set's models"), and a mod's textures, which the game's D3DX reads like any picture (image.c decode_any;
    spec_modeles_voiture 5.2: SSTR's BMW M4 F82). No file of the stock game is a PNG. */
+#pragma once
+
+#include "image.h"
 
 /* 1 when the bytes start with PNG's signature. */
 int png_is(const uint8_t *data, size_t size);

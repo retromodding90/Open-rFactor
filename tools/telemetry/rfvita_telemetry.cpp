@@ -1,4 +1,5 @@
-/* SPDX-License-Identifier: GPL-3.0-or-later */
+/* SPDX-License-Identifier: MPL-2.0 */
+/* Copyright (c) 2026 retromodding90 and the Open-rFactor contributors */
 // Records the player's telemetry to UserData\LOG\rfvita_telem_<n>.csv, one row per update,
 // so the PS Vita physics can be compared against the PC game run for run, and every car's
 // scoring (place on the lap, position, velocity) to rfvita_scor_<n>.csv at each scoring update.

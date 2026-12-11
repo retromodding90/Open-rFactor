@@ -1,4 +1,5 @@
-/* SPDX-License-Identifier: GPL-3.0-or-later */
+/* SPDX-License-Identifier: MPL-2.0 */
+/* Copyright (c) 2026 retromodding90 and the Open-rFactor contributors */
 /* The texels Direct3D's D3DX (d3dx9_30, the DLL rFactor loads) writes when it converts a picture to DXT1 / DXT5, and the
    triangle filter it scales a picture with. Measured on the system's d3dx9_30.dll as a black box: bit for bit on 400 000
    blocks of every kind (docs/PORTING.md, "DXT encoder and D3DX's filter"). */
@@ -21,10 +22,6 @@ int d3dx_dxt_rounding_mode(void);
    changed, the first of them. */
 const char *d3dx_dxt_mismatch(void);
 
-/* A level of w x h float texels (RGBA, row by row) encoded block by block; a level under 4 texels a side repeats
-   across its block (Direct3D's small levels). out: ((w + 3) / 4) * ((h + 3) / 4) blocks. */
-void d3dx_dxt_level(const float *px, int w, int h, int dxt5, uint8_t *out);
-
 /* A byte (0..255) as D3DX reads it (A8R8G8B8 and the other 8-bit channels). */
 float d3dx_unorm8(unsigned v);
 
@@ -46,9 +43,5 @@ void d3dx_taps_free(D3dxTaps *t);
 /* One destination texel (x, y) of D3DX_FILTER_TRIANGLE from w-wide bytes (RGBA) read through conv (a table a channel,
    d3dx_unorm_table), the sides' taps given; the sums in the order D3DX adds them (each source texel in reading order). */
 void d3dx_triangle_texel(const uint8_t *rgba, int w, const D3dxTaps *tx, const D3dxTaps *ty, const float conv[4][256], int x, int y, float out[4]);
-
-/* D3DX_FILTER_TRIANGLE from w x h bytes (RGBA) to dw x dh floats (sides divided by powers of two, edges wrapping); the
-   same sides: the texels as read. 0 without room. */
-int d3dx_triangle(const uint8_t *rgba, int w, int h, int dw, int dh, const float conv[4][256], float *out);
 
 #endif

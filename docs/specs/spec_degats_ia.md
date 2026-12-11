@@ -54,6 +54,6 @@ When a track is loaded, the game stores the content of the event's GDB in the `S
 
 ## 4. Uncertainties
 
-1. ~~The "damaged" AI downforce is a sum of lift terms of the preparation whose parts have not been identified; the port keeps the aerodynamic model of the player's damage for the physical effect.~~ Resolved on 22 November 2026 (§1, "The references"): the body's and the diffuser's lift; the port follows the game (`physics.c` `ai_aero_hit`), the player's model's damage no longer acting on a car under the AI's physics.
+1. ~~The "damaged" AI downforce is a sum of lift terms of the preparation whose parts have not been identified; the port keeps the aerodynamic model of the player's damage for the physical effect.~~ Resolved on 22 November 2026 (§1, "The references"): the body's and the diffuser's lift; the port follows the game (`physics_damage.c` `ai_aero_hit`), the player's model's damage no longer acting on a car under the AI's physics.
 2. The default value of the `Damage` line of the AI's pit menu has not been found: the port takes the repair the car needs (bodywork 1, suspension or wheel 2), at most the options of `[PITMENU] Damage`, like the player's menu.
 3. The event's name (`dword_752758`) comes from the loaded scene; a GDB with several event blocks has not been seen.

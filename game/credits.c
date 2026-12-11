@@ -1,4 +1,7 @@
-/* SPDX-License-Identifier: GPL-3.0-or-later */
+/* SPDX-License-Identifier: MPL-2.0 */
+/* Copyright (c) 2026 retromodding90 and the Open-rFactor contributors */
+/* The credits of EXIT GAME (credits.h): the lines of the game's or the mod's credits file, scrolled up the gizmo's box.
+   */
 #include "credits.h"
 
 #include "apps.h"
@@ -45,21 +48,15 @@ static void add_line(int type, const char *text) {
 static void load(int mod) {
     const Rfm *rfm = apps_rfm();
     const char *root = apps_root();
-    char rel[128], dir[PATH_CAP], name[128], path[PATH_CAP], *p;
+    char dir[PATH_CAP], name[128], path[PATH_CAP];
     uint8_t *data = 0;
-    size_t size = 0, n;
+    size_t size = 0;
     int next = LINE_TEXT;
     g_count = 0;
     g_mod = mod;
     g_offset = 0.0f;
     str_copy(g_rfm_stem, sizeof(g_rfm_stem), rfm ? rfm->stem : "");
-    rfm_config_value(root, "OptionsDir", "UIData\\", rel, sizeof(rel));
-    for (p = rel; *p; p++) {
-        if (*p == '\\') *p = '/';
-    }
-    n = strlen(rel);
-    while (n > 0 && rel[n - 1] == '/') rel[--n] = 0;
-    if (!resolve_from(root, rel, dir, sizeof(dir))) return;
+    if (!rfm_config_dir(root, "OptionsDir", "UIData\\", dir, sizeof(dir))) return;
     if (mod) snprintf(name, sizeof(name), "%sCREDITS.txt", g_rfm_stem);
     else str_copy(name, sizeof(name), "credits.txt");
     if (!find_ci(dir, name, path, sizeof(path)) || !read_file(path, &data, &size)) return;

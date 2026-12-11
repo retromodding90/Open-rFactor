@@ -1,4 +1,5 @@
-/* SPDX-License-Identifier: GPL-3.0-or-later */
+/* SPDX-License-Identifier: MPL-2.0 */
+/* Copyright (c) 2026 retromodding90 and the Open-rFactor contributors */
 #pragma once
 
 /* The game's keyboard queue of the interface (spec_pc_entrees 4.1, spec_pc_video 9.8.8; PORTING "Menu mouse (PC) and

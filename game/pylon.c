@@ -1,4 +1,5 @@
-/* SPDX-License-Identifier: GPL-3.0-or-later */
+/* SPDX-License-Identifier: MPL-2.0 */
+/* Copyright (c) 2026 retromodding90 and the Open-rFactor contributors */
 /* The number pylon of a track (pylon.h; spec_circuits 11.1). Own code after the behaviour read in the exe. */
 #include "pylon.h"
 
@@ -50,11 +51,6 @@ static void key_of(const char *name, char *out, size_t cap) {
     for (u = out; *u; u++) *u = (char)toupper((unsigned char)*u);
 }
 
-static uint32_t rgb_at(const Image *img, int x, int y) {
-    const uint8_t *p = img->rgba + ((size_t)y * img->width + x) * 4;
-    return (uint32_t)p[0] | (uint32_t)p[1] << 8 | (uint32_t)p[2] << 16;
-}
-
 /* A picture of the scene's window, tried as the track's loader tries a plain texture: the name's own extension, then
    .dds, .tga, .bmp. */
 static int read_picture(int (*read)(const char *, uint8_t **, size_t *), const char *name, int plain, Image *out) {
@@ -94,11 +90,11 @@ static int font_load(int (*read)(const char *, uint8_t **, size_t *), const char
         image_free(&img);
         return 0;
     }
-    grid = rgb_at(&img, img.width - 1, img.height - 2);
-    back = rgb_at(&img, img.width - 2, img.height - 2);
-    mark = rgb_at(&img, img.width - 3, img.height - 2);
-    for (x = 1; x < img.width && rgb_at(&img, x, 1) != grid; x++) {}
-    for (y = 1; y < img.height && rgb_at(&img, 1, y) != grid; y++) {}
+    grid = image_rgb_at(&img, img.width - 1, img.height - 2);
+    back = image_rgb_at(&img, img.width - 2, img.height - 2);
+    mark = image_rgb_at(&img, img.width - 3, img.height - 2);
+    for (x = 1; x < img.width && image_rgb_at(&img, x, 1) != grid; x++) {}
+    for (y = 1; y < img.height && image_rgb_at(&img, 1, y) != grid; y++) {}
     f->cell_w = x;
     f->cell_h = y;
     if (f->cell_w < 2 || f->cell_h < 2 || f->cell_w >= img.width || f->cell_h >= img.height) {
@@ -112,7 +108,7 @@ static int font_load(int (*read)(const char *, uint8_t **, size_t *), const char
         int ox = (g % f->cols) * f->cell_w + 1, oy = (g / f->cols) * f->cell_h + 1;
         f->advance[g] = (unsigned char)(f->cell_w - 1);
         for (x = 0; x < f->cell_w - 1; x++) {
-            if (rgb_at(&img, ox + x, oy) == mark) {
+            if (image_rgb_at(&img, ox + x, oy) == mark) {
                 f->advance[g] = (unsigned char)x;
                 break;
             }
@@ -120,7 +116,7 @@ static int font_load(int (*read)(const char *, uint8_t **, size_t *), const char
     }
     for (y = 0; y < img.height; y++) {
         for (x = 0; x < img.width; x++) {
-            uint32_t c = rgb_at(&img, x, y);
+            uint32_t c = image_rgb_at(&img, x, y);
             uint8_t *p = img.rgba + ((size_t)y * img.width + x) * 4;
             if (c == grid || c == back || c == mark) p[0] = p[1] = p[2] = p[3] = 0;
             else p[3] = 255;
@@ -151,7 +147,7 @@ void pylon_load(int (*read)(const char *name, uint8_t **data, size_t *size)) {
     Image img;
     pylon_unload();
     if (!read) return;
-    /* The GDB's keys and the game's defaults (sub_4BAF80): names upper case. */
+    /* The GDB's keys and the game's defaults: names upper case. */
     str_copy(g_py.font_name, sizeof(g_py.font_name), "SCOREBOARDFONT.BMP");
     str_copy(g_py.bkg_name, sizeof(g_py.bkg_name), "SCOREBOARDBKG.BMP");
     if (track_gdb_text("ScoreboardFont", v, sizeof(v))) str_copy(g_py.font_name, sizeof(g_py.font_name), str_trim(v));
@@ -206,7 +202,7 @@ int pylon_due(void) {
     float dt = g_py.last_us ? (float)(now - g_py.last_us) * 1e-6f : 0.0f;
     g_py.last_us = now;
     if (!g_py.on) return 0;
-    /* A countdown of the frame's real time, 1 s again once it is below 0 (sub_4B7670). */
+    /* A countdown of the frame's real time, 1 s again once it is below 0. */
     g_py.countdown -= dt;
     if (g_py.countdown < 0.0f) {
         g_py.countdown = 1.0f;
@@ -235,9 +231,9 @@ static void font_sample(const PylonFont *f, float tu, float tv, float out[4]) {
     }
 }
 
-/* One glyph as the game's quad (sub_5E2980): its whole cell times the scale with its corner at (pen + 0.5) x scale, the
-   cell's texels from its pixel 1 (the grid line left out), white times the sheet, mixed by its alpha. Direct3D 9 samples
-   a pixel at its integer corner. */
+/* One glyph as the game's quad: its whole cell times the scale with its corner at (pen + 0.5) x scale, the cell's
+   texels from its pixel 1 (the grid line left out), white times the sheet, mixed by its alpha. Direct3D 9 samples a
+   pixel at its integer corner. */
 static void put_glyph(int g, float x0, float y0) {
     const PylonFont *f = &g_py.font;
     float cw = (float)f->cell_w * g_py.scale[0], ch = (float)f->cell_h * g_py.scale[1];
@@ -321,7 +317,7 @@ void pylon_number_of(const char *veh_path, char *out, size_t cap) {
             while (*q && *q != '"' && *q != '\r' && *q != '\n' && *q != '/' && k + 1 < sizeof(v)) v[k++] = *q++;
             while (k > 0 && (v[k - 1] == ' ' || v[k - 1] == '\t')) k--;
             v[k] = 0;
-            /* The game keeps 7 characters of it (sub_47F890). */
+            /* The game keeps 7 characters of it. */
             if (k > 7) v[7] = 0;
             str_copy(out, cap, v);
             break;

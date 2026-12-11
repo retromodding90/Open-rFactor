@@ -1,13 +1,13 @@
-/* SPDX-License-Identifier: GPL-3.0-or-later */
-#pragma once
-
-#include <stddef.h>
-
+/* SPDX-License-Identifier: MPL-2.0 */
+/* Copyright (c) 2026 retromodding90 and the Open-rFactor contributors */
 /* Replay recorder and player of rFactor 1 (behaviour notes: docs/specs/spec_replay.md, completed by
    notes_replay.md (local notes)). The recorder takes each car's compact state at the cadence of Replay Fidelity,
    thins the other cars' samples in a 256-slice buffer with the game's tolerances, and writes the .Vcr file of the game
    (IRSR 1.05, gzip with Compress Replay) at the end of the session. The player reads such a file, or the last seconds
    of the recording (instant replay), and gives each car's interpolated state at the replay time. */
+#pragma once
+
+#include <stddef.h>
 
 #define REPLAY_SLOTS 105
 
@@ -71,8 +71,8 @@ typedef struct ReplayStart {
 
 /* ---------- recording ---------- */
 
-/* Session start (sub_4524D0): records when Record Replays or Record Hotlaps is 1. Any recording still open is dropped
-   without saving. */
+/* Session start: records when Record Replays or Record Hotlaps is 1. Any recording still open is dropped without
+   saving. */
 void replay_begin(const ReplayStart *s);
 /* Each session step, clock = session time (s). Samples, thinning, identity table every 0.15 s, buffer flushes. */
 void replay_pass(double clock);
@@ -112,28 +112,27 @@ int replay_object_read(const void *data, int size, ReplayObject *out);
 /* A timing line crossed by the car of slot (class 3, sub-type 6, spec_replay 10.3): the time into the lap at that line
    (-1 unknown), the crossing's session time, the lap (0.., laps done), the line (1 end of sector 1, 2 end of sector 2,
    0 the lap's end), the car's fuel over its tank at the crossing (the 11th byte, rounded x 255: the lap's fuel of the
-   results, sub_46C6F0). The replay texts of the studio read them back. */
+   results). The replay texts of the studio read them back. */
 void replay_lap(double clock, int slot, float into_lap, float crossing, int lap, int line, float fuel);
 /* The field's order (replay slots, the leader first) when it changes (class 3, sub-type 5). */
 void replay_standings(double clock, const unsigned char *slots, int n);
-/* A vehicle's sound as the game records it (class 2, sub-type 0, 3 bytes; sub_5AFE80, sub_5AFFF0, sub_491270): the
-   number in the .sfx's table, its priority (0..3), volume (0..1, at 1/31) and pitch (0.25..4, at 1/136.27). */
+/* A vehicle's sound as the game records it (class 2, sub-type 0, 3 bytes): the number in the .sfx's table, its priority
+   (0..3), volume (0..1, at 1/31) and pitch (0.25..4, at 1/136.27). */
 void replay_vehicle_sound(double clock, int slot, int id, int prio, float vol, float pitch);
-/* The weather's state (class 1, sub-type 4, 14 bytes, sub_5C1D20) and the clouds' maps (class 1, sub-type 5, two names,
-   sub_5C1AF0), the storms' lightning (class 1, sub-type 6) and thunder (class 2, sub-type 1): one byte, value x 255
-   truncated (sub_5C3C80). */
+/* The weather's state (class 1, sub-type 4, 14 bytes) and the clouds' maps (class 1, sub-type 5, two names), the
+   storms' lightning (class 1, sub-type 6) and thunder (class 2, sub-type 1): one byte, value x 255 truncated. */
 void replay_weather(double clock, const unsigned char state[14]);
 void replay_sky(double clock, const char *clouds_s, const char *clouds_r);
 void replay_storm(double clock, int thunder, float value);
-/* A car's repair at its stop (class 5, sub-type 1 for the full repair, else 0; sub_560670): the header alone, as the game
-   writes it; its reading trims the body's dents to 7.5 cm (sub_58FDC0). */
+/* A car's repair at its stop (class 5, sub-type 1 for the full repair, else 0): the header alone, as the game writes
+   it; its reading trims the body's dents to 7.5 cm. */
 void replay_repair(double clock, int slot, int full);
-/* A car reset in its garage (class 1, sub-type 8, 4 bytes: the reset's clock as a float; sub_590210 with its first
-   argument 0: the return to the monitor, the getting in): its reading, as live, repairs the whole body (sub_58FEB0). */
+/* A car reset in its garage (class 1, sub-type 8, 4 bytes: the reset's clock as a float; the return to the monitor, the
+   getting in): its reading, as live, repairs the whole body. */
 void replay_body_reset(double clock, int slot);
-/* A deformation of a car's body (class 1, sub-type 7, 10 bytes; sub_5A5250 -> sub_58FB40): the point in the car's space
-   (x / 2, y / 1.5, z / 3.5 at 1/127), the deformation's vector at 1/127 (its length the dent's depth, m) and the float
-   the body keeps its operations in order of (the session time of the hit). */
+/* A deformation of a car's body (class 1, sub-type 7, 10 bytes): the point in the car's space (x / 2, y / 1.5, z / 3.5
+   at 1/127), the deformation's vector at 1/127 (its length the dent's depth, m) and the float the body keeps its
+   operations in order of (the session time of the hit). */
 void replay_deform(double clock, int slot, const float point[3], const float vec[3], float key);
 /* A car's hubs moved or mended (~Hub Damage, port.h: the port's, class 7, sub-type REPLAY_EV_HUB, which the game neither
    records nor dispatches): REPLAY_HUB_FLOATS floats as written: for each wheel its shift (3), its toe and camber, its set
@@ -156,19 +155,15 @@ void replay_water(double clock, const unsigned char *data, int size);
 /* ~Dry Line's surface (the port's, class 7, sub-type REPLAY_EV_DRY, slot 255): water.h water_surface_record's bytes (a check
    of the map, then the cells whose wetness changed, as runs), up to 112. */
 void replay_dry(double clock, const unsigned char *data, int size);
-/* Waits for a .Vcr still being written (~Replay Save Thread). */
-void replay_flush(void);
 /* The player's best lap so far, session times of its start and end (hotlap file). */
 void replay_hotlap(float lap_start, float lap_end);
-/* Session end (sub_452860): hotlap file, then the .Vcr when it is a race (or Save All Replay Sessions, or force) of 5 s
-   at least, renamed into the track's numbered set; the working stream is closed. */
+/* Session end: hotlap file, then the .Vcr when it is a race (or Save All Replay Sessions, or force) of 5 s at least,
+   renamed into the track's numbered set; the working stream is closed. */
 void replay_end(int is_race, int force);
 /* The messages the game shows while replay_end writes ("Saving Hotlap", "Saving Replay", spec_replay 4.1): fn is called
    just before each file is written (the main loop draws a frame with it; the write itself takes a while). */
 void replay_on_notice(void (*fn)(const char *text));
 int replay_recording(void);
-/* Time of the oldest recorded sample (instant replay start bound), -1 without recording. */
-double replay_record_start(void);
 /* One line about the recording or the last save for the test log (0 when nothing). */
 int replay_debug_line(char *out, size_t cap);
 /* The "prof replay:" line (port tool, every block of measures): the recorder's passes and its writes to the working
@@ -177,7 +172,7 @@ void replay_prof_line(char *out, size_t cap, int frames);
 
 /* ---------- playback ---------- */
 
-/* Speed commands (sub_44B060): time moves by -4, -1, -1/8, 0, 1/8, 1, 4 frame times. */
+/* Speed commands: time moves by -4, -1, -1/8, 0, 1/8, 1, 4 frame times. */
 enum { REPLAY_FAST_REWIND, REPLAY_REWIND, REPLAY_SLOW_REWIND, REPLAY_PAUSE, REPLAY_SLOW, REPLAY_PLAY, REPLAY_FAST_FORWARD };
 
 /* A car at the replay time: positions linear, orientation by quaternions carried by the recorded angular velocities
@@ -194,10 +189,10 @@ typedef struct ReplayView {
     int driver;                        /* the current driver's index */
 } ReplayView;
 
-/* Instant replay (sub_44AB70): from max(now - Instant Replay Length, recording start) to now, bounded; letterbox
-   closing in 0.75 s when letterbox is 1. 0 when nothing is recorded. */
+/* Instant replay: from max(now - Instant Replay Length, recording start) to now, bounded; letterbox closing in 0.75 s
+   when letterbox is 1. 0 when nothing is recorded. */
 int replay_instant_start(double now, int letterbox);
-/* The end (sub_44AD50): the bars open in 1.125 s, then replay_instant_state() returns 3. */
+/* The end: the bars open in 1.125 s, then replay_instant_state() returns 3. */
 void replay_instant_finish(void);
 /* 0 none, 1 playing, 2 ending (bars opening), 3 over (the caller resumes the session and calls replay_instant_close). */
 int replay_instant_state(void);
@@ -207,7 +202,7 @@ void replay_instant_close(void);
 void replay_test_rate(float rate);
 /* Letterbox closed fraction, 0..1 (each bar 10 % of the screen height at 1). */
 float replay_letterbox(void);
-/* Help bar of the instant replay (sub_4371A0): fill = 1 - (now - replay time) / Instant Replay Length. */
+/* Help bar of the instant replay: fill = 1 - (now - replay time) / Instant Replay Length. */
 float replay_progress(void);
 
 /* A .Vcr for the replay page: header read (tracks, cars) without the frames. */
@@ -221,26 +216,26 @@ typedef struct ReplayFileInfo {
     long bytes;            /* file size on disk */
 } ReplayFileInfo;
 int replay_file_info(const char *path, ReplayFileInfo *out);
-/* Loads the whole file for playback (sub_452240): the decompressed copy goes to the working stream (memory with
-   Record To Memory, else _vcr<n>.tmp in ReplayDir), the frames are indexed, the studio's block read (studio.h), the
-   studio active; the time is at the start, paused. */
+/* Loads the whole file for playback: the decompressed copy goes to the working stream (memory with Record To Memory,
+   else _vcr<n>.tmp in ReplayDir), the frames are indexed, the studio's block read (studio.h), the studio active; the
+   time is at the start, paused. */
 int replay_file_open(const char *root, const char *path);
-/* Leaving the replay (sub_4513A0): with a timeline, the file is written again with it ("Saving Replay"). */
+/* Leaving the replay: with a timeline, the file is written again with it ("Saving Replay"). */
 void replay_file_close(void);
 int replay_file_active(void);
 /* The file played: its path (Save As proposes its name). */
 const char *replay_loaded_path(void);
-/* Save (name 0: the file played) and Save As (<ReplayDir><name>.Vcr; an existing one only with overwrite, else -1):
-   sub_44C470. 1 written. */
+/* Save (name 0: the file played) and Save As (<ReplayDir><name>.Vcr; an existing one only with overwrite, else -1). 1
+   written. */
 int replay_studio_save(const char *root, const char *name, int overwrite);
 /* The studio placed its time (studio_seek, then the replay at that time until the next frame maps it). */
 struct StudioCamera;
 int replay_studio_seek(double t);
-/* The active camera, given each frame by race.c: a new timeline's clip takes it (sub_5455E0). */
+/* The active camera, given each frame by race.c: a new timeline's clip takes it. */
 void replay_studio_camera(const struct StudioCamera *cam);
-/* The replay's place of a car (the recorded standings), 0 none; its timing texts (sub_44A730): the line driven to (1, 2,
-   0 the lap's; -1 none), the lap (1..; -1), times into the sector / the sector's time, into the lap / the lap's time
-   (-1 none). */
+/* The replay's place of a car (the recorded standings), 0 none; its timing texts: the line driven to (1, 2, 0 the
+   lap's; -1 none), the lap (1..; -1), times into the sector / the sector's time, into the lap / the lap's time (-1
+   none). */
 int replay_place(int slot);
 /* The upgrade code of a slot's entry in the file played; 0 none. */
 int replay_upgrade_code(int slot, unsigned char code[8]);

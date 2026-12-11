@@ -1,10 +1,5 @@
-/* SPDX-License-Identifier: GPL-3.0-or-later */
-#pragma once
-
-#include "common.h"
-#include "gfx.h"
-#include "gmt.h"
-
+/* SPDX-License-Identifier: MPL-2.0 */
+/* Copyright (c) 2026 retromodding90 and the Open-rFactor contributors */
 /*
  * The game's materials as drawn (spec_shaders.md). A GMT material carries three shaders, one per level (DX7, DX8,
  * DX9), each with its own stages; the level kept follows Config.ini's ShaderLevel and the rule of spec 1.3. That level
@@ -16,6 +11,11 @@
  * read like the game reads it and its HLSL 2.0 is compiled on the console; when that fails the game's own downgrade
  * applies (ShaderDowngrade, then the material's lower levels, then L0BumpT0 / L0DiffuseT0).
  */
+#pragma once
+
+#include "common.h"
+#include "gfx.h"
+#include "gmt.h"
 
 /* Samplers of a material (RS_T0..RS_CUBE, gfx.h): up to four diffuse maps, the specular map, the bump map, the cube
    map. */
@@ -67,15 +67,14 @@ float shader_map_bias(const RMat *r, int t);
 
 /* Once at start: Config.ini ShaderLevel, the shaders the GFX files of ShadersDir define (core MAS, then each *.GFX). */
 void shaders_init(const char *root);
-/* Port choice ~Series Refresh (apps.c series_refresh; PORTING "Change of series (port choice)"): every block, mod
-   shader and program let go of (the programs given back to the backend, gfx_prog_free), so that the next load reads
+/* Port choice ~Series Refresh (apps_widgets.c series_refresh; PORTING "Change of series (port choice)"): every block,
+   mod shader and program let go of (the programs given back to the backend, gfx_prog_free), so that the next load reads
    the new series' ShadersDir as a start on it would. Only while nothing drawn holds a program (no model, no track).
    out gets a line for the log. */
 void shaders_series_reset(char *out, size_t cap);
 /* Test word "coreasmod" (autotest.txt, before shaders_init): the core blocks drawn by the game's own shader files through
    the mods' path, to compare with the port's families (0 off; word: only the names that have it, "" all). */
 void shaders_test_core_as_mod(const char *word);
-int shaders_level(void);
 /* Level (0..2) a material is drawn with (spec 1.3), for gmt.c's summary of the base stage. */
 int shader_level_pick(const GmtMaterial *m);
 /* Render states and program of a material at its level. Compiles the program the first time (load time). */
@@ -96,8 +95,8 @@ enum {
 int shader_survey(const GmtMaterial *m, const RMat *r, char *out, size_t cap);
 /* The same tool: 1 when the material's program is a mod's (its sampler sN reads stage N of the level). */
 int shader_survey_mod(const RMat *r);
-/* The wet look's lines (race.c "wet:", track.c track_wet_survey): what draws the material for the wet look (~Wet Track
-   Look): 0 no program (the fixed pipeline, the base map alone), 1 the port's program that reads it, 2 the port's
+/* The wet look's lines (race.c "wet:", track_wet.c track_wet_survey): what draws the material for the wet look (~Wet
+   Track Look): 0 no program (the fixed pipeline, the base map alone), 1 the port's program that reads it, 2 the port's
    program that does not (unlit, DX7 without direction, or the machine has no wet look), 3 a mod's own shader (none). */
 int shader_wet_kind(const RMat *r);
 /* The rain on the cars' survey (matsurvey with matrace, spin.c rain_survey_part): how the material's draws take the rain
@@ -128,8 +127,6 @@ typedef struct RFrame {
     float fog_color[3];
 } RFrame;
 void shader_frame(const RFrame *f);
-/* Fog off or back on for the next materials (the game's scene keeps it on, the sky's buckets too: spec_ciel 2.4). */
-void shader_fog(int on);
 /* Another projection for the next materials of this frame (the sky's: near 1 m, far 10 000 m, spec_ciel 2.3). */
 void shader_projection(const float proj[16]);
 
@@ -181,6 +178,12 @@ void shader_unbind(void);
    arrays: the vertices of the bound buffer from byte base, 28 bytes each (position 3 floats, normal 4 bytes, colour
    b g r a bytes, uv 2 floats): the materials' layout with one uv pair. */
 int shader_effect_ready(void);
+/* At a track's load (main.c), where the backend makes pipelines ahead (gfx_prog_prepare; the PC): the programs of the
+   port's effects drawn in the world (the rain, its splashes, spray and veil, the drops, the beams in the air), made
+   now rather than at their first use, and their pipelines prepared with the effects' layout (splash.c, rainfx_*.c,
+   sky_weather.c, lights.c: position, normal, colour, four uv pairs) and the blendings they are drawn with
+   (PORTING_PC "Every pipeline prepared at the load"). */
+void shaders_effects_prepare(void);
 /* noshade: the system's Shader has NoShade (the engine's L0NOLIGHTING: Direct3D's fixed fog on the eye depth with the
    scene's mode); else L0NONDIRECTIONALT0 (the vertex shader's linear fog on the radial distance). */
 int shader_effect_bind(unsigned tex, const float tint[4], int noshade);
@@ -211,13 +214,22 @@ int shader_shadow_bind(int blot, int blur, unsigned map, unsigned blot_tex, cons
    its model-view shader_modelview. 0 when no program. */
 int shader_sky_ready(void);
 int shader_sky_bind(const GfxSkyParams *sp, unsigned noise);
+/* The dome's pipelines prepared at a track's load (track_sky.c, each dome's material: its program of kind 1, the
+   dynamic sky, or 8, the light sky, with the material's arrays, opaque; gfx_prog_prepare, PORTING_PC "Every pipeline
+   prepared at the load"). */
+void shader_sky_dome_prepare(int kind, const RMat *r);
+/* A kind's pipeline for its draws with the layout l into a render target of gfx_target_create's flags, opaque,
+   prepared at a track's load (gfx_prog_prepare_target): the clouds' shadow map's (sky_weather.c). */
+void shader_sky_target_prepare(int kind, const GfxLayout *l, int target_flags);
 /* The same for each kind of the sky's family (gfx.h GfxProgFeat.sky: 1 the dome, 2 the clouds' shadow map, 3 the drops
    on the screen, 4 the rain in the air); tex: the map its T0 reads (the noise atlas, the screen's copy). */
 int shader_sky_kind_ready(int kind);
 int shader_sky_kind_bind(int kind, const GfxSkyParams *sp, unsigned tex);
+/* A second map for the bound sky program, on T1 (the screen's depth of the splashes' half picture, splash_half.c). */
+void shader_sky_map1(unsigned tex);
 /* The vertex layout of the bound sky program's quad (sky.c). */
 void shader_sky_arrays(const GfxLayout *l);
-/* The sun's cascades being drawn (track.c track_sun_shadows, ~Dynamic Shadows): a mod's program also takes its
+/* The sun's cascades being drawn (track_sun.c track_sun_shadows, ~Dynamic Shadows): a mod's program also takes its
    model-view (the backend draws its depth from it). */
 void shader_caster_pass(int on);
 /* How the port's maps (the sun's cascades, the cars' cover map: gfx.h gfx_sun_cascade_begin, gfx_car_cover_begin) take
@@ -232,8 +244,8 @@ int shader_bound(void);
 /* The materials bound from now on are a car's (1: spin.c, its parts in the main view and their blended ones) or not (0):
    their surfaces take the rain only where nothing of the cars covers them (~Rain Car Shelter, GfxMatParams.car). */
 void shader_car_draw(int on);
-/* The track's material bound next is a road of its TDF (1: track.c material_states, a material the TDF's paved blocks
-   name; the wet look takes it as asphalt whatever its colour, GfxMatParams.road) or not (0). */
+/* The track's material bound next is a road of its TDF (1: track_draw.c material_states, a material the TDF's paved
+   blocks name; the wet look takes it as asphalt whatever its colour, GfxMatParams.road) or not (0). */
 void shader_road_draw(int on);
 
 /* Load-time summary for the logs: programs compiled, failures, compile time, the cache's reads and writes. */

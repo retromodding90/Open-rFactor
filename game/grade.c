@@ -1,4 +1,5 @@
-/* SPDX-License-Identifier: GPL-3.0-or-later */
+/* SPDX-License-Identifier: MPL-2.0 */
+/* Copyright (c) 2026 retromodding90 and the Open-rFactor contributors */
 /*
  * The colour grading's laws (grade.h; docs/PORTING.md "The colour grading, bloom and glare"). Written from the
  * project's clean-room specification of the mod's picture chain (its behaviour in words: the laws, their numbers and
@@ -16,13 +17,10 @@
 #include "grade.h"
 
 #include "lights.h"
+#include "scalar.h"
 
 #include <math.h>
 #include <string.h>
-
-static float sat1(float x) {
-    return x < 0.0f ? 0.0f : x > 1.0f ? 1.0f : x;
-}
 
 /* A ramp through its points (x rising), held at its ends */
 static float ramp(float x, const float (*pt)[2], int n) {
@@ -68,14 +66,14 @@ static void weights(GfxGradeIn *g, float x) {
 void grade_inputs(GfxGradeIn *g, float sun_sine, float lux, float cover, float rain, float sun_share, int inside) {
     float h = asinf(sun_sine < -1.0f ? -1.0f : sun_sine > 1.0f ? 1.0f : sun_sine) * 57.29578f, day = lights_day_lux();
     g->h = h;
-    g->w_sun = sat1(h / 15.0f);
-    g->w_day = sat1((h + 12.0f) / 9.0f);
-    g->w_twi = sat1((h + 9.0f) / 18.0f);
+    g->w_sun = clamp01(h / 15.0f);
+    g->w_day = clamp01((h + 12.0f) / 9.0f);
+    g->w_twi = clamp01((h + 9.0f) / 18.0f);
     /* (the adapting luminances' ratio: the fifth and pi cancel) */
     weights(g, GRADE_X_DAY * powf(day / fmaxf(lux, 1e-3f), grade_index_power()));
-    g->cover = sat1(cover);
-    g->rain = sat1(rain);
-    g->shade = h > 0.0f ? sat1(1.0f - sun_share) : 1.0f;
+    g->cover = clamp01(cover);
+    g->rain = clamp01(rain);
+    g->shade = h > 0.0f ? clamp01(1.0f - sun_share) : 1.0f;
     g->inside = inside ? 1.0f : 0.0f;
 }
 
@@ -101,18 +99,14 @@ typedef struct Curve {
     float P, a, m, l, c, gain, slope, power, gamma;
 } Curve;
 
-static float lerpf(float a, float b, float t) {
-    return a + (b - a) * t;
-}
-
 static void curve_of(Curve *k, const GfxGradeIn *g, float fs) {
     float A = g->w[GRADE_A], J = g->w[GRADE_J], V = g->w[GRADE_V], L = g->w[GRADE_L], T = g->w[GRADE_T];
-    float O = g->cover, dxj = V * G_DX, o = sat1(1.25f * O);
+    float O = g->cover, dxj = V * G_DX, o = clamp01(1.25f * O);
     k->P = 2.0f - 0.95f - 0.03f * G_PR;
     k->a = 1.0f + 0.6f - 0.2f * T + fs;
     k->m = 0.29f - 0.21f + 0.10f * G_PR * G_PR + 0.01f * fs;
     k->l = 0.40f + lerpf(0.3f, -0.3f * (1.0f - T), G_PR);
-    k->c = 1.0f + sat1((1.0f + g->w_twi) * L) * (g->inside > 0.5f ? 0.4f : 0.8f);
+    k->c = 1.0f + clamp01((1.0f + g->w_twi) * L) * (g->inside > 0.5f ? 0.4f : 0.8f);
     k->gain = 1.0f + lerpf(-0.375f, -0.300f + 0.1f * (1.0f - V), G_PR) * (0.7f + 0.3f * L) - lerpf(0.20f, 0.27f, G_PR) * dxj * (1.0f - g->shade) +
               0.15f * o * J;
     k->slope = 1.21f + 0.05f * (1.0f - L * L) + (0.05f * dxj + 0.15f * A * G_DX * (1.0f - 0.5f * O)) * (1.0f - 0.5f * G_PR * G_PR) -
@@ -140,7 +134,7 @@ static float curve_f(const Curve *k, float u) {
     if (y >= s0) {
         y = k->P - (k->P - s1) * expf(cp * (y - s0));
     } else {
-        t = sat1(y / k->m);
+        t = clamp01(y / k->m);
         w0 = 1.0f - t * t * (3.0f - 2.0f * t);
         y = k->m * powf(fmaxf(y, 0.0f) / k->m, k->c) * w0 + (k->m + k->a * (y - k->m)) * (1.0f - w0);
     }
@@ -203,7 +197,7 @@ static void curve_r(float *r, const GfxGradeIn *g, int mode) {
     r[0] = 0.0f;
     for (j = 1; j < GFX_GRADE_RN; j++) {
         float d = (float)j / (float)(GFX_GRADE_RN - 1);
-        r[j] = sat1(curve_f(&now, s * curve_inv(fr, d * d)));
+        r[j] = clamp01(curve_f(&now, s * curve_inv(fr, d * d)));
     }
 }
 
@@ -310,8 +304,8 @@ static void glare_terms(float *p, float threshold, float level_share) {
  * open sky about the camera (the mod's 16 probes, 0 in a tunnel) is not measured by the port: taken as 1 (?).
  */
 float grade_light(const GfxGradeIn *g, float *sun_colour, float *warm) {
-    *sun_colour = sat1((g->h - 5.0f) / 15.0f);
-    *warm = 0.2f * sat1(g->cover * g->w_twi);
+    *sun_colour = clamp01((g->h - 5.0f) / 15.0f);
+    *warm = 0.2f * clamp01(g->cover * g->w_twi);
     return 0.75f * G_PR * g->w_sun * 0.325f * g->w_day * (1.0f - g->rain);
 }
 
@@ -340,7 +334,7 @@ void grade_frame(GfxGrade *out, const GfxGradeIn *g, int curve, int sat, int sun
         out->sun = 1;
         out->sun_p[0] = st[0];
         out->sun_p[1] = st[1];
-        out->sun_p[2] = sat1((g->h - 2.0f) / 10.0f);
+        out->sun_p[2] = clamp01((g->h - 2.0f) / 10.0f);
     }
     if (bloom || glare) bloom_terms(out->bloom_p, g);
     out->bloom = bloom != 0;

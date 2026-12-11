@@ -1,4 +1,5 @@
-# SPDX-License-Identifier: GPL-3.0-or-later
+# SPDX-License-Identifier: MPL-2.0
+# Copyright (c) 2026 retromodding90 and the Open-rFactor contributors
 # The version of rfpc and of the launcher: the repository's VERSION (MAJOR.MINOR.PATCH, the release's tag v<VERSION>)
 # and, when the sources are a git checkout, its revision; written into OUT only when it changed
 # (cmake -DREPO=<repository> -DOUT=<header> -P version.cmake). docs/PORTING_PC.md, "The version and the project's

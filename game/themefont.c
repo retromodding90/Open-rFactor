@@ -1,4 +1,6 @@
-/* SPDX-License-Identifier: GPL-3.0-or-later */
+/* SPDX-License-Identifier: MPL-2.0 */
+/* Copyright (c) 2026 retromodding90 and the Open-rFactor contributors */
+/* A menu theme's fonts (theme.h): the glyphs of a theme's font file packed into atlas pages, measured and drawn. */
 #include "themefont.h"
 
 #include "common.h"

@@ -161,6 +161,7 @@ local function download_box()
     end
     style.text_in(F.bold, px(16), bx, by, bw, bh, label, yes and C.on_dark or C.ink, "center")
     W.hot(key, bx, by, bw, bh, function() ui.download_answer(yes) end)
+    ui.region(yes and "dl:yes" or "dl:no", bx, by, bw, bh)
     if W.is_focus(key) then W.focus_ring(bx, by, bw, bh, sz(10)) end
   end
   if d.yes ~= "" then button(d.yes, x + w - sz(28) - bw, true) end
@@ -220,6 +221,10 @@ function on_input(ev)
   if download_open then
     if ev.type == "pad" and (ev.button == "circle" or ev.button == "start") then
       ui.download_answer(ev.button == "start")
+      return true
+    end
+    if ev.type == "key" and (ev.key == "enter" or ev.key == "escape") then
+      ui.download_answer(ev.key == "enter")
       return true
     end
     W.input(ev, page)

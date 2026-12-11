@@ -1,11 +1,11 @@
-/* SPDX-License-Identifier: GPL-3.0-or-later */
+/* SPDX-License-Identifier: MPL-2.0 */
+/* Copyright (c) 2026 retromodding90 and the Open-rFactor contributors */
+/* 48 kHz stereo mixer on the platform's sound output (plat.h). Voices play cached samples; streams decode MP3 on a
+   feeder thread. */
 #pragma once
 
 #include <stddef.h>
 #include <stdint.h>
-
-/* 48 kHz stereo mixer on the platform's sound output (plat.h). Voices play cached samples; streams decode MP3 on a
-   feeder thread. */
 
 /* AUDIO_BUS_MOVIE: the videos' sound (movie.c), at the volume its stream is given (sound.c never sets this bus). */
 enum { AUDIO_BUS_UI, AUDIO_BUS_MUSIC, AUDIO_BUS_FX, AUDIO_BUS_ENGINE, AUDIO_BUS_VOICE, AUDIO_BUS_AMBIENT, AUDIO_BUS_MOVIE, AUDIO_BUSES };
@@ -15,7 +15,7 @@ enum { AUDIO_STREAM_MUSIC, AUDIO_STREAM_VOICE, AUDIO_STREAM_AMBIENT, AUDIO_STREA
 
 #define AUDIO_RATE 48000
 /* The game's bound: Miles 7.0d (its mss32.dll) mixes 64 samples at most (DIG_MIXER_CHANNELS, 64 by default), which the
-   game never changes (it sets only two other preferences, sub_548060, sub_54A140; spec_finitions_pc 4.2). */
+   game never changes (it sets only two other preferences; spec_finitions_pc 4.2). */
 #define AUDIO_VOICES 64
 
 typedef struct AudioSample AudioSample;
@@ -34,6 +34,11 @@ int audio_test_record_done(void);
 
 /* WAV or MP3 file decoded once per path; freed with its group (voices using it are stopped first). */
 AudioSample *audio_sample(const char *path, int group);
+/* The files of a list the cache does not hold yet decoded at once on the pool's threads (with the calling thread; pool
+   0: the caller alone), then taken into the cache in the list's order: what audio_sample would have read later, read
+   now (the same samples; docs/PORTING_PC.md "No load during the race"). Returns the samples read. */
+struct Jobs;
+int audio_samples_read(const char *const *paths, int n, int group, struct Jobs *pool);
 /* Port tool ("carsurvey"): whether audio_sample would take the file at path, from its first bytes only (modfs_peek: an
    archive's member is not unpacked): 1 taken, 0 refused (why says why: the format, the channels, the rate...). An MP3 is
    taken when its first bytes are an ID3 tag or an MPEG frame. */
@@ -41,7 +46,6 @@ int audio_probe(const char *path, char *why, size_t cap);
 void audio_free_group(int group);
 /* Port tool: samples loaded and refused since the last call, KiB of the loaded ones, the last one refused and why. */
 void audio_load_stats(unsigned *ok, unsigned *failed, unsigned *kib, const char **name, const char **why);
-float audio_sample_seconds(const AudioSample *s);
 
 /* Returns a voice handle or -1. pan -1 left .. 1 right, pitch 1 = original speed. Looping voices fade in.
    Voices split volume between the channels (0.5 each when centred, 0.2/0.8 at full pan); streams play at full
@@ -52,8 +56,6 @@ void audio_set(int voice, float volume, float pan, float pitch);
 void audio_seek(int voice, float share);
 void audio_stop(int voice);
 int audio_active(int voice);
-void audio_stop_bus(int bus);
-int audio_bus_voices(int bus);
 void audio_bus_volume(int bus, float volume);
 void audio_bus_pause(int bus, int paused);
 

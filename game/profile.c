@@ -1,8 +1,12 @@
-/* SPDX-License-Identifier: GPL-3.0-or-later */
+/* SPDX-License-Identifier: MPL-2.0 */
+/* Copyright (c) 2026 retromodding90 and the Open-rFactor contributors */
+/* Player profiles (profile.h): the PLR files found as the game finds them, a profile's name, path and header, made and
+   saved. */
 #include "profile.h"
 
 #include "common.h"
 #include "fsutil.h"
+#include "iniline.h"
 #include "plat.h"
 
 #include <math.h>
@@ -82,45 +86,12 @@ static int text_write(const PlrText *t, const char *path) {
     return ok;
 }
 
-/* The key of a "Key=value // comment" line; 0 for comments, sections and other lines. */
-static int line_key(const char *line, char *key, size_t cap) {
-    const char *p = line, *eq;
-    size_t n;
-    while (*p == ' ' || *p == '\t') p++;
-    if (!*p || *p == '[' || (p[0] == '/' && p[1] == '/')) return 0;
-    eq = strchr(p, '=');
-    if (!eq) return 0;
-    n = (size_t)(eq - p);
-    while (n > 0 && (p[n - 1] == ' ' || p[n - 1] == '\t')) n--;
-    if (n == 0 || n >= cap) return 0;
-    memcpy(key, p, n);
-    key[n] = 0;
-    return 1;
-}
-
-/* The section name of a "[ DRIVER ]" line, 0 otherwise. */
-static int line_section(const char *line, char *out, size_t cap) {
-    const char *p = line, *end;
-    size_t n;
-    while (*p == ' ' || *p == '\t') p++;
-    if (*p != '[') return 0;
-    p++;
-    end = strchr(p, ']');
-    if (!end) return 0;
-    while (*p == ' ') p++;
-    n = (size_t)(end - p);
-    while (n > 0 && p[n - 1] == ' ') n--;
-    if (n >= cap) n = cap - 1;
-    memcpy(out, p, n);
-    out[n] = 0;
-    return 1;
-}
-
 static int text_find(const PlrText *t, const char *key) {
     char k[96];
     int i;
     for (i = 0; i < t->count; i++) {
-        if (line_key(t->lines[i], k, sizeof(k)) && strcasecmp(k, key) == 0) return i;
+        const char *line = t->lines[i], *end = line + strlen(line);
+        if (ini_line_key(line, end, k, sizeof(k)) && strcasecmp(k, key) == 0) return i;
     }
     return -1;
 }
@@ -164,10 +135,11 @@ static int section_end(const PlrText *t, const char *section) {
     char name[64], k[96];
     int i, at = -1;
     for (i = 0; i < t->count; i++) {
-        if (line_section(t->lines[i], name, sizeof(name))) {
+        const char *line = t->lines[i], *end = line + strlen(line);
+        if (ini_line_section(line, end, name, sizeof(name))) {
             if (at >= 0) break;
             if (strcasecmp(name, section) == 0) at = i;
-        } else if (at >= 0 && line_key(t->lines[i], k, sizeof(k))) {
+        } else if (at >= 0 && ini_line_key(line, end, k, sizeof(k))) {
             at = i;
         }
     }
@@ -252,11 +224,6 @@ static int g_count;
 static char g_header[96];
 static int g_header_read;
 
-static int has_ext(const char *name, const char *ext) {
-    size_t n = strlen(name), e = strlen(ext);
-    return n > e && strcasecmp(name + n - e, ext) == 0;
-}
-
 static void scan_dir(const char *dir, const char *folder, int depth) {
     int fd;
     PlatDirEntry ent;
@@ -273,7 +240,7 @@ static void scan_dir(const char *dir, const char *folder, int depth) {
         snprintf(path, sizeof(path), "%s/%s", dir, ent.name);
         if (ent.st.is_dir) {
             scan_dir(path, ent.name, depth + 1);
-        } else if (has_ext(ent.name, ".plr") && g_count < PROFILES) {
+        } else if (str_has_ext(ent.name, ".plr") && g_count < PROFILES) {
             char stem[64];
             str_copy(stem, sizeof(stem), ent.name);
             stem[strlen(stem) - 4] = 0;
@@ -396,10 +363,6 @@ int profile_get(const char *key, char *out, size_t cap) {
 int profile_set_text(const char *section, const char *key, const char *value) {
     if (!g_plr.name[0]) return 0;
     return text_set(&g_plr, section, key, value ? value : "");
-}
-
-void profile_format_number(const char *key, float value, char *out, size_t cap) {
-    format_number(g_plr.name[0] ? &g_plr : 0, key, value, out, cap);
 }
 
 int profile_set_number(const char *section, const char *key, float value) {

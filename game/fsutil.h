@@ -1,4 +1,7 @@
-/* SPDX-License-Identifier: GPL-3.0-or-later */
+/* SPDX-License-Identifier: MPL-2.0 */
+/* Copyright (c) 2026 retromodding90 and the Open-rFactor contributors */
+/* The files' helpers (fsutil.c): a file read whole, an entry found without case, the parts of a path, the port's own
+   folders, the folder listings held during a scan. */
 #pragma once
 
 #include <stddef.h>
@@ -9,6 +12,15 @@ int read_file(const char *path, uint8_t **out, size_t *out_size);
    letters and page 1252's own, every other byte as it is), the first one listed. */
 int find_ci(const char *dir, const char *name, char *out, size_t out_size);
 void parent_of(const char *path, char *out, size_t cap);
+/* path_base: the name after a path's last '/' or '\' (all of it without one, "" for no path). path_stem: that name
+   copied without its extension (from its last '.'; a name whose only '.' starts it kept whole). path_under: the rest of
+   path after root and one separator, root compared without ASCII case and with either separator; 0 when path is not
+   under root. port_dir_path: plat_port_dir()/name. path_forward_slashes: every '\' of path made '/', in place. */
+const char *path_base(const char *path);
+void path_stem(const char *path, char *out, size_t cap);
+const char *path_under(const char *path, const char *root);
+void port_dir_path(char *out, size_t cap, const char *name);
+void path_forward_slashes(char *path);
 /* Resolve a relative game path ("Physics\HDV\x.hdv", "ZR\ZR.mas") under base, segment by segment, case-insensitively. */
 int resolve_from(const char *base, const char *rel, char *out, size_t cap);
 /* resolve_from() from start and each parent directory, then the bare file name the same way. */
@@ -25,6 +37,8 @@ int dir_list(const char *dir, char **names);
    one an uncached call gives. Other threads never see them. fs_cache_end frees them and returns the most bytes held. */
 void fs_cache_begin(void);
 size_t fs_cache_end(void);
+/* 1 while the calling thread's listings are kept (between its fs_cache_begin and fs_cache_end). */
+int fs_cache_on(void);
 /* A folder's entries: NUL-separated names in listing order and, per entry, 1 for a folder. From the cache while it is
    on (the pointers stay valid until fs_cache_end), else read now into buffers the next call reuses. Returns the count,
    -1 when the folder cannot be opened. */

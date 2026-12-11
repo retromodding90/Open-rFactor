@@ -1,4 +1,5 @@
-# SPDX-License-Identifier: GPL-3.0-or-later
+# SPDX-License-Identifier: MPL-2.0
+# Copyright (c) 2026 retromodding90 and the Open-rFactor contributors
 """The game's own content as the port knows it (game/stocklist.h; docs/PORTING.md, "Mods folder only (port choice)").
 
     python -I tools/stocklist.py write <clean rFactor 1.255 folder>
@@ -6,7 +7,7 @@
                         GameData\\Vehicles, GameData\\Locations, GameData\\Talent: every folder and every file under them)
     python -I tools/stocklist.py check <rFactor folder> [--all]
                         compare an installation with the list: what it has beyond the list (the loose mods the port
-                        ignores with ~Mods Folder Only, each top-most entry once; --all every path) and what of the list
+                        ignores (Mods folder only), each top-most entry once; --all every path) and what of the list
                         it lacks; exit 0
 
 What it reads: the names of the folders and files and nothing else; no file is opened. What it writes: those names,
@@ -16,6 +17,9 @@ file (AGENTS.md, "Clean room"): the same kind of facts as the stock files' names
 """
 import os
 import sys
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import helpers  # noqa: E402
 
 HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 OUT = os.path.join(HERE, "game", "stocklist_names.c")
@@ -79,7 +83,8 @@ def write(root):
     order = sorted(dirs, key=fold)
     nfiles = sum(len(v) for v in dirs.values())
     lines = []
-    lines.append("/* SPDX-License-Identifier: GPL-3.0-or-later */")
+    lines.append("/* SPDX-License-Identifier: MPL-2.0 */")
+    lines.append("/* " + helpers.ENGINE_COPYRIGHT + " */")
     lines.append("/* Written by tools/stocklist.py from a clean rFactor 1.255 installation: the names of its folders and files")
     lines.append("   under rFm, GameData\\Vehicles, GameData\\Locations and GameData\\Talent (%d folders, %d files). Names only," % (len(order), nfiles))
     lines.append("   never a byte of a game file (game/stocklist.h; AGENTS.md, \"Clean room\"). Do not edit: write it again with the tool. */")
@@ -170,7 +175,7 @@ def check(root, every):
         if not every and any(fold(e).startswith(fold(s)) and s.endswith("/") for s in shown):
             continue
         shown.append(e)
-    print("stocklist: %s: %d %s beyond the list (the port ignores them with ~Mods Folder Only), %d of the list missing"
+    print("stocklist: %s: %d %s beyond the list (the port ignores them: Mods folder only), %d of the list missing"
           % (root, len(shown), "paths" if every else "top-most entries", len(missing)))
     for e in shown:
         print("  + " + e)

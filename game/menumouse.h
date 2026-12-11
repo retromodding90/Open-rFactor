@@ -1,4 +1,5 @@
-/* SPDX-License-Identifier: GPL-3.0-or-later */
+/* SPDX-License-Identifier: MPL-2.0 */
+/* Copyright (c) 2026 retromodding90 and the Open-rFactor contributors */
 #pragma once
 
 /* The game's mouse in the menus (spec_pc_video 9.8; PORTING "Menu mouse (PC) and touch screen (Vita)"), the

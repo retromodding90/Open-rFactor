@@ -1,8 +1,9 @@
-/* SPDX-License-Identifier: GPL-3.0-or-later */
+/* SPDX-License-Identifier: MPL-2.0 */
+/* Copyright (c) 2026 retromodding90 and the Open-rFactor contributors */
 #pragma once
 
 /*
- * The game's loading screen (spec_affichage_restes 1; sub_48FC10, sub_5C95F0, sub_4900B0, sub_4612F0 as landmarks).
+ * The game's loading screen (spec_affichage_restes 1).
  * Common code over glview.h and display.h; PORTING "Loading screen and what remains of the display (the game's rule)".
  *
  * The picture: <scene file without its extension>_LOADING.JPG (else .BMP, else .TGA) stretched over the interface's
@@ -19,18 +20,18 @@
 void loadbar_begin(void);
 void loadbar_end(void);
 
-/* The scene (track.c): its file and its MeshFile lines counted the game's way (sub_5DFC10: every line of every
-   Instance block, nested ones too, whatever its VisGroups). */
+/* The scene (track.c): its file and its MeshFile lines counted the game's way (every line of every Instance block,
+   nested ones too, whatever its VisGroups). */
 void loadbar_scene_start(const char *scn_path, int meshfiles);
-/* A scene file opened (sub_5E0AF0, "first"): the colour and the picture read, a picture at once. */
+/* A scene file opened ("first"): the colour and the picture read, a picture at once. */
 void loadbar_scene_file(void);
-/* The meshes the game would have loaded so far (sub_5DB570, one per MeshFile line of a kept instance): a picture when
-   more than a second has passed since the last. */
+/* The meshes the game would have loaded so far (one per MeshFile line of a kept instance): a picture when more than a
+   second has passed since the last. */
 void loadbar_scene_meshes(int loaded);
-/* The scene's callback removed, then the picture at 0.8 (sub_4900B0's end). */
+/* The scene's callback removed, then the picture at 0.8 (the end of the scene's load). */
 void loadbar_scene_end(void);
 
-/* The cars (sub_4612F0): a picture at 0.8, then one after each car of the n: 0.8 + 0.2 k / n (k = n gives exactly 1). */
+/* The cars: a picture at 0.8, then one after each car of the n: 0.8 + 0.2 k / n (k = n gives exactly 1). */
 void loadbar_vehicles_start(int n);
 void loadbar_vehicle(void);
 /* The last picture, at 1 (the picture let go). */

@@ -1,0 +1,18 @@
+# The figures of tools/code_quality.py (read its header): the most each may be. Written by
+# `python -I tools/code_quality.py --tighten`, which only ever lowers them; never raise one by hand.
+
+copied_functions = 0
+near_copies = 0
+same_name_statics = 180
+python_copies = 0
+exe_addresses = 0
+disassembler_names = 0
+exe_map_names = 0
+uncalled_functions = 0
+gotos = 0
+long_lines = 10755
+missing_headers = 0
+
+[big_files]
+
+[long_functions]

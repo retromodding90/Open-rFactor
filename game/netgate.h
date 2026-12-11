@@ -1,11 +1,5 @@
-/* SPDX-License-Identifier: GPL-3.0-or-later */
-#pragma once
-
-#include "plat.h"
-
-#include <stddef.h>
-#include <stdint.h>
-
+/* SPDX-License-Identifier: MPL-2.0 */
+/* Copyright (c) 2026 retromodding90 and the Open-rFactor contributors */
 /* The player's own router (docs/MULTIPLAYER.md, step 4; manual, "The Internet list (step 4)"): a server asks its
    default gateway, and only it, to forward its two UDP ports (the game's Port Start and Query Port Start) to this
    machine, by PCP (RFC 6887), NAT-PMP (RFC 6886) or UPnP IGD (the UPnP Forum's InternetGatewayDevice, WANIPConnection
@@ -20,6 +14,12 @@
    (RFC 6887: a firewall's mapping is a pinhole), and UPnP IGD v2's WANIPv6FirewallControl (AddPinhole, DeletePinhole at
    the end) when the router's description has it; state6 says the outcome (a router that refuses both still lets the
    rendezvous through the DHT in: its firewall opens for what this machine sends). */
+#pragma once
+
+#include "plat.h"
+
+#include <stddef.h>
+#include <stdint.h>
 
 enum { NETGATE_IDLE = 0, NETGATE_WORKING = 1, NETGATE_OPEN = 2, NETGATE_FAILED = 3, NETGATE_CLOSED = 4 };
 enum { NETGATE_NONE = 0, NETGATE_PCP = 1, NETGATE_NATPMP = 2, NETGATE_UPNP = 3 };

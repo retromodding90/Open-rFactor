@@ -467,7 +467,7 @@ Read again on 22 November 2026 (copy `p2_gearch`) against a capture of the real 
 - **The scale**: 1, or 0.5 when the last gear's speed passes 300 units. A static value (start 1) moves towards it by half the frame's time each frame, held between 0.0001 and 0.1; while it moves, a grey line (0x808080) is drawn upright at 3 × scale × 100 units, from the origin's height to the top's. Every speed is multiplied by the scale.
 - **The lines**: 2D lines one pixel thick, red (0xFF0000), over the frame (`sub_4C5790`, `sub_510480`). The number of gears counts the settings 46.. present from the first, up to the first absent one (`sub_5B4ED0`). First gear: from the origin to (x of its speed, top), never cut. Each next gear: x of its speed (truncated); the revs it takes over at are its own line from the origin to (x, top) read at the previous gear's x (`sub_4C57D0`; at x equal to the origin's, the top); an upright line from the previous top down to that point; then, if x passes the right edge of the frame (the widget's left + its picture's width, `sub_506E90`), the line from that point to the right edge, at the height interpolated there, and the chart stops; else the line up to (x, top).
 - Real game, 21 November 2026 (capture of the GENERAL page at 3440 × 1440, scaled to 2000 × 837): the five shift points at 78.5, 112.5, 147, 182.5 and 213 pixels from the origin; the rule above gives 80, 113, 148, 184, 216 (the port's capture, same car and window, shows them within a pixel; its origin sits 1 to 2 pixels left of the real capture's, as the page's other widgets do); the drops' heights agree within a pixel.
-- The port (22 November 2026, `garage.c` `garage_draw_gears`, `ui_line_px`, `ui_menu_to_px`): the rule above. **M**: the frame's time is the time since the chart was last drawn (the same while the page is shown); the widget's own `Offset_Pair`s are not kept (none in `UI.OSC`).
+- The port (22 November 2026, `garage_monitor.c` `garage_draw_gears`, `ui_line_px`, `ui_menu_to_px`): the rule above. **M**: the frame's time is the time since the chart was last drawn (the same while the page is shown); the widget's own `Offset_Pair`s are not kept (none in `UI.OSC`).
 
 ### 5.8 Recorded temperatures and pressures (`sub_4D6770`, `sub_5B6C80`, `sub_5B50E0`)
 
@@ -620,7 +620,7 @@ Everything else changes only in the garage.
 | `CompoundRestrictions` | 0 to 3 | bit 1: a single dry compound from qualifying on; bit 2: front = rear (§3.5) |
 | `Preparation` (4), `FuelTime` (5), `TireTime` (4), `FenderFlareTime`, `FrontWingTime` (2), `RearWingTime` (2), `DriverTime` (4), `WedgeTime`, `RadiatorTime`, `TrackBarTime`, `PressureTime`, `SpringRubberTime`, `DamageTime` (4) | s | service time |
 
-The game's defaults for a missing key are set by `sub_55DCE0` (not read). The port takes those of the ISI comments (`race.c`, `pitmenu`).
+The game's defaults for a missing key are set by `sub_55DCE0` (not read). The port takes those of the ISI comments (`race_pits.c`, `pitmenu`).
 
 ---
 
@@ -628,7 +628,7 @@ The game's defaults for a missing key are set by `sub_55DCE0` (not read). The po
 
 Corrected on 22 November 2026: this section is the port of 12 November 2026. The garage was ported on 13 November 2026 (manual "Garage and vehicle settings (13 November 2026, `spec_garage_moniteur.md` §1 to §8, §10, §11; `spec_stands.md` §3.1)", `garage.c`); only the Assign row of §9.5 was updated since. Kept as the history of the plan.
 
-### 9.1 Model and reading (`physics.c`)
+### 9.1 Model and reading (`physics_files.c`)
 
 | Subject | Game | Port | Change |
 |---|---|---|---|
@@ -639,10 +639,10 @@ Corrected on 22 November 2026: this section is the port of 12 November 2026. The
 | Reverse, final drive, compounds | settings without a range, notches = size of the list | same (l. 3395–3398) | conforming |
 | "Locked" and "present" flags | in each setting; a loaded setup cannot bypass them | in `garage.c` only (`adjustable`, l. 159) | carry them in `PhysSetting` (or next to it) for the reading of the `.svm` |
 | Factory notch | after the rules at the end of the reading (NSC: FR = notch 14) | `D->factory` copied after `garage_rules` only (l. 3406) | apply all the rules (§3) before the copy |
-| `Relative Fuel Strategy` | ranges `Pitstop1..3` extended down to 0 at the reading | `race.c` does it for the pit menu (`g_fuel_min`); the garage displays absolute litres | apply at the reading, for the garage and the `.svm` |
+| `Relative Fuel Strategy` | ranges `Pitstop1..3` extended down to 0 at the reading | `race_pits.c` does it for the pit menu (`g_fuel_min`); the garage displays absolute litres | apply at the reading, for the garage and the `.svm` |
 | Units | garage object, `Measurement Units` reread at the loading and at the change of option | `garage.c` always metric | add the imperial (§2.1) |
 
-### 9.2 Texts (`garage.c`)
+### 9.2 Texts (`garage_monitor.c`)
 
 | Line(s) | Game | Port (function, line) | Change |
 |---|---|---|---|

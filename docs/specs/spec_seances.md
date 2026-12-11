@@ -10,7 +10,7 @@ Neighbouring documents, not repeated: `spec_menus_seance_options.md` (§2.6 butt
 
 ## 0. What to remember
 
-Corrected on 22 November 2026: the sentences "The port …" / "missing from the port" of the points below and the table of §11 are the port before 16 November 2026: §14 says that points 1 to 10 and 12 of §12 were ported that day (`rfm.c` `rfm_rule`, `rfm_session_start`; `race.c` `finish_lap`, `pit_exit_open`, `time_remaining`; `ai.c` the timed chequered flag, the out lap, `ai_session_done`; `apps.c` the private test day: the player drives alone). Not ported that day: point 11 (the grid without qualifying by `QualifyingAbility`), the `Incident` stream, the reconnaissance laps (in `race.c` since), the fade before the monitor (§14). Kept as history.
+Corrected on 22 November 2026: the sentences "The port …" / "missing from the port" of the points below and the table of §11 are the port before 16 November 2026: §14 says that points 1 to 10 and 12 of §12 were ported that day (`rfm.c` `rfm_rule`, `rfm_session_start`; `race_results.c` `finish_lap`, `race_session.c` `pit_exit_open`, `time_remaining`; `ai_field.c` the timed chequered flag, the out lap, `ai_session_done`; `apps.c` the private test day: the player drives alone). Not ported that day: point 11 (the grid without qualifying by `QualifyingAbility`), the `Incident` stream, the reconnaissance laps (in `race.c` since), the fade before the monitor (§14). Kept as history.
 
 1. **The test day is green from the opening** (phase 5, start 0, no end, no lap limit, pits open); practice, qualifying and warm-up go green at **30 s** without a message and end at 30 s + duration **without a message** (phase 8). The port puts the test day green at 30 s and shows "Green flag" / "Checkered flag", which the game does not show. **[H]**
 2. **Durations and laps of the sessions**: key `<Session>Duration` (minutes) and `<Session>Laps`, searched **GDB → Season block → `DefaultScoring` → root of the rFm**; defaults 60/60/45/45/60/30 min, **qualifying 12 laps**. The port reads only the root of the rFm then the GDB: with NSCRS06 (DefaultScoring `QualifyLaps = 4`) at Brianza_JR, the game limits the qualifying to **4 laps**, the port to 12. **[H]**
@@ -272,7 +272,7 @@ PLR (single values or per mode) read for the sessions: `Run Practice1..4`, `Run 
 | 4 | Rules: 4 levels | `race.c:1689-1693` (GDB then DefaultScoring) | Season and root missing |
 | 5 | Out lap counted outside a race | `race.c:4143-4154` (`g_lap` without the out lap) | limits offset by one lap |
 | 6 | Qualifying, No AI Control 1: message at the splits of lap N, finished at N, DQ "N+1 Laps"; No AI Control 0: monitor at N − 1 | `race.c:4181-4182` "Lap allowance reached" at `g_lap` ≥ N; `race.c:6397` RACE hidden at N − 1 whatever No AI Control | message, DQ, return to the monitor missing |
-| 7 | The end of a car does not close the session | `race.c:1821` `take_flag` sets `g_over`; `race.c:3992`, `ai.c:2949-2952` | the AIs come in and the pit exit closes when the player reaches its limit |
+| 7 | The end of a car does not close the session | `race_start.c:1821` `take_flag` sets `g_over`; `race.c:3992`, `ai.c:2949-2952` | the AIs come in and the pit exit closes when the player reaches its limit |
 | 8 | Timed race: chequered flag to the leader, otherwise at the 2nd crossing (`TimedRaceNonLeaderLaps`) | `race.c:4176-4180`, `ai.c:2732-2739` | any crossing after the end takes the chequered flag |
 | 9 | `CountCautionLaps` missing → no lap added | `race.c:2161` (default 0 → adds) | default inverted |
 | 10 | `FinishUnderCaution`: at the crossing of the leader in the queue, laps ∈ [lim−3, lim−1], + (laps − lim + 2 or 3), once (1, 2) until the green of the restart; journal only | `race.c:2171-2187` (at the start of the yellow, another law, message on the screen) | law and message |
@@ -330,7 +330,7 @@ PLR (single values or per mode) read for the sessions: `Run Practice1..4`, `Run 
 
 ## 14. Ported (16 November 2026, branch worktree-agent-a5727481f9fc052b1 of rfvita)
 
-Points 1 to 10 and 12 of §12 ported (`rfm.c` `rfm_rule` and `rfm_session_start`; `race.c` sessions, `finish_lap`, `pit_exit_open`, `time_remaining`; `ai.c` timed chequered flag, out lap, `ai_session_done`; `apps.c` Private Test Day). Not ported: point 11 (grid without qualifying by `QualifyingAbility`: follows the draw of the opponents, work item of `spec_carriere.md` §4), `Incident` stream (`spec_penalites.md` §11), reconnaissance laps, fade of 0.5 s before the return to the monitor.
+Points 1 to 10 and 12 of §12 ported (`rfm.c` `rfm_rule` and `rfm_session_start`; `race_results.c` sessions, `finish_lap`, `pit_exit_open`, `time_remaining`; `ai_field.c` timed chequered flag, out lap, `ai_session_done`; `apps.c` Private Test Day). Not ported: point 11 (grid without qualifying by `QualifyingAbility`: follows the draw of the opponents, work item of `spec_carriere.md` §4), `Incident` stream (`spec_penalites.md` §11), reconnaissance laps, fade of 0.5 s before the return to the monitor.
 ## 15. Third pass (16 November 2026, copy `p2_3`)
 
 ### 15.1 `Qualify Laptime` and `Race Laptime`: read by nothing [H]
@@ -347,11 +347,11 @@ The two keys of the GDBs have only a name pointer in the data (`off_735FDC`, `of
 
 ### 15.3 Grid without qualifying [H]
 
-The port's draw of the opponents (`opponents.c`, merged) already sorts by `QualifyingAbility` + noise (§12 point 11 done). There remained `Starting Pos` = 105 "Selected Season" (`spec_reglages` E.1), ported (`apps.c` `apps_season_grid`).
+The port's draw of the opponents (`opponents.c`, merged) already sorts by `QualifyingAbility` + noise (§12 point 11 done). There remained `Starting Pos` = 105 "Selected Season" (`spec_reglages` E.1), ported (`apps_career.c` `apps_season_grid`).
 
 ### 15.4 Port
 
-`race.c` `race_finish_session` follows §15.2 (`sim_lap_time`, `sim_retire`, `sim_reason`); `ai.c` gives the talent `Speed`, the base 1.05 × the lap of the profile and the lap of the planned stop (`AiSim`). A race left before the green: the game does not yet have an end time (its loop would stop only at the flag); the port then counts the time of the race from the simulation. Measured effect: the grid of a simulated qualifying changes (Brianza_JR, OWChallenge06: 4 simulated laps from 52.3 to 56 s per car, 12 laps counted).
+`race_results.c` `race_finish_session` follows §15.2 (`sim_lap_time`, `sim_retire`, `sim_reason`); `ai.c` gives the talent `Speed`, the base 1.05 × the lap of the profile and the lap of the planned stop (`AiSim`). A race left before the green: the game does not yet have an end time (its loop would stop only at the flag); the port then counts the time of the race from the simulation. Measured effect: the grid of a simulated qualifying changes (Brianza_JR, OWChallenge06: 4 simulated laps from 52.3 to 56 s per car, 12 laps counted).
 
 ## 16. Phases of the session and car given to the AI in the garage (18 November 2026, copy `p2_3`)
 

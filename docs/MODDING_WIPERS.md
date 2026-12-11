@@ -49,20 +49,25 @@ track, no session, no weather. The screen:
 
 - **at the top**, Car Tool's bar (the way there, **Car Tool > the car > Wipers**, each part a way back; **Back** and
   **Quit**), then the tools (**Select**, **Move**, **Turn**, **Pivot**: keys 1 to 4), the views (**Free**, **Front**,
-  **Side**, **Top**, **Rear**, **Cockpit**), **Undo**, **Redo**, **Help**, and the car's GEN (`*` when not saved);
+  **Side**, **Top**, **Rear**, **Cockpit**: the car as the driver's view draws it, the cockpit's own model), **Undo**,
+  **Redo**, **Help**, and the car's GEN (`*` when not saved);
 - **on the left**, the wizard (its eight steps, ticked as they are done, the step's own text and buttons, **Previous**
   and **Next**), then the model's parts: each instance and its meshes (a click selects one, its box hides it; a blade's
   pieces carry their blade's number);
 - **in the middle**, the car: the piece under the pointer lights up, the one selected is outlined, with its handle; the
   tool's messages show at its foot;
-- **on the right**, the blades (one button each, **+** adds one), the blade chosen (**the game's WIPERLEFT at a mod's
-  export**, or **turns in Open-rFactor only**), its piece, its glass and its values;
+- **on the right**, the wipers (one button each, a green line under one that has a cockpit version, **+** adds one),
+  the tabs **Outside** and **Cockpit** of the wiper chosen (each its version, each its camera: below), the blade shown
+  (**the game's WIPERLEFT at a mod's export**, **turns in Open-rFactor only**, or **(cockpit)**), its piece, its glass,
+  **Advanced** (the views that draw it, **Seen**: **Both**, **Outside**, **Cockpit**) and its values;
 - **at the bottom**, **Play** / **Pause**, the speed (**x1** / **x0.25**), **From the start**, the clock, **Rain**,
   **Save**, **Try in a race**; under them, a line that always says what each mouse button does at that
   moment.
 
-**The mouse and the keys.** Right button: turn around the car (in the cockpit view: look around); middle button or
-Shift+right button: move the view; wheel: nearer or farther, toward the pointer. **F** frames the selection, **Esc**
+**The mouse and the keys.** Right button: turn around the car (in the cockpit view: look around from the driver's
+eye); middle button or Shift+right button: move the view; wheel: nearer or farther, toward the pointer. In the cockpit
+view the wheel, the middle button and Shift+right take the camera from the driver's eye, the cockpit's model still
+drawn: turn around a wiper of the cockpit, come as near as its hinge, look up at it from the dashboard. **F** frames the selection, **Esc**
 deselects (or puts back a piece being dragged), **Space** plays or pauses, the arrows and Page Up / Page Down move or
 turn by 1 cm or 1 degree (Shift finer, Ctrl larger), **Ctrl+Z** / **Ctrl+Y** undo and redo (59 steps), **Ctrl+S** saves,
 **F1** shows the help. The wheel over a value turns it; a click on it types it (Enter takes it): the digits of the keys'
@@ -123,6 +128,24 @@ each blade, within the blue surface), the **Cockpit** view shows them from the d
 for the launcher's **Export** (below). **Try in a race** starts a race weekend in the rain with the car and the blades
 being set; leaving the session (Escape) comes back to the editor.
 
+**A wiper of the cockpit's own model.** Many cars draw a wiper of their own in the cockpit (a mesh of the COCKPIT
+instance: Shift Street's Golf), still from the driver's seat, and the outside's blade turning beside it. Each wiper has
+two tabs on the right: **Outside** (its blade, the camera outside) and **Cockpit** (its cockpit version, the camera at
+the driver's eye). On the tab **Cockpit** of a blade without a cockpit version, the tool says how the cockpit shows it
+(the same piece as outside, or not at all) and looks for the cockpit's own copy of the wiper by itself: a piece of the
+cockpit's model named for a wiper, nearest the outside blade, else the piece of the cockpit's model lying where the
+outside blade lies. Found, it names it: **Set the cockpit's wiper** makes the cockpit version of it, with the outside
+blade's glass, pivot, axis, angles, reach and speed, so that both sweep together (a mesh named for a wiper, about the
+outside blade's size, is taken whole: arm, blade and cap together); **Another piece: click it** takes another one. Not
+found, a click on the cockpit's wiper in the view makes it (a click goes through an outside blade drawn over the
+cockpit's copy). The cockpit version is drawn from the cockpit only and turns in Open-rFactor only; its outside blade is
+no longer drawn from the cockpit. Adjust it from there (Pivot, Sweep); **Same as outside** gives it its outside blade's
+motion again, **Remove this version** takes it away (the cockpit then shows the outside blade again), and **Remove this
+blade** on the tab **Outside** removes the wiper with its cockpit version. The toolbar's **Cockpit** view and the tabs
+are the same: each view shows its version. A wiper hidden under the dashboard from the driver's seat: turn the wheel
+(the camera leaves the driver's eye), **F** to frame it, then turn round it. **Advanced** shows the row **Seen**, which
+changes a blade's views by hand.
+
 **Several blades.** **+** beside the blades (or **Add a blade** at step 8; up to 8) adds a blade and starts the wizard
 again for it; **Remove this blade** takes the active one away. At a mod's export, two blades become the game's
 `WIPERLEFT` and `WIPERFIGHT` (the panel says "the game's WIPERLEFT at a mod's export": the first two by default); the
@@ -151,6 +174,7 @@ Pivot=(-0.3310, 0.7660, -0.8630) ; the turn's centre, car space (m: x left, y up
 Axis=(-0.1050, 0.8380, -0.5350)  ; the turn's axis
 Angles=(-4.7, 79.6)  ; degrees: from the first to the second and back
 Rate=120.0           ; degrees a second
+View=Outside         ; drawn from outside only (Cockpit: from the cockpit only; none: from both)
 Reach=(0.120, 0.470) ; the wiped surface along the arm, from and to the pivot (m)
 Width=0.012          ; the wiped band either side of the blade's line (m)
 [Blade2]
@@ -178,7 +202,12 @@ On=golf92_bumper_f_a_lod1.gmt:4 ; this part given the rain
   blade's way from the pivot at its first angle) and `Reach` (its arm, from and to the pivot). `Rate=0` keeps the port's
   rule (the wipers' period follows the rain); a speed of yours turns them as the game would.
 - **Game=1** marks the blades that become `WIPERLEFT` and `WIPERFIGHT` at a mod's export (two at most: a third is the
-  port's); in the port every blade turns as the file says. **Delay** (seconds) holds a blade behind the others.
+  port's); in the port every blade turns as the file says.
+- **View** is the views that draw the blade: `Outside` (the outside's cameras and the TV cockpit), `Cockpit` (the
+  driver's view only: a wiper of the cockpit's own model; never one of the game's two), none for both.
+  **OutsideBlade** (a blade of the cockpit's): the number of the outside blade it is the cockpit version of, the tool's
+  link (its tabs); the drawing does not need it, and a file without it is linked again by the tool (the nearest outside
+  blade of the same glass). **Delay** (seconds) holds a blade behind the others.
 - **Glass** is the glass the blade wipes: `rear` for the rear window, else a glass mesh's name; none, the windscreen.
   `Reach` and `Width` lay the wiped surface on it: what the blade's line sweeps between the reach's two radii, `Width`
   either side of it, where the water is wiped off. For a piece of the car the line is the blade's own: a straight line
@@ -213,6 +242,9 @@ list (`export.txt`):
   a mesh that blades were detached from is named on its copy without them (`<mesh>_orwrest.gmt`, which keeps its
   primitives);
 - the **new meshes**, in the GEN's folder (on its `SearchPath`). An encrypted GMT is written plain.
+
+A blade of the cockpit's (`View=Cockpit`) changes none of the mod's files: rFactor 1 draws no wiper from the cockpit and
+keeps the cockpit's own piece as it is; the modder's file names it as your file does, and Open-rFactor turns it.
 
 The wiper tool's last step, **Save and export**, has **Export into the mod** and **Undo the export** under **Save**
 (the launcher's "Wipers per car" held them until 5 December 2026: `docs/CAR_TOOL.md`, "Export and Undo: the wipers into
@@ -251,7 +283,8 @@ only stay still there). Keep the mod's own two files to put them back.
   root's, drawn in the outside's mode only. A car whose own files turn the game's wipers keeps that rule in the port.
   The blades of a wiper file are an addition of the port's (`~Wiper Files`): they are drawn from the cockpit too (the
   cockpit view and the TV cockpit), the turned piece alone, not the rest of the mesh it was cut from, so that the
-  glass the driver sees wiped has its blade in front of it. They shake with the cockpit (its vibration moves the eye
+  glass the driver sees wiped has its blade in front of it; a blade seen from outside only (`View=Outside`) is not,
+  and one of the cockpit's (`View=Cockpit`) is drawn from the driver's view alone. They shake with the cockpit (its vibration moves the eye
   only). The port's drawn blades (`Mode=Shader`) are drawn in every view.
 - **A rear window in the mirror.** The cockpit's mirror shows the car's own body only with `Self In Cockpit Rearview` &
   2 (the profile's setting, 0 by default): a rear wiper is seen from outside (the chase cameras), not in the mirror. The
@@ -259,8 +292,8 @@ only stay still there). Keep the mod's own two files to put them back.
 - **Detached faces** come from one mesh: its other LOD meshes (`_lod2`, `_lod3`...) keep their copy of the blade, which
   does not turn at their distances.
 - **A still copy of a blade** in another instance (Shift Street's Golf draws one in its cockpit instance,
-  `Golf92_wiper_rf_lod0.gmt`, seen from outside too) stays at rest beside the turning blade: add it as another blade
-  with the same pivot, axis and angles to turn it too.
+  `Golf92_wiper_rf_lod0.gmt`) stays at rest beside the turning blade: make it a blade of the cockpit's ("A wiper of the
+  cockpit's own model", above) to turn it, the outside's blade then hidden from the cockpit.
 - **An open car** (a roadster, a single-seater: the port finds no roof over the driver's eye) has no wet windscreen in
   the port's rain, so a "Port's drawn blade" is not drawn there (the Panoz pace car): give it the car's own blade
   mesh instead ("Car's piece"), which turns on any car.

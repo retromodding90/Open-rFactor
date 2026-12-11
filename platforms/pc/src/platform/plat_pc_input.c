@@ -1,16 +1,5 @@
-/* SPDX-License-Identifier: GPL-3.0-or-later */
-#include "plat.h"
-#include "pc.h"
-
-#define WIN32_LEAN_AND_MEAN
-#include <windows.h>
-
-#include <SDL3/SDL.h>
-
-#include <stdio.h>
-#include <stdlib.h>
-#include <string.h>
-
+/* SPDX-License-Identifier: MPL-2.0 */
+/* Copyright (c) 2026 retromodding90 and the Open-rFactor contributors */
 /* The PC's window and inputs (plat.h) through SDL3: the window made from rfpc.ini, its surface, events and focus, the
    keyboard, the mouse and the system's cursor, the pad the menus read. docs/PORTING_PC.md, "Window, display and Vulkan
    (step D2)" and "Commands". The game's own devices (JOY1 to JOY3, force feedback) are read through DirectInput itself,
@@ -29,6 +18,17 @@
    (port choice ~Touch Gestures off, spec_pc_video 9.8). At the same time plat_pad_read takes the
    state the game's reads answer from until the next call: the keyboard by the DirectInput code of each key's position
    (plat_keys), the mouse (plat_mouse), the window's focus (plat_focus), the three slots (plat_joy_state). */
+#include "plat.h"
+#include "pc.h"
+
+#define WIN32_LEAN_AND_MEAN
+#include <windows.h>
+
+#include <SDL3/SDL.h>
+
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
 
 /* ---- the window's state ---- */
 
@@ -50,15 +50,27 @@ int pc_window_windowed(void) {
 }
 
 /* The exclusive full screen of the options (ExclusiveFullscreen, UseConfigVideoMode with WindowedMode=0): its display
-   mode set by pc_window_open, and asked of the driver by Vulkan (VK_EXT_full_screen_exclusive, vk_core.c). */
+   mode chosen by pc_window_open and set by pc_window_exclusive_apply once Vulkan has shown its first picture (a window
+   that starts in full screen), and asked of the driver by Vulkan (VK_EXT_full_screen_exclusive, vk_core.c). */
 static int g_win_exclusive;
+static SDL_DisplayMode g_excl_mode;
+static int g_excl_pending; /* the mode chosen, not set yet */
+static int g_excl_set;     /* the window has it: the swapchain's exclusive mode may be taken */
+/* Tests only (TestWindowed=1 in a test run, an autotest.txt): a full screen asked (borderless or exclusive) is drawn
+   in a window of at most 1280 x 720 instead; the exclusive full screen's steps all run and are logged, but the
+   display's mode is never changed. */
+static int g_test_windowed;
 
 int pc_window_exclusive(void) {
     return g_win_exclusive;
 }
 
-int pc_quit_requested(void) {
-    return g_quit;
+int pc_window_exclusive_pending(void) {
+    return g_excl_pending;
+}
+
+int pc_window_exclusive_set(void) {
+    return g_excl_set;
 }
 
 void pc_surface_default(int *w, int *h) {
@@ -67,11 +79,32 @@ void pc_surface_default(int *w, int *h) {
     if (h) *h = sh >= 240 ? sh : 240;
 }
 
+/* Option RenderScale (rfpc.ini or --RenderScale; 1 by default, docs/PORTING_PC.md "The render scale"): the surface
+   the game lays out and the renderer draws is the window's pixels times this scale, 0.25 to 4 (smaller for a weak card,
+   larger to measure a picture of 1,920 x 1,080, 2,560 x 1,440 or 3,840 x 2,160 in a window of 1,280 x 720); the
+   frame's end brings it to the window's pixels, filtered (vk_frame.c swapchain_blit), and the pointer is mapped the
+   same way. */
+float pc_render_scale(void) {
+    static float scale = -1.0f;
+    if (scale < 0.0f) {
+        const char *v = pc_setting("RenderScale", 0);
+        scale = v && v[0] ? (float)atof(v) : 1.0f;
+        if (!(scale >= 0.25f)) scale = scale > 0.0f ? 0.25f : 1.0f;
+        if (scale > 4.0f) scale = 4.0f;
+        if (scale != 1.0f) pc_log("rfpc: RenderScale %.3f: the surface is the window's pixels times it", (double)scale);
+    }
+    return scale;
+}
+
 /* The surface's size now (0 x 0 while minimised); the number moves each time it changes. */
 static void surface_check(void) {
     int w = 0, h = 0;
     if (!g_window) return;
     if (!(SDL_GetWindowFlags(g_window) & SDL_WINDOW_MINIMIZED)) SDL_GetWindowSizeInPixels(g_window, &w, &h);
+    if (pc_render_scale() != 1.0f) {
+        w = (int)((float)w * pc_render_scale() + 0.5f);
+        h = (int)((float)h * pc_render_scale() + 0.5f);
+    }
     if (w < 0) w = 0;
     if (h < 0) h = 0;
     if (w != g_surface_w || h != g_surface_h) {
@@ -129,8 +162,8 @@ void plat_cursor_load(int shape, const char *path) {
 
 int plat_cursor_load_exe(int shape, const char *exe_path, int resource) {
     /* The game's own shapes: the cursor resources 105 to 108 of the player's rFactor.exe, which the game takes with
-       LoadCursor from its own module (sub_4A7A40). The file is mapped as data only (nothing of it runs) for the time of
-       the call; the cursor is made at the system's cursor size, as LoadCursor makes it, and kept on its own. */
+       LoadCursor from its own module. The file is mapped as data only (nothing of it runs) for the time of the call;
+       the cursor is made at the system's cursor size, as LoadCursor makes it, and kept on its own. */
     HMODULE m;
     HCURSOR c = 0;
     wchar_t *w;
@@ -168,6 +201,59 @@ int plat_cursor_show(int visible, int shape) {
 }
 
 /* ---- the window ---- */
+
+/* The exclusive full screen's display mode, the one closest to width x height at refresh Hz, chosen for the window w;
+   how: the window's line of log.txt. A window that starts in full screen keeps the desktop's mode until Vulkan has
+   shown its first picture (pc_window_exclusive_apply); a window that goes to full screen later gets it then from SDL
+   (the display's mode is not changed now). */
+static void exclusive_choose(SDL_Window *w, SDL_DisplayID disp, int width, int height, int refresh, int fullscreen,
+                             const char *option, char *how, size_t cap) {
+    const char *kind = fullscreen ? "full screen" : "window; full screen";
+    g_win_exclusive = 1;
+    if (!SDL_GetClosestFullscreenDisplayMode(disp, width, height, (float)refresh, true, &g_excl_mode)) {
+        snprintf(how, cap, "%s, borderless (ExclusiveFullscreen: no mode %dx%d, %s)", kind, width, height,
+                 SDL_GetError());
+        return;
+    }
+    if (fullscreen || g_test_windowed) {
+        g_excl_pending = 1;
+        snprintf(how, cap,
+                 "%s, exclusive (option %s): display mode %dx%d at %.2f Hz, set once Vulkan has shown its first "
+                 "picture (borderless at the desktop's mode until then)",
+                 kind, option, g_excl_mode.w, g_excl_mode.h, (double)g_excl_mode.refresh_rate);
+        return;
+    }
+    if (SDL_SetWindowFullscreenMode(w, &g_excl_mode)) {
+        g_excl_set = 1;
+        snprintf(how, cap, "%s, exclusive (option %s): display mode %dx%d at %.2f Hz", kind, option, g_excl_mode.w,
+                 g_excl_mode.h, (double)g_excl_mode.refresh_rate);
+    } else {
+        snprintf(how, cap, "%s, borderless (ExclusiveFullscreen: no mode %dx%d, %s)", kind, width, height,
+                 SDL_GetError());
+    }
+}
+
+int pc_window_exclusive_apply(void) {
+    if (!g_excl_pending || !g_window) return 0;
+    g_excl_pending = 0;
+    if (g_test_windowed) {
+        pc_log("rfpc: exclusive full screen: display mode %dx%d at %.2f Hz not set (TestWindowed: a test, the window "
+               "kept as it is)",
+               g_excl_mode.w, g_excl_mode.h, (double)g_excl_mode.refresh_rate);
+        return 0;
+    }
+    if (!SDL_SetWindowFullscreenMode(g_window, &g_excl_mode)) {
+        pc_log("rfpc: exclusive full screen: display mode %dx%d at %.2f Hz refused (%s): borderless full screen kept",
+               g_excl_mode.w, g_excl_mode.h, (double)g_excl_mode.refresh_rate, SDL_GetError());
+        return 0;
+    }
+    SDL_SyncWindow(g_window);
+    surface_check();
+    g_excl_set = 1;
+    pc_log("rfpc: exclusive full screen: display mode %dx%d at %.2f Hz set, surface %dx%d pixels", g_excl_mode.w,
+           g_excl_mode.h, (double)g_excl_mode.refresh_rate, g_surface_w, g_surface_h);
+    return 1;
+}
 
 SDL_Window *pc_window_open(void) {
     SDL_PropertiesID props;
@@ -221,6 +307,13 @@ SDL_Window *pc_window_open(void) {
         refresh = game.refresh;
         resizable = 0;
     }
+    g_test_windowed = pc_test_run() && pc_setting_int("TestWindowed", 0);
+    if (g_test_windowed && fullscreen) {
+        fullscreen = 0;
+        width = width < 1280 ? width : 1280;
+        height = height < 720 ? height : 720;
+        pc_log("rfpc: TestWindowed: the full screen asked is drawn in a window of %dx%d (a test)", width, height);
+    }
     if (width < 320) width = 320;
     if (height < 240) height = 240;
     props = SDL_CreateProperties();
@@ -241,17 +334,9 @@ SDL_Window *pc_window_open(void) {
     }
     if (exclusive) {
         /* Option ExclusiveFullscreen (off by default): full screen in the display mode closest to Width x Height at
-           Refresh Hz (0: the desktop's), as the game's exclusive full screen; SDL changes the display's mode while the
-           window is in full screen (from the start with Fullscreen=1, or when it goes there). */
-        SDL_DisplayMode mode;
-        g_win_exclusive = 1;
-        if (SDL_GetClosestFullscreenDisplayMode(disp, width, height, (float)refresh, true, &mode) && SDL_SetWindowFullscreenMode(w, &mode)) {
-            snprintf(how, sizeof(how), "%s, exclusive (option %s): display mode %dx%d at %.2f Hz", fullscreen ? "full screen" : "window; full screen",
-                     use_game ? "UseConfigVideoMode" : "ExclusiveFullscreen", mode.w, mode.h, (double)mode.refresh_rate);
-        } else {
-            snprintf(how, sizeof(how), "%s, borderless (ExclusiveFullscreen: no mode %dx%d, %s)", fullscreen ? "full screen" : "window; full screen", width,
-                     height, SDL_GetError());
-        }
+           Refresh Hz (0: the desktop's), as the game's exclusive full screen. */
+        const char *option = use_game ? "UseConfigVideoMode" : "ExclusiveFullscreen";
+        exclusive_choose(w, disp, width, height, refresh, fullscreen, option, how, sizeof(how));
     } else if (fullscreen) {
         /* Borderless on the desktop, at its definition and frequency (spec_pc_video 7.2). */
         SDL_SetWindowFullscreenMode(w, 0);
@@ -377,9 +462,14 @@ static void pad_open_first(void) {
 static PlatMouse g_mouse_live, g_mouse;
 static int g_mouse_test; /* moved by the test commands (window.txt): read without the focus too */
 
-static void mouse_at(float x, float y) {
+/* The surface's pixels a point of the window holds: its pixel density times RenderScale. */
+static float surface_density(void) {
     float d = g_window ? SDL_GetWindowPixelDensity(g_window) : 1.0f;
-    if (d <= 0.0f) d = 1.0f;
+    return (d > 0.0f ? d : 1.0f) * pc_render_scale();
+}
+
+static void mouse_at(float x, float y) {
+    float d = surface_density();
     g_mouse_live.x = (int)(x * d);
     g_mouse_live.y = (int)(y * d);
 }
@@ -423,8 +513,7 @@ int plat_mouse_warp(int x, int y) {
         if (g_window && !told++) pc_log("rfpc: menus: the gamepad points, the system's pointer left alone (%s): the port's cross", g_mouse_test ? "a test's mouse" : "no focus");
         return 0;
     }
-    d = SDL_GetWindowPixelDensity(g_window);
-    if (d <= 0.0f) d = 1.0f;
+    d = surface_density();
     SDL_WarpMouseInWindow(g_window, (float)x / d, (float)y / d);
     {
         static int told;
@@ -642,8 +731,7 @@ static void pump(void) {
             break;
         case SDL_EVENT_MOUSE_MOTION:
             if (ev.motion.windowID == id) {
-                float d = SDL_GetWindowPixelDensity(g_window);
-                if (d <= 0.0f) d = 1.0f;
+                float d = surface_density();
                 /* the moves, held or not (plat_mouse_capture); the pointer stays where it is while held */
                 g_mouse_live.dx += ev.motion.xrel * d;
                 g_mouse_live.dy += ev.motion.yrel * d;

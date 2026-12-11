@@ -1,4 +1,5 @@
-/* SPDX-License-Identifier: GPL-3.0-or-later */
+/* SPDX-License-Identifier: MPL-2.0 */
+/* Copyright (c) 2026 retromodding90 and the Open-rFactor contributors */
 /* The note of a server's copy (srvnote.h; docs/MULTIPLAYER.md, "The servers' copies cleaned"). */
 #include "srvnote.h"
 

@@ -333,17 +333,17 @@ In practice, the safety car goes into the pit lane towards the end of the lap. T
 | Default type | `race.c:578`: `track_gdb_value("FormationAndStart", START_FORMATION)` | **Wrong**: the default is 0 (standing without formation). It is the main cause of the "start that never comes" on the tracks without the key. |
 | Source of the keys | `track.c:668`: GDB alone | **Missing**: fallback to RFM `DefaultScoring` for `FormationAndStart`, `FormationSpeedKPH`, `RollingStartLoc` and `RacePitKPH` (Panoz.rfm sets `FormationAndStart=2`). |
 | Bits of `Force Formation`, value 4 | `race.c:579-584` | Complies. Bit 4 has no effect in the game either. |
-| Start of the procedure | `race.c:1001-1014` (`race_start_drive`): field on the grid, player placed, t_F = t, immediate lights in type 0 | Complies in substance: the procedure waits for the player. Minor difference: without a cinematic, the game starts the formation 5 s after the start of the session. |
+| Start of the procedure | `race_session.c:1001-1014` (`race_start_drive`): field on the grid, player placed, t_F = t, immediate lights in type 0 | Complies in substance: the procedure waits for the player. Minor difference: without a cinematic, the game starts the formation 5 s after the start of the session. |
 | Lights in type 0 | `race.c:592-595`, `1013` | Complies: +3 s, then +5 + 2u. |
-| Lights in type 1 | `race.c:633-641`: requires `g_left_slot` (player out of 30 m, line 637) and tests **the player alone** | **Wrong**: the condition on the field is needed (§3.6.2, ⌊N/4⌋, 10 s of immobility, counter reset to 0) and `g_left_slot` must be removed. The teleport of the badly placed, player included, at the launch of the lights is also missing. |
-| Green in type 2 | `race.c:1157-1162` (`timing`): green when the player crosses the line after 20 s | **Wrong**: condition of §3.7.1, green scheduled 1 s later, independent of the player. |
+| Lights in type 1 | `race_start.c:633-641`: requires `g_left_slot` (player out of 30 m, line 637) and tests **the player alone** | **Wrong**: the condition on the field is needed (§3.6.2, ⌊N/4⌋, 10 s of immobility, counter reset to 0) and `g_left_slot` must be removed. The teleport of the badly placed, player included, at the launch of the lights is also missing. |
+| Green in type 2 | `race_results.c:1157-1162` (`timing`): green when the player crosses the line after 20 s | **Wrong**: condition of §3.7.1, green scheduled 1 s later, independent of the player. |
 | Fast rolling | `race.c:1160`: green at the first crossing of the line | **Wrong**: automatic skip at t_F + 1.5 s, 3 s of message, teleport `[TELEPORT]` at 0.75·Vf, 3 s of AI control of the player, then the rule of §3.7.1. |
-| Release of the AI | `race.c:1088-1093` passes `release = g_green` to `ai_update`; `ai.c:3066-3069` leaves `ST_GRID` at the green; `ai.c:676-679` (`desired`) returns 0 on the grid | **Missing**: in type 1 and 2, the AI must leave **at the start of the formation** (phase 3). A phase information distinct from the green is needed. |
+| Release of the AI | `race_start.c:1088-1093` passes `release = g_green` to `ai_update`; `ai.c:3066-3069` leaves `ST_GRID` at the green; `ai.c:676-679` (`desired`) returns 0 on the grid | **Missing**: in type 1 and 2, the AI must leave **at the start of the formation** (phase 3). A phase information distinct from the green is needed. |
 | Files, car to follow, partner | absent | **Missing** (§3.3), player included |
 | Queue law, modes 17, 24, 25, 7 | absent; `choose_line` (`ai.c:1737`) ignores the formation | **Missing** (`spec_drapeaux` §3.4.6 and §3.5, plus §3.5 here) |
 | Approach to the cell, realignment every 6 s | absent | **Missing** (`spec_drapeaux` §3.5) |
 | Throttle blips and holding the revs at the lights | `ai.c:2818-2856`, `3061-3064` | Done |
-| Start lanes ±2 m | `ai.c:2741` (`start_lanes`), called at the green (`ai.c:3041-3045`) | Complies for the standing start; **not to be applied** at the rolling green (mode 7 instead) |
+| Start lanes ±2 m | `ai_steps.c:2741` (`start_lanes`), called at the green (`ai.c:3041-3045`) | Complies for the standing start; **not to be applied** at the rolling green (mode 7 instead) |
 | Safety car | `apps.c:827` excludes `PACECAR` from the opponents; nothing else | **Missing** (§3.4): real vehicle or virtual leader |
 | `[AUX]` | not read (`track.c:1485` knows only GRID, TELEPORT and PITS) | **Missing**: start and place of the safety car |
 | `[TELEPORT]` | read (`track.c:1585`, `track.h:57`), used outside the race | Reusable for the launch point and the skip |
@@ -427,7 +427,7 @@ In practice, the safety car goes into the pit lane towards the end of the lap. T
 
 ### 8.3 Port (rfvita, branch of the third visit)
 
-Ported: §8.1 (`race.c` `recon_step`, `race_procedure_begin`, `pit_exit_open`, `race_start_lights`, `game_phase` 0 and 1, `race_stop_drive`) and §8.2 (`race.c` `skip_step`, `skip_rolling`, `form_lights`; `ai.c` `ai_form_skip`; `physics.c` `phys_set_forward_speed`). Difference of the port: without a cinematic, the end of the reconnaissance goes directly to the formation or to the lights (like the start without reconnaissance); a player's car given to the AI at the end of the reconnaissance is given back to the player to be put down (`ai_drop`). Key: Space on the PC; on the Vita, the rear touch pad (line `~Skip Formation Pad` of `port.h`, no button being free in a race). Test words `skipform`, `form4`, `recon`.
+Ported: §8.1 (`race_start.c` `recon_step`, `race_session.c` `race_procedure_begin`, `pit_exit_open`, `race.c` `race_start_lights`, `race_stewards.c` `game_phase` 0 and 1, `race_stop_drive`) and §8.2 (`race_start.c` `skip_step`, `skip_rolling`, `form_lights`; `ai_formation.c` `ai_form_skip`; `physics_ai_caps.c` `phys_set_forward_speed`). Difference of the port: without a cinematic, the end of the reconnaissance goes directly to the formation or to the lights (like the start without reconnaissance); a player's car given to the AI at the end of the reconnaissance is given back to the player to be put down (`ai_drop`). Key: Space on the PC; on the Vita, the rear touch pad (line `~Skip Formation Pad` of `port.h`, no button being free in a race). Test words `skipform`, `form4`, `recon`.
 
 ## 9. The formation's states in the reconnaissance: states 17 and 25 in phase 1 (21 November 2026, copy `p2_3`) [H unless stated]
 
@@ -531,7 +531,7 @@ about 4.85 m/s, wherever the place of the car it follows is behind it along the 
 
 ### 9.5 Port (rfvita, 21 November 2026)
 
-- `ai.c` `ai_files_load` (the files of the loading, called by `race.c` `start_session` for a formation or a rolling
+- `ai_formation.c` `ai_files_load` (the files of the loading, called by `race_session.c` `start_session` for a formation or a rolling
   start; the parked cars' places taken once; `Bot.gnum`, the grid place of a car in its garage), `files_make` (shared
   with `ai_form_begin`), `law_ok` (no upkeep before the formation: the file law reads a parked car), `pl_reset` (17,
   or 25 with the slot aimed, in phases 1 and 3), `pit_out_line` (24 and 25 to 6, the slot kept), `slot_approach` (the
@@ -623,10 +623,10 @@ slot's latitude is imposed in the last 40 m); in phase 1 (the reconnaissance, no
 down to its slot, then drives on, and is set on its slot at the reconnaissance's end. A slot with its branch follows
 the game's rule whatever the value.
 
-**Port** (rfvita, 23 November 2026): `port.h` `PORT_AI_PARKS_ON_GRID_SLOT`; `ai.c` `slot_wp_of` (a slot without its
+**Port** (rfvita, 23 November 2026): `port.h` `PORT_AI_PARKS_ON_GRID_SLOT`; `ai_formation.c` `slot_wp_of` (a slot without its
 branch: the point it hangs from, `Bot.slot_pos`; −1 at 0), `advance` (`Bot.slot_in`), `plan_walk` (the last step,
 `WalkIn.slot_in`, `slot_pos`), the line's event and `pl_reset` (the slot aimed at only when there is one), `slot_note`
-(the journal's "slot:" line); `race.c` `form_lights` (the "formation:" line), the test word `skipform=S`. Before: the
+(the journal's "slot:" line); `race_start.c` `form_lights` (the "formation:" line), the test word `skipform=S`. Before: the
 port's stand-in, the main loop's point nearest the slot, aimed at with its zero limit: the player's car handed to the
 AI on its slot, past that point, stood still (about 100 s at Brianza_JR), the lights at 191 s instead of 105 s.
 

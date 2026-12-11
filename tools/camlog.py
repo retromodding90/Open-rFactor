@@ -1,4 +1,5 @@
-# SPDX-License-Identifier: GPL-3.0-or-later
+# SPDX-License-Identifier: MPL-2.0
+# Copyright (c) 2026 retromodding90 and the Open-rFactor contributors
 # Port tool: reads the "camlog:" lines of log.txt (test word "camlog" in autotest.txt: one line a frame of the main view)
 # and says how steadily the watched car sits in the picture. For each stretch of frames with the same view and car, a
 # frame's residual is its distance to the straight line between the frames before and after it, in time: a car that the
@@ -12,18 +13,15 @@
 # frames where the camera catches up, the saw sees the whole tooth).
 # PORTING "Cameras and car drawn at the same pose (the game's rule)".
 import math
+import os
 import re
 import sys
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from helpers import percentile  # noqa: E402
+
 LINE = re.compile(r'camlog: us (\d+) clock (\S+) lead (\S+) view (.*?) car (-?\d+) at (\S+) (\S+) px( out)? dist (\S+) fov (\S+) '
                   r'sight (\S+) (\S+) (\S+) eye (\S+) (\S+) (\S+)')
-
-
-def pct(v, p):
-    if not v:
-        return 0.0
-    s = sorted(v)
-    return s[min(len(s) - 1, int(p * (len(s) - 1) + 0.5))]
 
 
 def rms(v):
@@ -141,9 +139,9 @@ def main():
         px = st['px']
         big = sum(1 for r in px if r > 1.0)
         print('%-16s %4d %6d | %7.1f %6.2f %6.2f %6.2f %5.1f%% | %5.2f %5.2f %5.2f | %7.3f %7.3f | %7.2f %7.2f' % (
-            view[:16], car, st['frames'], pct(st['speed'], 0.5), rms(px), pct(px, 0.95), max(px) if px else 0.0,
-            100.0 * big / len(px) if px else 0.0, rms(st['saw']), pct(st['saw'], 0.95), max(st['saw']) if st['saw'] else 0.0,
-            rms(st['sight']), pct(st['sight'], 0.95), rms(st['eye']), pct(st['eye'], 0.95)))
+            view[:16], car, st['frames'], percentile(st['speed'], 0.5), rms(px), percentile(px, 0.95), max(px) if px else 0.0,
+            100.0 * big / len(px) if px else 0.0, rms(st['saw']), percentile(st['saw'], 0.95), max(st['saw']) if st['saw'] else 0.0,
+            rms(st['sight']), percentile(st['sight'], 0.95), rms(st['eye']), percentile(st['eye'], 0.95)))
     return 0
 
 

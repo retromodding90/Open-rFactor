@@ -1,4 +1,7 @@
-/* SPDX-License-Identifier: GPL-3.0-or-later */
+/* SPDX-License-Identifier: MPL-2.0 */
+/* Copyright (c) 2026 retromodding90 and the Open-rFactor contributors */
+/* The catalogue of the game's content (content.c): the vehicles and tracks the game's scan finds, the keys kept of
+   each, the series' filters and the teams' ranges. */
 #pragma once
 
 #include "rfm.h"
@@ -24,9 +27,12 @@ typedef struct CatalogItem {
     int is_track;
     /* The scan's reference test (spec_shared 1.1.6), made under GameData\Vehicles: -1 when a file is missing (ref_why
        says which), else the length of the highest folder a file was found in (a VehiclesDir longer than that misses
-       one). accepted: the VEH is in the lists of the mod of the last content_filter. */
+       one). For the mod of the last content_filter, listed: the VEH is in the game's own list of the mod, which also
+       takes the mod's pace cars its Vehicle Filter leaves out; accepted: listed and taken by the Vehicle Filter itself,
+       the VEH is in the mod's lists (cars, opponents, showroom, career). */
     int ref_need;
     const char *ref_why;
+    int listed;
     int accepted;
     /* A track is a scene (setup.cpp, spec_petits_systemes 5): scn_len is the length of its SCN file name (with .scn),
        no_gdb that no GDB of the same name is beside it (path is then the GDB it would have, and its fields are empty). */
@@ -60,6 +66,9 @@ typedef struct Catalog {
     int vehicle_pick;
     int track_pick;
     int only_owned;
+    /* The first VEH of the game's own list of the mod of the last content_filter (content_list_head), -1 none; known
+       once asked for. */
+    int list_head, list_head_known;
 } Catalog;
 
 typedef int (*OwnedTest)(void *ctx, const CatalogItem *vehicle);
@@ -71,9 +80,14 @@ void content_scan_report(char *out, size_t cap);
    registry for the physics (vehrefs.h), the VEH its scan accepts, then the visible lists. */
 void content_filter(Catalog *catalog, const Rfm *rfm, OwnedTest owned, void *ctx);
 /* 1 when the mod of the last content_filter accepts the vehicle (spec_shared 1.1.6): under its VehiclesDir, a file name
-   of at most 23 characters not taken by a VEH accepted before it, its Vehicle Filter, every reference found. A VEH
+   of at most 23 characters not taken by a VEH listed before it, its Vehicle Filter, every reference found. A VEH
    left out is in no list (cars, opponents, showroom, career). */
 int content_vehicle_accepted(const CatalogItem *vehicle);
+/* The game's own list of the mod of the last content_filter (spec_shared 1.1.6): its accepted VEH and its pace cars,
+   sorted by each VEH's "Category,Team" once the scan is done. content_list_find: the VEH of that list whose file name
+   (after its folder) is file, without case; content_list_head: the list's first VEH. 0 for none. */
+const CatalogItem *content_list_find(const Catalog *catalog, const char *file);
+const CatalogItem *content_list_head(Catalog *catalog);
 /* One line on the last content_filter: VEH accepted and left out by cause. */
 void content_filter_report(char *out, size_t cap);
 const char *content_field(const CatalogItem *item, const char *key);

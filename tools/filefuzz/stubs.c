@@ -1,4 +1,5 @@
-/* SPDX-License-Identifier: GPL-3.0-or-later */
+/* SPDX-License-Identifier: MPL-2.0 */
+/* Copyright (c) 2026 retromodding90 and the Open-rFactor contributors */
 /* What the readers under test reach of the rest of the port, answered here without a file or a thread: no file is
    found (a reader given a buffer reads only it), the port's choices at their PC values' defaults, a job run in place. */
 #include "fsutil.h"

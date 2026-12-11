@@ -1,13 +1,16 @@
-/* SPDX-License-Identifier: GPL-3.0-or-later */
-/* Host harness: runs physics.c on a flat plane with the Hammer's files. */
+/* SPDX-License-Identifier: MPL-2.0 */
+/* Copyright (c) 2026 retromodding90 and the Open-rFactor contributors */
+/* Host harness: runs the physics (physics*.c) on a flat plane with the Hammer's files. */
 #include "physics.h"
 #include "common.h"
 #include "port.h"
+#include "scalar.h"
 #ifdef MB_GEN
 #include "mbody.h"
 #endif
 #include "track.h"
 #include "weather.h"
+#include "weather_physics.h"
 #include "water.h"
 #include "ffb.h"
 #include "ffbmodel.h"
@@ -66,7 +69,6 @@ float phys_harness_wet_lookup(float d);
 float phys_harness_wet_ratio(void);
 void phys_harness_wet_bench(int n);
 static void harness_dry(void);
-static void wx_push(void);
 
 void phys_harness_mb(void);
 void phys_harness_mb_state(const char *tag);
@@ -530,7 +532,7 @@ int dir_list(const char *dir, char **names) {
     return count;
 }
 
-/* ---- fsutil's listings and veh_ref_find on the host, for vehrefs.c and physics.c (spec_shared 1, 1.1) ----
+/* ---- fsutil's listings and veh_ref_find on the host, for vehrefs.c and the physics (spec_shared 1, 1.1) ----
    Each folder is listed once (opendir, stat for the folder flag) and kept: the files do not change during a run. */
 #include "fsutil.h"
 #include "vehrefs.h"
@@ -879,6 +881,16 @@ const char *plat_emulator_words(void) {
     return 0;
 }
 
+/* port.c keeps a choice's value until settings_serial moves: here the values come from the environment, which a run
+   changes at any time (KEY_..., AUTOCLUTCH), so the number moves at every read and each value is read anew. */
+unsigned settings_serial(void) {
+    static unsigned serial;
+    return ++serial;
+}
+
+void settings_touch(void) {
+}
+
 float settings_value(const char *key, float fallback) {
     /* Driving aids off unless AIDS=1 (then the game's PLR defaults), for the weight penalties. */
     static const char *const aids[] = {"Throttle Control", "Antilock Brakes", "Stability Control", "Invulnerability", "Steering Help",
@@ -959,7 +971,7 @@ static double err_rms(const Err *e) {
     return e->n ? sqrt(e->sum2 / e->n) : 0;
 }
 
-/* AI suspension rates from the HDV, as ai.c's load_params sets them. */
+/* AI suspension rates from the HDV, as ai_perf.c's load_params sets them. */
 static void ai_rates_from_hdv(void) {
     float even = phys_hdv("GENERAL", "AIEvenSuspension", 0, 0);
     float spring = phys_hdv("GENERAL", "AISpringRate", 0, 1.0f);
@@ -1597,12 +1609,6 @@ static float a_beta(void) {
     PhysProbe p;
     phys_probe(&p);
     return sqrtf(p.local_vel[0] * p.local_vel[0] + p.local_vel[2] * p.local_vel[2]) > 1.0f ? atan2f(-p.local_vel[0], -p.local_vel[2]) : 0;
-}
-
-static float wrap_pi(float a) {
-    while (a > 3.14159265f) a -= 6.2831853f;
-    while (a < -3.14159265f) a += 6.2831853f;
-    return a;
 }
 
 static int a_nan(void) {
@@ -2250,23 +2256,11 @@ static int aids_main(const char *veh, int argc, char **argv) {
 /* ---- weather (spec_annexes_physique 6, weather.c): weather [veh] ----
    The harness's weather is frozen (air 20, track 21.5, dry: harness_dry, at the start of every mode, and again for wall
    and the tyre tests). The weather mode runs weather.c as race.c does (frames of 1/60 s on a double session clock) and
-   the physics' wet laws, against the control values of spec 6.10. */
-static void wx_push(void) {
-    WeatherState w;
-    PhysWeather p;
-    weather_state(&w);
-    p.air = w.air;
-    p.track = w.track;
-    p.rain = w.rain;
-    p.wet_on = w.wet_on;
-    p.wet_off = w.wet_off;
-    memcpy(p.lat, w.lat, sizeof(p.lat));
-    phys_set_weather(&p);
-}
-
+   the physics' wet laws, against the control values of spec 6.10; weather_push (weather_physics.h) hands the weather
+   to the physics as the race does. */
 static void harness_dry(void) {
     weather_fixed(20.0f, 21.5f, 0, 0, 0);
-    wx_push();
+    weather_push();
 }
 
 static double g_wx_clock;
@@ -2318,7 +2312,7 @@ static double wx_cost(int wet, float secs) {
     } else {
         weather_fixed(20.0f, 21.5f, 0, 0, 0);
     }
-    wx_push();
+    weather_push();
     g_shift_mode = 1;
     place(zero, 0);
     memset(&in, 0, sizeof(in));
@@ -2327,7 +2321,7 @@ static double wx_cost(int wet, float secs) {
     for (i = 0; i < n; i++) {
         in.throttle = 0.6f;
         in.steer = 0.25f * sinf(i / 60.0f * 0.7f);
-        wx_push();
+        weather_push();
         phys_step(&in, 1 / 60.0f);
     }
     us = (harness_us() - t0) / n;
@@ -2458,7 +2452,7 @@ static int weather_main(int argc, char **argv) {
 
     printf("Lateral table, w_on 0.2, w_off 0.6 (spec: 0.22 on the line, 0.20 at 0.75 m, 0.30 at 1.75, 0.40 at 2.25, 0.60 past 3.75)\n");
     weather_fixed(20.0f, 21.5f, 0, 0.2f, 0.6f);
-    wx_push();
+    weather_push();
     {
         static const float ds[8] = {0, 0.5f, 0.75f, 1.0f, 1.75f, 2.25f, 3.75f, 6.0f};
         printf("  d (m):   ");
@@ -2511,7 +2505,7 @@ static int weather_main(int argc, char **argv) {
             phys_set_line(&l);
         }
         weather_fixed(20.0f, 21.5f, 0, 0.4f, 0.4f);
-        wx_push();
+        weather_push();
         phys_step(&in, 1 / 90.0f);
         phys_harness_wheel_wet(wv);
         printf("  w_on = w_off = 0.4: wheels %.4f %.4f %.4f %.4f (no lookup)\n", wv[0], wv[1], wv[2], wv[3]);
@@ -2548,7 +2542,7 @@ static int weather_main(int argc, char **argv) {
         in.select_gear = PHYS_NO_GEAR;
         for (k = 0; k < 3; k++) {
             weather_fixed(20.0f, 21.5f, 0, wm[k], wm[k]);
-            wx_push();
+            weather_push();
             phys_place(zero, 0);
             phys_step(&in, 1 / 90.0f);
             phys_harness_aids(&ap);
@@ -2566,7 +2560,7 @@ static int weather_main(int argc, char **argv) {
         phys_harness_tyre_balance(0, 2500, 30, 0, 1, 1500, 20, 21.5f, bd);
         printf("  dry:                  zones %.1f / %.1f / %.1f  carcass %.1f  P %.1f\n", bd[0], bd[1], bd[2], bd[3], bd[4]);
         weather_fixed(20.0f, 21.5f, 0.4f, 0.4f, 0.4f);
-        wx_push();
+        weather_push();
         phys_harness_set_wet(0, 0.4f);
         phys_harness_tyre_balance(0, 2500, 30, 0, 1, 1500, 20, 21.5f, bd);
         printf("  rain 0.4, wet 0.4:    zones %.1f / %.1f / %.1f  carcass %.1f  P %.1f\n", bd[0], bd[1], bd[2], bd[3], bd[4]);
@@ -2586,12 +2580,12 @@ static int weather_main(int argc, char **argv) {
             int n = 1000000;
             double t0;
             weather_fixed(20.0f, 21.5f, 0, 0.2f, 0.6f);
-            wx_push();
+            weather_push();
             t0 = harness_us();
             phys_harness_wet_bench(n);
             d1 = (harness_us() - t0) / n;
             weather_fixed(20.0f, 21.5f, 0, 0.4f, 0.4f);
-            wx_push();
+            weather_push();
             t0 = harness_us();
             phys_harness_wet_bench(n);
             d0 = (harness_us() - t0) / n;
@@ -2947,11 +2941,6 @@ static float ffb_key(const char *key, float def) {
     return g_ffb_keys ? ffb_file_value(g_ffb_keys, key, def) : def;
 }
 
-static float ffb_curve_linear(void *ctx, float p) {
-    (void)ctx;
-    return 2.0f * p - 1.0f;
-}
-
 /* One frame of 1/60 s: the steps (the port's torque each), then the game's force and the RealFeel-like one of the frame,
    held over the frame's steps as a device holds them. */
 static void ffb_frame_run(PhysInput *in, const char *phase) {
@@ -3082,7 +3071,7 @@ static int ffb_main(const char *veh, const char *scen, const char *csv) {
     if (g_ffb_wet > 0) {
         /* a wet road (spec_annexes_physique 6.9): the rain and the wetness on and off the line, frozen */
         weather_fixed(15.0f, 15.0f, 1.0f, g_ffb_wet, g_ffb_wet);
-        wx_push();
+        weather_push();
     }
     place(zero, 0);
     phys_ffb_reference(&ref);
@@ -3295,50 +3284,48 @@ static int ffb_main(const char *veh, const char *scen, const char *csv) {
 }
 
 /* ---- the force feedback's closed loop with a wheel on the desk (ffbmodel.h, FfbPlayer; orf_ffbcal.h, OrfWheel;
-   PORTING "Force feedback: the wheel let go, the loop closed at the device"): ffbloop <veh> <km/h> <csv> ----
-   The car at that speed on the harness's road (0: at rest, the brakes held), a wheel on the desk (OrfWheel: PROFILE one
-   of the calibration's, else J inertia kg m2, VISC N m s/rad, COUL N m, PEAK N m, ROT its rotation in degrees, LAGIN and
+   PORTING "Force feedback: the wheel let go, the loop closed at the device"): ffbloop <veh> <km/h> <csv> ---- The car
+   at that speed on the harness's road (0: at rest, the brakes held), a wheel on the desk (OrfWheel: PROFILE one of the
+   calibration's, else J inertia kg m2, VISC N m s/rad, COUL N m, PEAK N m, ROT its rotation in degrees, LAGIN and
    LAGOUT s, QBITS the axis's bits) steering it through the game's chain: the input thread's samples every 8.7 ms (the
    steps read them at their own instant, interpolated), the frames at FPS (160) whose steps run at the frame's start and
-   reach the force feedback at its end, the player's thread every 2.5 ms (LIVE 1 the port's, 0 the model of 28 November
-   2026), the level on the motor (GAIN FFB Gain, RANGE the game's Steering Wheel Range, WT ~FFB Wheel Torque, 0 the
-   automatic scale, DAMP the controller file's FFB steer damper coefficient, 0.1, DSHARE ~FFB Damping, MINF ~FFB Minimum
-   Force, FCOMP ~FFB Friction Compensation; ACCEL and TAU the wheel the player's coupling is made for, 400 rad/s^2 and
-   8 ms; FULL 1: effects level Full, the device's friction effect, 0.1 less FCOMP; CAL 1: the wheel calibrated first
-   (orf_ffbcal.h, its settings taken, KNOWN 1 its peak torque known); STEER 1: the car's own rotation (steering.h, ~Steering
-   Per Car): CROT its rotation (degrees, 0 the game's RANGE), driven at the smaller of it and the wheel's rotation the
-   game knows (the calibration's, else RANGE), the axis scaled by their ratio and the soft stop there (ffbp_stop); PS 1:
-   the power steering (ffbp_power: PSA its share at the car's reference, 0.6, PSV the speed it halves at, 0 none).
-   SCEN drift (30 November 2026, the PXN tester's "the wheel forces itself to go the other way, rapidly"): once at speed
-   a firm hand turns the wheel to a quarter of the car's lock in 1 s and holds it 1 s, the rear broken loose by the
-   handbrake and full throttle for 0.25 s, then a light hand (HK 3 N m/rad, HC 0.1) for 1.5 s and the wheel let go for
-   3.25 s with the throttle at 0.35 then 0.3: the wheel's own swing over the car's motion (its angle less its 2 Hz
-   low-pass: rms, reversals past half a degree a second), the motor's 3 to 20 Hz (rms); SCEN corner: a firm hand turns
-   the wheel to a quarter of the lock (CORNER, 0.25) in 1 s and holds it 3 s: the hand's mean torque over the last
-   second (the force the driver holds) and its quick part; SCEN park (at rest): a firm hand turns it by 30 degrees in 1 s,
-   holds 1 s and back: the hand's largest torque and its mean while held (engine off: ENGINE 0); SCEN kerb (30 November
-   2026): once at speed (80 km/h: KMH) Brianza's kerb under the left wheels for 40 m from 10 m ahead, the wheel held
-   straight by a relaxed hand (HK, HC).
-   The game's gain as the wheel's firmware takes it (FW_GAIN: 0 on the level before its drive, the PID's rule; 1 on the
-   force past its drive's curve; 2 not at all: a driver that takes it and a firmware that ignores it): the device's gain
-   the port asks (FFB Gain on main), or each effect's; in every scenario from the release, the rim's force (the motor's
-   mean, its rms), its peaks (the largest change over 10 ms, the changes past KNOCK N m (0.5) over 10 ms a second) and
-   the rim's rebounds (its speed reversing past 20 degrees a second each way, a second): ffbloop rim:.
-   SCEN push: once at speed the hand turns the wheel into the stop with a torque rising to HT N m (5) in 1 s, held 2 s,
-   then let go; SCEN slam: the hand spins the wheel towards the stop at WV degrees a second (600) and lets go 5 degrees
-   before it; both print how far past the stop the wheel went and how it came back (CARGAIN 0: the stop alone, the
-   car's force off). A hand holds the wheel straight while the car gets
-   up to speed (at most 30 s), then lets it go turned by DEFL degrees (10; TURN > 0: the hand turns it there in TURN
-   seconds and holds it 0.5 s first, else it is let go there at once): SECS (4) seconds hands off. Every millisecond
-   to the CSV; last, the wheel's largest swing from the centre over the last second and the swings' frequency (a crossing
-   of the centre counted once the wheel was 0.05 degree past it), the motor's quick part (a buzz) and where it stopped. */
+   reach the force feedback at its end, the player's thread every 2.5 ms (LIVE 1 the port's, 0 the model), the level on
+   the motor (GAIN FFB Gain, RANGE the game's Steering Wheel Range, WT ~FFB Wheel Torque, 0 the automatic scale, DAMP
+   the controller file's FFB steer damper coefficient, 0.1, DSHARE ~FFB Damping, MINF ~FFB Minimum Force, FCOMP ~FFB
+   Friction Compensation; ACCEL and TAU the wheel the player's coupling is made for, 400 rad/s^2 and 8 ms; FULL 1:
+   effects level Full, the device's friction effect, 0.1 less FCOMP; CAL 1: the wheel calibrated first (orf_ffbcal.h,
+   its settings taken, KNOWN 1 its peak torque known); STEER 1: the car's own rotation (steering.h, ~Steering Per Car):
+   CROT its rotation (degrees, 0 the game's RANGE), driven at the smaller of it and the wheel's rotation the game knows
+   (the calibration's, else RANGE), the axis scaled by their ratio and the soft stop there (ffbp_stop); PS 1: the power
+   steering (ffbp_power: PSA its share at the car's reference, 0.6, PSV the speed it halves at, 0 none). SCEN drift (the
+   PXN tester's "the wheel forces itself to go the other way, rapidly"): once at speed a firm hand turns the wheel to a
+   quarter of the car's lock in 1 s and holds it 1 s, the rear broken loose by the handbrake and full throttle for 0.25
+   s, then a light hand (HK 3 N m/rad, HC 0.1) for 1.5 s and the wheel let go for 3.25 s with the throttle at 0.35 then
+   0.3: the wheel's own swing over the car's motion (its angle less its 2 Hz low-pass: rms, reversals past half a degree
+   a second), the motor's 3 to 20 Hz (rms); SCEN corner: a firm hand turns the wheel to a quarter of the lock (CORNER,
+   0.25) in 1 s and holds it 3 s: the hand's mean torque over the last second (the force the driver holds) and its quick
+   part; SCEN park (at rest): a firm hand turns it by 30 degrees in 1 s, holds 1 s and back: the hand's largest torque
+   and its mean while held (engine off: ENGINE 0); SCEN kerb: once at speed (80 km/h: KMH) Brianza's kerb under the left
+   wheels for 40 m from 10 m ahead, the wheel held straight by a relaxed hand (HK, HC). The game's gain as the wheel's
+   firmware takes it (FW_GAIN: 0 on the level before its drive, the PID's rule; 1 on the force past its drive's curve; 2
+   not at all: a driver that takes it and a firmware that ignores it): the device's gain the port asks (FFB Gain on
+   main), or each effect's; in every scenario from the release, the rim's force (the motor's mean, its rms), its peaks
+   (the largest change over 10 ms, the changes past KNOCK N m (0.5) over 10 ms a second) and the rim's rebounds (its
+   speed reversing past 20 degrees a second each way, a second): ffbloop rim:. SCEN push: once at speed the hand turns
+   the wheel into the stop with a torque rising to HT N m (5) in 1 s, held 2 s, then let go; SCEN slam: the hand spins
+   the wheel towards the stop at WV degrees a second (600) and lets go 5 degrees before it; both print how far past the
+   stop the wheel went and how it came back (CARGAIN 0: the stop alone, the car's force off). A hand holds the wheel
+   straight while the car gets up to speed (at most 30 s), then lets it go turned by DEFL degrees (10; TURN > 0: the
+   hand turns it there in TURN seconds and holds it 0.5 s first, else it is let go there at once): SECS (4) seconds
+   hands off. Every millisecond to the CSV; last, the wheel's largest swing from the centre over the last second and the
+   swings' frequency (a crossing of the centre counted once the wheel was 0.05 degree past it), the motor's quick part
+   (a buzz) and where it stopped. */
 static double env_d(const char *k, double def) {
     return getenv(k) ? atof(getenv(k)) : def;
 }
 
-/* The device's gain the port asks and the gain its levels and effects carry (ffbmodel.h): since 30 November 2026 the
-   device's at full, the game's carried; the harness also builds against the model of before, which gave it to the
-   device. */
+/* The device's gain the port asks and the gain its levels and effects carry (ffbmodel.h): the device's at full, the
+   game's carried; the harness also builds against the model of before, which gave it to the device. */
 #ifdef FFBP_LEVEL_CARRIES_GAIN
 #define HARNESS_DEVICE_GAIN(g) 1.0
 #define HARNESS_CARRIED_GAIN(g) (g)
@@ -3359,7 +3346,7 @@ static double cal_run(OrfWheel *w, double err_deg, OrfCal *c, double *rot_deg, d
     orf_rot_start(&rot, t, u);
     for (i = 0; i < 60000 && rot.state < 2; i++) {
         /* HAND_PAUSE: the hand stops on its way at that angle (degrees) for HAND_PAUSE_S seconds (to change its grip),
-           then goes on (30 November 2026, the PXN tester's 1,058 degrees) */
+           then goes on (the PXN tester's 1,058 degrees) */
         double pd = env_d("HAND_PAUSE", 0) * 3.14159265358979 / 180.0, ps = env_d("HAND_PAUSE_S", 0.8), tw = t < 0.1 ? 0 : t - 0.1, s, aim;
         if (pd > 0 && pd < target && tw > 0.8 * pd / target) tw = tw < 0.8 * pd / target + ps ? 0.8 * pd / target : tw - ps;
         s = tw / 0.8, aim = target * (s > 1 ? 1 : s);
@@ -3427,10 +3414,10 @@ static void cal_settings(const OrfCalResult *r, double snap, double peak, int tu
     }
 }
 
-/* The calibration in passes (30 November 2026): the half turn and the first pass (cal_run), then passes planned from
-   the best reading so far until two in a row agree (orf_cal_converged) or ORF_CAL_PASSES (PASSES: at most that many, 1
-   the rule before); the last when two agreed, else the best reading (orf_cal_better), and its settings; each pass printed. Returns the number of passes
-   (0: failed). */
+/* The calibration in passes: the half turn and the first pass (cal_run), then passes planned from the best reading so
+   far until two in a row agree (orf_cal_converged) or ORF_CAL_PASSES (PASSES: at most that many, 1 the rule before);
+   the last when two agreed, else the best reading (orf_cal_better), and its settings; each pass printed. Returns the
+   number of passes (0: failed). */
 static int cal_passes(OrfWheel *w, double err_deg, OrfCal *c, OrfCalResult *r, OrfCalSettings *st, double peak, int tune, double *snap,
                       double *rot_deg, double *t_end) {
     int n = 1, max = (int)env_d("PASSES", ORF_CAL_PASSES);
@@ -3581,8 +3568,8 @@ static int ffbloop_main(const char *veh, float kmh, const char *csv) {
     }
     o = fopen(csv, "w");
     if (!o) return 1;
-    /* the wheel: a profile of the calibration's (PROFILE), else the one of 29 November 2026's tests (J, VISC, COUL,
-       PEAK, ROT, LAGIN, LAGOUT) */
+    /* the wheel: a profile of the calibration's (PROFILE), else the one's tests (J, VISC, COUL, PEAK, ROT, LAGIN,
+       LAGOUT) */
     if (prof >= 0) {
         orf_wheel_profile(wh, prof);
         wheel_overrides(wh);
@@ -3633,9 +3620,8 @@ static int ffbloop_main(const char *veh, float kmh, const char *csv) {
     place(zero, 0);
     phys_ffb_reference(&ref);
     ref_t = ffbm_reference(&ref, (float)half);
-    /* the force per car (ffbmodel.h, ffbm_full_m: the car's real force, the only one since 30 November 2026); MULT the
-       HDV's SteeringFFBMult (the car's, NOMULT 1: 1, the model before it), STRENGTH the share of the wheel's force
-       (~FFB Wheel Strength) */
+    /* the force per car (ffbmodel.h, ffbm_full_m: the car's real force, the only one); MULT the HDV's SteeringFFBMult
+       (the car's, NOMULT 1: 1, the model before it), STRENGTH the share of the wheel's force (~FFB Wheel Strength) */
     {
         double mult = getenv("MULT") ? env_d("MULT", 1) : env_d("NOMULT", 0) > 0 ? 1.0 : phys_hdv("CONTROLS", "SteeringFFBMult", 0, 1.0f);
         double strength = env_d("STRENGTH", 1), held = ref_t * (env_d("PS", 0) > 0 ? 1.0 - env_d("PSA", 0.6) : 1.0);
@@ -3650,7 +3636,7 @@ static int ffbloop_main(const char *veh, float kmh, const char *csv) {
     {
         double whole = full_nm / strength_v, car = 2.0 * ref_t < whole ? 2.0 * ref_t : whole, fshare = whole > 0 ? car / whole : 1.0;
         fric_lv = full > 0 ? fmax(-1.0, fmin(1.0, env_d("FRIC", 0.1) * fshare - fcomp / (gain > 0.05 ? gain : 0.05))) : 0.0;
-        /* LEGACY: the rule of 29 November 2026, the device's friction effect always */
+        /* LEGACY: the rule, the device's friction effect always */
         dev_fric = env_d("LEGACY", 0) > 0 || !(cal && !st.device_friction);
         wh->effect_friction = dev_fric ? (float)(fric_lv * carried * wh->peak * (fw_at == ORF_FW_GAIN_NONE ? 1.0 : dev_asked)) : 0.0f;
     }
@@ -4107,7 +4093,7 @@ static float rp_kv(const char *text, const char *key, float def) {
     return p ? (float)atof(p + strlen(k)) : def;
 }
 
-/* The steps' band of the recording: its "settings" line's band (since 30 November 2026), else its "car" line's hop. */
+/* The steps' band of the recording: its "settings" line's band (newer recordings), else its "car" line's hop. */
 static float rp_band;
 
 /* The player's settings as ffb.c's out_settings gave them (its "settings" and "wheelcal" lines). */
@@ -4624,17 +4610,16 @@ static int ffbtune_main(int argc, char **argv) {
     return bad;
 }
 
-/* ---- the half turn's reading with an imprecise hand (30 November 2026, evening, the user's "it does not validate when I hold it
-   at the half turn"): ffbrot [profile] ----
-   The hand of cal_run turns the wheel by 180 degrees and ERR in 0.8 s and holds it there: on its way it may stop
-   (PAUSE degrees for PAUSE_S seconds: the PXN tester's 153 degrees for 0.8 s), go OVER degrees past then back in 0.3 s,
-   tremble (TREM degrees at TREM_HZ, from the start of its turn); the button is pressed 0.4 s after it got there (the
-   rule "button"). Each case is read three ways: main's rule of 30 November 2026 (kept here for the comparison: still
-   under 0.01 of the half travel a second for 1.2 s at 97 % of the farthest point), the new automatic rule
+/* ---- the half turn's reading with an imprecise hand (the user's "it does not validate when I hold it at the half
+   turn"): ffbrot [profile] ---- The hand of cal_run turns the wheel by 180 degrees and ERR in 0.8 s and holds it there:
+   on its way it may stop (PAUSE degrees for PAUSE_S seconds: the PXN tester's 153 degrees for 0.8 s), go OVER degrees
+   past then back in 0.3 s, tremble (TREM degrees at TREM_HZ, from the start of its turn); the button is pressed 0.4 s
+   after it got there (the rule "button"). Each case is read three ways: main's rule (kept here for the comparison:
+   still under 0.01 of the half travel a second for 1.2 s at 97 % of the farthest point), the new automatic rule
    (orf_rot_step: within ORF_ROT_BAND_DEG for ORF_ROT_HOLD_S) and the button (orf_rot_press, the automatic rule behind
    it). A case is read first time when the rule takes it within 6 s of the start and its reading agrees with the wheel's
-   rotation (orf_rot_agrees); the grid: ERR -9 -4 0 4 9, no pause / 153 degrees 0.8 s / 120 degrees 0.7 s, no tremor /
-   1 degree at 4 Hz / 1 degree at 9 Hz, no overshoot / 10 degrees back: 90 cases a wheel. */
+   rotation (orf_rot_agrees); the grid: ERR -9 -4 0 4 9, no pause / 153 degrees 0.8 s / 120 degrees 0.7 s, no tremor / 1
+   degree at 4 Hz / 1 degree at 9 Hz, no overshoot / 10 degrees back: 90 cases a wheel. */
 #define ROT_PI 3.14159265358979
 typedef struct RotMain {
     double u0, u_far, t_still, ht[ORF_ROT_HIST], hu[ORF_ROT_HIST], u_held;
@@ -5708,7 +5693,7 @@ int main(int argc, char **argv) {
         return 0;
     }
     if (argc >= 3 && strcmp(argv[1], "aigrid") == 0) {
-        /* Phase 4: an AI car revving on its grid slot (brake, neutral, throttle 0.5), stepped as ai.c's grid_rev
+        /* Phase 4: an AI car revving on its grid slot (brake, neutral, throttle 0.5), stepped as ai_steps.c's grid_rev
            (1/60 s calls), its collision pass testing the track at every pass (no waypoint): records per second, pose. */
         float pos[3], rot[9];
         int sec;
@@ -5958,12 +5943,17 @@ int main(int argc, char **argv) {
     }
 #ifdef MB_GEN
     if (argc >= 3 && strcmp(argv[1], "mbgen") == 0) {
-        /* The unrolled solvers of the distinct row patterns of the given vehicles (mbody.c), then their table. */
+        /* The distinct row patterns of the given vehicles, written in the form of PATTERNS in
+           tools/gen_mbody_unrolled.py, which writes the solver of each (game/mbody_unrolled.c): each pattern's links in
+           the order of their rows, as (kind, positive body, negative body). The bodies' description is left to fill. */
         const void *phys_harness_mb_sys(void);
+        static const char *const kind_name[3] = {"ball", "hinge", "bar"};
+        static const int rows_of_kind[3] = {3, 2, 1};
         static MbSys seen[16];
         static char who[16][160];
         int ns = 0, a, m;
-        FILE *f = fopen(getenv("OUT") ? getenv("OUT") : "mbody_gen.txt", "w");
+        FILE *f = fopen(getenv("OUT") ? getenv("OUT") : "mbody_patterns.txt", "w");
+        if (!f) return 1;
         for (a = 2; a < argc; a++) {
             const MbSys *s;
             if (!phys_load(argv[a])) {
@@ -5979,7 +5969,8 @@ int main(int argc, char **argv) {
                 if (seen[m].n == s->n && seen[m].nnz == s->nnz && seen[m].npair == s->npair && seen[m].napair == s->napair &&
                     !memcmp(seen[m].pair, s->pair, sizeof(unsigned short) * 3 * (size_t)(s->npair + s->napair))) break;
             }
-            fprintf(stderr, "%-70s rows %d nnz %d pairs %d+%d -> motif %d%s\n", argv[a], s->n, s->nnz, s->npair, s->napair, m, m == ns ? " (new)" : "");
+            fprintf(stderr, "%-70s rows %d nnz %d pairs %d+%d -> pattern %d%s, written-out solver %d\n", argv[a], s->n,
+                    s->nnz, s->npair, s->napair, m, m == ns ? " (new)" : "", s->unrolled_pattern);
             if (m == ns && ns < 16) {
                 memcpy(&seen[ns], s, sizeof(MbSys));
                 snprintf(who[ns], sizeof(who[ns]), "%s", strstr(argv[a], "Vehicles/") ? strstr(argv[a], "Vehicles/") + 9 : argv[a]);
@@ -5987,14 +5978,18 @@ int main(int argc, char **argv) {
             }
         }
         for (m = 0; m < ns; m++) {
-            fprintf(f, "/* First met with %s. */\n", who[m]);
-            mb_emit(&seen[m], m, f);
+            const MbSys *s = &seen[m];
+            int row = 0, count = 0;
+            fprintf(f, "    Pattern(\n        first_met=\"%s\",\n        bodies=\"\",\n        links=[", who[m]);
+            while (row < s->n) {
+                const MbCon *c = &s->c[s->row_con[row]];
+                fprintf(f, "%s(\"%s\", %d, %d)", count == 0 ? "" : count % 6 == 0 ? ",\n               " : ", ",
+                        kind_name[c->type], c->p, c->n);
+                row += rows_of_kind[c->type];
+                count++;
+            }
+            fprintf(f, "],\n    ),\n");
         }
-        fprintf(f, "static const MbMotif mb_motifs[] = {\n");
-        for (m = 0; m < ns; m++) {
-            fprintf(f, "    {%d, %d, %d, %d, mb_m%d_pair, mb_m%d_a, mb_m%d_f},\n", seen[m].n, seen[m].nnz, seen[m].npair, seen[m].napair, m, m, m);
-        }
-        fprintf(f, "};\n");
         fclose(f);
         return 0;
     }
@@ -6018,7 +6013,7 @@ int main(int argc, char **argv) {
             }
             pat[i][i] = 'D';
         }
-        printf("n %d nnz %d band %d motif %d nb %d nc %d\n", n, s->nnz, s->band, s->motif, s->nb, s->nc);
+        printf("n %d nnz %d band %d motif %d nb %d nc %d\n", n, s->nnz, s->band, s->unrolled_pattern, s->nb, s->nc);
         for (i = 0; i < n; i++) {
             const MbCon *c = &s->c[s->row_con[i]];
             printf("%2d %c%-2d P%-2d N%-2d ", i, "BHR"[c->type], s->row_con[i], s->slot_body[2 * i], s->slot_body[2 * i + 1]);

@@ -1,6 +1,10 @@
-/* SPDX-License-Identifier: GPL-3.0-or-later */
+/* SPDX-License-Identifier: MPL-2.0 */
+/* Copyright (c) 2026 retromodding90 and the Open-rFactor contributors */
+/* The game's pictures decoded (image.h): a texture file to RGBA as the game reads it, its magenta key and the alpha the
+   stages take. */
 #include "image.h"
 
+#include "byteorder.h"
 #include "d3dxdxt.h"
 #include "jobs.h"
 #include "plat.h"
@@ -12,14 +16,6 @@
 #include <stdlib.h>
 #include <string.h>
 #include <strings.h>
-
-static uint32_t rd16(const uint8_t *p) {
-    return (uint32_t)p[0] | ((uint32_t)p[1] << 8);
-}
-
-static uint32_t rd32(const uint8_t *p) {
-    return (uint32_t)p[0] | ((uint32_t)p[1] << 8) | ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24);
-}
 
 /* image_decode's magenta key; image_decode_plain turns it off for one call. */
 static int g_magenta = 1;
@@ -37,24 +33,23 @@ int image_no_room(void) {
 }
 
 /* Whether Direct3D reads a BMP of 32 bits with an alpha channel (d3dx9_30, D3DXGetImageInfoFromFileInMemory and
-   D3DXLoadSurfaceFromFileInMemory measured as a black box on 30 November 2026; spec_materiaux_textures 9.3): A8R8G8B8,
-   each texel's fourth byte its alpha as stored, when the file is BI_RGB and any texel's fourth byte is not 0 (one is
-   enough, whatever the header's size), or BI_BITFIELDS with a header that has an alpha mask (BITMAPV3INFOHEADER and
-   later) that is not 0; X8R8G8B8, read opaque, when every fourth byte is 0 or the bit fields have no alpha mask. The
-   game makes its texture of that format (sub_5EF800, sub_5CD150). The texels must be in `size` (the whole file): with
-   only its first bytes, 0. */
+   D3DXLoadSurfaceFromFileInMemory measured as a black box; spec_materiaux_textures 9.3): A8R8G8B8, each texel's fourth
+   byte its alpha as stored, when the file is BI_RGB and any texel's fourth byte is not 0 (one is enough, whatever the
+   header's size), or BI_BITFIELDS with a header that has an alpha mask (BITMAPV3INFOHEADER and later) that is not 0;
+   X8R8G8B8, read opaque, when every fourth byte is 0 or the bit fields have no alpha mask. The game makes its texture
+   of that format. The texels must be in `size` (the whole file): with only its first bytes, 0. */
 static int bmp32_alpha(const uint8_t *data, size_t size) {
     uint32_t off, header, compression;
     int w, h;
     size_t n, i, end;
-    if (size < 54 || data[0] != 'B' || data[1] != 'M' || rd16(data + 28) != 32) return 0;
-    off = rd32(data + 10);
-    header = rd32(data + 14);
-    compression = rd32(data + 30);
-    if (compression == 3) return header >= 56 && size >= 70 && rd32(data + 66) != 0;
+    if (size < 54 || data[0] != 'B' || data[1] != 'M' || read_le16(data + 28) != 32) return 0;
+    off = read_le32(data + 10);
+    header = read_le32(data + 14);
+    compression = read_le32(data + 30);
+    if (compression == 3) return header >= 56 && size >= 70 && read_le32(data + 66) != 0;
     if (compression != 0) return 0;
-    w = (int)rd32(data + 18);
-    h = (int)rd32(data + 22);
+    w = (int)read_le32(data + 18);
+    h = (int)read_le32(data + 22);
     if (h < 0) h = -h;
     if (w <= 0 || h <= 0) return 0;
     n = (size_t)w * (size_t)h;
@@ -66,14 +61,14 @@ static int bmp32_alpha(const uint8_t *data, size_t size) {
     return 0;
 }
 
-/* ---- BMP / TGA: every kind Direct3D reads (spec_materiaux_textures 12) ----
-   The game reads a picture through D3DX (sub_5CCC70, sub_5CD150): what d3dx9_30's D3DXGetImageInfoFromFileInMemory and
-   D3DXLoadSurfaceFromFileInMemory do with each kind was measured as a black box on 5 December 2026, on files made for
-   the purpose and on the installed mods' own. A kind it refuses is refused here (the material's map is then not
-   loaded, sub_5D1B20); every kind it reads is read as it reads it: the format it reads the file in, and its texels. */
+/* ---- BMP / TGA: every kind Direct3D reads (spec_materiaux_textures 12) ---- The game reads a picture through D3DX:
+   what d3dx9_30's D3DXGetImageInfoFromFileInMemory and D3DXLoadSurfaceFromFileInMemory do with each kind was measured
+   as a black box, on files made for the purpose and on the installed mods' own. A kind it refuses is refused here (the
+   material's map is then not loaded); every kind it reads is read as it reads it: the format it reads the file in, and
+   its texels. */
 
-/* The engine's texture formats (sub_603030) of the formats Direct3D reads a file in. 255: a format the engine has no
-   number for (L8, A8L8, A8B8G8R8, X4R4G4B4...), whose texture Direct3D makes A8R8G8B8 (sub_603330, D3DXCreateTexture). */
+/* The engine's texture formats of the formats Direct3D reads a file in. 255: a format the engine has no number for (L8,
+   A8L8, A8B8G8R8, X4R4G4B4...), whose texture Direct3D makes A8R8G8B8 (D3DXCreateTexture). */
 enum { EF_A4R4G4B4 = 3, EF_P8 = 4, EF_A1R5G5B5 = 5, EF_R5G6B5 = 6, EF_R8G8B8 = 7, EF_A8R8G8B8 = 8, EF_X8R8G8B8 = 14, EF_A2R10G10B10 = 15, EF_OTHER = 255 };
 
 /* How a stored texel becomes RGBA: BGR(A) bytes, 16-bit X1R5G5B5 / A1R5G5B5, grey, a palette's index, bit masks. */
@@ -124,10 +119,10 @@ static int tga_head(Pic *p) {
     const uint8_t *d = p->data;
     int type = d[2], base = type & ~8, cmap = d[1], ebits = d[7], bpp = d[16];
     if (base < 1 || base > 3 || cmap > 1) return 0;
-    p->w = (int)rd16(d + 12);
-    p->h = (int)rd16(d + 14);
+    p->w = (int)read_le16(d + 12);
+    p->h = (int)read_le16(d + 14);
     if (p->w <= 0 || p->h <= 0 || p->w > 4096 || p->h > 4096) return 0;
-    p->at = 18 + (size_t)d[0] + (cmap ? (size_t)rd16(d + 5) * (size_t)((ebits + 7) / 8) : 0);
+    p->at = 18 + (size_t)d[0] + (cmap ? (size_t)read_le16(d + 5) * (size_t)((ebits + 7) / 8) : 0);
     p->rle = (type & 8) ? 1 : 0;
     p->top = (d[17] & 0x20) != 0;
     p->flip = !p->top;
@@ -139,8 +134,8 @@ static int tga_head(Pic *p) {
         p->fmt = EF_P8;
         p->falpha = ebits == 16 || ebits == 32;
         p->pal_at = 18 + (size_t)d[0];
-        p->pal_n = (int)rd16(d + 5);
-        p->pal_first = (int)rd16(d + 3);
+        p->pal_n = (int)read_le16(d + 5);
+        p->pal_first = (int)read_le16(d + 3);
         p->pal_bits = ebits;
     } else if (base == 2) {
         if (bpp == 15 || bpp == 16) {
@@ -181,18 +176,18 @@ static int bmp_head(Pic *p) {
     uint32_t hs, comp = 0, used = 0;
     int bpp, hr;
     if (p->size < 26 || d[0] != 'B' || d[1] != 'M') return 0;
-    hs = rd32(d + 14);
+    hs = read_le32(d + 14);
     if (hs == 12) {
-        p->w = (int)rd16(d + 18);
-        hr = (int)rd16(d + 20);
-        bpp = (int)rd16(d + 24);
+        p->w = (int)read_le16(d + 18);
+        hr = (int)read_le16(d + 20);
+        bpp = (int)read_le16(d + 24);
         p->pal_bits = 24;
     } else if (hs >= 40 && p->size >= 54) {
-        p->w = (int)rd32(d + 18);
-        hr = (int)rd32(d + 22);
-        bpp = (int)rd16(d + 28);
-        comp = rd32(d + 30);
-        used = rd32(d + 46);
+        p->w = (int)read_le32(d + 18);
+        hr = (int)read_le32(d + 22);
+        bpp = (int)read_le16(d + 28);
+        comp = read_le32(d + 30);
+        used = read_le32(d + 46);
         p->pal_bits = 32;
     } else {
         return 0;
@@ -204,7 +199,7 @@ static int bmp_head(Pic *p) {
     p->top = !p->flip;
     p->h = hr < 0 ? -hr : hr;
     if (p->w <= 0 || p->w > 4096 || p->h <= 0 || p->h > 4096) return 0;
-    p->at = rd32(d + 10);
+    p->at = read_le32(d + 10);
     p->stride = ((size_t)p->w * (size_t)bpp + 31) / 32 * 4;
     if (bpp == 1 || bpp == 4 || bpp == 8) {
         if (comp == 1 && bpp == 8) p->rle = 8;
@@ -239,7 +234,7 @@ static int bmp_head(Pic *p) {
         int k;
         uint32_t r, g, b, a;
         for (k = 0; k < 4; k++) {
-            p->mask[k] = rd32(d + 54 + k * 4);
+            p->mask[k] = read_le32(d + 54 + k * 4);
             p->shift[k] = mask_shift(p->mask[k]);
             p->mbits[k] = mask_bits(p->mask[k]);
         }
@@ -336,7 +331,7 @@ static int pic_begin(Pic *p) {
                 o[2] = s[0];
                 o[3] = !p->bmp && es == 4 ? s[3] : 255;
             } else {
-                uint32_t v = rd16(s);
+                uint32_t v = read_le16(s);
                 o[0] = widen((v >> 10) & 31u, 5);
                 o[1] = widen((v >> 5) & 31u, 5);
                 o[2] = widen(v & 31u, 5);
@@ -369,7 +364,7 @@ static void pic_texel(const Pic *p, const uint8_t *s, uint8_t *o) {
         break;
     case PX_X555:
     case PX_A555:
-        v = rd16(s);
+        v = read_le16(s);
         o[0] = widen((v >> 10) & 31u, 5);
         o[1] = widen((v >> 5) & 31u, 5);
         o[2] = widen(v & 31u, 5);
@@ -382,7 +377,7 @@ static void pic_texel(const Pic *p, const uint8_t *s, uint8_t *o) {
         memcpy(o, p->lut[s[0]], 4);
         break;
     default:
-        v = p->step == 4 ? rd32(s) : rd16(s);
+        v = p->step == 4 ? read_le32(s) : read_le16(s);
         for (c = 0; c < 4; c++) o[c] = widen((v & p->mask[c]) >> p->shift[c], p->mbits[c]);
         if (!p->mask[3]) o[3] = 255;
         break;
@@ -488,10 +483,10 @@ static int decode_pic(const char *name, const uint8_t *data, size_t size, Image 
     return 1;
 }
 
-/* A PNG as Direct3D's D3DX reads it (d3dx9_30, D3DXGetImageInfoFromFileInMemory measured on 28 November 2026: an RGB
-   file is X8R8G8B8, RGBA A8R8G8B8, grey L8, grey with alpha A8L8, a palette P8 with or without tRNS, 16-bit grey L16):
-   its colour type (IHDR byte 25), bit depth (byte 24), and whether a tRNS chunk comes before the image data within the
-   bytes given. -1: not a PNG. */
+/* A PNG as Direct3D's D3DX reads it (d3dx9_30, D3DXGetImageInfoFromFileInMemory measured: an RGB file is X8R8G8B8, RGBA
+   A8R8G8B8, grey L8, grey with alpha A8L8, a palette P8 with or without tRNS, 16-bit grey L16): its colour type (IHDR
+   byte 25), bit depth (byte 24), and whether a tRNS chunk comes before the image data within the bytes given. -1: not a
+   PNG. */
 static int png_kind(const uint8_t *data, size_t size, int *depth, int *trns) {
     size_t at = 8;
     if (depth) *depth = 0;
@@ -559,10 +554,10 @@ int image_decode_plain(const char *name, const uint8_t *data, size_t size, Image
 }
 
 uint32_t image_stage_key(uint32_t stage_flags, int stage_type, uint32_t key_word) {
-    /* A render target's source map (the dials, flag 0x2) is copied into a target of the game's own format
-       (sub_6036E0), which the gauges' rules own (spec_aiguilles, cockpit.c): left without keys here. */
+    /* A render target's source map (the dials, flag 0x2) is copied into a target of the game's own format, which the
+       gauges' rules own (spec_aiguilles, cockpit.c): left without keys here. */
     if (stage_flags & 0x2u) return IMAGE_KEY_NONE;
-    /* The stage types 4, 10, 11 and 14 never pass the flag on to their texture (sub_5D1B20). */
+    /* The stage types 4, 10, 11 and 14 never pass the flag on to their texture. */
     if (!(stage_flags & 0x80u) || stage_type == 4 || stage_type == 10 || stage_type == 11 || stage_type == 14) return 0;
     return IMAGE_KEY_STAGE | (key_word & 0xFF000000u);
 }
@@ -592,11 +587,11 @@ static int jpeg_components(const uint8_t *data, size_t size) {
     return 0;
 }
 
-/* The engine's format of what Direct3D reads a picture file as (sub_603030: the format the game makes its texture of,
-   sub_5CD150), and whether it reads it with an alpha channel, from the file's first bytes; 0 for a DDS (image_dds_*) and
-   a file Direct3D refuses. A JPEG is X8R8G8B8, grey L8 (255); a PNG X8R8G8B8 (RGB), A8R8G8B8 (RGBA), P8 (a palette, its
-   alpha with tRNS), 255 for the others (grey L8, grey with alpha A8L8, 16-bit); a BMP or a TGA pic_head's (a 32-bit
-   BMP: X8R8G8B8 here, its texels unread; image_file_alpha reads them). */
+/* The engine's format of what Direct3D reads a picture file as (the format the game makes its texture of), and whether
+   it reads it with an alpha channel, from the file's first bytes; 0 for a DDS (image_dds_*) and a file Direct3D
+   refuses. A JPEG is X8R8G8B8, grey L8 (255); a PNG X8R8G8B8 (RGB), A8R8G8B8 (RGBA), P8 (a palette, its alpha with
+   tRNS), 255 for the others (grey L8, grey with alpha A8L8, 16-bit); a BMP or a TGA pic_head's (a 32-bit BMP: X8R8G8B8
+   here, its texels unread; image_file_alpha reads them). */
 static int pic_format(const char *name, const uint8_t *data, size_t size, int *fmt, int *falpha) {
     Pic p;
     *fmt = EF_OTHER;
@@ -625,16 +620,17 @@ int image_file_alpha(const char *name, const uint8_t *data, size_t size) {
        16 or 32-bit entries; a BMP of 16-bit bit fields 1555 or 4444, of 32 bits whose texels have one (bmp32_alpha) or
        bit fields with an alpha mask; a PNG of RGBA, grey with alpha, a palette with tRNS. */
     if (!data || size < 18) return 0;
-    if (data[0] == 'B' && data[1] == 'M' && size >= 34 && rd16(data + 28) == 32 && rd32(data + 30) == 0) return bmp32_alpha(data, size);
+    if (data[0] == 'B' && data[1] == 'M' && size >= 34 && read_le16(data + 28) == 32 &&
+        read_le32(data + 30) == 0) return bmp32_alpha(data, size);
     return pic_format(name, data, size, &fmt, &falpha) && falpha;
 }
 
 int image_format_alpha(const char *name, const uint8_t *data, size_t size, int file_alpha) {
     int fmt, falpha;
     if (file_alpha) return 1;
-    /* The texture of the file's own format (sub_5CCB60, sub_603330): A8R8G8B8 for R8G8B8 (a 24-bit BMP or TGA), P8, and
-       the formats the engine has no number for (255: L8, A8L8, A8B8G8R8... D3DXCreateTexture's own choice); A1R5G5B5
-       (a 16-bit file, X1R5G5B5 too) and A4R4G4B4 keep theirs; only X8R8G8B8 and R5G6B5 have no alpha channel. */
+    /* The texture of the file's own format: A8R8G8B8 for R8G8B8 (a 24-bit BMP or TGA), P8, and the formats the engine
+       has no number for (255: L8, A8L8, A8B8G8R8... D3DXCreateTexture's own choice); A1R5G5B5 (a 16-bit file, X1R5G5B5
+       too) and A4R4G4B4 keep theirs; only X8R8G8B8 and R5G6B5 have no alpha channel. */
     if (!pic_format(name, data, size, &fmt, &falpha)) return 0;
     return falpha || (fmt != EF_X8R8G8B8 && fmt != EF_R5G6B5);
 }
@@ -837,13 +833,13 @@ static int dds_head(const uint8_t *data, size_t size, DdsHead *d) {
     if (!data || size < 128 || memcmp(data, "DDS ", 4) != 0) {
         return 0;
     }
-    d->h = (int)rd32(data + 12);
-    d->w = (int)rd32(data + 16);
-    d->mips = (int)rd32(data + 28);
+    d->h = (int)read_le32(data + 12);
+    d->w = (int)read_le32(data + 16);
+    d->mips = (int)read_le32(data + 28);
     if (d->mips < 1) {
         d->mips = 1;
     }
-    d->flags = rd32(data + 80);
+    d->flags = read_le32(data + 80);
     if (d->w <= 0 || d->h <= 0 || d->w > 8192 || d->h > 8192) {
         return 0;
     }
@@ -860,13 +856,13 @@ static int dds_head(const uint8_t *data, size_t size, DdsHead *d) {
         return 0;
     }
     if (d->flags & (DDPF_RGB | DDPF_LUMINANCE | DDPF_ALPHA | DDPF_BUMPDUDV)) {
-        uint32_t bits = rd32(data + 88);
+        uint32_t bits = read_le32(data + 88);
         int k;
         if (bits != 8 && bits != 16 && bits != 24 && bits != 32) {
             return 0;
         }
         for (k = 0; k < 4; k++) {
-            d->mask[k] = rd32(data + 92 + k * 4);
+            d->mask[k] = read_le32(data + 92 + k * 4);
         }
         d->format = DDS_RAW;
         d->block = (int)bits / 8;
@@ -913,13 +909,6 @@ int image_dds_info(const uint8_t *data, size_t size, int *w, int *h, int *mips, 
     return 1;
 }
 
-static void put32(uint8_t *p, uint32_t v) {
-    p[0] = (uint8_t)v;
-    p[1] = (uint8_t)(v >> 8);
-    p[2] = (uint8_t)(v >> 16);
-    p[3] = (uint8_t)(v >> 24);
-}
-
 /* The stored level a detail skip and a size cap start from: its number (0 = nothing to cut), side and offset. */
 static int dds_cut_level(const uint8_t *data, size_t size, int skip, int max_side, DdsHead *d, int *w, int *h, size_t *off) {
     int level = 0, k;
@@ -963,9 +952,9 @@ uint8_t *image_dds_level(const uint8_t *data, size_t size, int skip, int max_sid
         return 0;
     }
     memcpy(out, data, 128);
-    put32(out + 12, (uint32_t)h);
-    put32(out + 16, (uint32_t)w);
-    put32(out + 28, (uint32_t)(d.mips - level));
+    write_le32(out + 12, (uint32_t)h);
+    write_le32(out + 16, (uint32_t)w);
+    write_le32(out + 28, (uint32_t)(d.mips - level));
     memcpy(out + 128, data + off, bytes);
     *out_size = 128 + bytes;
     return out;
@@ -998,9 +987,9 @@ int image_dds_cut_plan(const uint8_t *head, size_t file_size, int skip, int max_
 }
 
 void image_dds_cut_head(uint8_t *head, int w, int h, int mips) {
-    put32(head + 12, (uint32_t)h);
-    put32(head + 16, (uint32_t)w);
-    put32(head + 28, (uint32_t)mips);
+    write_le32(head + 12, (uint32_t)h);
+    write_le32(head + 16, (uint32_t)w);
+    write_le32(head + 28, (uint32_t)mips);
 }
 
 int image_cap_levels(const char *name, const uint8_t *data, size_t size, int cap, int *w, int *h) {
@@ -1070,11 +1059,11 @@ static int mask_bits(uint32_t m) {
     return n;
 }
 
-/* The texture the game makes of an uncompressed DDS (sub_5CD150: the file's own format, read by D3DX, sub_603030):
-   A8R8G8B8 and X8R8G8B8 (the masks of 32 bits in that order, X without an alpha mask or the flag that it has one),
-   R8G8B8 made X8R8G8B8, R5G6B5, X1R5G5B5 and A1R5G5B5 both made A1R5G5B5, A4R4G4B4; every other format (L8, A8, A8L8,
-   L16, A8B8G8R8, X8B8G8R8, G16R16, A2R10G10B10, X4R4G4B4, R3G3B2, V8U8...) is one the engine has no number for, whose
-   texture D3DXCreateTexture makes A8R8G8B8 (sub_603330). */
+/* The texture the game makes of an uncompressed DDS (the file's own format, read by D3DX): A8R8G8B8 and X8R8G8B8 (the
+   masks of 32 bits in that order, X without an alpha mask or the flag that it has one), R8G8B8 made X8R8G8B8, R5G6B5,
+   X1R5G5B5 and A1R5G5B5 both made A1R5G5B5, A4R4G4B4; every other format (L8, A8, A8L8, L16, A8B8G8R8, X8B8G8R8,
+   G16R16, A2R10G10B10, X4R4G4B4, R3G3B2, V8U8...) is one the engine has no number for, whose texture D3DXCreateTexture
+   makes A8R8G8B8. */
 static int dds_raw_texture(const DdsHead *d) {
     uint32_t r = d->mask[0], g = d->mask[1], b = d->mask[2], a = (d->flags & DDPF_ALPHAPIXELS) ? d->mask[3] : 0;
     if (!(d->flags & DDPF_RGB) || (d->flags & (DDPF_LUMINANCE | DDPF_ALPHA | DDPF_BUMPDUDV))) return EF_A8R8G8B8;
@@ -1088,12 +1077,12 @@ static int dds_raw_texture(const DdsHead *d) {
     return EF_A8R8G8B8;
 }
 
-/* An uncompressed level as the game's texture holds it (sub_5F2CF0, spec_materiaux_textures 12): each row of the file
-   (its width times the file's bytes a texel) copied as it is to the start of the texture's row, the rest of the row
-   left as Direct3D made it (zero, measured), and the texture's texels read in the texture's own format. A file of the
-   texture's format (A8R8G8B8, X8R8G8B8, R5G6B5, A1R5G5B5, A4R4G4B4, A2R10G10B10) is read exactly; an X1R5G5B5 file takes its unused
-   bit as its alpha; any other one ends shifted and coloured as its bytes fall (R8G8B8: three bytes a texel read four
-   at a time, the row's last quarter black; L8 or A8: four texels a texel; A8B8G8R8: red and blue swapped). */
+/* An uncompressed level as the game's texture holds it (spec_materiaux_textures 12): each row of the file (its width
+   times the file's bytes a texel) copied as it is to the start of the texture's row, the rest of the row left as
+   Direct3D made it (zero, measured), and the texture's texels read in the texture's own format. A file of the texture's
+   format (A8R8G8B8, X8R8G8B8, R5G6B5, A1R5G5B5, A4R4G4B4, A2R10G10B10) is read exactly; an X1R5G5B5 file takes its
+   unused bit as its alpha; any other one ends shifted and coloured as its bytes fall (R8G8B8: three bytes a texel read
+   four at a time, the row's last quarter black; L8 or A8: four texels a texel; A8B8G8R8: red and blue swapped). */
 static void decode_raw(const DdsHead *d, const uint8_t *src, int opaque, uint8_t *px) {
     int tf = dds_raw_texture(d), tb = tf == EF_A8R8G8B8 || tf == EF_X8R8G8B8 || tf == EF_A2R10G10B10 ? 4 : 2, x, y, k;
     size_t fr = (size_t)d->w * (size_t)d->block;
@@ -1144,7 +1133,7 @@ static void decode_dxt(const DdsHead *d, const uint8_t *src, int opaque, uint8_t
             int cr[4], cg[4], cb[4], ca[4], alpha[16], i;
             unsigned c0 = (unsigned)(col[0] | (col[1] << 8));
             unsigned c1 = (unsigned)(col[2] | (col[3] << 8));
-            uint32_t bits = rd32(col + 4);
+            uint32_t bits = read_le32(col + 4);
             rgb565(c0, &cr[0], &cg[0], &cb[0]);
             rgb565(c1, &cr[1], &cg[1], &cb[1]);
             ca[0] = ca[1] = ca[2] = ca[3] = 255;
@@ -1316,11 +1305,12 @@ int image_describe(const char *name, const uint8_t *head, size_t got, size_t ful
                 snprintf(out, cap, "DDS DXT%d", d.format - DDS_DXT1 + 1);
             return 1;
         }
-        if (got >= 92 && (rd32(head + 80) & DDPF_FOURCC))
+        if (got >= 92 && (read_le32(head + 80) & DDPF_FOURCC))
             snprintf(out, cap, "DDS of FourCC %c%c%c%c", head[84] >= 32 ? head[84] : '?', head[85] >= 32 ? head[85] : '?', head[86] >= 32 ? head[86] : '?',
                      head[87] >= 32 ? head[87] : '?');
         else if (got >= 92)
-            snprintf(out, cap, "DDS of %u bits, flags 0x%X", (unsigned)rd32(head + 88), (unsigned)rd32(head + 80));
+            snprintf(out, cap, "DDS of %u bits, flags 0x%X", (unsigned)read_le32(head + 88),
+                     (unsigned)read_le32(head + 80));
         else
             snprintf(out, cap, "DDS cut short (%u bytes)", (unsigned)full);
         return 0;
@@ -1340,15 +1330,16 @@ int image_describe(const char *name, const uint8_t *head, size_t got, size_t ful
     pic_head(name, head, got, &p);
     if (p.bmp) {
         if (head[0] == 'B' && head[1] == 'M' && got >= 34)
-            snprintf(out, cap, "BMP of %u bits, compression %u, header %u bytes", (unsigned)rd16(head + (rd32(head + 14) == 12 ? 24 : 28)),
-                     rd32(head + 14) == 12 ? 0u : (unsigned)rd32(head + 30), (unsigned)rd32(head + 14));
+            snprintf(out, cap, "BMP of %u bits, compression %u, header %u bytes",
+                     (unsigned)read_le16(head + (read_le32(head + 14) == 12 ? 24 : 28)),
+                     read_le32(head + 14) == 12 ? 0u : (unsigned)read_le32(head + 30), (unsigned)read_le32(head + 14));
         else
             snprintf(out, cap, "a BMP by its name, not by its bytes");
         return read;
     }
     if (got >= 18)
-        snprintf(out, cap, "TGA of type %d, %d bits, colour map %d of %d bits, %u x %u", head[2], head[16], head[1], head[7], (unsigned)rd16(head + 12),
-                 (unsigned)rd16(head + 14));
+        snprintf(out, cap, "TGA of type %d, %d bits, colour map %d of %d bits, %u x %u", head[2], head[16], head[1],
+                 head[7], (unsigned)read_le16(head + 12), (unsigned)read_le16(head + 14));
     else
         snprintf(out, cap, "a file of %u bytes", (unsigned)full);
     return read;
@@ -1356,8 +1347,8 @@ int image_describe(const char *name, const uint8_t *head, size_t got, size_t ful
 
 int image_auto_dxt_format(const char *name, const uint8_t *data, size_t size) {
     int fmt, falpha;
-    /* A DDS keeps the format it is stored in, compressed or not: its levels are copied as they are (sub_5CD150,
-       sub_5F2CF0). A picture: DXT5 for A8R8G8B8, X8R8G8B8 and A4R4G4B4, DXT1 for every other format (sub_5D0FD0). */
+    /* A DDS keeps the format it is stored in, compressed or not: its levels are copied as they are. A picture: DXT5 for
+       A8R8G8B8, X8R8G8B8 and A4R4G4B4, DXT1 for every other format. */
     if (!pic_format(name, data, size, &fmt, &falpha)) return DDS_NONE;
     return fmt == EF_A8R8G8B8 || fmt == EF_X8R8G8B8 || fmt == EF_A4R4G4B4 ? DDS_DXT5 : DDS_DXT1;
 }
@@ -1366,8 +1357,8 @@ void image_dxt_source_bits(const uint8_t *data, size_t size, int bits[4]) {
     int fmt, falpha, c;
     static const int k_bits[3][4] = {{5, 5, 5, 1}, {5, 6, 5, 8}, {4, 4, 4, 4}};
     for (c = 0; c < 4; c++) bits[c] = 8;
-    /* The texture the picture is first loaded into, of the file's own format (sub_5CD150), copied into the DXT one:
-       A1R5G5B5 (a 16-bit file), R5G6B5, A4R4G4B4; the others hold 8 bits a channel (P8 and 255 made A8R8G8B8). */
+    /* The texture the picture is first loaded into, of the file's own format, copied into the DXT one: A1R5G5B5 (a
+       16-bit file), R5G6B5, A4R4G4B4; the others hold 8 bits a channel (P8 and 255 made A8R8G8B8). */
     if (!pic_format(0, data, size, &fmt, &falpha)) return;
     for (c = 0; c < 4; c++) {
         if (fmt == EF_A1R5G5B5) bits[c] = k_bits[0][c];
@@ -1453,21 +1444,21 @@ uint8_t *image_dxt_dds(const Image *src, int nsrc, const int *bits, int format, 
     dxt_conv(bits, conv);
     memset(out, 0, 128);
     memcpy(out, "DDS ", 4);
-    put32(out + 4, 124);
-    put32(out + 8, 0x1007u | (n > 1 ? 0x20000u : 0u) | 0x80000u); /* caps, height, width, pixel format, (levels), size */
-    put32(out + 12, (uint32_t)h);
-    put32(out + 16, (uint32_t)w);
-    put32(out + 20, (uint32_t)(((w + 3) / 4) * ((h + 3) / 4) * block));
-    put32(out + 28, (uint32_t)n);
-    put32(out + 76, 32);
-    put32(out + 80, DDPF_FOURCC);
+    write_le32(out + 4, 124);
+    write_le32(out + 8, 0x1007u | (n > 1 ? 0x20000u : 0u) | 0x80000u); /* caps, height, width, pixel format, (levels), size */
+    write_le32(out + 12, (uint32_t)h);
+    write_le32(out + 16, (uint32_t)w);
+    write_le32(out + 20, (uint32_t)(((w + 3) / 4) * ((h + 3) / 4) * block));
+    write_le32(out + 28, (uint32_t)n);
+    write_le32(out + 76, 32);
+    write_le32(out + 80, DDPF_FOURCC);
     memcpy(out + 84, dxt5 ? "DXT5" : "DXT1", 4);
-    put32(out + 108, 0x1000u | (n > 1 ? 0x400008u : 0u));
-    /* Every level at once: level k is read from the source's level min(k, its levels - 1) (sub_5F2B70; a picture has
-       one) with D3DX's triangle filter, a source level of the same size as it is, never from the level above; each level
-       is cut in about 128 pieces (bands of block rows, cut across too when it has few rows), and the pieces of all the
-       levels, the small levels first (a filtered level reads the whole source however small: one block of the 1 x 1
-       level costs as much as a band of the base), go to the pool's threads as they come. */
+    write_le32(out + 108, 0x1000u | (n > 1 ? 0x400008u : 0u));
+    /* Every level at once: level k is read from the source's level min(k, its levels - 1) (a picture has one) with
+       D3DX's triangle filter, a source level of the same size as it is, never from the level above; each level is cut
+       in about 128 pieces (bands of block rows, cut across too when it has few rows), and the pieces of all the levels,
+       the small levels first (a filtered level reads the whole source however small: one block of the 1 x 1 level costs
+       as much as a band of the base), go to the pool's threads as they come. */
     {
         DxtLevels lv;
         memset(&lv, 0, sizeof(lv));
@@ -1538,6 +1529,28 @@ static int skip_checked(Image *image, int skip) {
         return 0;
     }
     return 1;
+}
+
+uint8_t *image_halved(const uint8_t *src, int w, int h, int *ow, int *oh) {
+    int nw = w > 1 ? w / 2 : 1, nh = h > 1 ? h / 2 : 1, x, y, k;
+    uint8_t *dst = malloc((size_t)nw * (size_t)nh * 4);
+    if (!dst) return 0;
+    for (y = 0; y < nh; y++) {
+        for (x = 0; x < nw; x++) {
+            int x0 = x * 2 < w ? x * 2 : w - 1, x1 = x * 2 + 1 < w ? x * 2 + 1 : w - 1;
+            int y0 = y * 2 < h ? y * 2 : h - 1, y1 = y * 2 + 1 < h ? y * 2 + 1 : h - 1;
+            for (k = 0; k < 4; k++) {
+                int s = src[((size_t)y0 * (size_t)w + (size_t)x0) * 4 + (size_t)k] +
+                    src[((size_t)y0 * (size_t)w + (size_t)x1) * 4 + (size_t)k] +
+                    src[((size_t)y1 * (size_t)w + (size_t)x0) * 4 + (size_t)k] +
+                    src[((size_t)y1 * (size_t)w + (size_t)x1) * 4 + (size_t)k];
+                dst[((size_t)y * (size_t)nw + (size_t)x) * 4 + (size_t)k] = (uint8_t)((s + 2) / 4);
+            }
+        }
+    }
+    *ow = nw;
+    *oh = nh;
+    return dst;
 }
 
 void image_skip(Image *image, int skip) {
