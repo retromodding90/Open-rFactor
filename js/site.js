@@ -1,4 +1,5 @@
 /* SPDX-License-Identifier: LicenseRef-Open-rFactor-Site */
+/* Copyright (c) 2026 retromodding90 */
 /* Open-rFactor's site: the menu, the start lights, the blocks that come in from their side, the titles' words, the
    eyebrows that decode like a timing screen, the pit board's plates hung one by one, the gauge's race, the photo's
    parallax, the band of the port's features (moved by the page's scrolling, never on its own), the screenshots'
