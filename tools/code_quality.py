@@ -74,6 +74,10 @@ from collections import defaultdict
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 BASELINE = os.path.join("tools", "code_quality_baseline.txt")
+# The baseline's rows of private files go between the public export's markers (tools/make_public_release.py cuts
+# them out). Each is spelled in two pieces, as the export spells its own: whole, it would cut these lines of code too.
+PRIVATE_PART_START = "# public-" + "release: private"
+PRIVATE_PART_END = "# public-" + "release: end"
 
 # The folders read, and those inside them that are not the project's own code.
 PROGRAM_DIRS = ["game", "platforms/pc/src", "platforms/pc/shared", "platforms/pc/launcher", "platforms/vita/src"]
@@ -1190,6 +1194,9 @@ def write_baseline(root, items):
         hidden = [row for row in rows if is_private(row[2], private)]
         out.extend("%d %s (%s)" % row if row[1] != row[2] else "%d %s" % row[:2] for row in public)
         if hidden:
+            out.append(PRIVATE_PART_START)
+            out.extend("%d %s (%s)" % row if row[1] != row[2] else "%d %s" % row[:2] for row in hidden)
+            out.append(PRIVATE_PART_END)
     with open(os.path.join(root, BASELINE), "w", encoding="utf-8", newline="\n") as f:
         f.write("\n".join(out) + "\n")
 

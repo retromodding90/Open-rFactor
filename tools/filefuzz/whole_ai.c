@@ -8,6 +8,7 @@
 #include "../../game/ai_drive.c"
 #include "../../game/ai_field.c"
 #include "../../game/ai_formation.c"
+#include "../../game/ai_formwatch.c"
 #include "../../game/ai_laps.c"
 #include "../../game/ai_learn.c"
 #include "../../game/ai_lines.c"
