@@ -47,7 +47,8 @@ The figures (docs/CONTRIBUTING.md and the code clean-up's rules):
   uncalled_functions public C functions (defined without static in a .c, declared in a .h) that nothing calls: their
                      name is nowhere else in the repository's code (C, Rust, Python, PowerShell, shell, Slint, CMake)
                      than their definition and their prototype (a function reached through a table of names pasted by
-                     a macro, GFX_ENTRY's, has no prototype of its own and is not counted)
+                     a macro, GFX_ENTRY's, has no prototype of its own and is not counted); not counted in the public
+                     repository, which lacks the closed programs that call some of the engine's functions
   gotos              goto statements that are not a jump to the cleanup at the end of their function (a label at the
                      function's top level, after the goto, with at most CLEANUP_TAIL lines left to the function's end;
                      those of the functions of GOTO_EXCEPTIONS below are not counted, each with the reason they stay)
@@ -941,7 +942,11 @@ def name_uses(root):
 def uncalled_functions(root, definitions):
     """The public C functions nothing calls, as items (1, the name, its file): a function defined without static in a
     .c, its prototype in a header, and its name written nowhere else (twice in all: the definition and the prototype;
-    a comment that names it counts as a use, so that a doubt keeps it)."""
+    a comment that names it counts as a use, so that a doubt keeps it). None in the public repository (no
+    tools/public_release.txt): the closed programs that call some of the engine's functions are not in it, so their
+    functions would look uncalled there; the private repository's check counts them."""
+    if not private_paths(root):
+        return []
     uses, in_headers = name_uses(root)
     found = []
     for function in definitions:
@@ -1296,6 +1301,8 @@ def main(argv):
         print("exceptions (exe_addresses): " + "; ".join("%s \"%s\": %s" % (path, start_text, reason)
                                                        for (path, start_text), reason in
                                                        sorted(ADDRESS_EXCEPTIONS.items())))
+    if not private_paths(a.root):
+        print("uncalled_functions: not counted in the public repository (the closed programs' calls are not in it)")
 
     if a.check:
         if reference is None:
