@@ -1,0 +1,6 @@
+Open-rFactor packs 1
+number 1
+date 2026-12-18
+pack GT GT_pitcrew 13 4332254 6efb890725122c82306a8c780ead24c0313770de35350f10ae16dde97180ff63 https://drive.usercontent.google.com/download?id=1FDVVG5KnpDzgzQwOLgk9mh3WwshnxDIQ&export=download
+key 0ca0e350a14205e49d2c5b7619b7fdf07e336c4f098de8ee42ab9acbd306d03f
+signature f2993ef24690c1ed543c819ca257f77ecc6540a5ee40664fa7a07929e879b53805fffb8ccc5fbbf55e919126959387d5b8bc5371696c1187e5581a6fbaff8509
