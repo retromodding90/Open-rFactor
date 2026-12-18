@@ -262,6 +262,7 @@ void classes_all(char *out, size_t cap);
 void classes_ticks(void);
 void ensure_classes(void);
 void filter_to_plr(void);
+void career_filters_loaded(void);
 void classes_to_filter(void);
 void auto_opponents(void);
 extern int *g_pool;
@@ -289,8 +290,9 @@ const VehicleDeal *deal_for(const CatalogItem *car);
 int owned_test(void *ctx, const CatalogItem *car);
 void money_text(int value, char *out, size_t cap);
 extern const CatalogItem **g_owned_item;
-extern unsigned char g_season_state[RFM_SEASONS];
 void season_states_update(void);
+/* The state (SEASON_*) of season i of the current rFm, read after season_states_update. */
+int season_state(int i);
 int season_pickable(int i);
 extern int *g_season_car_index;
 extern int g_season_car_count, g_season_car_cap;

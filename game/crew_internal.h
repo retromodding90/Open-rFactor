@@ -7,7 +7,8 @@
 
 #define ROLES_MAX 16
 #define MAN_CHUNKS 16  /* a role's chunks at most (its meshes in pieces of GFX_SKIN_BONES bones, then its props') */
-#define SETS_MAX 4     /* the sets loaded: the first by name, and the first of each car kind (crew.ini [Set] Kind) */
+#define SETS_MAX 8     /* the sets loaded: the pack's (the first by name, and the first of each car kind: crew.ini [Set]
+                          Kind), then one of each kind folder of Mods/PitCrew (crew_mods.c) */
 #define STEP_CLIPS 6
 #define NODES_MAX 256
 #define BLEND 0.25f    /* s: a step's pose blended from the last one's, */
@@ -42,14 +43,23 @@ enum { S_GARAGE, S_OUT, S_READY, S_CLOSE, S_GUIDE, S_STEADY, S_WORK, S_SIGNAL, S
        S_PUTAWAY,
        /* the stock-car set's chief: his pit board taken back once the car is on its mark */
        S_MATCH,
-       /* the GT set's damage crew at work on the car through the rest of a long repair (crew_jobs.c mend_add), and an
-          old piece's man's walk home from the car's end with nothing in his hands (a repair of dents alone) */
-       S_MEND, S_HOME, S_STEPS };
+       /* the GT set's damage crew at work on the car through the rest of a long repair (crew_jobs.c mend_add): his
+          gestures there in his own order (Mend), down to the work once before them (MendIn) and up from it once after
+          (MendUp); an old piece's man's walk home from the car's end with nothing in his hands (a repair of dents
+          alone: Home), and his walk out to them with nothing to undo (DentsGo: a set without it plays his Go there,
+          his piece's fasteners undone in the air) */
+       S_MEND, S_HOME, S_MEND_IN, S_MEND_UP, S_DENTS_GO,
+       /* a wheel man in a long repair (crew_steps.c wheel_home): home with nothing in his hands soon after his wheels,
+          round the car standing there (Home), his wait at home (Rest), his walk out again once the car has gone to
+          where his wheels left him (Fetch: his Back from there, his old wheel home) */
+       S_REST, S_FETCH, S_STEPS };
 /* The car kinds (CrewView.kind, crew.ini [Set] Kind): an open-wheeler, a closed car, a stock car (a closed car under the
    game's stock car rules, ~Pit Crew Stock Cars); -1 unknown. */
 enum { CAR_CLOSED = 0, CAR_OPEN = 1, CAR_STOCK = 2 };
-/* The car's wheels the crew handles (crew.ini Carry): 0..3 the old ones (FL FR RL RR, the set's frame), 4..7 the new. */
-#define CARRY_MAX 10
+/* The car's wheels the crew handles (crew.ini Carry): 0..3 the old ones (FL FR RL RR, the set's frame), 4..7 the new;
+   a role's Carry= and Unused= lines together (a man of two wheels: each wheel out, off, on and back, and its Unused
+   ones). */
+#define CARRY_MAX 16
 #define OBJS 8
 /* Anchors: the point of the car a role keeps its place to (the reference car's against the real one). */
 /* Filler: the set's Filler point put on the real car's fuel tank (HDV FuelTankPos) along the car, at the side of its right
@@ -111,6 +121,20 @@ typedef struct CarryDef {
     int unused; /* crew.ini Unused=: a new wheel's span when its tyre is not changed (put away, carried back) */
 } CarryDef;
 
+/* What a hand holds (crew.ini HoldL=, HoldR=: crew_hold.c): in a span of a clip, from a to b (its own seconds), the
+   hand (0 the left, 1 the right) holds a thing (Role.hold_names' index: a tool, his wheel's node, his piece's). */
+#define HOLD_THINGS 4
+/* What a hand holds this frame (Man.hold_kind): nothing, a node of his own posed with him (a tool, the board), a
+   wheel, a piece (drawn after the men), the car's own body (crew.ini's thing "car": a hand lying on it at a repair) */
+enum { HOLD_NONE, HOLD_OWN, HOLD_WHEEL, HOLD_PIECE, HOLD_CAR };
+/* Role.hold_node of the thing "car": no node of the model, the car as drawn */
+#define HOLD_CAR_NODE (-2)
+typedef struct HoldSpan {
+    short clip;
+    unsigned char hand, thing;
+    float a, b;
+} HoldSpan;
+
 typedef struct Role {
     char name[32];
     int kind, wheel, wheel2, anchor, anchor2, lite, stopgo;
@@ -128,9 +152,10 @@ typedef struct Role {
     int chunk0, nchunk;
     int hips;      /* a node near the man's middle (blob shadow, culling): "body_hips" or the first joint */
     /* The car's wheels in his hands (WheelNode, Carry, Appear): the node, the spans, the times a new wheel shows before
-       his hands take it (resting where they will). */
-    char wheel_name[64];
-    int wheel_node;
+       his hands take it (resting where they will); a two-wheel man who carries both at once (one in each hand), the
+       node of his second wheel's (WheelNode2, -1 none: WheelNode carries both; role_wheel_node). */
+    char wheel_name[64], wheel2_name[64];
+    int wheel_node, wheel_node2;
     CarryDef carry[CARRY_MAX];
     int ncarry;
     CarryDef appear[4];
@@ -184,8 +209,8 @@ typedef struct Role {
        Clear=1, his Signal2 takes him out of the car's way as it leaves (the GT set's far side: the car turns out
        across it at once), the release not before its end (crew_min_stop); OutAtTurn=1, he waits in the garage and
        comes out at his turn (the GT set's wheel men: at his place as his side's first wheel goes up, never before
-       the car stands); OutAfter, a carrier's way out that long after his gun man's (s: their ways made for one
-       another). */
+       the car stands); RepairOutAtTurn=1, the same in a stop that repairs the car only; OutAfter, a carrier's way
+       out that long after his gun man's (s: their ways made for one another). */
     int piece_end, job, lead;
     char piece_name[64], glass_names[2][64];
     int piece_node, glass[2][4]; /* the glass points: the node, then its arm's upper arm, forearm and hand (-1 none) */
@@ -198,6 +223,7 @@ typedef struct Role {
     int home_early; /* his way home (Back) stays clear of the car's place: home before the release in a long stop
                        (HomeEarly; crew_steps.c home_at) */
     int out_turn;   /* a two-wheel man out of the garage only at his turn (OutAtTurn) */
+    int repair_out_turn; /* and only in a stop that repairs the car (RepairOutAtTurn) */
     float out_after; /* a carrier's way out that long after his gun man's (OutAfter, s; < 0 none) */
     /* a side's wheel work (crew_steps.c side_times), each moment in a step's clip, < 0 none (the clip's end): the
        carrier's FreeAt/FreeAt2, in his gun man's Work, the old wheel off its hub and far enough on its way for the new
@@ -211,6 +237,15 @@ typedef struct Role {
        seconds; to < 0: to the step's end; from < 0: never): crew_jobs.c front_walks */
     float ahead[S_STEPS][2];
     int has_ahead;
+    /* what his hands hold, span by span (HoldL=, HoldR=: crew_hold.c), and the things' nodes (-1 not in the model) */
+    HoldSpan *hold;
+    int nhold, hold_cap, nthings;
+    char hold_names[HOLD_THINGS][32];
+    int hold_node[HOLD_THINGS];
+    /* in a stop that repairs the car, his place moved along the car (m, towards its front) and out from it (m, on his
+       side): [Set] RepairPlace= (crew_mods.c crew_repair_shift); repair_placed 0 none */
+    int repair_placed;
+    float repair_place[2];
 } Role;
 
 typedef struct Seg {
@@ -220,9 +255,11 @@ typedef struct Seg {
        clips played from there), the man moved whole in his data frame (x, z) by d0 at a, then towards d1, reached at rb
        (smoothly), its trip (1 + the trip's index, 0 none) and its part (1 the step that picks the wheel up, 2 the walk
        home), the clock the wheel leaves its place in his hands (< 0: in his hands from a). round: a damage crew's
-       man's round of the stop its step belongs to (body_segments: 0 the first, and every other man's). */
+       man's round of the stop its step belongs to (body_segments: 0 the first, and every other man's). order: a damage
+       crew's man's Mend, the seed of his gestures' own order (crew_steps.c mend_clip; 0 its clips in turn). */
     float off, d0[2], d1[2], rb, lift;
     int trip, part, round;
+    unsigned order;
 } Seg;
 
 /* A man's walk home with one of the car's wheels after a stop that ended early ("A stop that ends early", trips_plan):
@@ -303,6 +340,13 @@ typedef struct Man {
     float was[3], was_t, speed;
     int glance_who;
     float glance_w, glance_held, glance_rest;
+    /* What each hand (0 his left) holds this frame (crew_hold.c): what it is (HOLD_NONE...), its thing
+       (Role.hold_names' index), the hand in the thing's node's frame as his clip has it (his data frame), how firmly
+       (0 to 1); his arms as posed (upper arm, forearm, hand), his hips' place and the thing's node as posed, for his
+       hands put on a wheel or a piece once they are drawn (crew_hold_frame). */
+    unsigned char hold_kind[2], hold_thing[2];
+    int hold_step;
+    float hold_w[2], hold_rel[2][16], hold_arm[2][3][16], hold_hips[3], hold_node[2][16];
 } Man;
 
 /* The damage crew's stop (crew_jobs.c): the car's pieces knocked off and hanging seen from the call until the service
@@ -338,12 +382,24 @@ typedef struct JobStop {
     unsigned on_car; /* the pieces (bits of piece's index) fitted, moving with the car: none of the crew's checks */
     unsigned hide;
     unsigned mended; /* the ends the men have mended in the drawing this frame (bit 0 the front, 1 the rear) */
+    /* each end's pieces as drawn this frame for the hands on them (crew_hold.c): the frame of the node that carries
+       them (a man's PieceNode, or where it would be with them on the car), the new piece's [1] and the old one's [0] */
+    float held_p[2][2][16];
     unsigned cut;    /* the halves the air tore off the pieces (CrewView.cut) until the service starts */
     /* port tool (journal): each two men's nearest this stop out of the garage below NEAR_LOG_M, in cm + 1 (0: never) */
     unsigned char near_cm[ROLES_MAX][ROLES_MAX];
     NearEp near_ep[NEAR_EPS]; /* and the pairs too near each other now */
     int near_n;
 } JobStop;
+
+/* Port tool (journal, crew_hold.c): a hand's hold of a thing over a stop: its frames holding fully, those whose fist
+   is more than HOLD_OFF_M from where its clip has it on the thing as drawn, those too far from it to be brought there
+   (far), the farthest (m), when and his step then, the most turned (degrees). */
+typedef struct HoldHit {
+    int n, over, far;
+    float most, t, turn;
+    short step;
+} HoldHit;
 
 /* Port tool (journal, crew_checks.c): one check's tally over a stop: frames of a man or an object in what it checks,
    the deepest (m), when, whose (a role, -1 a wheel, -2 a damage crew's piece) and which point. */
@@ -364,7 +420,8 @@ typedef struct BodyHit {
     int n;
     float depth, t;
     short pa, pb, sa, sb;
-    short at_cm[4]; /* the set's x and z (cm) of its two things' middles at the deepest frame (hit_place) */
+    short at_cm[4]; /* the set's x and z (cm) of its two things' middles at the deepest frame (hit_place); into a
+                       car standing by, that car's span then (x from, to, z from, to: hit_span) */
 } BodyHit;
 /* The stop's bodies: each two men of the crew (men[a][b], a < b), each wheel (OBJS' index) and each man's tools (by
    their man) into each man, this crew's men into another crew's men and car, each man, wheel and piece out of the box
@@ -376,6 +433,11 @@ typedef struct BodyHit {
 typedef struct BodyChecks {
     BodyHit men[ROLES_MAX][ROLES_MAX], wheel[OBJS][ROLES_MAX], tool[ROLES_MAX][ROLES_MAX];
     BodyHit other_men, other_car, out_man[ROLES_MAX], out_wheel[OBJS], out_piece;
+    /* other_men by this crew's man (sb: the other crew's man), and that man's set (g_crew_sets) at the deepest;
+       another crew's wheel off its hub into this crew's man (pb: the wheel, sb: its holder in that crew, -1 none),
+       and that crew's set at the deepest */
+    BodyHit other_by[ROLES_MAX], other_wheel_by[ROLES_MAX];
+    short other_set[ROLES_MAX], other_wheel_set[ROLES_MAX];
     BodyHit car_in[ROLES_MAX + 1], car_out[ROLES_MAX + 1]; /* into its own car coming in, leaving (the last: a wheel) */
     /* each man's anchor moved by his box's limits (crew_frame.c keep_in_box): frames, the most, which limit (0 the
        lane-side edge, 1 the front, 2 the back), his step; the clock of the last frame counted */
@@ -387,6 +449,13 @@ typedef struct BodyChecks {
        frames unposed, far from the view, comes down afresh) */
     float plant[ROLES_MAX][2][3], plant_t[ROLES_MAX];
     float other_car_at[2]; /* that other car's middle at the deepest of other_car (this set's x across, z along) */
+    /* each man (his body, pa its part, or his tool: BODY_PARTS + its box) and the pieces off the car (by_piece) into a
+       car standing by without a crew at work round it (CrewView.other, pb its index), and those cars' spans in this
+       set's frame at the last frame measured (x across from and to, z along from and to) and the corners of their
+       boxes' bottoms there (x, z each) */
+    BodyHit by_car[ROLES_MAX], by_piece;
+    int by_n;
+    float by_span[CREW_OTHERS][4], by_corner[CREW_OTHERS][8];
     unsigned char planted[ROLES_MAX][2];
     BodyHit slide[ROLES_MAX], kept_slide[ROLES_MAX];
     float box_edge, box_end[2], car_end[2]; /* the box's lane-side edge across, its ends and its car's (the set's z) */
@@ -401,6 +470,8 @@ typedef struct CrewChecks {
     CheckHit out_by[ROLES_MAX + 2];
     float cov[4];
     BodyChecks body;
+    HoldHit hold[ROLES_MAX][2][HOLD_THINGS]; /* each man's hands (0 his left) on each thing (Role.hold_names) */
+    HoldHit car[ROLES_MAX][2]; /* each man's hands on the car's body: over, those left off it (crew_hold.c CAR_OFF_M) */
 } CrewChecks;
 
 /* Port tool (journal, crew_bodies.c): a tool's box as drawn this frame (world frame, unit axes; its half sizes), the
@@ -413,6 +484,12 @@ typedef struct BodyTool {
 typedef struct Inst {
     int live;
     int set;    /* its set (g_crew_sets): its car's kind's, taken at the call */
+    /* A set of Mods/PitCrew completed by the pack's men ([Set] Complete=, crew_mods.c): the car's instance (its set's
+       men) and its mate (the pack's set's men it lends), fed the same view (crew.c crew_set); owner: a mate's car's
+       instance (which never moves: crew.c inst_of), 0 for a car's own. roles_on: the roles of its set it shows (bit
+       per role: a mate's the lent ones). */
+    struct Inst *mate, *owner;
+    unsigned roles_on;
     int posed;  /* its men were posed this frame (CrewView.near): its wheels in their hands are known */
     float pose_clock; /* the session's clock they were posed at */
     int paced;  /* ~Pit Crew Sets The Minimum Stop at the call: the gestures at the set's pace, the stop waits for them */
@@ -451,6 +528,9 @@ typedef struct Inst {
     float oground[OBJS][16], oground_t[OBJS];
     int oground_ok[OBJS];
     const CarryDef *oground_by[OBJS];
+    /* a new wheel's RepairPlace= as it landed (ground_keep): the move in the world it slides by, from where it was let
+       go to oground, over BLEND_MAX from oground_t */
+    float oslide[OBJS][3];
     /* each place's ground (crew_wheel_carry): the clips' wheel's lowest point above the stall's ground, the weight of
        the real ground under it (1 resting, 0 at a hub or high in the hands) */
     float olift[OBJS], ogw[OBJS];
@@ -466,6 +546,10 @@ typedef struct Inst {
     float yield[ROLES_MAX][2], yield_to[ROLES_MAX][2], yield_t, yield_most[ROLES_MAX], yield_most_t[ROLES_MAX];
     /* each man's move in off the fast lane, and when it was last eased (crew_frame.c lane_in) */
     float lane_pull[ROLES_MAX], lane_pull_t[ROLES_MAX];
+    /* each man's room ahead to the cars standing by ahead, by his step (crew_frame.c ahead_room), and what it was
+       made for (his steps' count + 1, 0 none, and a sum of their times and of those cars' corners) */
+    float ahead_rooms[ROLES_MAX][SEGS], ahead_rooms_key[ROLES_MAX];
+    int ahead_rooms_n[ROLES_MAX];
     int yield_why[ROLES_MAX];
     /* its car's motion (crew_feet.c feet_car_motion: its box's middle, its heading, their rates, the world's x, z),
        the clock then, car_ok 0 none yet */
@@ -526,9 +610,50 @@ typedef struct ToolBox {
     float lo[3], hi[3];
     char mesh[32];
 } ToolBox;
+/* The families of men a set of Mods/PitCrew may borrow from the pack's ([Set] Complete=, crew_mods.c). */
+#define CREW_FAMILIES 7
+enum {
+    CREW_FAMILY_WHEELS,
+    CREW_FAMILY_LOLLIPOP,
+    CREW_FAMILY_FUEL,
+    CREW_FAMILY_SCREEN,
+    CREW_FAMILY_JACK,
+    CREW_FAMILY_BODY,
+    CREW_FAMILY_CORNER
+};
+#define CREW_FAMILIES_ALL ((1u << CREW_FAMILIES) - 1u)
+/* [Set] RepairPlace= lines a set holds at most: one for each of its men and of its four new wheels */
+#define REPAIR_LINES (ROLES_MAX + 4)
 typedef struct Set {
     int loaded;
     char name[64], dir[PATH_CAP];
+    /* [Set] Version=: the set's own version, said at the load (who has which set); printable ASCII, "" without it */
+    char version[32];
+    /* a set of Mods/PitCrew (crew_mods.c): 1 + its kind folder (modfs.h modfs_crew_kind: 1 GT, 2 F1, 3 NASCAR), 0 a set
+       of the port's own pack; [Set] Complete=: the families of men it names (bit per CREW_FAMILY_*), Missing, and the
+       families the pack's set of its kind lends it once its roles are read (crew_complete_roles) */
+    int mod;
+    unsigned complete_list, complete;
+    int complete_missing;
+    /* [Set] LentPlace= (a set of Mods/PitCrew): the lent men of a family moved from the pack's place, along the car
+       (m, towards its front) and out from it (m, on their side), for each family with a line (lent_placed, bit per
+       CREW_FAMILY_*) */
+    unsigned lent_placed;
+    float lent_place[CREW_FAMILIES][2];
+    /* [Set] RepairPlace= (crew_mods.c): in a stop that repairs the car, a man of the set or a new wheel his hands lay
+       down moved along the car (m, towards its front) and out from it (m, on its side). The lines as read (repair_who,
+       repair_line), resolved once the roles are read (crew_repair_places): the men's into their Role, the new wheels'
+       here (repair_wheels, bit per set's wheel FL FR RL RR; repair_wheel) */
+    int nrepair;
+    char repair_who[REPAIR_LINES][32];
+    float repair_line[REPAIR_LINES][2];
+    unsigned repair_used; /* the lines that name a man or a new wheel (bit per line) */
+    unsigned repair_wheels;
+    float repair_wheel[4][2];
+    /* [Set] StopLength=Gestures (a set of Mods/PitCrew): its own men's gestures, at its pace, and those of the pack's
+       men lent to it make its stops' length (~Pit Crew Sets The Minimum Stop, crew_min_stop; online never shorter than
+       the pack's set makes it); without it the pack's set of its kind makes them (crew_mods.c crew_min_stop_set) */
+    int stop_gestures;
     int garage_right;
     float hub[4][3];
     int has_filler;
@@ -565,6 +690,14 @@ typedef struct Set {
     /* [Set] PieceFront=, PieceRear=: the middle of the clips' car's pieces its damage crew replaces at each end */
     int has_piece[2];
     float piece_c[2][3];
+    /* [Set] DentsFront=, DentsRear=: where the old piece's man of an end mends its dents when it has no piece to
+       replace (the middle of his place on the clips' car's end: crew_jobs.c jobs_anchor), none: its piece's */
+    int has_dents[2];
+    float dents_c[2][3];
+    /* [Set] FistL=, FistR=: each hand's fist's middle in its bone's frame, where it holds what it holds (crew_hold.c);
+       has_fist: bit 0 the left's read, bit 1 the right's */
+    int has_fist;
+    float fist[2][3];
     int nodes;
     Node node[NODES_MAX];
     int order[NODES_MAX]; /* parents first */
@@ -646,8 +779,15 @@ extern const uint8_t k_loop[S_STEPS];
 extern const char *const k_anchor[A_NONE];
 extern Set g_crew_sets[SETS_MAX];
 extern int g_nsets;
-extern Inst *g_inst;
+extern Inst **g_inst;
 extern int g_ninst;
+/* The tables the test word "crewmove" moved out (crew.c inst_table_grow) given back, with the instances. */
+void inst_moved_free(void);
+/* The instances of slot i of g_inst: k 0 its car's own, 1 its mate (Inst.mate); 0 none. */
+static inline Inst *inst_at(int i, int k) {
+    Inst *in = g_inst[i];
+    return in && k ? in->mate : in;
+}
 extern int g_test_mirror;
 extern int g_ground_log;
 void set_use(int k);
@@ -662,7 +802,38 @@ void m_point(const float m[16], const float p[3], float out[3]);
 void m_inv(float out[16], const float m[16]);
 void pal_rows(float *o, const float M[16]);
 
+/* crew_mods.c: the sets of Mods/PitCrew, the set each car takes, the men that complete a mod's set (the families:
+   above Set). */
+int crew_family_of(int role_kind);
+void crew_complete_line(const char *val);
+void crew_lent_place_line(const char *val);
+void crew_lent_shift(const Inst *in, const Role *ro, const float a_ref[3], float a_real[3]);
+void crew_repair_place_line(const char *val);
+void crew_repair_places(void);
+void crew_repair_shift(const Inst *in, const Role *ro, const float a_ref[3], float a_real[3]);
+int crew_repair_wheel(const Inst *in, int o, float along_out[2]);
+void crew_repair_said(const Inst *in, int slot);
+void crew_complete_roles(void);
+int crew_mod_kind(int mod);
+int crew_min_stop_set(int kind);
+int crew_stop_mate(int s, unsigned *roles);
+int crew_pack_set(int kind);
+unsigned crew_lent_roles(int b, unsigned families);
+int crew_mods_mate(int s);
+/* The set of Mods/PitCrew a mate instance lends its men to (its owner's), 0 for a car's own instance or a set out of
+   the table. */
+const Set *crew_lent_to(const Inst *in);
+void crew_mods_load(void);
+/* The car of an instance (a mate's: its owner's), and whether two instances serve the same car. */
+static inline const struct Inst *inst_car(const struct Inst *in) {
+    return in->owner ? in->owner : in;
+}
+
 /* crew_load.c: a crew set read. */
+int set_load(const char *dir, const char *set, int mod);
+void free_set(void);
+int crew_obj_of(const char *v);
+const char *crew_kind_words(int kind);
 int node_index(const cgltf_data *d, const cgltf_node *n);
 void sample(const Sampler *s, float u, float *out);
 float extras_number(const cgltf_extras *e, const char *name, float def);
@@ -672,8 +843,10 @@ unsigned image_make(const cgltf_data *d, const cgltf_texture *t);
 void chunk_finish(Build *b, int role);
 void role_primitive(const cgltf_data *d, const cgltf_node *nd, const cgltf_primitive *pr, int role, Build *b, int mat_base);
 int set_for(int kind);
+int clip_index(const char *name);
 void node_world(int clip, float t, int node, float out[16]);
 int node_named(const cgltf_data *d, const char *name);
+int role_wheel_node(const Role *ro, int w);
 
 /* crew_colours.c: ~Pit Crew Team Colours. */
 void team_line(const char *val, int kind);
@@ -693,7 +866,12 @@ void trolley_report(Inst *in, const Role *ro, int slot);
 void trolley_frame(Inst *in, const Role *ro, Man *m, const Seg *sg, float now, int slot);
 
 /* crew_steps.c: the steps. */
+/* The crew a stop's length is made from (crew_min_stop): the whole one (~Animated Pit Crew's 2), whatever is drawn
+   (crew_drawn_level), so that the picture never shortens a stop. */
+#define CREW_STOP_LEVEL 2
 int role_in_stop(const Role *ro, int stopgo, int mode);
+/* Whether role r of an instance's set works in its stop: shown by the instance (Inst.roles_on) and role_in_stop. */
+int man_in_stop(const Inst *in, int r, int mode);
 float clip_dur(const Role *ro, int step);
 float set_pace(const Set *S, int car_kind);
 float release_at_s(const Set *S, const Role *ro);
@@ -710,6 +888,12 @@ void rope_pose(Inst *in, const Role *ro, Man *m);
 void rope_free(Man *m);
 int segments(const Inst *in, const Role *ro, int role, Seg *s);
 int seg_clip(const Role *ro, const Seg *sg, float t, float *ct);
+/* A damage crew's man's gestures at his work (Mend) in his own order (Seg.order); a hash of three numbers for the
+   port's named sequences (crew_life.c: a man's life, this order). */
+#define MEND_GESTURES_MAX 256
+int mend_next(unsigned order, int i, int prev, int n);
+unsigned mend_order(const Inst *in, const Role *ro);
+unsigned crew_hash(unsigned a, unsigned b, unsigned c);
 void pose_at(const Role *ro, const Seg *sg, float t, float *out);
 
 /* crew_frame.c: an instance's frame. */
@@ -718,6 +902,8 @@ void base_frame(const Inst *in, float when, float rows[9], float place[3]);
 /* The box's limits in the set's frame (lane-side edge, front and back ends) and the real car's front and back there
    (crew_bodies.c); a man's middle kept at least BOX_KEEP_M inside them (his body, his arms: keep_in_box). */
 int crew_box_limits(const Inst *in, float lim[3], float car_ends[2]);
+int crew_others_ahead(const Inst *in, float front, float lim0, float pts[CREW_OTHERS][8][2]);
+float crew_footprint_near(const float pts[8][2], float x0, float x1);
 /* A point's distance to the segment from a to b (crew_jobs.c). */
 float seg_point_dist(const float a[3], const float b[3], const float p[3]);
 #define BOX_KEEP_M 0.30f
@@ -752,6 +938,8 @@ float once_end(const Role *ro, int step, float a, float rate);
 int seg_back(Seg *s, int n, const Role *ro, float b0);
 float home_at(const Inst *in, const Role *ro, float last, float L);
 float crew_left_at(const Inst *in);
+/* A two-wheel man out of the garage only at his turn this stop: OutAtTurn, or RepairOutAtTurn in a repair. */
+int crew_out_turn(const Inst *in, const Role *ro);
 /* When the first of the wheel men crossing ahead of the car on their way out leaves the garage (INF: none). */
 float crew_crossers_out(const Inst *in);
 float crew_far_clear(const Inst *in);
@@ -770,7 +958,7 @@ int jobs_segments(const Inst *in, const Role *ro, Seg *s, int n, float out_end, 
    his first walk to the car's end starts (never before the call), and his work; with nothing to do, in the garage. */
 int jobs_body_segments(const Inst *in, const Role *ro, int role, Seg *s, float L);
 float jobs_corner_clear(const Inst *in, int w);
-float jobs_lift_ready(const Set *S, const CrewStop *s, int mode, float p);
+float jobs_lift_ready(const Set *S, unsigned roles, const CrewStop *s, int mode, float p);
 float jobs_repair_need(const Set *S, const CrewStop *s, int mode, float p);
 int jobs_anchor(const Inst *in, const Role *ro, int anchor, const float hub[4][3], float a_ref[3], float a_real[3]);
 void jobs_view(Inst *in);
@@ -792,12 +980,36 @@ void checks_report(Inst *in, int slot, int ended);
    load its bones and each role's tools' boxes (a mesh of its own: prop, one of its Props). */
 extern const char *const k_body_bones[BODY_BONES];
 void bodies_man(Inst *in, int r, Man *m);
+/* Port tool (the men's sheets: crew.c crew_test_view_body): how deep segment a-b, r thick, goes into man m's parts as
+   last measured (> 0: into), the arm of his hand hand (0 left, 1 right) left out (-1 none); -1e9 without his parts. */
+float bodies_line_into(const Man *m, const float a[3], const float b[3], float r, int hand);
 void bodies_frame(Inst *in, int slot, Seg segs[][SEGS], const int *nseg);
 void bodies_report(Inst *in, int slot);
 struct cgltf_data;
 struct cgltf_node;
 void bodies_load(const struct cgltf_data *d, int role, int prop, const struct cgltf_node *nd);
 void bodies_bones(const struct cgltf_data *d);
+/* crew_hold.c: what the men's hands hold. The set's [Set] FistL=, FistR= and a role's HoldL=, HoldR= read; the things'
+   nodes found in the model; a man's hands on what they hold as he is posed (crew.c man_pose, after his jobs' reach)
+   and on the wheels and pieces once they are drawn (crew_jobs.c jobs_frame); the stop's report (port tool, journal);
+   the test word "crewholdoff" (the hands left as the clips have them: the measure alone). */
+void hold_line(Role *ro, int hand, const char *val);
+void hold_nodes(const struct cgltf_data *d, Role *ro, const char *set);
+void hold_free(Role *ro);
+void hold_pose(Inst *in, const Role *ro, int r, Man *m, const Seg *seg, int cur, float w, int slot);
+void crew_hold_frame(Inst *in, int slot);
+void hold_report(const Inst *in, int slot);
+extern int g_hold_off;
+const char *step_name(int s);
+/* crew_jobs.c: an arm's reach on its frames kept apart (crew_hold.c), each node's place under a top again from its own
+   pose (g_local), whether a node is under another; crew_frame.c: a wheel's node frame from its drawn place (the
+   inverse of wheel_frame), the frame of an end's piece node on the car as it is drawn */
+void arm_reach(const int arm[3], const float delta[3]);
+int arm_solve(float *U, float *F, float *H, const float hips[3], const float delta[3]);
+void under_place(int top);
+int node_under(int n, int top);
+void wheel_node_of(const Inst *in, int w, const float place[16], float out[16]);
+
 /* crew_feet.c: each car's motion (once a frame, its crew's update), each man's step out of a moving car's way (his
    place's move, the set's frame, added to his anchor's at the frame's clock), his feet kept where they came down, and
    the stop's report of those steps (journal). */

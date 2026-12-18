@@ -101,13 +101,14 @@ static int tex_skip(int keep) {
     return keep ? 0 : g_track_tex_skip + g_tex_auto;
 }
 
-/* The files a base map is looked for in, in order: <base>NN.<ext> for a frame, then <base>.<ext>, with the name's
-   own extension first, then .dds, .tga, .bmp. Returns the next one, 0 at the end. */
+/* The files a base map is looked for in, in order: <base>NN.<ext> for a frame (two digits at least, as the game names
+   an animated stage's images: 100 and up with three), then <base>.<ext>, with the name's own extension first, then
+   .dds, .tga, .bmp. Returns the next one, 0 at the end. */
 int base_file(const char *name, int frame, int step, char *file, size_t cap) {
     char exts[4][8] = {"", ".dds", ".tga", ".bmp"};
     char base[64];
     char *dot;
-    int first = (frame >= 0 && frame < 100) ? 0 : 1, pass = first + step / 4, t = step % 4;
+    int first = frame >= 0 ? 0 : 1, pass = first + step / 4, t = step % 4;
     if (pass >= 2) return 0;
     str_copy(base, sizeof(base), name);
     dot = strrchr(base, '.');
@@ -240,10 +241,10 @@ unsigned texture_for(const char *name, int frame) {
     g_tex[g_tex_count] = 0;
     if (g_survey.on) {
         /* An animated map's frame: "<base>NN.<ext>" first (base_file), kept as "NN:name". */
-        char fn[72];
-        if (frame >= 0 && frame < 100) snprintf(fn, sizeof(fn), "%02d:%s", frame, name);
+        char fn[80];
+        if (frame >= 0) snprintf(fn, sizeof(fn), "%02d:%s", frame, name);
         else str_copy(fn, sizeof(fn), name);
-        sv_tex(frame >= 0 && frame < 100 ? 'a' : 'b', fn);
+        sv_tex(frame >= 0 ? 'a' : 'b', fn);
     }
     if (g_tex_defer && g_tex_req) {
         TexReq *q = &g_tex_req[g_tex_count];
@@ -434,7 +435,7 @@ static void tex_each(void (*fn)(unsigned *slot)) {
         fn(&g_batches[i].sig_tex[1]);
     }
     for (i = 0; i < g_banim_n; i++) {
-        for (k = 0; k < 16; k++) fn(&g_banim[i].tex[k]);
+        for (k = 0; k < g_banim[i].tex_n; k++) fn(&g_banim[i].tex[k]);
     }
 }
 
@@ -495,39 +496,108 @@ void lamps_prepare(MeshReq *reqs, int count) {
     }
 }
 
-/* A material whose base stage plays by itself (modes 1 to 4), or any animated material of a steward's lamp. */
-int anim_material(const GmtMaterial *m, const MeshReq *req) {
-    const GmtStage *st = m->base >= 0 && m->base < m->stage_count ? &m->stages[m->base] : 0;
-    if (m->frames < 2 || m->seq_count < 1) return 0;
-    return req->lamp || (st && texanim_moves(st->anim_type));
+static const GmtStage *material_base_stage(const GmtMaterial *m) {
+    return m->base >= 0 && m->base < m->stage_count ? &m->stages[m->base] : 0;
 }
 
-/* The animation of a batch, as a primitive starts in the game: playing from entry 0; a lamp's stopped at image 0. The
-   textures of its files are those of the scene. */
-void banim_make(Batch *b, const GmtMaterial *m, const MeshReq *req) {
-    const GmtStage *st = m->base >= 0 && m->base < m->stage_count ? &m->stages[m->base] : 0;
-    BAnim *ba;
-    int f, n;
-    if (g_banim_n >= g_banim_cap) {
-        int cap = g_banim_cap ? g_banim_cap * 2 : 64;
-        BAnim *grown = realloc(g_banim, (size_t)cap * sizeof(BAnim));
-        if (!grown) return;
-        g_banim = grown;
-        g_banim_cap = cap;
+int anim_material(const GmtMaterial *m, const MeshReq *req) {
+    const GmtStage *st = material_base_stage(m);
+    if (m->frames < 2 || m->seq_count < 1) return 0;
+    return (req && req->lamp) || (st && texanim_moves(st->anim_type));
+}
+
+/* Image frame of a stage's map (<base>NN, frame -1 the map itself), with the stage's own mips, reduction and colour
+   keys: the game creates every image of an animated stage with its stage's settings. */
+static unsigned stage_image(const GmtStage *g, int frame) {
+    unsigned tex;
+    g_tex_mips = stage_mip_mode(g);
+    g_tex_keep = (g->flags & GMT_STAGE_NO_REDUCE) != 0;
+    g_tex_sflags = g->flags;
+    g_tex_skey = image_stage_key(g->flags, g->type, g->key);
+    tex = texture_for(g->texture, frame);
+    g_tex_mips = 0;
+    g_tex_keep = 0;
+    g_tex_sflags = 0;
+    g_tex_skey = 0;
+    return tex;
+}
+
+unsigned *banim_images(const GmtMaterial *m, int *n) {
+    const GmtStage *st = material_base_stage(m);
+    unsigned *images = m->frames > 0 ? calloc((size_t)m->frames, sizeof(unsigned)) : 0;
+    int f;
+    *n = images ? m->frames : 0;
+    for (f = 0; f < *n; f++) images[f] = st ? stage_image(st, f) : texture_for(m->texture, f);
+    return images;
+}
+
+/* The places of g_banim the freed seen regions gave back. */
+static int g_banim_given;
+
+/* A free place in g_banim (one given back, else a new one), 0 without memory. */
+static BAnim *banim_place(int *at) {
+    int i = g_banim_n;
+    if (g_banim_given > 0) {
+        for (i = 0; i < g_banim_n && g_banim[i].used; i++) {
+        }
     }
-    ba = &g_banim[g_banim_n];
+    if (i < g_banim_n) {
+        g_banim_given--;
+    } else {
+        if (!LIST_ROOM(g_banim, g_banim_cap, g_banim_n + 1)) return 0;
+        g_banim_n++;
+    }
+    *at = i;
+    return &g_banim[i];
+}
+
+/* As a primitive starts in the game: playing from entry 0; a lamp's stopped at image 0. */
+void banim_take(Batch *b, const GmtMaterial *m, const unsigned *images, int n, const MeshReq *req) {
+    const GmtStage *st = material_base_stage(m);
+    BAnim *ba;
+    int at, f;
+    unsigned *own = n > 0 ? malloc((size_t)n * sizeof(unsigned)) : 0;
+    if (!own || !(ba = banim_place(&at))) {
+        free(own);
+        return;
+    }
     memset(ba, 0, sizeof(*ba));
+    ba->used = 1;
+    memcpy(own, images, (size_t)n * sizeof(unsigned));
+    ba->tex = own;
+    ba->tex_n = n;
     texanim_init(&ba->a, texanim_clock(m->name, st ? st->anim_rate : 0.0f), st ? st->anim_type : 0, m->seq, m->seq_count);
-    n = m->frames < 16 ? m->frames : 16;
-    for (f = 0; f < n; f++) ba->tex[f] = texture_for(m->texture, f);
-    ba->lamp = req->lamp;
+    ba->lamp = req ? req->lamp : 0;
     if (ba->lamp) {
         texanim_stop(&ba->a);
         texanim_image(&ba->a, 0);
     }
-    b->anim = ++g_banim_n;
+    b->anim = at + 1;
     f = texanim_file(&ba->a);
-    b->tex = f < 16 && ba->tex[f] ? ba->tex[f] : ba->tex[0];
+    b->tex = f < n && ba->tex[f] ? ba->tex[f] : ba->tex[0];
+}
+
+void banim_make(Batch *b, const GmtMaterial *m, const MeshReq *req) {
+    int n;
+    unsigned *images = banim_images(m, &n);
+    if (images) banim_take(b, m, images, n, req);
+    free(images);
+}
+
+void banim_free(int anim) {
+    BAnim *ba = anim > 0 && anim <= g_banim_n ? &g_banim[anim - 1] : 0;
+    if (!ba || !ba->used) return;
+    free(ba->tex);
+    memset(ba, 0, sizeof(*ba));
+    g_banim_given++;
+}
+
+void banim_free_all(void) {
+    int i;
+    for (i = 0; i < g_banim_n; i++) free(g_banim[i].tex);
+    free(g_banim);
+    g_banim = 0;
+    g_banim_n = g_banim_cap = g_banim_given = 0;
 }
 
 /* ~Wet Mirror View (port.h PORT_WET_MIRROR_VIEW; track_wet_view): the wet ground's own view being drawn (1), and what
@@ -538,16 +608,17 @@ int g_wet_view;
 WetView g_wv;
 
 /* The batch is drawn in a view: its animation steps when its clock is due, and the map follows. 0 when mode 4 has
-   switched its instance off. The wet ground's own view (~Wet Mirror View, not the game's) reads the map without
-   stepping it: the main view drawn after it steps it as without it. */
+   switched its instance off. The wet ground's own view (~Wet Mirror View) and the sun's cascades (~Dynamic Shadows,
+   g_lot_pick), the port's passes and not the game's views, read the map without stepping it: the views drawn after
+   them step it as without them (with the cascades' steps, the maps played some five times too fast). */
 int banim_drawn(Batch *b) {
     BAnim *ba = &g_banim[b->anim - 1];
     int f;
     g_banim_drawn++;
-    if (!g_wet_view && texanim_drawn(&ba->a)) g_banim_steps++;
+    if (!g_wet_view && !g_lot_pick && texanim_drawn(&ba->a)) g_banim_steps++;
     if (ba->a.off) return 0;
     f = texanim_file(&ba->a);
-    if (f < 16 && ba->tex[f]) b->tex = ba->tex[f];
+    if (f < ba->tex_n && ba->tex[f]) b->tex = ba->tex[f];
     return 1;
 }
 
@@ -567,13 +638,11 @@ void lamps_apply(void) {
             texanim_image(&ba->a, want);
         }
     }
-    for (j = 0; j < g_batch_count; j++) {
-        Batch *b = &g_batches[j];
-        if (b->anim && g_banim[b->anim - 1].lamp) {
-            BAnim *ba = &g_banim[b->anim - 1];
-            int f = texanim_file(&ba->a);
-            if (f < 16 && ba->tex[f]) b->tex = ba->tex[f];
-        }
+    for (j = 0; j < g_lamp_lot_n; j++) {
+        Batch *b = &g_batches[g_lamp_lot[j]];
+        BAnim *ba = &g_banim[b->anim - 1];
+        int f = texanim_file(&ba->a);
+        if (f < ba->tex_n && ba->tex[f]) b->tex = ba->tex[f];
     }
 }
 
@@ -604,11 +673,12 @@ void track_set_scoreboard(unsigned tex) {
 }
 
 void track_anim_note(char *out, size_t cap) {
-    int clocks = 0, due = 0, lamps_on = 0, i;
+    int clocks = 0, due = 0, lamps_on = 0, batches = 0, i;
     unsigned steps = 0;
     texanim_counts(&clocks, &due, &steps);
     for (i = 0; i < g_lamp_n; i++) lamps_on += g_lamp[i].applied != 0;
-    snprintf(out, cap, "track anim: %d animated batches, %d clocks (%d due), %u draws %u steps; lamps %d (%d lit; caution %d, pit entry %d)", g_banim_n,
+    for (i = 0; i < g_banim_n; i++) batches += g_banim[i].used;
+    snprintf(out, cap, "track anim: %d animated batches, %d clocks (%d due), %u draws %u steps; lamps %d (%d lit; caution %d, pit entry %d)", batches,
              clocks, due, g_banim_drawn, g_banim_steps, g_lamp_n, lamps_on, g_lamp_want[0], g_lamp_want[1]);
     g_banim_drawn = g_banim_steps = 0;
 }
@@ -797,8 +867,9 @@ static int mat_wet_note(int i, const GmtMaterial *m, const RMat *r) {
     return i;
 }
 
-/* The scene material of a GMT material: resolved once per distinct material (states, program, textures). */
-int mat_for(const GmtMaterial *m) {
+/* The scene material of a GMT material: resolved once per distinct material (states, program, textures) and depth
+   push (~Depth Push: the same GMT material drawn with and without it is two scene materials). */
+int mat_for(const GmtMaterial *m, float depth_push) {
     TMat t;
     int s, i, programs;
     GmtMaterial wc;
@@ -808,7 +879,8 @@ int mat_for(const GmtMaterial *m) {
     /* PBOXnn takes its team's logo from the same archive (spec_mods_seuls 9). */
     else if (logo_material(m, &wc)) m = &wc;
     memset(&t, 0, sizeof(t));
-    shader_resolve(m, &t.r);
+    t.depth_push = depth_push;
+    shader_resolve(m, SHADER_TRACK, &t.r);
     programs = t.r.prog >= 0;
     for (s = 0; s < RS_COUNT; s++) {
         const GmtStage *g;
@@ -832,27 +904,22 @@ int mat_for(const GmtMaterial *m) {
             t.tex[s] = stage_tex_for(g->texture, stage_mip_mode(g), (g->flags & GMT_STAGE_NO_REDUCE) != 0, g->flags,
                                      image_stage_key(g->flags, g->type, g->key));
         } else {
-            g_tex_mips = stage_mip_mode(g);
-            g_tex_keep = (g->flags & GMT_STAGE_NO_REDUCE) != 0;
-            g_tex_sflags = g->flags;
-            g_tex_skey = image_stage_key(g->flags, g->type, g->key);
-            t.tex[s] = texture_for(g->texture, g->frames > 1 ? g->rest_frame : -1);
+            t.tex[s] = stage_image(g, g->frames > 1 ? g->rest_frame : -1);
             if ((s == RS_T0 || s == RS_T1) && g->frames > 1) {
+                /* The sky's images by the hour (track_tod.c sky_frame): its first 8 files and 16 entries. */
                 int k = s - RS_T0, f;
                 t.frame_n[k] = (uint8_t)(g->frames < 8 ? g->frames : 8);
-                for (f = 0; f < t.frame_n[k]; f++) t.frames[k][f] = texture_for(g->texture, f);
+                for (f = 0; f < t.frame_n[k]; f++) t.frames[k][f] = stage_image(g, f);
                 t.seq_n[k] = (uint8_t)(g->seq_count < 16 ? g->seq_count : 16);
-                memcpy(t.seq[k], g->seq, t.seq_n[k]);
+                for (f = 0; f < t.seq_n[k]; f++) t.seq[k][f] = (uint8_t)g->seq[f];
             }
-            g_tex_mips = 0;
-            g_tex_keep = 0;
-            g_tex_sflags = 0;
-            g_tex_skey = 0;
         }
     }
     t.base_uv = t.r.stage[RS_T0] >= 0 ? m->stages[t.r.stage[RS_T0]].index : 0;
     t.mirror = t.r.stage[RS_T0] >= 0 && t.r.stage[RS_T0] < m->stage_count && cockpit_mirror_stage(&m->stages[t.r.stage[RS_T0]]);
     if (t.base_uv < 0 || t.base_uv >= t.r.uv_sets) t.base_uv = 0;
+    /* A NIGHT_ material made after the session's switch (a region read while driving) takes the current state */
+    night_material_state(&t.r);
     for (i = 0; i < g_mat_count; i++) {
         if (memcmp(&g_mats[i], &t, sizeof(t)) == 0) {
             sky_cloud_note(i);

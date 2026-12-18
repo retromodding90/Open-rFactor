@@ -41,10 +41,14 @@ typedef struct PerfT {
     unsigned ver;             /* port: a new number at each build (the corner speed cache, cv_cached) */
     float pw;                 /* maximum power over mass at the build, W/kg (the vehicle's +14332, phys_power_weight) */
     /* ~Slicks In The Wet (port.h): with a slick on a wet track the capacities' factor at each speed (perf_slick), from
-       the wheels' grips and the wetness the tables were built with (phys_ai_slick_tables); sw_on 0 otherwise */
+       the wheels' grips, the wetness the tables were built with (phys_ai_slick_tables) and the road's water then
+       (sw_x, phys_slick_water); sw_on 0 otherwise */
     int sw_on;
-    float sw_w, sw_g[4][4];
+    float sw_w, sw_x, sw_g[4][4];
     int sw_s[4];
+    /* ~AI Player Physics: built on the player's tyre (phys_ai_plans_player), its ground the player's (geo_grip) at the
+       wetness sw_w; 0 otherwise */
+    int pl;
 } PerfT;
 
 /* Port cache of plan_speed: the corner speed corner_v gave for a waypoint, with what it was computed from (the
@@ -288,12 +292,18 @@ typedef struct Bot {
        bit). */
     int trig, trig_met;
     double cross_t[TRIGGER_N];
-    /* The drawing's (spec_objets_etat 2, 3): each wheel's spin at its last tick, the image of its TREAD materials. */
+    /* The drawing's (spec_objets_etat 2, 3): each wheel's spin at its last tick, the image of its TREAD materials, its
+       mounted compound (~Compound Tyre Meshes, port.h). */
     float wspin[4];
-    int tread_img, tread_w[4];
+    int tread_img, tread_w[4], compound_w[4];
     /* Its discs' temperatures (its axle's, deg C), for their glow (spec_objets_etat 7). */
     float disc_t[4];
     void *car;
+    /* Its launch rpm's and clutch rate's draws, once at its placement (plant): a car made again when it changes hands
+       online keeps them (plant_shown, plant_taken). */
+    float launch_u, launch_nu;
+    /* The AI's plugin has it (ai_plugin_add, ai_plugin_remove): a car this machine's AI drives. */
+    unsigned char plugin_told;
     unsigned char up_code[8], up_has; /* a replayed car's own upgrade code (its entry's), up_has 0 for none */
     char name[48];
     char team_name[32];
@@ -712,8 +722,8 @@ typedef struct QueueLead {
     float s0;                   /* its lap distance when it was released, then when the caution's state 2 began */
     float a, v_prev;            /* speed change per second (the file law), speed at the last tick */
     float side_until;           /* lucky dog: the outside line until then */
-    float park[3], park_yaw;    /* [AUX] 1, its place in the pits */
-    int park_ok;
+    float park[3], park_yaw;    /* [AUX] 1, its place in the pits (the world's origin without it in the AIW) */
+    float stop[3], stop_yaw;    /* where it stops in the lane when it goes in, before it is put on its place */
 } QueueLead;
 #define PL_HUMAN (-1)
 
@@ -724,6 +734,7 @@ extern Bot *g_bot;
 extern Opp *g_opp;
 extern int g_count;
 extern int g_ai_no_player;
+extern int g_ai_full; /* ~AI Player Physics for this session (ai_set_full_physics) */
 extern int g_ro_head, g_ro_n;
 void bot_wipe(Bot *b);
 extern float g_ai_run;
@@ -846,7 +857,7 @@ extern float g_pl_ep;
 extern float g_pl_vprev[3];
 extern float g_pl_gacc[3];
 extern float g_pl_tok;
-extern float *g_kap[3], *g_kv[3], *g_glat[3], *g_gn[3], *g_glong[3], *g_grip;
+extern float *g_kap[3], *g_kv[3], *g_glat[3], *g_gn[3], *g_glong[3], *g_grip, *g_grip_pl[2];
 extern int *g_ctri;
 extern unsigned g_curv_serial;
 extern int g_curv_n;
@@ -878,6 +889,12 @@ void leave_slot(Bot *b);
 void pull_car(Bot *b);
 void capture(Bot *b);
 void plant(Bot *b);
+/* A car that changes hands online (docs/MULTIPLAYER.md, "The AI the server chooses"): plant_shown, one shown from now
+   on (another machine drives it), off the player's model onto the AI's object at its pose; plant_taken, the loaded
+   state of one this machine's AI takes over, made again on the player's model (1; 0 nothing changed: its PM gives no
+   car the model can run). */
+void plant_shown(Bot *b);
+int plant_taken(Bot *b);
 extern AiHooks g_hk;
 void form_check(Bot *b, int place, int field);
 void talent_player(Bot *b);
@@ -1082,6 +1099,7 @@ extern AiRemoteFn g_remote_fn;
 extern AiRemoteCrossFn g_remote_cross_fn;
 extern void (*g_sc_cross_hook)(int line, double crossing);
 void sc_remote_tick(Bot *b, float dt, double clock);
+void remote_driving(Bot *b, const AiRemote *r, float dt);
 void sc_lap_seam(Bot *b, float fx_was, int crossed);
 void form_track(float dt, double clock);
 int slot_approach(Bot *b, float *want);
@@ -1175,6 +1193,16 @@ void ai_tick(float dt, int release, float pit_vp, double clock_s, const float pl
 int ai_general_pass(float t_into_call);
 void test_fuel_step(float clock);
 
+/* ai_plugin.c: the AI's plugin point (docs/AI_PLUGIN.md). Without a plugin named in the profile, and when one cannot
+   be used, each of them does nothing. */
+void ai_plugin_start(void);
+void ai_plugin_end(void);
+void ai_plugin_add(Bot *b);
+void ai_plugin_remove(Bot *b);
+/* The AI's pass of a tick begins (ai_tick): the session's clock at the tick, which the snapshots of the steps run in
+   that pass take their session_time from (ai_plugin.c). */
+void ai_plugin_tick(double clock_s);
+
 /* ai_player.c: the player's car under the AI. */
 void pl_reset(Bot *b, int pit_state, int approach, const AiPlayerService *svc, double clock);
 void pl_sync(Bot *b, float clock);
@@ -1184,5 +1212,5 @@ void pl_prologue_offset(Bot *b);
    the WetLatLong the tables were built with (physics.h phys_slick_table_ratio, written once for the controller and the
    walks); 1 without a slick on a wet track. */
 static inline float perf_slick(const PerfT *pt, float v) {
-    return pt->sw_on ? phys_slick_table_ratio(pt->sw_w, pt->sw_g, pt->sw_s, v) : 1.0f;
+    return pt->sw_on ? phys_slick_table_ratio(pt->sw_w, pt->sw_x, pt->sw_g, pt->sw_s, v) : 1.0f;
 }

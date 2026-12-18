@@ -171,17 +171,32 @@ void jobs_view(Inst *in) {
             n += 1.0f;
         }
         if (n > 0) v3_scale(j->end_c[e], j->end_c[e], 1.0f / n);
-        else if (j->dents >> e & 1) memcpy(j->end_c[e], j->dent_mid[e], sizeof(j->end_c[e]));
-        if (n > 0 && !(j->dents >> e & 1)) j->end_c[e][2] = end_work_z(v, e, parts, j->end_c[e][2]);
+        /* (an end whose dents alone are mended: at their middle when it has no piece, or when the set has its own
+           place for them (DentsFront, DentsRear) and the drawing knows them; at its pieces' middle the rear's man of
+           a Group C car with an open tail pressed on the air behind its gearbox, the author's stop of 11 December
+           2026) */
+        if ((j->dents >> e & 1) && (n == 0 || (g_set.has_dents[e] && (j->dent_ends >> e & 1))))
+            memcpy(j->end_c[e], j->dent_mid[e], sizeof(j->end_c[e]));
+        else if (n > 0 && !(j->dents >> e & 1)) j->end_c[e][2] = end_work_z(v, e, parts, j->end_c[e][2]);
     }
+}
+
+/* Whether an old piece's man mends his end's dents alone this stop (no piece of it to replace, its dents mended: his
+   set has the steps for it). */
+static int dents_alone(const Inst *in, const Role *ro) {
+    return !ro->job && ((in->job.dents >> ro->piece_end) & 1) && ro->nclip[S_MEND] && ro->nclip[S_HOME];
+}
+
+/* His walk out to them: DentsGo, or his Go (his piece's fasteners undone) in a set made before it. */
+static int dents_go_step(const Role *ro) {
+    return ro->nclip[S_DENTS_GO] ? S_DENTS_GO : S_GO;
 }
 
 /* Whether a man of the GT set's own works this stop: the windscreen man and the air-jack man at every service, the
    damage crew of an end when the repair has pieces of it, the corner men when it mends the suspension. */
 int jobs_role_on(const Inst *in, const Role *ro) {
     if (ro->kind == K_BODY)
-        return ((in->job.ends >> ro->piece_end) & 1) || (!ro->job && ((in->job.dents >> ro->piece_end) & 1) &&
-                                                         ro->nclip[S_MEND] && ro->nclip[S_HOME]);
+        return ((in->job.ends >> ro->piece_end) & 1) || dents_alone(in, ro);
     if (ro->kind == K_CORNER) return in->job.susp_job;
     /* (the windscreen man only on a windscreen measured beyond doubt: none, he stays in the garage rather than wipe the
        wrong place, a Group C car's roof) */
@@ -220,8 +235,9 @@ int jobs_glass_at(const CrewView *v, const float w[3], float *x, float *u, float
 
 /* A role's place on the real car for the GT set's anchors (crew_frame.c anchor_delta): beside the body by the
    windscreen's low corner on the man's side (Screen), the air jack's coupling at the car's back (Jack), the middle of
-   the pieces of his end a damage crew's man replaces (Front, Rear); a_ref the clips' place, a_real the real car's, the
-   set's frame. 0: not one of them (or the car's measure unknown: the set's own anchors). */
+   the pieces of his end a damage crew's man replaces or whose dents he works on (Front, Rear: jobs_view's end_c; the
+   set's own place for the dents, DentsFront or DentsRear, at their middle); a_ref the clips' place, a_real the real
+   car's, the set's frame. 0: not one of them (or the car's measure unknown: the set's own anchors). */
 int jobs_anchor(const Inst *in, const Role *ro, int anchor, const float hub[4][3], float a_ref[3], float a_real[3]) {
     const CrewView *v = &in->v;
     if (anchor == A_SCREEN && g_set.has_screen && v->scr_ok) {
@@ -257,9 +273,20 @@ int jobs_anchor(const Inst *in, const Role *ro, int anchor, const float hub[4][3
         return 1;
     }
     if (ro->kind == K_BODY && (anchor == A_FRONT || anchor == A_REAR) && g_set.has_piece[ro->piece_end] &&
-        ((in->job.ends >> ro->piece_end) & 1)) {
-        memcpy(a_ref, g_set.piece_c[ro->piece_end], 3 * sizeof(float));
+        (((in->job.ends | in->job.dents) >> ro->piece_end) & 1)) {
+        /* (an end mended with no piece to replace: where the set's old piece's man mends its dents, if it says) */
+        int dents = ((in->job.dents >> ro->piece_end) & 1) && g_set.has_dents[ro->piece_end];
+        memcpy(a_ref, dents ? g_set.dents_c[ro->piece_end] : g_set.piece_c[ro->piece_end], 3 * sizeof(float));
         model_to_set(in, hub, in->job.end_c[ro->piece_end], a_real);
+        if (dents && ro->piece_end == 1 && g_set.has_back && v->back_ok) {
+            /* (the rear's dents: never farther in from the real car's back than the set's are from its car's, his
+               place behind it kept; an open-wheeler's dents by its engine, before (the coordinator's review of 14
+               December 2026), had its rear wing, behind and over them, through him as he got up) */
+            float back[3] = {0, 0, 0}, b[3];
+            back[2] = v->back_rel;
+            model_to_set(in, hub, back, b);
+            a_real[2] = minf(a_real[2], b[2] + (g_set.dents_c[1][2] - g_set.back));
+        }
         return 1;
     }
     return 0;
@@ -642,7 +669,10 @@ static void body_at(const Set *S, BodyTimes *bt, float old_ready, float new_read
     bt->rate = r;
     if (bt->removal) {
         bt->go = clear_of_walks(jw, maxf(T, old_ready), moment_s(S, o, S_GO, o->reach_at) / r, walks_crossed(o));
-        bt->take = bt->go + clip_dur_s(S, o, S_GO) / r;
+        /* (his way into the garage with it clear of the others' that cross it: its fasteners undone, he waits at the
+           car's end while they go by, a far wheel man home round the nose) */
+        bt->take = clear_of_walks(jw, bt->go + clip_dur_s(S, o, S_GO) / r, moment_s(S, o, S_PLUG, o->laid_at) / r,
+                                  walks_crossed(o));
         bt->take_end = bt->take + d_take / r;
         bt->fit_go = maxf(new_ready, maxf(T, bt->take + (clear - lift) / r));
     } else {
@@ -852,22 +882,32 @@ static int body_new_round(const Role *ro, Seg *s, int n, const BodyTimes *bt, co
     return seg_add(s, n, ro, S_UNPLUG, bt->u_new, *u1, bt->rate);
 }
 
-/* A man's Mend (a loop of his work on the car) from a to at most b, in whole clips of it (never cut in the middle of
-   a gesture: the loop's clips start and end where he stands); its end (a when not one clip fits). */
-static int mend_add(Seg *s, int n, const Role *ro, float a, float b, float *end) {
-    float t = a;
-    int k = 0;
+/* A damage crew's man's work on the car from a, up by b at the latest: down at it once (MendIn), his gestures there in
+   his own order (Mend, Seg.order: crew_steps.c mend_next; each starts and ends where he works, whole, never cut), as
+   many as fit with his way up after them (MendUp), up once; *end when he is up (a when not one gesture fits). The
+   author (11 December 2026): before, a round of it stood up and went down again, the same gesture over and over. */
+static int mend_add(const Inst *in, Seg *s, int n, const Role *ro, float a, float b, float *end) {
+    float din = once_end(ro, S_MEND_IN, 0.0f, 1.0f), dup = once_end(ro, S_MEND_UP, 0.0f, 1.0f), t = a + din;
+    unsigned order = mend_order(in, ro);
+    int k = 0, c = 0, n0;
     *end = a;
     if (!ro->nclip[S_MEND]) return n;
     for (;;) {
-        float d = g_set.clips[ro->clip[S_MEND][k % ro->nclip[S_MEND]]].dur;
-        if (!(d > 0) || t + d > b) break;
+        float d;
+        c = mend_next(order, k, c, ro->nclip[S_MEND]);
+        d = g_set.clips[ro->clip[S_MEND][c]].dur;
+        if (!(d > 0) || t + d + dup > b) break;
         t += d;
         k++;
     }
     if (!k) return n;
-    *end = t;
-    return seg_add(s, n, ro, S_MEND, a, t, 1.0f);
+    n = seg_add(s, n, ro, S_MEND_IN, a, a + din, 1.0f);
+    n0 = n;
+    n = seg_add(s, n, ro, S_MEND, a + din, t, 1.0f);
+    if (n > n0) s[n0].order = order;
+    n = seg_add(s, n, ro, S_MEND_UP, t, t + dup, 1.0f);
+    *end = t + dup;
+    return n;
 }
 
 /* A new piece's man's work on it once his last round has fitted it, through the rest of a long repair (Mend from u1):
@@ -879,7 +919,7 @@ static int body_mend(const Inst *in, const Role *ro, Seg *s, int n, float *u1, f
     if (!ro->job || !ro->nclip[S_MEND]) return n;
     b = R - BODY_HOME_MARGIN_S - (ro->piece_end ? 0.0f : clip_dur(ro, S_BACK));
     if (!(b > maxf(*u1, *home))) return n;
-    n = mend_add(s, n, ro, *u1, b, &m1);
+    n = mend_add(in, s, n, ro, *u1, b, &m1);
     if (m1 > *u1) {
         n = seg_add(s, n, ro, S_DONE, m1, b, 1.0f);
         *u1 = maxf(m1, b);
@@ -889,24 +929,32 @@ static int body_mend(const Inst *in, const Role *ro, Seg *s, int n, float *u1, f
 }
 
 /* An old piece's man's steps on a repair of his end's dents alone (JobStop.dents): out to the car's end as the service
-   starts (Go: his fasteners undone; his walk clear of the others' that cross it, as a round's: the men crossing ahead
-   of the car for the front's, the air-jack man's for the rear's), his work there (Mend) until he must walk home (Home)
-   to be there by the release less the men's margin, then gone in the garage. His Go's start, his way out over by
-   out_end. */
+   starts (DentsGo: nothing to undo, no tool drawn for it; his walk clear of the others' that cross it, as a round's:
+   the men crossing ahead of the car for the front's, the air-jack man's for the rear's), his work there (Mend) until
+   he must walk home (Home) to be there by the release less the men's margin, then gone in the garage. His walk's
+   start, his way out over by out_end. Before (the coordinator's review of 12 December 2026): he played his Go there,
+   the drill drawn and his piece's fasteners undone in the air where the clips' rear wing is, a Group C car's open tail
+   having none, then put back unused. */
 static float dents_go(const Inst *in, const Role *ro, float out_end) {
     Walks w;
     if (ro->piece_end) jack_walks(in, &w);
     else front_walks(in, &w);
-    return clear_of_walks(&w, maxf(out_end, in->v.t0), clip_dur(ro, S_GO), walks_crossed(ro));
+    return clear_of_walks(&w, maxf(out_end, in->v.t0), clip_dur(ro, dents_go_step(ro)), walks_crossed(ro));
 }
 
 static int body_dents(const Inst *in, const Role *ro, Seg *s, int n, float out_end) {
-    float R = in->v.release, go = dents_go(in, ro, out_end), g1 = once_end(ro, S_GO, go, 1.0f), m1;
-    float b = R - BODY_HOME_MARGIN_S - clip_dur(ro, S_HOME);
+    int go_step = dents_go_step(ro);
+    float R = in->v.release, go = dents_go(in, ro, out_end), g1 = once_end(ro, go_step, go, 1.0f), m1;
+    float b = R - BODY_HOME_MARGIN_S - clip_dur(ro, S_HOME), up = once_end(ro, S_MEND_UP, g1, 1.0f);
     n = seg_add(s, n, ro, S_READY, out_end, go, 1.0f);
-    if (!(b > g1)) return seg_back(s, n, ro, maxf(R + 0.5f, go));
-    n = seg_add(s, n, ro, S_GO, go, g1, 1.0f);
-    n = mend_add(s, n, ro, g1, b, &m1);
+    if (!(b > up)) return seg_back(s, n, ro, maxf(R + 0.5f, go));
+    n = seg_add(s, n, ro, go_step, go, g1, 1.0f);
+    n = mend_add(in, s, n, ro, g1, b, &m1);
+    if (!(m1 > g1)) {
+        /* (no gesture fits: up from where he came to, then home) */
+        n = seg_add(s, n, ro, S_MEND_UP, g1, up, 1.0f);
+        m1 = up;
+    }
     n = seg_add(s, n, ro, S_HOME, m1, once_end(ro, S_HOME, m1, 1.0f), 1.0f);
     return seg_add(s, n, ro, S_END, once_end(ro, S_HOME, m1, 1.0f), INF, 1.0f);
 }
@@ -961,8 +1009,7 @@ static float body_first_walk(const Inst *in, const Role *ro, float out_end) {
     int rounds[2], e = ro->piece_end;
     body_plan(in, all, rounds);
     if (rounds[e]) return ro->job ? all[e][0].fit_go : all[e][0].go;
-    if (!ro->job && ((in->job.dents >> e) & 1) && ro->nclip[S_MEND] && ro->nclip[S_HOME])
-        return dents_go(in, ro, out_end);
+    if (dents_alone(in, ro)) return dents_go(in, ro, out_end);
     return INF;
 }
 
@@ -990,15 +1037,15 @@ int jobs_segments(const Inst *in, const Role *ro, Seg *s, int n, float out_end, 
 /* ~Pit Crew Sets The Minimum Stop (crew_steps.c crew_min_stop): the air-jack man's lance in at the earliest (his walk
    to the car's back from the service's start or his arrival, at the set's pace) and, when the repair mends the
    suspension, each corner man's work done (one round of it) and his wheel's gun man come to it once he is clear of
-   it (the two never in one place); -INF without them. */
-float jobs_lift_ready(const Set *S, const CrewStop *s, int mode, float p) {
+   it (the two never in one place); -INF without them. Only set S's roles in roles (bit per role: a set's lent men). */
+float jobs_lift_ready(const Set *S, unsigned roles, const CrewStop *s, int mode, float p) {
     float ready = -INF;
     int r, w, tyres = 0;
     for (w = 0; w < 4; w++) tyres |= s->down[w] > s->up[w];
     for (r = 0; r < S->nroles && tyres; r++) {
         const Role *ro = &S->role[r];
         float call = s->call >= 0 ? s->call : s->t0 - 100.0f, out_end, at, d;
-        if (!role_in_stop(ro, s->stopgo, mode)) continue;
+        if (!((roles >> r) & 1u) || !role_in_stop(ro, s->stopgo, mode)) continue;
         out_end = call + STAGGER * (float)r + clip_dur_s(S, ro, S_OUT);
         if (ro->kind == K_CORNER && s->susp_job) {
             /* (his work, one round of it at least, then away and clear of his wheel before its gun man comes to it) */
@@ -1067,7 +1114,7 @@ static void frame_turn(float *F, const float m[9], const float o[3]) {
 }
 
 /* Whether node n is under node top (not top itself). */
-static int node_under(int n, int top) {
+int node_under(int n, int top) {
     for (n = g_set.node[n].parent; n >= 0; n = g_set.node[n].parent) {
         if (n == top) return 1;
     }
@@ -1091,15 +1138,26 @@ static float limb_span(float a, float b, float bend) {
     return sqrtf(maxf(a * a + b * b + 2.0f * a * b * cosf(bend), 0.0f));
 }
 
-/* A limb (upper arm, forearm, hand; or thigh, shin, foot: g_world's frames, the man's data frame) moved by a two-bone
-   reach so that its end moves by delta, the end's own turn kept: its middle joint (elbow, knee) on the side its clip
-   bends it, or towards pole (out and down for an elbow, forward for a knee) when the clip holds it about straight; its
-   bend a hinge's only (the top bone turned with its hinge, the lower one about that hinge: no twist at the joint) and
-   within REACH_BEND_MIN to bend_max (the joint's range: the manual, "The GT set's windscreen, air jack and damage
-   crews", the men's anatomy); a target out of that reach stops the end short on the line to it (the callers bend his
-   trunk first: reach_lean). Then every node under the end (and the limb's top's others) placed again on it. */
-void limb_reach(const int limb[3], const float delta[3], const float pole[3], float bend_max) {
-    float *U = g_world + limb[0] * 16, *F = g_world + limb[1] * 16, *H = g_world + limb[2] * 16;
+/* Every node under top (not top itself) placed again on its parent's frame from its own pose (g_local). */
+void under_place(int top) {
+    int i;
+    for (i = 0; i < g_set.nodes; i++) {
+        int nd = g_set.order[i];
+        float L[16];
+        if (nd < 0 || !node_under(nd, top)) continue;
+        m_trs(L, g_local + nd * 10, g_local + nd * 10 + 3, g_local + nd * 10 + 7);
+        m_mul(g_world + nd * 16, g_world + g_set.node[nd].parent * 16, L);
+    }
+}
+
+/* A limb's three frames (U its top bone, F its middle, H its end: upper arm, forearm, hand; or thigh, shin, foot; the
+   man's data frame, column-major) moved by a two-bone reach so that its end moves by delta, the end's own turn kept:
+   its middle joint (elbow, knee) on the side its clip bends it, or towards pole (out and down for an elbow, forward
+   for a knee) when the clip holds it about straight; its bend a hinge's only (the top bone turned with its hinge, the
+   lower one about that hinge: no twist at the joint) and within REACH_BEND_MIN to bend_max (the joint's range: the
+   manual, "The GT set's windscreen, air jack and damage crews", the men's anatomy); a target out of that reach stops
+   the end short on the line to it (the callers bend his trunk first: reach_lean). Returns 0 when it cannot move. */
+static int limb_solve(float *U, float *F, float *H, const float delta[3], const float pole[3], float bend_max) {
     float S[3], x0[3], f0[3], u[3], side[3], n0[3], n1[3], x1[3], f1[3], e1[3], w1[3], m[9], hrot[12], a, b, d, ca;
     int i;
     v3_copy(S, U + 12);
@@ -1110,7 +1168,7 @@ void limb_reach(const int limb[3], const float delta[3], const float pole[3], fl
     a = v3_unit(x0, 1e-9f);
     b = v3_len(f0);
     d = v3_unit(u, 1e-9f);
-    if (a < 1e-4f || b < 1e-4f || d < 1e-4f) return;
+    if (a < 1e-4f || b < 1e-4f || d < 1e-4f) return 0;
     d = clampf(d, limb_span(a, b, bend_max), limb_span(a, b, REACH_BEND_MIN));
     /* the joint's side and its hinge now: the clip's bend, or pole's for a limb about straight */
     v3_cross(n0, x0, f0);
@@ -1121,9 +1179,9 @@ void limb_reach(const int limb[3], const float delta[3], const float pole[3], fl
         v3_mad(n0, side, x0, -v3_dot(side, x0));
         v3_cross(n0, x0, n0);
     }
-    if (!v3_made_unit(n0, 1e-9f)) return;
+    if (!v3_made_unit(n0, 1e-9f)) return 0;
     v3_mad(side, side, u, -v3_dot(side, u));
-    if (!v3_made_unit(side, 1e-9f)) return;
+    if (!v3_made_unit(side, 1e-9f)) return 0;
     /* the joint's new place (its bones' lengths kept) and the end's */
     ca = clampf((a * a + d * d - b * b) / (2.0f * a * d), -1.0f, 1.0f);
     v3_scale(x1, u, ca);
@@ -1132,7 +1190,7 @@ void limb_reach(const int limb[3], const float delta[3], const float pole[3], fl
     v3_mad(w1, S, u, d);
     v3_sub(f1, w1, e1);
     v3_cross(n1, x1, f1);
-    if (!v3_made_unit(n1, 1e-9f)) return;
+    if (!v3_made_unit(n1, 1e-9f)) return 0;
     for (i = 0; i < 3; i++) memcpy(hrot + 4 * i, H + 4 * i, 3 * sizeof(float));
     /* the top bone onto the joint's new place, its hinge onto the new one; the lower bone about that hinge */
     frame_onto(m, x0, n0, x1, n1);
@@ -1149,7 +1207,15 @@ void limb_reach(const int limb[3], const float delta[3], const float pole[3], fl
     }
     for (i = 0; i < 3; i++) memcpy(H + 4 * i, hrot + 4 * i, 3 * sizeof(float));
     v3_copy(H + 12, w1);
-    /* the nodes under them, from their own poses on their parents' new frames */
+    return 1;
+}
+
+/* The same reach on a limb's nodes in g_world, then every node under them (and the limb's top's others) placed again
+   on their new frames. */
+void limb_reach(const int limb[3], const float delta[3], const float pole[3], float bend_max) {
+    int i;
+    if (!limb_solve(g_world + limb[0] * 16, g_world + limb[1] * 16, g_world + limb[2] * 16, delta, pole, bend_max))
+        return;
     for (i = 0; i < g_set.nodes; i++) {
         int nd = g_set.order[i];
         float L[16];
@@ -1189,23 +1255,31 @@ static void wrist_keep(const int arm[3], float max) {
             for (i = 0; i < 3; i++) H[j * 4 + k] += W[i * 4 + k] * d[j * 3 + i];
         }
     }
-    for (i = 0; i < g_set.nodes; i++) {
-        int nd = g_set.order[i];
-        if (nd < 0 || nd == arm[2] || !node_under(nd, arm[2])) continue;
-        m_trs(L, g_local + nd * 10, g_local + nd * 10 + 3, g_local + nd * 10 + 7);
-        m_mul(g_world + nd * 16, g_world + g_set.node[nd].parent * 16, L);
-    }
+    under_place(arm[2]);
+}
+
+/* An elbow's way when its arm is about straight: out from his hips (shoulder and hips: their places) and down. */
+static void elbow_pole(const float shoulder[3], const float hips[3], float pole[3]) {
+    v3_sub(pole, shoulder, hips);
+    pole[1] = 0.0f;
+    v3_unit(pole, 1e-9f);
+    pole[1] = -1.0f;
 }
 
 /* An arm (upper arm, forearm, hand) moved so that its hand moves by delta (limb_reach): its elbow out and down when
    it is about straight, its bend within the elbow's range. */
-static void arm_reach(const int arm[3], const float delta[3]) {
+void arm_reach(const int arm[3], const float delta[3]) {
     float pole[3];
-    v3_sub(pole, g_world + arm[0] * 16 + 12, g_world + g_set.hips * 16 + 12);
-    pole[1] = 0.0f;
-    v3_unit(pole, 1e-9f);
-    pole[1] = -1.0f;
+    elbow_pole(g_world + arm[0] * 16 + 12, g_world + g_set.hips * 16 + 12, pole);
     limb_reach(arm, delta, pole, ELBOW_BEND_MAX);
+}
+
+/* The same on an arm's three frames kept apart from g_world (U, F, H) and his hips' place: crew_hold.c, his hands on
+   a wheel or a piece once they are drawn. */
+int arm_solve(float *U, float *F, float *H, const float hips[3], const float delta[3]) {
+    float pole[3];
+    elbow_pole(U + 12, hips, pole);
+    return limb_solve(U, F, H, delta, pole, ELBOW_BEND_MAX);
 }
 
 /* ---- the fuel man's nozzle on the real filler ---- */
@@ -1704,6 +1778,15 @@ static void piece_on_car(const CrewView *v, const float pivot[3], float out[16])
     v3_point(out + 12, v->model_m, pivot);
 }
 
+/* The frame of an end's piece node with its pieces on the car as it is drawn (mid: the end's middle, model axes):
+   where piece_on_node's node is when the pieces it places are on the car (crew_hold.c: the hands on them). */
+static void piece_node_on_car(const Inst *in, const float mid[3], float out[16]) {
+    float C[16], mx = in->mirror ? -1.0f : 1.0f;
+    const float D[16] = {mx, 0, 0, 0, 0, 1, 0, 0, 0, 0, -1, 0, 0, 0, 0, 1};
+    piece_on_car(&in->v, mid, C);
+    m_mul(out, C, D);
+}
+
 /* One more of the job's pieces drawn (JobStop.piece): its part's bit, the parts knocked off with it, its frame M. */
 static void drawn_piece_add(Inst *in, int slot, int bit, unsigned gone, const float M[16]) {
     JobStop *j = &in->job;
@@ -1773,8 +1856,11 @@ static int body_role(int end, int job) {
 /* One end's pieces this frame, each in its round: the new ones in the lead's hands (from the garage's trestle until
    fitted: FitAt in his Go, onto their place on the car over PIECE_SETTLE_S), then on the car until the car shows them
    itself; the old ones hanging on the car taken off by the old piece's man (GrabAt in his Plug), laid down beside the
-   garage (where they stay while he undoes and takes off the next round's: JobStop.laid) and brought home together in
-   his hands; the car's own drawing of them left out while the men have them. */
+   garage, where they stay (JobStop.laid: while he undoes and takes off the next round's, and once he walks home beside
+   them and waits there: his Back, his End); the car's own drawing of them left out while the men have them. Before
+   (the coordinator's review of 15 December 2026): he picked them up again on his way home and stood there with
+   nothing drawn in his arms, the pieces left out in his End, and he did as much when his end's piece had come off on
+   the track, nothing laid. */
 static void end_pieces(Inst *in, int slot, int end, Seg segs[][SEGS], const int *nseg) {
     const CrewView *v = &in->v;
     JobStop *j = &in->job;
@@ -1809,8 +1895,11 @@ static void end_pieces(Inst *in, int slot, int end, Seg segs[][SEGS], const int 
             if (ml && ml->on && round_l == t && (st == S_GARAGE || st == S_OUT || st == S_READY || st == S_GO)) {
                 piece_on_node(in, ml->piece_w, o, M);
                 if (st == S_GO) {
-                    float at = g_set.role[lead].fit_at;
-                    m_blend(M, M, C, smoothstep(at - PIECE_SETTLE_S, at, ml->piece_t));
+                    float at = g_set.role[lead].fit_at, s = smoothstep(at - PIECE_SETTLE_S, at, ml->piece_t);
+                    m_blend(M, M, C, s);
+                    m_blend(j->held_p[end][1], ml->piece_w, j->held_p[end][1], s);
+                } else {
+                    memcpy(j->held_p[end][1], ml->piece_w, sizeof(j->held_p[end][1]));
                 }
                 drawn_piece_add(in, slot, bit, all, M);
             }
@@ -1825,14 +1914,17 @@ static void end_pieces(Inst *in, int slot, int end, Seg segs[][SEGS], const int 
         }
         if (!((j->semi >> bit) & 1u) || !mo) continue;
         if (v->now >= grab) {
-            /* the old one: off the car in his hands, laid down, brought home (until he is back: his End); the car's
-               own hanging one left out until the game's repair mends it */
-            if (mo->on && mo->piece_step != S_END) {
-                /* (laid while he takes the next one off, or screws a new one on) */
-                int away = (round_o > t && (mo->piece_step == S_GO || mo->piece_step == S_PLUG)) ||
-                           mo->piece_step == S_UNPLUG;
+            /* the old one: off the car in his hands, laid down, left there; the car's own hanging one left out until
+               the game's repair mends it */
+            if (mo->on) {
+                /* (laid while he takes the next one off, screws a new one on, walks home and waits there) */
+                int st = mo->piece_step;
+                int away = (round_o > t && (st == S_GO || st == S_PLUG)) || st == S_UNPLUG || st == S_BACK ||
+                           st == S_END;
                 int cut = (int)(j->cut >> (2 * (bit - 4)) & 3u), at = j->npiece;
-                piece_on_node(in, away && ((j->laid_ok >> end) & 1) ? j->laid[end] : mo->piece_w, o, M);
+                const float *P = away && ((j->laid_ok >> end) & 1) ? j->laid[end] : mo->piece_w;
+                piece_on_node(in, P, o, M);
+                memcpy(j->held_p[end][0], P, sizeof(j->held_p[end][0]));
                 drawn_piece_add(in, slot, bit, all, M);
                 /* (a piece the air tore a half off: the half left on the car) */
                 if (cut && j->npiece > at) j->piece[at].half = 3 - cut;
@@ -1937,9 +2029,17 @@ void jobs_frame(Inst *in, int slot, Seg segs[][SEGS], const int *nseg) {
     in->job.hide = 0;
     in->job.mended = 0;
     for (e = 0; e < 2 && in->job.level > 0; e++) {
+        float mid[3];
+        int k;
+        /* (the pieces' node for the hands on them: on the car unless a man has them, end_pieces) */
+        for (k = 0; k < 3; k++) mid[k] = in->v.front_mid[k] + in->job.end_c[e][k];
+        piece_node_on_car(in, mid, in->job.held_p[e][0]);
+        memcpy(in->job.held_p[e][1], in->job.held_p[e][0], sizeof(in->job.held_p[e][1]));
         if (end_mended(in, e, segs, nseg)) in->job.mended |= 1u << e;
         if ((in->job.ends >> e) & 1) end_pieces(in, slot, e, segs, nseg);
     }
+    /* the men's hands on the wheels and the pieces as they are drawn */
+    crew_hold_frame(in, slot);
     if (JOURNAL(slot)) {
         checks_objects(in);
         bodies_frame(in, slot, segs, nseg);
@@ -1949,22 +2049,31 @@ void jobs_frame(Inst *in, int slot, Seg segs[][SEGS], const int *nseg) {
 
 int crew_pieces(CrewPiece *out, int cap) {
     int i, k, n = 0;
-    for (i = 0; i < g_ninst; i++) {
-        const Inst *in = &g_inst[i];
-        if (!in->live || !in->posed) continue;
+    for (i = 0; i < 2 * g_ninst; i++) {
+        /* (each slot's instance, then its mate: the pack's damage crews completing a set of Mods/PitCrew) */
+        const Inst *in = inst_at(i / 2, i % 2);
+        if (!in || !in->live || !in->posed) continue;
         for (k = 0; k < in->job.npiece && n < cap; k++) out[n++] = in->job.piece[k];
     }
     return n;
 }
 
+static unsigned inst_hidden_parts(const Inst *in) {
+    return in && in->live && in->posed ? in->job.hide : 0;
+}
+
 unsigned crew_hidden_parts(int slot) {
     const Inst *in = inst_of(slot, 0);
-    return in && in->live && in->posed ? in->job.hide : 0;
+    return inst_hidden_parts(in) | (in ? inst_hidden_parts(in->mate) : 0);
+}
+
+static unsigned inst_mended_ends(const Inst *in, float *mid_z) {
+    if (!in || !in->live || !in->posed) return 0;
+    *mid_z = in->v.mid_z;
+    return in->job.mended;
 }
 
 unsigned crew_mended_ends(int slot, float *mid_z) {
     const Inst *in = inst_of(slot, 0);
-    if (!in || !in->live || !in->posed) return 0;
-    *mid_z = in->v.mid_z;
-    return in->job.mended;
+    return inst_mended_ends(in, mid_z) | (in ? inst_mended_ends(in->mate, mid_z) : 0);
 }

@@ -17,6 +17,11 @@
 #include <stdarg.h>
 #include <strings.h>
 
+/* The game reads its career file a line at a time, 767 bytes at most, the line's CR and LF counted: a line that does
+   not fit with its LF is cut there, and its rest is read as the next line, an empty one when only the line's end was
+   left (manual, "The rFm's seasons and starting vehicles: no bound"). */
+#define CCH_LINE_MAX 767
+
 static void strip_comment(char *line) {
     int quoted = 0;
     char *p;
@@ -669,10 +674,18 @@ static void track_line(Career *career, CareerTrack **cur, int *drop, char *name_
     }
 }
 
+/* The bytes of a line of the career file before its LF, its CR included (next: its LF, or none at the text's end). */
+static size_t line_bytes(const char *line, const char *next) {
+    return next ? (size_t)(next - line) : strlen(line);
+}
+
 /* Reads [CAREER] (every line kept in its order, the keys the port uses also into fields), the [VEHICLE] blocks, the
    [CAREERSEASON] blocks (read up to their first empty line; their [PLAYER] / [OPPONENTnn] blocks kept as read) and
    keeps any other section, such as [PLAYERTRACKSTAT], so that a save writes the file back with them. Lines may end
-   with CR LF or LF. */
+   with CR LF or LF; a line longer than the game reads is read in pieces as the game does (CCH_LINE_MAX). The empty
+   line such a cut leaves when only the line's end was left ends the file where the game's own loop reads it, among
+   the [CAREER] keys (the game stops reading at an empty line there; an empty line of the file itself is let pass, as
+   the port's own old files put one after [CAREER]). */
 static void parse_career(Career *career, char *text) {
     OwnedVehicle *owned = 0;
     CareerSeason *season = 0;
@@ -681,15 +694,23 @@ static void parse_career(Career *career, char *text) {
     int track_drop = 0;
     size_t head_len = 0;
     Section sec = SEC_NONE;
-    int in_upgrades = 0, started = 0;
+    int in_upgrades = 0, started = 0, cut_before = 0;
     char *line = text;
     while (line && *line) {
         char *next = strchr(line, '\n');
+        char piece[CCH_LINE_MAX + 1];
         char raw[1280];
         char *trim;
         char *key;
         char *value;
-        if (next) {
+        int rest_of_cut = cut_before;
+        cut_before = line_bytes(line, next) >= CCH_LINE_MAX;
+        if (cut_before) {
+            memcpy(piece, line, CCH_LINE_MAX);
+            piece[CCH_LINE_MAX] = 0;
+            next = line + CCH_LINE_MAX;
+            line = piece;
+        } else if (next) {
             *next++ = 0;
         }
         if (line[0] && line[strlen(line) - 1] == '\r') line[strlen(line) - 1] = 0;
@@ -748,7 +769,9 @@ static void parse_career(Career *career, char *text) {
             keep_line(&career->head, &head_len, raw);
         } else if (sec == SEC_OTHER) {
         } else if (!trim[0]) {
-            /* The empty line that ends a vehicle (or that older builds put after [CAREER]). */
+            /* The empty line that ends a vehicle (or that older builds put after [CAREER]); a cut's among the career's
+               keys ends the file, as the game. */
+            if (rest_of_cut && (sec == SEC_CAREER || sec == SEC_NONE)) break;
             in_upgrades = 0;
         } else if (sec == SEC_TRACKSTAT) {
             char copy[512];
@@ -830,6 +853,18 @@ void career_season_from_settings(Career *career) {
 void career_season_to_settings(const Career *career) {
     const CareerSeason *season = career_current_season(career);
     settings_season_fill(season ? season->set : 0, season ? season->have : 0);
+}
+
+void career_ai_to_settings(const Career *career) {
+    if (career->ai_realism >= 0.0f) {
+        settings_slider_snap(settings_find("APP_SLIDER_GAMEOPT_AIDRIVERAGGRESSION"), career->ai_realism);
+    }
+    if (career->sp_ai_strength > 0) {
+        settings_slider_snap(settings_find("APP_SLIDER_GAMEOPT_AIDRIVERSTRENGTH"), (float)career->sp_ai_strength);
+    }
+    if (career->mp_ai_strength > 0) {
+        settings_slider_snap(settings_find("APP_SLIDER_GAMEOPT_MP_AIDRIVERSTRENGTH"), (float)career->mp_ai_strength);
+    }
 }
 
 void career_add_exp(Career *career, int d) {
@@ -1194,6 +1229,9 @@ int career_open(Career *career, const char *root, const char *player, const Rfm 
     size_t size = 0;
     career_close(career);
     memset(career, 0, sizeof(*career));
+    /* The game's reset before the reading (spec_carriere 1.1): a key the file lacks keeps -1. */
+    career->ai_realism = -1.0f;
+    career->sp_ai_strength = career->mp_ai_strength = -1;
     str_copy(career->game_root, sizeof(career->game_root), root);
     snprintf(dir, sizeof(dir), "%s/UserData/%s", plat_own_root(root), player);
     snprintf(career->path, sizeof(career->path), "%s/%s.cch", dir, rfm ? rfm->stem : "rFactor");

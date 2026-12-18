@@ -846,6 +846,20 @@ confidence; **B**: assumed. The `sub_…` are only landmarks.
   loading. On the installation (GMT of `GameData\Locations`): 63 stages of kind 1 (flags `flags01.gmt` of Essington
   with 9 images and 50 /s, glows of the pits, caution lights), 3 of kind 3 (`startbox.gmt` of `commonmaps.mas`), 86
   of kind 5 and 948 of kind 6 (without a step: the sky, the lights set by the code).
+- **How many images, how many entries** (read 18 December 2026, copy `p2_trackanim`). The material reader
+  (`sub_5D92A0`) takes the stage's image count as the file gives it, with no bound; above 1 it reads the count of
+  entries of the playback order and allocates that many 32-bit words, again with no bound, then the mode and the
+  rate. The only bound of the reader is the 16 stages of a material ("Too many textures stages specified for
+  material", `sub_5D7AA0`). The texture loader (`sub_5D1B20`) keys an animated map under its name without extension
+  followed by `00`, creates one texture per image (all of them, whatever the order uses) and names image i
+  `<base>` + i written with **two digits at least** (`%.2d`: `WATER00` … `WATER59`, then `WATER100` for the 101st) +
+  `.DDS`, then the same name with the map's own extension when the DDS is missing; every image is created with the
+  stage's own settings (mips, reduction, colour keys). One image missing and the whole map is given up ("Error
+  loading texture … for material …"). The image shown (`sub_5D1350`) is the texture at the order's entry, with no
+  check against the count. So the game sets **no limit** on the images of a stage nor on the entries of its order: on
+  the installation, Lienz's `WATER` plays 60 images over 60 entries at 20 /s, Virtua_LM's `BULBGLO` 2 images over
+  66 entries, the cars' tyres show up to 82 images (kind 5, the spin of §13), and 652 stages have more than 16
+  images (survey of 18 December 2026 over 110,643 unencrypted GMT files).
 
 ### 11.1 The pylon of the numbers (`onscreen.cpp`: `sub_4BAF80` reading, `sub_4B7670` at each frame) — H
 
@@ -932,6 +946,13 @@ confidence; **B**: assumed. The `sub_…` are only landmarks.
   each animated material of kind 1 to 4 and for the steward's lamps; the step is made at the drawing of the batch in a view
   (the game: at that of each primitive; a batch of the port is an instance and a material). Cars (`spin.c`): one
   animation per piece of the model, one step per view; the cars of a same model advance together.
+- Images and entries (18 December 2026): as the game, every image of the stage (`banim_images`, with the stage's
+  mips, reduction and colour keys) and the whole order. `gmt.c` keeps each distinct order once for the program's life
+  (`order_keep`: a material stays a plain value, its copies point to it); its guard against a damaged file is
+  `GMT_ANIM_GUARD` (4,096 images kept, an order longer than that refuses the file). The regions seen while driving
+  (`ViewRegion=`, `track_view.c`) read every `<base>NN` of their animated stages and give each lot (a material of a
+  quarter of the region, all its instances) one animation, stepped at its first draw in a view: the instances of one
+  lot advance together.
 - Pylon: `pylon.c` (ISI sheet, background picture, composition on the processor each second of real time, written into
   one of two "face" textures alternately); the batches of the track whose base map bears the name of
   `ScoreboardBackground` show it.

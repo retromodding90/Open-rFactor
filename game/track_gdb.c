@@ -18,6 +18,7 @@
 #include "glview.h"
 #include "gmt.h"
 #include "hat.h"
+#include "jobs.h"
 #include "lights.h"
 #include "loadbar.h"
 #include "mas.h"
@@ -822,7 +823,7 @@ void ground_load(const char *scn, const MeshReq *reqs, int count, GmtMesh *mesh)
     HatCheck *chk = 0;
     uint64_t t0 = prof_now(), key;
     char line[400];
-    int choice = (int)(port_value(PORT_GROUND_PLANES) + 0.5f), planes = choice == 1, i, ok, cached = 0, fell = 0;
+    int choice = (int)(port_value(PORT_GROUND_PLANES) + 0.5f), planes = choice == 1, i, ok, cached = 0, fell = 0, threads = 1;
     int rebuild = settings_value("Always Rebuild HAT", 0.0f) != 0.0f;
     for (i = 0; i < g_ter_count; i++) {
         dry[i] = g_ter[i].dry;
@@ -842,28 +843,33 @@ void ground_load(const char *scn, const MeshReq *reqs, int count, GmtMesh *mesh)
             gmt_need_geometry(1);
             got = pull(reqs[i].file, &data, &bytes);
             mem_need(0);
-            if (got && gmt_parse(data, bytes, mesh)) {
+            if (got && req_mesh_parse(&reqs[i], data, bytes, mesh, 0)) {
                 ground_gather(mesh, &reqs[i]);
                 gmt_free(mesh);
             }
             free(data);
             gmt_need_geometry(0);
         }
-        ok = hat_build(&g_hat, g_hat_in, g_hat_in_n, dry, sink, g_ter_count, planes, g_hat_dump ? &chk : 0, hat_alloc);
+        /* the smoothing and the overlaps on the cores (port, ~Ground Build Workers: the same ground to the byte) */
+        Jobs *jobs = jobs_create_for_load("rfv_ground", (int)port_value(PORT_GROUND_BUILD_WORKERS));
+        threads = 1 + (jobs ? jobs_workers(jobs) : 0);
+        ok = hat_build(&g_hat, g_hat_in, g_hat_in_n, dry, sink, g_ter_count, planes, g_hat_dump ? &chk : 0, hat_alloc, jobs);
         if (!ok && choice == 2) {
             fell = 1;
-            ok = hat_build(&g_hat, g_hat_in, g_hat_in_n, dry, sink, g_ter_count, 1, 0, hat_alloc);
+            ok = hat_build(&g_hat, g_hat_in, g_hat_in_n, dry, sink, g_ter_count, 1, 0, hat_alloc, jobs);
         }
+        jobs_free(jobs);
         if (ok && !fell && !g_hat_dump) ground_cache_write(scn, key);
     }
     if (!ok) g_cc.grids_failed++;
     snprintf(line, sizeof(line),
              "track ground: %s%d triangles of the scene, %d kept (%d cuts of sides over 150 m), pieces left in 4 / 2 / 1: %d / %d / %d, "
-             "%d without area, %d triangles (%d flagged, %d planes), %u KiB at most while building, %u KiB kept, %.1f ms%s%s%s",
+             "%d without area, %d triangles (%d flagged, %d planes), %u KiB at most while building, %u KiB kept, %.1f ms "
+             "(%d thread(s))%s%s%s",
              cached ? "from the cache, " : "", g_hat.in_count, g_hat.used, g_hat.cut, g_hat.kept4, g_hat.kept2, g_hat.kept1,
              g_hat.removed + g_hat.failed, g_hat.count, g_hat.flagged, g_hat.planes, g_hat.peak_kib,
              (unsigned)(hat_bytes(&g_hat) / 1024u),
-             (double)(prof_now() - t0) / 1000.0, ok ? "" : " (no memory: no ground)",
+             (double)(prof_now() - t0) / 1000.0, threads, ok ? "" : " (no memory: no ground)",
              fell ? " (no memory for the game's ground: the scene's triangles as planes)" : planes ? " (~Ground Planes: the scene's triangles as planes)" : "",
              rebuild ? " (Always Rebuild HAT)" : "");
     glview_log(line);

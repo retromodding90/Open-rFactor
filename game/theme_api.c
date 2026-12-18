@@ -5,6 +5,7 @@
    game's dictionary, the theme's texts), sys (the screen, the clock, the theme's files). Every action goes through the
    main loop's functions (ThemeHost) and apps.c's, the ones the OSC pages use; every drawing through glview.h. */
 #include "theme_int.h"
+#include "theme_widget.h"
 
 #include "ai.h"
 #include "apps.h"
@@ -17,6 +18,7 @@
 #include "fsutil.h"
 #include "garage.h"
 #include "glview.h"
+#include "hudwidgets_text.h"
 #include "image.h"
 #include "lang.h"
 #include "loadbar.h"
@@ -33,7 +35,6 @@
 #include "spin.h"
 #include "textinput.h"
 #include "themefont.h"
-#include "themestore.h"
 #include "ui.h"
 #include "weather_fx.h"
 
@@ -43,17 +44,6 @@
 #include <string.h>
 #include <strings.h>
 #include <time.h>
-
-/* The smallest text a theme draws (docs/MODDING_THEMES.md, "Screen classes"): below it, lists scroll. */
-#define TEXT_MIN_PX 11.0f
-
-/* A host's call within a theme's call: its time is not the theme's (a press may load a series). */
-#define HOST(expr)                                                                                                     \
-    do {                                                                                                               \
-        uint64_t host_t0_ = thread_now_us();                                                                           \
-        expr;                                                                                                          \
-        if (g_theme.call_start) g_theme.call_start += thread_now_us() - host_t0_;                                     \
-    } while (0)
 
 /* ---- code page 850 and UTF-8 ---- */
 
@@ -178,402 +168,6 @@ static unsigned upper_cp(unsigned c) {
     if (c >= 0x430 && c <= 0x44F) return c - 32;
     if (c >= 0x450 && c <= 0x45F) return c - 80;
     return c;
-}
-
-/* ---- colours ---- */
-
-static unsigned check_color(lua_State *L, int idx, unsigned def) {
-    if (lua_isnoneornil(L, idx)) return def;
-    if (lua_type(L, idx) == LUA_TSTRING) {
-        const char *s = lua_tostring(L, idx);
-        unsigned v = 0, n = 0;
-        if (*s == '#') s++;
-        for (; *s && n < 8; s++, n++) {
-            int d = *s >= '0' && *s <= '9' ? *s - '0' : *s >= 'a' && *s <= 'f' ? *s - 'a' + 10 : *s >= 'A' && *s <= 'F' ? *s - 'A' + 10 : -1;
-            if (d < 0) luaL_argerror(L, idx, "a colour is \"#RRGGBB\" or \"#RRGGBBAA\"");
-            v = (v << 4) | (unsigned)d;
-        }
-        if (n == 6) return RGBA8(v >> 16, v >> 8, v, 255);
-        if (n == 8) return RGBA8(v >> 24, v >> 16, v >> 8, v);
-        luaL_argerror(L, idx, "a colour is \"#RRGGBB\" or \"#RRGGBBAA\"");
-    }
-    return (unsigned)luaL_checkinteger(L, idx);
-}
-
-static int l_rgba(lua_State *L) {
-    int r = (int)luaL_checknumber(L, 1), g = (int)luaL_checknumber(L, 2), b = (int)luaL_checknumber(L, 3);
-    int a = (int)luaL_optnumber(L, 4, 255);
-    lua_pushinteger(L, (lua_Integer)RGBA8(r, g, b, a));
-    return 1;
-}
-
-/* gfx.alpha(colour, a): the colour with its alpha times a (0..1). */
-static int l_alpha(lua_State *L) {
-    unsigned c = check_color(L, 1, 0xFFFFFFFFu);
-    float a = (float)luaL_checknumber(L, 2);
-    unsigned al = (unsigned)((float)(c >> 24) * (a < 0 ? 0 : a > 1 ? 1 : a) + 0.5f);
-    lua_pushinteger(L, (lua_Integer)((c & 0x00FFFFFFu) | (al << 24)));
-    return 1;
-}
-
-/* ---- pictures of the theme (PNG, TGA, BMP, JPEG, DDS), kept while they are used ---- */
-
-#define IMAGES 64
-static struct {
-    char rel[160];
-    unsigned tex;
-    int w, h, ok;
-    unsigned stamp;
-} g_img[IMAGES];
-static unsigned g_img_stamp;
-
-static int image_slot(const char *rel) {
-    int i, slot = 0;
-    for (i = 0; i < IMAGES; i++) {
-        if (g_img[i].rel[0] && strcmp(g_img[i].rel, rel) == 0) {
-            g_img[i].stamp = ++g_img_stamp;
-            return i;
-        }
-        if (g_img[i].stamp < g_img[slot].stamp) slot = i;
-    }
-    if (g_img[slot].tex) glview_free_tex(g_img[slot].tex);
-    memset(&g_img[slot], 0, sizeof(g_img[slot]));
-    str_copy(g_img[slot].rel, sizeof(g_img[slot].rel), rel);
-    g_img[slot].stamp = ++g_img_stamp;
-    {
-        char path[600];
-        uint8_t *data = 0;
-        size_t size = 0;
-        Image im;
-        memset(&im, 0, sizeof(im));
-        if (theme_path(rel, path, sizeof(path)) && read_file(path, &data, &size) && image_decode_plain(path, data, size, &im)) {
-            int was = glview_mem_category(GLM_UI);
-            g_img[slot].tex = glview_upload_rgba(im.rgba, im.width, im.height, 0).tex;
-            glview_mem_category(was);
-            g_img[slot].w = im.width;
-            g_img[slot].h = im.height;
-            g_img[slot].ok = g_img[slot].tex != 0;
-            image_free(&im);
-        } else if (data) {
-            theme_logf("theme: %s: the picture %s cannot be read", g_theme.name, rel);
-        }
-        free(data);
-    }
-    return slot;
-}
-
-/* Gradients: a 2 x 2 texture per pair of colours, its texels' middles stretched over the rectangle (bilinear). */
-#define GRADIENTS 48
-static struct {
-    unsigned a, b, tex, stamp;
-    int vertical;
-} g_grad[GRADIENTS];
-static unsigned g_grad_stamp;
-
-static unsigned gradient_tex(unsigned a, unsigned b, int vertical) {
-    int i, slot = 0;
-    uint8_t px[16];
-    for (i = 0; i < GRADIENTS; i++) {
-        if (g_grad[i].tex && g_grad[i].a == a && g_grad[i].b == b && g_grad[i].vertical == vertical) {
-            g_grad[i].stamp = ++g_grad_stamp;
-            return g_grad[i].tex;
-        }
-        if (g_grad[i].stamp < g_grad[slot].stamp) slot = i;
-    }
-    if (g_grad[slot].tex) glview_free_tex(g_grad[slot].tex);
-    for (i = 0; i < 4; i++) {
-        unsigned c = vertical ? (i < 2 ? a : b) : ((i & 1) ? b : a);
-        memcpy(px + i * 4, &c, 4);
-    }
-    {
-        int was = glview_mem_category(GLM_UI);
-        g_grad[slot].tex = glview_upload_rgba(px, 2, 2, 0).tex;
-        glview_mem_category(was);
-    }
-    g_grad[slot].a = a;
-    g_grad[slot].b = b;
-    g_grad[slot].vertical = vertical;
-    g_grad[slot].stamp = ++g_grad_stamp;
-    return g_grad[slot].tex;
-}
-
-/* ---- fonts ---- */
-
-#define FONTS 16
-static struct {
-    char rel[128];
-    ThemeFont *f;
-} g_fonts[FONTS];
-
-static ThemeFont *font_of(lua_State *L, const char *name) {
-    int i, free_slot = -1;
-    char path[600];
-    for (i = 0; i < FONTS; i++) {
-        if (g_fonts[i].f && strcmp(g_fonts[i].rel, name) == 0) return g_fonts[i].f;
-        if (!g_fonts[i].f && free_slot < 0) free_slot = i;
-    }
-    if (free_slot < 0) luaL_error(L, "more than %d fonts", FONTS);
-    if (!theme_path(name, path, sizeof(path))) luaL_error(L, "the font \"%s\" is no file of the theme", name);
-    g_fonts[free_slot].f = themefont_load(path);
-    if (!g_fonts[free_slot].f) luaL_error(L, "the font \"%s\" cannot be read (a TrueType file of the theme)", name);
-    str_copy(g_fonts[free_slot].rel, sizeof(g_fonts[free_slot].rel), name);
-    return g_fonts[free_slot].f;
-}
-
-/* A text in a font: "game:<OptionsFont>" a menu font of the game (its bytes in the code page 850), else a font file of
-   the theme. Its width; *h its line's height; drawn when draw. */
-static float text_run(lua_State *L, const char *font, float size, float x, float y, unsigned color, const char *utf8, int draw, float *h,
-                      int *lines) {
-    if (strncmp(font, "game:", 5) == 0) {
-        char cp[1024];
-        float cell = 0.0f, w, scale;
-        utf8_to_cp850(utf8, cp, sizeof(cp));
-        ui_font_px(font + 5, 0, 0, 1.0f, 0, "Ag", 0, &cell);
-        scale = cell > 0.0f ? size / cell : 1.0f;
-        w = ui_font_px(font + 5, x, y, scale, color, cp, draw, h);
-        if (lines) *lines = 1;
-        return w;
-    } else {
-        ThemeFont *f = font_of(L, font);
-        float asc, lh, w;
-        int n = 1;
-        themefont_metrics(f, size, &asc, &lh);
-        w = themefont_width(f, size, utf8, &n);
-        if (h) *h = lh * (float)n;
-        if (lines) *lines = n;
-        if (draw) themefont_draw(f, size, x, y, color, utf8);
-        return w;
-    }
-}
-
-/* ---- gfx ---- */
-
-static int l_rect(lua_State *L) {
-    float x = (float)luaL_checknumber(L, 1), y = (float)luaL_checknumber(L, 2), w = (float)luaL_checknumber(L, 3),
-          h = (float)luaL_checknumber(L, 4);
-    if (w > 0 && h > 0) glview_rect(x, y, w, h, check_color(L, 5, 0xFFFFFFFFu));
-    return 0;
-}
-
-static int l_gradient(lua_State *L) {
-    float x = (float)luaL_checknumber(L, 1), y = (float)luaL_checknumber(L, 2), w = (float)luaL_checknumber(L, 3),
-          h = (float)luaL_checknumber(L, 4);
-    unsigned a = check_color(L, 5, 0xFFFFFFFFu), b = check_color(L, 6, 0xFFFFFFFFu);
-    int vertical = lua_isnoneornil(L, 7) ? 1 : lua_toboolean(L, 7);
-    unsigned tex;
-    if (w <= 0 || h <= 0) return 0;
-    tex = gradient_tex(a, b, vertical);
-    if (tex) glview_draw_sub(tex, x, y, w, h, 0.25f, 0.25f, 0.75f, 0.75f, 0xFFFFFFFFu);
-    return 0;
-}
-
-/* gfx.poly({x1, y1, x2, y2, ...}, colour): a convex polygon (a fan of quads). */
-static int l_poly(lua_State *L) {
-    float pts[64];
-    int n, i, k;
-    unsigned c = check_color(L, 2, 0xFFFFFFFFu);
-    luaL_checktype(L, 1, LUA_TTABLE);
-    n = (int)lua_rawlen(L, 1);
-    if (n > 64) n = 64;
-    for (i = 0; i < n; i++) {
-        lua_rawgeti(L, 1, i + 1);
-        pts[i] = (float)lua_tonumber(L, -1);
-        lua_pop(L, 1);
-    }
-    n /= 2;
-    for (k = 1; k + 1 < n; k += 2) {
-        float q[8];
-        int c3 = k + 2 < n ? k + 2 : k + 1;
-        q[0] = pts[0], q[1] = pts[1];
-        q[2] = pts[k * 2], q[3] = pts[k * 2 + 1];
-        q[4] = pts[(k + 1) * 2], q[5] = pts[(k + 1) * 2 + 1];
-        q[6] = pts[c3 * 2], q[7] = pts[c3 * 2 + 1];
-        glview_draw_quad_flat(q, c);
-    }
-    return 0;
-}
-
-static int l_line(lua_State *L) {
-    float x0 = (float)luaL_checknumber(L, 1), y0 = (float)luaL_checknumber(L, 2), x1 = (float)luaL_checknumber(L, 3),
-          y1 = (float)luaL_checknumber(L, 4), w = (float)luaL_optnumber(L, 5, 1.0);
-    unsigned c = check_color(L, 6, 0xFFFFFFFFu);
-    float dx = x1 - x0, dy = y1 - y0, len = sqrtf(dx * dx + dy * dy), q[8], nx, ny;
-    if (len <= 0.0f) return 0;
-    nx = -dy / len * w * 0.5f;
-    ny = dx / len * w * 0.5f;
-    q[0] = x0 + nx, q[1] = y0 + ny, q[2] = x1 + nx, q[3] = y1 + ny;
-    q[4] = x1 - nx, q[5] = y1 - ny, q[6] = x0 - nx, q[7] = y0 - ny;
-    glview_draw_quad_flat(q, c);
-    return 0;
-}
-
-/* gfx.image(file, x, y, w, h [, colour [, u0, v0, u1, v1]]): a picture of the theme; w, h nil its own size. */
-static int l_image(lua_State *L) {
-    const char *rel = luaL_checkstring(L, 1);
-    float x = (float)luaL_checknumber(L, 2), y = (float)luaL_checknumber(L, 3);
-    int i;
-    HOST(i = image_slot(rel));
-    if (g_img[i].ok) {
-        float w = (float)luaL_optnumber(L, 4, g_img[i].w), h = (float)luaL_optnumber(L, 5, g_img[i].h);
-        unsigned c = check_color(L, 6, 0xFFFFFFFFu);
-        float u0 = (float)luaL_optnumber(L, 7, 0), v0 = (float)luaL_optnumber(L, 8, 0), u1 = (float)luaL_optnumber(L, 9, 1),
-              v1 = (float)luaL_optnumber(L, 10, 1);
-        if (w > 0 && h > 0) glview_draw_sub(g_img[i].tex, x, y, w, h, u0, v0, u1, v1, c);
-    }
-    lua_pushboolean(L, g_img[i].ok);
-    return 1;
-}
-
-static int l_image_size(lua_State *L) {
-    int i;
-    HOST(i = image_slot(luaL_checkstring(L, 1)));
-    if (!g_img[i].ok) return 0;
-    lua_pushinteger(L, g_img[i].w);
-    lua_pushinteger(L, g_img[i].h);
-    return 2;
-}
-
-/* gfx.game_image(name, x, y, w, h [, colour]): a picture of the game's menus (a MAS image of UIData by its name), or a
-   file of the game's folders a widget of the page shows (its path as ui.page() gives it in images). */
-static int l_game_image(lua_State *L) {
-    const char *name = luaL_checkstring(L, 1);
-    float x = (float)luaL_checknumber(L, 2), y = (float)luaL_checknumber(L, 3), w = (float)luaL_checknumber(L, 4),
-          h = (float)luaL_checknumber(L, 5);
-    unsigned c = check_color(L, 6, 0xFFFFFFFFu);
-    int ok;
-    if (strchr(name, '/') || strchr(name, '\\')) HOST(ok = ui_picture_px(name, x, y, w, h, c, 0, 0));
-    else HOST(ok = ui_surface_px(name, x, y, w, h, c));
-    lua_pushboolean(L, ok);
-    return 1;
-}
-
-static int l_clip(lua_State *L) {
-    glview_clip((float)luaL_checknumber(L, 1), (float)luaL_checknumber(L, 2), (float)luaL_checknumber(L, 3), (float)luaL_checknumber(L, 4));
-    return 0;
-}
-
-static int l_unclip(lua_State *L) {
-    (void)L;
-    glview_unclip();
-    return 0;
-}
-
-static float text_size(lua_State *L, int idx) {
-    float s = (float)luaL_checknumber(L, idx);
-    return s < TEXT_MIN_PX ? TEXT_MIN_PX : s;
-}
-
-/* gfx.text(font, size, x, y, text [, colour [, align [, w]]]): align "left" (x the left), "center" or "right" (in the box
-   x .. x + w when w is given, else about x or ending at x). Its width. */
-static int l_text(lua_State *L) {
-    const char *font = luaL_checkstring(L, 1);
-    float size = text_size(L, 2), x = (float)luaL_checknumber(L, 3), y = (float)luaL_checknumber(L, 4);
-    const char *text = luaL_checkstring(L, 5);
-    unsigned c = check_color(L, 6, 0xFFFFFFFFu);
-    const char *align = luaL_optstring(L, 7, "left");
-    float w = 0.0f, h;
-    if (align[0] == 'c' || align[0] == 'r') {
-        float box = (float)luaL_optnumber(L, 8, 0);
-        w = text_run(L, font, size, 0, 0, c, text, 0, &h, 0);
-        if (align[0] == 'c') x = box > 0 ? x + (box - w) * 0.5f : x - w * 0.5f;
-        else x = box > 0 ? x + box - w : x - w;
-    }
-    w = text_run(L, font, size, floorf(x + 0.5f), floorf(y + 0.5f), c, text, 1, &h, 0);
-    lua_pushnumber(L, w);
-    return 1;
-}
-
-/* gfx.measure(font, size, text): width, height (its lines'), lines. */
-static int l_measure(lua_State *L) {
-    float h = 0.0f, w;
-    int lines = 1;
-    w = text_run(L, luaL_checkstring(L, 1), text_size(L, 2), 0, 0, 0, luaL_checkstring(L, 3), 0, &h, &lines);
-    lua_pushnumber(L, w);
-    lua_pushnumber(L, h);
-    lua_pushinteger(L, lines);
-    return 3;
-}
-
-/* gfx.fit(font, size, text, w): the text cut with "…" to fit w (whole when it fits). */
-static int l_fit(lua_State *L) {
-    const char *font = luaL_checkstring(L, 1);
-    float size = text_size(L, 2), w = (float)luaL_checknumber(L, 4), h;
-    const char *text = luaL_checkstring(L, 3);
-    char buf[1024];
-    size_t n;
-    if (text_run(L, font, size, 0, 0, 0, text, 0, &h, 0) <= w) {
-        lua_pushvalue(L, 3);
-        return 1;
-    }
-    str_copy(buf, sizeof(buf) - 4, text);
-    n = strlen(buf);
-    while (n > 0) {
-        do {
-            n--;
-        } while (n > 0 && ((unsigned char)buf[n] & 0xC0) == 0x80);
-        memcpy(buf + n, "\xE2\x80\xA6", 4);
-        if (text_run(L, font, size, 0, 0, 0, buf, 0, &h, 0) <= w) break;
-    }
-    lua_pushstring(L, buf);
-    return 1;
-}
-
-/* gfx.has(font, text): every character of the text has a glyph in the font (a theme checks its languages). */
-static int l_has(lua_State *L) {
-    const char *font = luaL_checkstring(L, 1), *p = luaL_checkstring(L, 2);
-    unsigned cp;
-    int ok = 1;
-    if (strncmp(font, "game:", 5) == 0) {
-        while (ok && (cp = utf8_next(&p)) != 0) ok = cp < 128 || cp850_from_unicode(cp) != 0;
-    } else {
-        ThemeFont *f = font_of(L, font);
-        while (ok && (cp = utf8_next(&p)) != 0) ok = cp == ' ' || cp == '\n' || themefont_has(f, cp);
-    }
-    lua_pushboolean(L, ok);
-    return 1;
-}
-
-/* gfx.view(x, y, w, h): the session's 3D view the monitor shows (its camera), in that rectangle. */
-static int l_view(lua_State *L) {
-    float x = (float)luaL_checknumber(L, 1), y = (float)luaL_checknumber(L, 2), w = (float)luaL_checknumber(L, 3),
-          h = (float)luaL_checknumber(L, 4);
-    if (!race_active() || w < 8 || h < 8) {
-        lua_pushboolean(L, 0);
-        return 1;
-    }
-    HOST(race_draw(x, y, w, h, 1));
-    {
-        float bar = race_monitor_letterbox() * 0.1f * h;
-        if (bar > 0) {
-            glview_rect(x, y, w, bar, RGBA8(0, 0, 0, 255));
-            glview_rect(x, y + h - bar, w, bar, RGBA8(0, 0, 0, 255));
-        }
-    }
-    drone_draw();
-    lua_pushboolean(L, 1);
-    return 1;
-}
-
-/* gfx.loading_picture(x, y, w, h [, "cover" | "contain"]): the track's loading picture while a load shows. */
-static int l_loading_picture(lua_State *L) {
-    float x = (float)luaL_checknumber(L, 1), y = (float)luaL_checknumber(L, 2), w = (float)luaL_checknumber(L, 3),
-          h = (float)luaL_checknumber(L, 4);
-    const char *fit = luaL_optstring(L, 5, "cover");
-    unsigned tex;
-    int iw, ih;
-    if (!loadbar_picture(&tex, &iw, &ih) || iw <= 0 || ih <= 0 || w <= 0 || h <= 0) {
-        lua_pushboolean(L, 0);
-        return 1;
-    }
-    {
-        float sx = w / (float)iw, sy = h / (float)ih, s = fit[0] == 'c' && fit[1] == 'o' && fit[2] == 'n' ? (sx < sy ? sx : sy) : (sx > sy ? sx : sy);
-        float dw = (float)iw * s, dh = (float)ih * s;
-        glview_clip(x, y, w, h);
-        glview_draw_sub(tex, x + (w - dw) * 0.5f, y + (h - dh) * 0.5f, dw, dh, 0, 0, 1, 1, 0xFFFFFFFFu);
-        glview_unclip();
-    }
-    lua_pushboolean(L, 1);
-    return 1;
 }
 
 /* ---- the screen ---- */
@@ -704,7 +298,7 @@ static void model_build(void) {
     g_model_frame = g_theme.frame;
     g_item_n = 0;
     under = nav_under(&under_layer);
-    HOST(add_page(nav_layer(), nav_page(), 0); if (under) add_page(under_layer, under, 1));
+    LUABOX_HOST(add_page(nav_layer(), nav_page(), 0); if (under) add_page(under_layer, under, 1));
 }
 
 /* The model's widget of an id (1-based), 0 when it is gone (another page since) or one of the page under a modal. */
@@ -810,7 +404,7 @@ static void push_navbar(lua_State *L, const Navbar *nb) {
 
 static int list_row_count(const Item *it, int *sel, int *first, int *vis) {
     int n;
-    HOST(n = apps_list_model(it->g, it->w, it->h, 0, 0, sel, first, vis));
+    LUABOX_HOST(n = apps_list_model(it->g, it->w, it->h, 0, 0, sel, first, vis));
     return n;
 }
 
@@ -904,7 +498,7 @@ static void push_navbar_item(lua_State *L, const Navbar *nb) {
 static void push_credits(lua_State *L) {
     static const char *const kinds[4] = {"text", "title", "subtitle", "picture"};
     int mod = 0, n, i;
-    HOST(n = credits_lines(&mod));
+    LUABOX_HOST(n = credits_lines(&mod));
     set_bool(L, "mod", mod);
     lua_createtable(L, n, 0);
     for (i = 0; i < n; i++) {
@@ -1000,7 +594,7 @@ static void push_item(lua_State *L, int id) {
         lua_newtable(L);
         c.images = lua_gettop(L);
         ui_capture(cap_fn, &c);
-        HOST(g_theme.host->capture(g));
+        LUABOX_HOST(g_theme.host->capture(g));
         ui_capture(0, 0);
         lua_setfield(L, -3, "images");
         lua_setfield(L, -2, "texts");
@@ -1135,7 +729,7 @@ static int l_rows(lua_State *L) {
     if (!it || it->type != THEME_W_LIST) return 1;
     c.L = L;
     c.n = 0;
-    HOST(apps_list_model(it->g, it->w, it->h, row_fn, &c, 0, 0, 0));
+    LUABOX_HOST(apps_list_model(it->g, it->w, it->h, row_fn, &c, 0, 0, 0));
     return 1;
 }
 
@@ -1159,7 +753,7 @@ static int l_press(lua_State *L) {
             x = it->g->x + (int)((float)it->w * (float)luaL_checknumber(L, 2));
             y = it->g->y + (int)((float)it->h * (float)luaL_optnumber(L, 3, 0.5));
         }
-        HOST(ok = g_theme.host->press(it->g, x, y));
+        LUABOX_HOST(ok = g_theme.host->press(it->g, x, y));
     }
     g_model_frame = ~0u;
     return act_done(L, ok);
@@ -1172,7 +766,7 @@ static int l_adjust(lua_State *L) {
     it = item_of(L, 1, 1);
     if (!it || it->state != WIDGET_SHOWN) return act_done(L, 0);
     apps_input_source("theme");
-    HOST(ok = apps_adjust(it->g, dir < 0 ? -1 : 1); if (ok) g_theme.host->sound(it->g, 1));
+    LUABOX_HOST(ok = apps_adjust(it->g, dir < 0 ? -1 : 1); if (ok) g_theme.host->sound(it->g, 1));
     g_model_frame = ~0u;
     return act_done(L, ok);
 }
@@ -1184,7 +778,7 @@ static int l_select(lua_State *L) {
     model_build();
     it = item_of(L, 1, 1);
     if (!it || it->type != THEME_W_LIST || it->state != WIDGET_SHOWN) return act_done(L, 0);
-    HOST(ok = g_theme.host->list_select(it->g, row - 1));
+    LUABOX_HOST(ok = g_theme.host->list_select(it->g, row - 1));
     g_model_frame = ~0u;
     return act_done(L, ok);
 }
@@ -1192,7 +786,7 @@ static int l_select(lua_State *L) {
 /* The rows of a list a theme scrolled (its place in the theme's rows when it has one, the game's always). */
 static void list_scroll(const Item *it, int rows) {
     View *v = view_find(it->g);
-    HOST(apps_scroll(it->g, it->h, rows));
+    LUABOX_HOST(apps_scroll(it->g, it->h, rows));
     if (v && v->shown > 0) {
         int sel = -1, first = 0, vis = 0, n = list_row_count(it, &sel, &first, &vis);
         v->first += rows;
@@ -1249,7 +843,7 @@ static int l_set(lua_State *L) {
     apps_slider_track(it->g, &l, &t, &r, &b);
     if (s < 0) s = 0;
     if (s > 1) s = 1;
-    HOST(ok = g_theme.host->press(it->g, l + (int)((float)(r - l) * s + 0.5f), (t + b) / 2));
+    LUABOX_HOST(ok = g_theme.host->press(it->g, l + (int)((float)(r - l) * s + 0.5f), (t + b) / 2));
     g_model_frame = ~0u;
     return act_done(L, ok);
 }
@@ -1270,39 +864,39 @@ static int l_tab(lua_State *L) {
     int b = (int)luaL_checkinteger(L, 1), i = (int)luaL_checkinteger(L, 2);
     Layer *layer = nav_layer();
     if (!layer || !layer->has_navbar || b < 0 || b > 3 || i < 0 || i >= layer->navbar.branch_count[b]) return act_done(L, 0);
-    HOST(g_theme.host->tab(b, i));
+    LUABOX_HOST(g_theme.host->tab(b, i));
     g_model_frame = ~0u;
     return act_done(L, 1);
 }
 
 static int l_open(lua_State *L) {
     int ok;
-    HOST(ok = g_theme.host->open(luaL_checkstring(L, 1)));
+    LUABOX_HOST(ok = g_theme.host->open(luaL_checkstring(L, 1)));
     g_model_frame = ~0u;
     return act_done(L, ok);
 }
 
 static int l_back(lua_State *L) {
-    HOST(g_theme.host->back());
+    LUABOX_HOST(g_theme.host->back());
     g_model_frame = ~0u;
     return act_done(L, 1);
 }
 
 static int l_code(lua_State *L) {
-    HOST(g_theme.host->code(luaL_checkstring(L, 1)));
+    LUABOX_HOST(g_theme.host->code(luaL_checkstring(L, 1)));
     g_model_frame = ~0u;
     return act_done(L, 1);
 }
 
 static int l_exit(lua_State *L) {
-    HOST(g_theme.host->exit());
+    LUABOX_HOST(g_theme.host->exit());
     g_model_frame = ~0u;
     return act_done(L, 1);
 }
 
 static int l_enter(lua_State *L) {
     int ok;
-    HOST(ok = g_theme.host->key_target(lua_toboolean(L, 1)));
+    LUABOX_HOST(ok = g_theme.host->key_target(lua_toboolean(L, 1)));
     g_model_frame = ~0u;
     return act_done(L, ok);
 }
@@ -1318,7 +912,7 @@ static int l_message(lua_State *L) {
    (the port's or the system's keyboard; the game's keyboard gives the box back, its text kept). */
 static int l_typing(lua_State *L) {
     if (lua_isboolean(L, 1) && !lua_toboolean(L, 1) && textinput_active()) {
-        HOST(textinput_cancel());
+        LUABOX_HOST(textinput_cancel());
         g_model_frame = ~0u;
     }
     lua_pushstring(L, textinput_active() ? textinput_kind() : "");
@@ -1402,7 +996,7 @@ static int l_download(lua_State *L) {
 }
 
 static int l_download_answer(lua_State *L) {
-    HOST(g_theme.host->download_answer(lua_toboolean(L, 1)));
+    LUABOX_HOST(g_theme.host->download_answer(lua_toboolean(L, 1)));
     return 0;
 }
 
@@ -1447,7 +1041,7 @@ static int l_car_info(lua_State *L) {
 
 static int l_car_skin(lua_State *L) {
     int ok;
-    HOST(ok = apps_car_skin_step((int)luaL_checkinteger(L, 1) < 0 ? -1 : 1));
+    LUABOX_HOST(ok = apps_car_skin_step((int)luaL_checkinteger(L, 1) < 0 ? -1 : 1));
     return act_done(L, ok);
 }
 
@@ -1478,7 +1072,7 @@ static int l_car_view(lua_State *L) {
     cv.height = opt_field(L, 5, "height", 0.5f, 0);
     cv.elev = opt_field(L, 5, "elev", 0, &cv.has_elev);
     if (race_replay_mode_on() || w < 8 || h < 8) return act_done(L, 0);
-    HOST(ok = spin_car_view(x, y, w, h, &cv));
+    LUABOX_HOST(ok = spin_car_view(x, y, w, h, &cv));
     if (ok) g_car_drawn = 1;
     return act_done(L, ok);
 }
@@ -1730,6 +1324,36 @@ static int l_standings(lua_State *L) {
     return 1;
 }
 
+/* game.cars() of a HUD widget: the standings' order with where each car is only, {pos, player, in_pits, laps, lap_dist,
+   x, y (once game.map() was read)}: a map drawn each frame at a fraction of game.standings()' cost. */
+static int l_cars(lua_State *L) {
+    int n, i, cap;
+    RaceStanding *st;
+    lua_newtable(L);
+    if (!race_active() || (cap = race_field_n()) <= 0) return 1;
+    st = (RaceStanding *)xmalloc((size_t)cap * sizeof(*st));
+    n = race_standings(st, cap);
+    for (i = 0; i < n; i++) {
+        RaceHud h;
+        float mx, my;
+        memset(&h, 0, sizeof(h));
+        race_hud_car(st[i].ai, &h);
+        lua_createtable(L, 0, 7);
+        set_int(L, "pos", i + 1);
+        set_bool(L, "player", st[i].player);
+        set_bool(L, "in_pits", h.in_pits);
+        set_int(L, "laps", st[i].laps);
+        set_num(L, "lap_dist", h.lap_dist);
+        if (map_car_xy(st[i].ai, &mx, &my)) {
+            set_num(L, "x", mx);
+            set_num(L, "y", my);
+        }
+        lua_rawseti(L, -2, i + 1);
+    }
+    free(st);
+    return 1;
+}
+
 /* game.watch(pos): the monitor's camera on that row of the standings (as a press on the grid's row). */
 static int l_watch(lua_State *L) {
     if (race_active()) race_watch_row((int)luaL_checkinteger(L, 1) - 1);
@@ -1769,7 +1393,7 @@ static int l_cameras(lua_State *L) {
 
 static int l_camera(lua_State *L) {
     int g = (int)luaL_checkinteger(L, 1) - 1;
-    if (race_active() && g >= 0 && g < RACE_CAM_GROUPS && race_camera_group_ok(g)) HOST(g_theme.host->camera(g));
+    if (race_active() && g >= 0 && g < RACE_CAM_GROUPS && race_camera_group_ok(g)) LUABOX_HOST(g_theme.host->camera(g));
     return 0;
 }
 
@@ -1814,7 +1438,7 @@ static int l_upper(lua_State *L) {
 
 /* The theme's own texts: lang/<the dictionary's name>.txt, else its language (before '-'), else English. */
 void theme_api_language(void) {
-    char stem[64], path[600], rel[128];
+    char stem[64], rel[128];
     const char *tries[4];
     char lang_only[64];
     int k;
@@ -1836,7 +1460,7 @@ void theme_api_language(void) {
     for (k = 0; k < 4 && !g_theme.texts; k++) {
         if (!tries[k][0]) continue;
         snprintf(rel, sizeof(rel), "lang/%s.txt", tries[k]);
-        if (theme_path(rel, path, sizeof(path)) && read_file(path, &data, &size)) {
+        if (luabox_read(&g_theme.box, rel, &data, &size)) {
             g_theme.texts = (char *)realloc(data, size + 1);
             if (g_theme.texts) g_theme.texts[size] = 0;
             str_copy(g_theme.texts_file, sizeof(g_theme.texts_file), tries[k]);
@@ -1879,32 +1503,8 @@ static int l_lang_file(lua_State *L) {
 
 /* ---- sys ---- */
 
-static int l_time(lua_State *L) {
-    lua_pushnumber(L, (lua_Number)thread_now_us() * 1e-6);
-    return 1;
-}
-
 static int l_frame(lua_State *L) {
     lua_pushinteger(L, g_theme.frame);
-    return 1;
-}
-
-static int l_log(lua_State *L) {
-    theme_logf("theme: %s: %s", g_theme.name, luaL_checkstring(L, 1));
-    return 0;
-}
-
-/* sys.read(file): a text file of the theme (nil when it is not there). */
-static int l_read(lua_State *L) {
-    char path[600];
-    uint8_t *data = 0;
-    size_t size = 0;
-    if (!theme_path(luaL_checkstring(L, 1), path, sizeof(path)) || !read_file(path, &data, &size)) {
-        lua_pushnil(L);
-        return 1;
-    }
-    lua_pushlstring(L, (const char *)data, size);
-    free(data);
     return 1;
 }
 
@@ -1942,14 +1542,8 @@ static int l_shot(lua_State *L) {
     plat_mkdir(path);
     snprintf(path, sizeof(path), "%s/themeshots/%s.tga", plat_port_dir(), clean);
     glview_shot(path);
-    theme_logf("theme: %s: sys.shot %s", g_theme.name, path);
+    theme_logf("theme: %s: sys.shot %s", g_theme.box.name, path);
     return act_done(L, 1);
-}
-
-static int l_memory(lua_State *L) {
-    lua_pushinteger(L, (lua_Integer)g_theme.mem_used);
-    lua_pushinteger(L, (lua_Integer)g_theme.mem_limit);
-    return 2;
 }
 
 /* ---- the second lot (compatible with Api 1): read-only accessors, nothing written to the simulation ---- */
@@ -2151,7 +1745,7 @@ static int l_map(lua_State *L) {
         lua_pushnil(L);
         return 1;
     }
-    if (strcmp(gdb, g_map.gdb) != 0) HOST(map_read(gdb));
+    if (strcmp(gdb, g_map.gdb) != 0) LUABOX_HOST(map_read(gdb));
     if (!g_map.ok) {
         lua_pushnil(L);
         return 1;
@@ -2305,7 +1899,7 @@ static int l_records(lua_State *L) {
     c.L = L;
     c.only = luaL_optstring(L, 1, 0);
     lua_newtable(L);
-    HOST(apps_track_records(rec_cb, &c));
+    LUABOX_HOST(apps_track_records(rec_cb, &c));
     if (c.open) {
         lua_setfield(L, -2, "records");
         lua_rawseti(L, -2, ++c.n);
@@ -2350,119 +1944,6 @@ static int l_inputs(lua_State *L) {
     return 1;
 }
 
-/* ---- sys.save, sys.load: the theme's own store (themestore.h) ----
-   One file per theme under the port's own folder, <port folder>/themes_data/<the theme's folder>.txt (plat_port_dir:
-   run/ beside rfpc.exe or the copy's, ux0:data/rfvita on the Vita), never in the game's folder nor in the theme's; its
-   name is the running theme's folder, never one the theme gives: no theme reaches another's. Read once, at the first
-   sys.save or sys.load (a file above 2 x 64 KiB is not read); each sys.save writes it whole beside, then in its place
-   (write_file). During the tests (themetest, themeflow) nothing is written: the store stays in memory. */
-static ThemeStore *g_store;
-static int g_store_read, g_store_test_said;
-
-static void store_path(char *out, size_t cap, int dir_only) {
-    char name[THEME_NAME];
-    size_t i;
-    str_copy(name, sizeof(name), g_theme.name);
-    for (i = 0; name[i]; i++) {
-        char c = name[i];
-        if (!((c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_' || c == '-' || c == '.') ||
-            (c == '.' && i == 0))
-            name[i] = '_';
-    }
-    if (dir_only) snprintf(out, cap, "%s/themes_data", plat_port_dir());
-    else snprintf(out, cap, "%s/themes_data/%s.txt", plat_port_dir(), name[0] ? name : "_");
-}
-
-static ThemeStore *store(void) {
-    if (!g_store) g_store = (ThemeStore *)calloc(1, sizeof(*g_store));
-    if (!g_store) return 0;
-    if (!g_store_read) {
-        char path[PATH_CAP];
-        PlatStat st;
-        uint8_t *data = 0;
-        size_t size = 0;
-        g_store_read = 1;
-        store_path(path, sizeof(path), 0);
-        if (plat_stat(path, &st) == 0) {
-            if (st.size > 2u * THEMESTORE_BYTES) {
-                theme_logf("theme: %s: %s is above %u KiB: not read (sys.load gives nothing)", g_theme.name, path, 2u * THEMESTORE_BYTES / 1024u);
-            } else if (read_file(path, &data, &size)) {
-                if (!themestore_parse(g_store, data, size))
-                    theme_logf("theme: %s: %s is damaged: %d keys read before the fault", g_theme.name, path, g_store->n);
-                free(data);
-            }
-        }
-    }
-    return g_store;
-}
-
-/* sys.save(key, text): text kept under key for the next runs (nil or "" takes the key out); true, or false and why. */
-static int l_save(lua_State *L) {
-    size_t len = 0;
-    const char *key = luaL_checkstring(L, 1), *text = lua_isnoneornil(L, 2) ? "" : luaL_checklstring(L, 2, &len), *why = 0;
-    ThemeStore *s = store();
-    if (!s) why = "no memory";
-    else if (!themestore_key_ok(key)) why = "a key is 1 to 32 of A-Z a-z 0-9 _ -";
-    else if (!themestore_utf8_ok(text, len)) why = "the text is not UTF-8";
-    else if (!themestore_set(s, key, text, len)) why = "over the theme's 64 KiB or 256 keys";
-    if (why) {
-        theme_logf("theme: %s: sys.save(\"%.32s\") refused: %s", g_theme.name, key, why);
-        lua_pushboolean(L, 0);
-        lua_pushstring(L, why);
-        return 2;
-    }
-    if (theme_testing()) {
-        if (!g_store_test_said) theme_logf("theme: %s: sys.save during a test: kept in memory, nothing written", g_theme.name);
-        g_store_test_said = 1;
-    } else {
-        char path[PATH_CAP];
-        size_t n = 0;
-        uint8_t *bytes = themestore_write(s, &n);
-        int ok;
-        store_path(path, sizeof(path), 1);
-        plat_mkdir(path);
-        store_path(path, sizeof(path), 0);
-        HOST(ok = bytes && write_file(path, bytes, n));
-        free(bytes);
-        if (!ok) {
-            theme_logf("theme: %s: sys.save: %s could not be written", g_theme.name, path);
-            lua_pushboolean(L, 0);
-            lua_pushstring(L, "the file could not be written");
-            return 2;
-        }
-    }
-    lua_pushboolean(L, 1);
-    return 1;
-}
-
-/* sys.load(key): the text kept under key, nil without. */
-static int l_load(lua_State *L) {
-    const char *key = luaL_checkstring(L, 1), *text;
-    size_t len = 0;
-    ThemeStore *s;
-    HOST(s = store());
-    text = s ? themestore_get(s, key, &len) : 0;
-    if (text) lua_pushlstring(L, text, len);
-    else lua_pushnil(L);
-    return 1;
-}
-
-/* sys.date(): the local date and time {year, month, day, wday (1 Sunday), hour, min, sec}. */
-static int l_date(lua_State *L) {
-    time_t now = time(0);
-    struct tm *t = localtime(&now);
-    lua_createtable(L, 0, 7);
-    if (!t) return 1;
-    set_int(L, "year", t->tm_year + 1900);
-    set_int(L, "month", t->tm_mon + 1);
-    set_int(L, "day", t->tm_mday);
-    set_int(L, "wday", t->tm_wday + 1);
-    set_int(L, "hour", t->tm_hour);
-    set_int(L, "min", t->tm_min);
-    set_int(L, "sec", t->tm_sec);
-    return 1;
-}
-
 /* car.sheet(): the menus' car's sheet: {name, engine, manufacturer, classes, category, power (W), power_rpm, torque
    (N m), torque_rpm, mass (kg), units ("metric" / "imperial", the profile's Measurement Units)}. */
 static int l_car_sheet(lua_State *L) {
@@ -2470,7 +1951,7 @@ static int l_car_sheet(lua_State *L) {
     char engine[96], maker[96];
     AppsCar c;
     int ok;
-    HOST(ok = apps_car_sheet(&ps, engine, sizeof(engine), maker, sizeof(maker)));
+    LUABOX_HOST(ok = apps_car_sheet(&ps, engine, sizeof(engine), maker, sizeof(maker)));
     if (!apps_car_model(&c)) {
         lua_pushnil(L);
         return 1;
@@ -2499,7 +1980,7 @@ static int l_car_sheet(lua_State *L) {
             push_cp850(L, apps_car_field(keys[k][1]));
             lua_setfield(L, -2, keys[k][0]);
         }
-        HOST(owned = apps_car_owned(&meters, &spent, &sell));
+        LUABOX_HOST(owned = apps_car_owned(&meters, &spent, &sell));
         set_bool(L, "owned", owned);
         if (owned) {
             set_num(L, "odometer", meters);
@@ -2537,7 +2018,7 @@ static int l_car_sheet(lua_State *L) {
 static int l_car_upgrades(lua_State *L) {
     const char *types[64];
     int levels[64], counts[64], n, i;
-    HOST(n = apps_car_upgrades(types, levels, counts, 64));
+    LUABOX_HOST(n = apps_car_upgrades(types, levels, counts, 64));
     lua_createtable(L, n, 0);
     for (i = 0; i < n; i++) {
         lua_createtable(L, 0, 3);
@@ -2563,6 +2044,7 @@ typedef struct TraceLap {
     TraceSample *s;
 } TraceLap;
 static TraceLap g_tr[3]; /* the running lap, the last whole one, the session's best */
+static int g_trace_keep; /* the HUD widgets run (theme_trace_keep) */
 static char g_tr_session[64];
 static uint64_t g_tr_us;
 
@@ -2577,7 +2059,7 @@ void theme_trace_frame(void) {
     float d, t;
     int lap;
     uint64_t now;
-    if (!g_theme.active || !race_active()) return;
+    if (!(g_theme.active || g_trace_keep) || !race_active()) return;
     if (!cur->s) {
         int i;
         for (i = 0; i < 3; i++) g_tr[i].s = (TraceSample *)calloc(TRACE_SAMPLES, sizeof(TraceSample));
@@ -2626,6 +2108,10 @@ void theme_trace_frame(void) {
     }
 }
 
+void theme_trace_keep(int on) {
+    g_trace_keep = on;
+}
+
 static void push_trace_lap(lua_State *L, const TraceLap *l) {
     int k;
     if (!l->s || l->n <= 0) {
@@ -2669,13 +2155,25 @@ static int l_trace(lua_State *L) {
 
 #define reg(L, name, fns) (luaL_newlib(L, fns), lua_setglobal(L, name))
 
+/* The game's readers a theme and a HUD widget both get (docs/MODDING_WIDGETS.md, "The interface"). */
+static const luaL_Reg k_game_read[] = {
+    {"session", l_session}, {"hud", l_hud},       {"standings", l_standings}, {"weather", l_weather},
+    {"laptime", l_laptime}, {"laps", l_laps},     {"map", l_map},             {"trace", l_trace},
+    {"inputs", l_inputs},   {"track", l_track},   {"mode", l_mode},           {0, 0}};
+static const luaL_Reg k_lang_read[] = {{"tr", l_tr}, {"upper", l_upper}, {"file", l_lang_file}, {0, 0}};
+static const luaL_Reg k_sys_box[] = {{"time", luabox_l_time}, {"log", luabox_l_log},   {"read", luabox_l_read},
+                                     {"memory", luabox_l_memory}, {"date", luabox_l_date}, {"save", luabox_l_save},
+                                     {"load", luabox_l_load},     {0, 0}};
+
+/* A table of functions made from lists (each ending with {0, 0}), set as a global. */
+static void reg_lists(lua_State *L, const char *name, const luaL_Reg *a, const luaL_Reg *b) {
+    lua_newtable(L);
+    luaL_setfuncs(L, a, 0);
+    if (b) luaL_setfuncs(L, b, 0);
+    lua_setglobal(L, name);
+}
+
 void theme_api_open(lua_State *L) {
-    static const luaL_Reg gfx[] = {
-        {"rect", l_rect},       {"gradient", l_gradient},     {"poly", l_poly},        {"line", l_line},
-        {"image", l_image},     {"image_size", l_image_size}, {"game_image", l_game_image}, {"clip", l_clip},
-        {"unclip", l_unclip},   {"text", l_text},             {"measure", l_measure},  {"fit", l_fit},
-        {"has", l_has},         {"view", l_view},             {"loading_picture", l_loading_picture},
-        {"rgba", l_rgba},       {"alpha", l_alpha},           {0, 0}};
     static const luaL_Reg car[] = {{"view", l_car_view}, {"info", l_car_info}, {"skin", l_car_skin}, {"turn", l_car_turn},
                                    {"sheet", l_car_sheet}, {"upgrades", l_car_upgrades}, {0, 0}};
     static const luaL_Reg ui[] = {
@@ -2686,47 +2184,49 @@ void theme_api_open(lua_State *L) {
         {"sound", l_sound},       {"pages", l_pages},     {"download", l_download}, {"download_answer", l_download_answer},
         {"first", l_first},       {0, 0}};
     static const luaL_Reg game[] = {
-        {"profile", l_profile},   {"series", l_series}, {"track", l_track},     {"car", l_car_info},   {"mode", l_mode},
-        {"session", l_session},   {"hud", l_hud},       {"standings", l_standings}, {"watch", l_watch}, {"weather", l_weather},
-        {"cameras", l_cameras},   {"camera", l_camera}, {"laptime", l_laptime}, {"opponents", l_opponents},
-        {"setup", l_setup},       {"laps", l_laps},     {"map", l_map},         {"trace", l_trace},    {"inputs", l_inputs},
+        {"profile", l_profile},   {"series", l_series}, {"car", l_car_info},   {"watch", l_watch},
+        {"cameras", l_cameras},   {"camera", l_camera}, {"opponents", l_opponents}, {"setup", l_setup},
         {"records", l_records},   {"controllers", l_controllers}, {"next", l_next}, {0, 0}};
-    static const luaL_Reg lang[] = {{"tr", l_tr}, {"t", l_t}, {"upper", l_upper}, {"file", l_lang_file}, {0, 0}};
-    static const luaL_Reg sys[] = {{"screen", l_screen}, {"time", l_time}, {"frame", l_frame}, {"log", l_log}, {"read", l_read},
-                                   {"mouse", l_mouse},   {"cursor", l_cursor}, {"memory", l_memory}, {"shot", l_shot}, {"date", l_date},
-                                   {"save", l_save},     {"load", l_load},     {0, 0}};
-    reg(L, "gfx", gfx);
+    static const luaL_Reg lang[] = {{"t", l_t}, {0, 0}};
+    static const luaL_Reg sys[] = {{"screen", l_screen}, {"frame", l_frame}, {"mouse", l_mouse}, {"cursor", l_cursor},
+                                   {"shot", l_shot},     {0, 0}};
+    theme_gfx_open(L, 0);
     reg(L, "car", car);
     reg(L, "ui", ui);
-    reg(L, "game", game);
-    reg(L, "lang", lang);
-    reg(L, "sys", sys);
+    reg_lists(L, "game", k_game_read, game);
+    reg_lists(L, "lang", k_lang_read, lang);
+    reg_lists(L, "sys", k_sys_box, sys);
     lua_getglobal(L, "sys");
     lua_pushinteger(L, THEME_API_VERSION);
     lua_setfield(L, -2, "api");
-    lua_pushstring(L, g_theme.name);
+    lua_pushstring(L, g_theme.box.name);
     lua_setfield(L, -2, "theme");
     lua_pop(L, 1);
 }
 
+/* sys.frame() of a HUD widget: the frame drawn's number. */
+static int l_drawn_frame(lua_State *L) {
+    lua_pushinteger(L, (lua_Integer)glview_frame_number());
+    return 1;
+}
+
+void theme_api_open_widget(lua_State *L) {
+    static const luaL_Reg game[] = {{"cars", l_cars}, {0, 0}};
+    static const luaL_Reg sys[] = {{"frame", l_drawn_frame}, {0, 0}};
+    theme_gfx_open(L, 1);
+    reg_lists(L, "game", k_game_read, game);
+    reg_lists(L, "lang", k_lang_read, 0);
+    reg_lists(L, "sys", k_sys_box, sys);
+    lua_getglobal(L, "sys");
+    lua_pushinteger(L, HUDW_API);
+    lua_setfield(L, -2, "api");
+    lua_pushstring(L, luabox_of(L)->name);
+    lua_setfield(L, -2, "widget");
+    lua_pop(L, 1);
+}
+
 void theme_api_close(void) {
-    int i;
-    if (g_store) themestore_free(g_store);
-    free(g_store);
-    g_store = 0;
-    g_store_read = g_store_test_said = 0;
-    for (i = 0; i < IMAGES; i++) {
-        if (g_img[i].tex) glview_free_tex(g_img[i].tex);
-    }
-    memset(g_img, 0, sizeof(g_img));
-    for (i = 0; i < GRADIENTS; i++) {
-        if (g_grad[i].tex) glview_free_tex(g_grad[i].tex);
-    }
-    memset(g_grad, 0, sizeof(g_grad));
-    for (i = 0; i < FONTS; i++) {
-        themefont_free(g_fonts[i].f);
-    }
-    memset(g_fonts, 0, sizeof(g_fonts));
+    theme_gfx_close();
     free(g_items);
     g_items = 0;
     g_item_n = g_item_cap = 0;
@@ -2840,7 +2340,7 @@ int theme_api_move_at(float x, float y, int delta) {
     int ok = 0;
     if (!it) return 0;
     apps_input_source("theme pad");
-    HOST(ok = apps_list_move(it->g, delta));
+    LUABOX_HOST(ok = apps_list_move(it->g, delta));
     if (ok) g_theme.host->sound(it->g, 1);
     g_model_frame = ~0u;
     return 1;
@@ -2853,7 +2353,7 @@ int theme_api_adjust_at(float x, float y, int dir, int fresh) {
        repeat of a button held (as the game's pad) */
     if (!it || (!fresh && apps_spinner_heavy(it->g))) return 0;
     apps_input_source("theme pad");
-    HOST(ok = apps_adjust(it->g, dir < 0 ? -1 : 1); if (ok) g_theme.host->sound(it->g, 1));
+    LUABOX_HOST(ok = apps_adjust(it->g, dir < 0 ? -1 : 1); if (ok) g_theme.host->sound(it->g, 1));
     g_model_frame = ~0u;
     return 1;
 }

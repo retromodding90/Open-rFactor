@@ -182,6 +182,7 @@ add_library(rfpc_platform OBJECT
   src/platform/plat_pc_xinput.c
   src/platform/plat_pc_vidmode.c
   src/platform/plat_pc_net.c
+  src/platform/plat_pc_https.c
   shared/orf_vidmode.c
   shared/orf_config.c
   shared/orf_wheels.c
@@ -223,7 +224,7 @@ add_dependencies(rfpc_platform orf_version)
 # and the objects given; the same libraries and options, FFmpeg's added by the program that plays the videos (rfpc).
 function(rfpc_program name)
   add_executable(${name} $<TARGET_OBJECTS:rfpc_platform> $<TARGET_OBJECTS:rfpc_game> ${ARGN})
-  target_link_libraries(${name} PRIVATE SDL3::SDL3-static rfpc_zlib rfpc_lua shell32 winmm dinput8 dxguid gdi32 ws2_32
+  target_link_libraries(${name} PRIVATE SDL3::SDL3-static rfpc_zlib rfpc_lua shell32 winmm dinput8 dxguid gdi32 ws2_32 winhttp
                         bcrypt iphlpapi cfgmgr32)
   # A window program (Windows' GUI subsystem): no console opens beside the game. zig cc ignores -mwindows, hence the
   # linker's own option. Its output still goes to the file or the pipe it is given, else to the console it was started
@@ -309,6 +310,30 @@ while(_rfpc_themes)
        COMMAND "${CMAKE_COMMAND}" -E copy "${_src}" "${RFPC_DIST}/themes/${_rel}")
 endwhile()
 add_custom_command(TARGET rfpc POST_BUILD ${RFPC_THEMES_COPY} VERBATIM)
+# The HUD widgets (port choice ~HUD Widgets; cmake/widgets.cmake): dist/rfpc/Mods/Widgets, the payload's folder that
+# Open-rFactor's installer puts into the copy's Mods\Widgets (never into its rfpc folder: rfpc reads no widgets beside
+# it), and the port's fonts (the widgets' panel's): dist/rfpc/fonts (plat_pc.c plat_fonts_dir). Both made again at
+# each build as the themes'; the widgets folder of the earlier versions (dist/rfpc/widgets) taken out, so that it is
+# never packed again.
+include("${RFPC_REPO_DIR}/cmake/widgets.cmake")
+set(RFPC_WIDGETS_COPY
+  COMMAND "${CMAKE_COMMAND}" -E rm -rf "${RFPC_DIST}/widgets" "${RFPC_DIST}/Mods" "${RFPC_DIST}/fonts")
+foreach(_kind IN ITEMS WIDGET FONT)
+  # RFV_WIDGET_FILES into Mods/Widgets, RFV_FONT_FILES into fonts
+  if(_kind STREQUAL "WIDGET")
+    set(_to "${RFPC_DIST}/Mods/Widgets")
+  else()
+    set(_to "${RFPC_DIST}/fonts")
+  endif()
+  set(_files ${RFV_${_kind}_FILES})
+  while(_files)
+    list(POP_FRONT _files _src _rel)
+    get_filename_component(_rel_dir "${_to}/${_rel}" DIRECTORY)
+    list(APPEND RFPC_WIDGETS_COPY COMMAND "${CMAKE_COMMAND}" -E make_directory "${_rel_dir}"
+         COMMAND "${CMAKE_COMMAND}" -E copy "${_src}" "${_to}/${_rel}")
+  endwhile()
+endforeach()
+add_custom_command(TARGET rfpc POST_BUILD ${RFPC_WIDGETS_COPY} VERBATIM)
 # The port's weather sounds (packs/weather, its licence in packs/weather/LICENSE.md): dist/rfpc/weather, the default
 # WeatherDir (plat_pc.c).
 set(RFPC_WEATHER "${RFPC_REPO_DIR}/packs/weather")

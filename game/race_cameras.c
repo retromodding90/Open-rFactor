@@ -390,7 +390,7 @@ int race_vehicle_eye(const char *veh_path, int ai, float out[3]) {
 }
 
 /* The track's .cam next to its GDB: TrackingCams first then StaticCams, each in file order. Position,
-   ActivationLocation and ControlPoint are stored negated. A path needs 4 points. */
+   ActivationLocation, ControlPoint and a set ListenerPos are stored negated. A path needs 4 points. */
 static void load_track_cams(const char *gdb_path) {
     char dir[PATH_CAP], path[PATH_CAP], name[96];
     const char *slash = strrchr(gdb_path, '/');
@@ -427,6 +427,8 @@ static void load_track_cams(const char *gdb_path) {
             int j;
             c->pos[k] = -c->pos[k];
             c->act[k] = -c->act[k];
+            /* The camera manager negates the listener's point the camera gives, its ListenerPos as its position. */
+            if (c->lpos_set) c->lpos[k] = -c->lpos[k];
             for (j = 0; j < c->path_count; j++) c->path[j][k] = -c->path[j][k];
         }
         if (c->path_count < 4) c->path_count = 0;
@@ -680,12 +682,12 @@ static int group_has(int bits) {
 
 /* Least |p - A|^2 - R^2 among the cameras of the current group mask: TrackingCams then StaticCams, the first
    on a tie. No radius test: a camera is always chosen. -1 when the mask holds none (the current one stays). */
-static int tcam_pick(void) {
+static int tcam_pick_at(const float p[3]) {
     float best = 1e30f;
     int i, pick = -1;
     for (i = 0; i < g_tcam_count; i++) {
         const TrackCam *c = &g_tcam[i];
-        float d = v3_dist(g_fpos, c->act), f = d * d - c->act_radius * c->act_radius;
+        float d = v3_dist(p, c->act), f = d * d - c->act_radius * c->act_radius;
         if (!(c->groups & g_tmask)) continue;
         if (f < best) {
             best = f;
@@ -693,6 +695,29 @@ static int tcam_pick(void) {
         }
     }
     return pick;
+}
+
+/* The followed car's camera. */
+static int tcam_pick(void) {
+    return tcam_pick_at(g_fpos);
+}
+
+int tcam_ahead_places(float out[2][3]) {
+    static const float k_ahead_s[] = {1, 2, 3, 4, 6, 8};
+    int now, k, a, n = 0;
+    if (g_tcam_count <= 0 || (now = tcam_pick()) < 0) return 0;
+    memcpy(out[n++], g_tcam[now].pos, sizeof(out[0]));
+    for (k = 0; k < (int)(sizeof(k_ahead_s) / sizeof(k_ahead_s[0])); k++) {
+        float p[3];
+        int next;
+        for (a = 0; a < 3; a++) p[a] = g_fpos[a] + g_fvel[a] * k_ahead_s[k];
+        next = tcam_pick_at(p);
+        if (next >= 0 && next != now) {
+            memcpy(out[n++], g_tcam[next].pos, sizeof(out[0]));
+            break;
+        }
+    }
+    return n;
 }
 
 void tcam_activate(int i) {
@@ -1108,6 +1133,10 @@ int drone_on(void) {
     return g_drone && g_spectator && g_camera == CAM_TRACKSIDE;
 }
 
+int race_free_view(void) {
+    return g_free || drone_on();
+}
+
 /* The lens the drone camera takes behind the car: the swingman's. */
 static float drone_return_fov(void) {
     const LocalCam *c = local_cam("SWINGMAN");
@@ -1496,6 +1525,11 @@ void race_test_car_solo(int on) {
 void race_test_view_world(const float v[6]) {
     memcpy(g_test_view, v, sizeof(g_test_view));
     g_test_view_on = 2;
+}
+
+float g_test_view_near;
+void race_test_view_near(float m) {
+    g_test_view_near = m;
 }
 
 void race_test_view(const float v[6]) {

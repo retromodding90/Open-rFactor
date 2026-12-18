@@ -41,6 +41,7 @@
 #include "spin.h"
 #include "pylon.h"
 #include "texanim.h"
+#include "vec3.h"
 #include "water.h"
 
 #include <ctype.h>
@@ -54,6 +55,10 @@
 /* The omni lights of the batch being bound (batch_prepare, material_states): the scene has one on, and the list. */
 static int g_bind_omni;
 static const OmniList *g_bind_list;
+/* A seen region's run being bound (view_run_flush): its group's set's list (0 none) and key, in place of the batch's. */
+static int g_view_lit;
+static const OmniList *g_view_list;
+static unsigned g_view_key;
 
 /* Model-view of the batches being drawn: the view, or the view times a Dyn's matrix (programs). g_ffp_view: the view
    for the basic program (the cars drawn inside the scene start from it). */
@@ -113,8 +118,11 @@ static void material_states(const Batch *b, DrawState *st) {
     st->arr_mat = -1;
     /* ~Wet Track Look: a road of the track's TDF (GfxMatParams.road), for this bind only */
     shader_road_draw(g_mat_wet && g_mat_wet[b->mat].road);
+    /* ~Depth Push: a DepthPush=(k) line's material, its depth taken (1 + k) times farther, for this bind only */
+    shader_depth_push(t->depth_push);
     bound = !(g_gpu_test & 32) && shader_bind_lit(&t->r, tex, 0, 0, g_bind_omni, g_bind_list);
     shader_road_draw(0);
+    shader_depth_push(0.0f);
     if (bound) {
         if (shader_omni_used(&t->r, g_bind_omni, g_bind_list ? g_bind_list->n : 0)) {
             g_omni_draws++;
@@ -163,6 +171,10 @@ static unsigned lit_key(const Batch *b, const OmniList **list) {
     if (b->dyn && g_dyn_list && g_dyn[b->dyn - 1].omni) {
         *list = &g_dyn_list[b->dyn - 1];
         return 0x40000000u + (unsigned)b->dyn;
+    }
+    if (g_view_lit) {
+        *list = g_view_list;
+        return g_view_key;
     }
     if (b->oset) {
         *list = oset_lights(b->oset - 1);
@@ -267,7 +279,8 @@ static void ref_chunks(void) {
     gfx_bind_vertices(0);
 }
 
-static void ref_lot(const Batch *b, const void *verts, const uint16_t *idx, const uint8_t *drop, int drop_all) {
+static void ref_lot(const Batch *b, const void *verts, const uint16_t *idx, int count, const uint8_t *drop,
+                    int drop_all) {
     OcclDraw d;
     int cls = order_class(b);
     if (cls == ORD_SKY || cls == ORD_SKY_BLEND) return;
@@ -275,7 +288,7 @@ static void ref_lot(const Batch *b, const void *verts, const uint16_t *idx, cons
     d.verts = verts;
     d.stride = rvert_stride(&g_mats[b->mat].r);
     d.idx = idx;
-    d.count = b->icount;
+    d.count = count;
     d.mv = g_track_cur_mv;
     d.kind = OCCL_TRACK;
     d.mode = cls == ORD_OPAQUE ? OCCL_OPAQUE : cls == ORD_TESTED ? OCCL_TESTED : OCCL_BLENDED;
@@ -285,14 +298,20 @@ static void ref_lot(const Batch *b, const void *verts, const uint16_t *idx, cons
     occl_ref_draw(&d);
 }
 
+/* A stretch of a chunk's lot (a merged lot's member, ~Merge LOD Lots). */
+static void ref_stretch(const Batch *b, int first, int count) {
+    ref_lot(b, g_ref_chunk ? g_ref_chunk[b->chunk] : 0, g_lot_idx + b->cpu + first, count, 0, 0);
+}
+
 static void ref_chunk_lot(const Batch *b, const uint8_t *drop, int drop_all) {
-    ref_lot(b, g_ref_chunk ? g_ref_chunk[b->chunk] : 0, g_lot_idx + b->cpu, drop, drop_all);
+    ref_lot(b, g_ref_chunk ? g_ref_chunk[b->chunk] : 0, g_lot_idx + b->cpu, b->icount, drop, drop_all);
 }
 
 /* The sun's cascades kept from one frame to the next (track_sun_shadows): what a draw_range takes (g_lot_pick: 0 every
-   lot, 1 the fixed ones, 2 the moving ones: a lot whose animated map plays, stepping at each of its draws), and while
-   g_sig points to a signature, what it draws is added to it (the lots, their stretches, a lamp's own map, a fixed
-   animated map's image), not drawn when g_sig_dry. g_fp_on: the moving casters drawn are noted as they are (fp_add). */
+   lot, 1 the fixed ones, 2 the moving ones: a lot whose animated map plays; not 0, a cascade's draw, which never steps
+   an animated map: banim_drawn), and while g_sig points to a signature, what it draws is added to it (the lots, their
+   stretches, a lamp's own map, a fixed animated map's image), not drawn when g_sig_dry. g_fp_on: the moving casters
+   drawn are noted as they are (fp_add). */
 int g_lot_pick, g_sig_dry, g_fp_on;
 uint64_t *g_sig;
 
@@ -312,6 +331,12 @@ static void sig_add(uint64_t v) {
     *g_sig = (*g_sig ^ v) * 0x100000001B3ull;
 }
 
+/* A lot's animated map in the signature: its image and state. */
+static void sig_anim(const Batch *b) {
+    const TexAnim *a = b->anim ? &g_banim[b->anim - 1].a : 0;
+    if (a) sig_add((uint64_t)texanim_file(a) | (uint64_t)a->off << 8 | (uint64_t)a->stop << 9 | (uint64_t)a->hold << 10);
+}
+
 void draw_batch(const Batch *b, DrawState *st) {
     /* A hidden cloud, dome or CLOUDY (spec_ciel 3.2 to 4.4). */
     if (b->cloud && sky_hidden(b)) return;
@@ -319,9 +344,8 @@ void draw_batch(const Batch *b, DrawState *st) {
     if (b->chunk >= 0 ? !g_chunk_vbo[b->chunk] : !b->vbo) return;
     if (g_sig) {
         /* the lot, its map in place of the material's, a fixed animated map's image and state */
-        const TexAnim *a = b->anim ? &g_banim[b->anim - 1].a : 0;
         sig_add(((uint64_t)(b - g_batches) << 32) ^ (uint64_t)b->tex);
-        if (a) sig_add((uint64_t)texanim_file(a) | (uint64_t)a->off << 8 | (uint64_t)a->stop << 9 | (uint64_t)a->hold << 10);
+        sig_anim(b);
         if (g_sig_dry) return;
     }
     /* An animated map steps at each draw of its mesh in a view (spec_circuits 11). */
@@ -331,7 +355,7 @@ void draw_batch(const Batch *b, DrawState *st) {
             ref_chunk_lot(b, 0, 0);
         } else {
             const void *v = gfx_buf_peek(GFX_VERTICES, b->vbo);
-            ref_lot(b, v, gfx_buf_peek(GFX_INDICES, b->ibo), 0, 0);
+            ref_lot(b, v, gfx_buf_peek(GFX_INDICES, b->ibo), b->icount, 0, 0);
             st->vbo = 0;
             st->ibo = ~0u;
         }
@@ -438,6 +462,79 @@ static void draw_lots(const Range *list, int n, int lots, DrawState *st) {
 static int visible_sides(const Batch *b, const struct Frustum *fr, const float eye[3], unsigned *across);
 static int piece_out(const Piece *p, const struct Frustum *fr, unsigned across);
 
+/* A point in a LOD range seen from eye: drawn when LODIn m < d <= LODOut m (spec_perf 3.2), the distance scaled by the
+   view's LOD bias. */
+static int lod_point_in(const float c[3], float in2, float out2, const float eye[3]) {
+    float dx = c[0] - eye[0], dy = c[1] - eye[1], dz = c[2] - eye[2];
+    float d2 = (dx * dx + dy * dy + dz * dz) * track_lod_bias();
+    return !(d2 <= in2 || d2 > out2);
+}
+
+/* The LOD test of points in the box lod_c +- lod_e (a merged lot's members' centres, ~Merge LOD Lots): 0 when none can
+   be in the range; else 1, *split set when some may be outside it (then each is tested alone, lod_point_in). The
+   box's nearest and farthest distances are widened by a thousandth, so that a point at the range's edge is tested
+   alone. */
+static int lod_box_reach(const float lod_c[3], const float lod_e[3], float in2, float out2, const float eye[3],
+                         int *split) {
+    float near2 = 0.0f, far2 = 0.0f, bias = track_lod_bias();
+    int k;
+    for (k = 0; k < 3; k++) {
+        float d = fabsf(lod_c[k] - eye[k]), n = d - lod_e[k], f = d + lod_e[k];
+        if (n > 0.0f) near2 += n * n;
+        far2 += f * f;
+    }
+    near2 *= bias * 0.999f;
+    far2 *= bias * 1.001f;
+    if (far2 <= in2 || near2 > out2) return 0;
+    *split = near2 <= in2 || far2 > out2;
+    return 1;
+}
+
+/* A box (centre c, half extents e) against the view's five sides (the game's test, spec_perf 3.2): 0 when wholly
+   outside one; else 1, the sides it reaches across added to *across. */
+static int box_sides(const float c[3], const float e[3], const struct Frustum *fr, unsigned *across) {
+    int i;
+    for (i = 0; i < 5; i++) {
+        const float *n = fr->n[i];
+        float s = n[0] * c[0] + n[1] * c[1] + n[2] * c[2] + fr->d[i];
+        float reach = fabsf(n[0]) * e[0] + fabsf(n[1]) * e[1] + fabsf(n[2]) * e[2];
+        if (s + reach < 0.0f) {
+            return 0;
+        }
+        if (s - reach < 0.0f) *across |= 1u << i;
+    }
+    return 1;
+}
+
+/* A merged lot's member in its LOD range seen from eye: the test its mesh had as a lot of its own (visible_sides). */
+static int member_in(const Batch *b, const LotMember *m, const float eye[3]) {
+    return lod_point_in(m->c, b->lod_in2, b->lod_out2, eye);
+}
+
+/* A straddling merged lot's members in their LOD range seen from eye, drawn from its chunk's bound buffers, those that
+   follow each other as one draw; the draws and triangles added to *nd and *nt. */
+static void member_draws(const Batch *b, const float eye[3], unsigned *nd, unsigned *nt) {
+    int p, run_first = -1, run_count = 0;
+    for (p = 0; p <= b->mem_n; p++) {
+        const LotMember *m = p < b->mem_n ? &g_member[b->mem + p] : 0;
+        int in = m && member_in(b, m, eye);
+        if (in && run_first >= 0 && run_first + run_count == m->first) {
+            run_count += m->count;
+            continue;
+        }
+        if (run_first >= 0) {
+            gfx_draw_indexed(b->first + run_first, run_count);
+            (*nd)++;
+            *nt += (unsigned)run_count / 3;
+            run_first = -1;
+        }
+        if (in) {
+            run_first = m->first;
+            run_count = m->count;
+        }
+    }
+}
+
 /* One more stretch of batch `lot` after list[0..n): joined to the last one when it follows it in the chunk. */
 static int range_add(Range *list, int n, int lot, int first, int cpu, int count) {
     if (n && list[n - 1].first + list[n - 1].count == first) {
@@ -453,12 +550,26 @@ static int range_add(Range *list, int n, int lot, int first, int cpu, int count)
 }
 
 /* A visible batch's stretches: all of it, or its pieces that are not wholly outside a side of the view it reaches
-   across (across: those sides, 0 when it lies inside them all). */
-static int lot_ranges(Range *list, int n, int lot, const struct Frustum *fr, unsigned across) {
+   across (across: those sides, 0 when it lies inside them all), or for a merged lot that straddles its LOD range
+   (LOT_SPLIT) its members in the range and not wholly outside those sides. */
+static int lot_ranges(Range *list, int n, int lot, const struct Frustum *fr, const float eye[3], unsigned across) {
     static int off = -1;
     const Batch *b = &g_batches[lot];
     int p;
     if (off < 0) off = glview_compat_word("nopieces");
+    if (across & LOT_SPLIT) {
+        for (p = 0; p < b->mem_n; p++) {
+            const LotMember *m = &g_member[b->mem + p];
+            if (!member_in(b, m, eye)) continue;
+            if (!off && piece_out(&m->box, fr, across)) {
+                glview_count(GLC_PIECE_TRIS, m->count / 3);
+                continue;
+            }
+            n = range_add(list, n, lot, b->first + m->first, b->cpu + m->first, m->count);
+            if (g_ref_live) ref_stretch(b, m->first, m->count);
+        }
+        return n;
+    }
     if (!across || !b->piece_n || off || b->piece_n > (int)sizeof(g_ref_drop)) {
         if (g_ref_live) ref_chunk_lot(b, 0, 0);
         return range_add(list, n, lot, b->first, b->cpu, b->icount);
@@ -494,26 +605,38 @@ int track_gpu_test(void) {
    the draws' list of the frame kept for the views). */
 int g_whole_lots;
 
+/* What lot_ranges is given of a lot's test: the sides it reaches across when its pieces are tested (a cascade takes
+   lots whole), and always whether its members straddle their LOD range. */
+static unsigned lot_sides(unsigned across, int test) {
+    return test && !g_whole_lots ? across : across & LOT_SPLIT;
+}
+
+/* The next position of the draw order a view walks from p: p itself, or with the cells (cells: draw_cells_view gave
+   the view's candidates) the next lot of a cell it sees, the others failing their own test. */
+static int walk_next(int p, int cells) {
+    return cells ? draw_cells_next(p) : p;
+}
+
 void draw_range(int s, int e, const struct Frustum *fr, const float eye[3], DrawState *st, int test) {
-    int i = s;
+    int cells = test && draw_cells_view(fr, eye), i = walk_next(s, cells);
     while (i < e) {
         const Batch *b = &g_batches[g_order[i]];
         int j, n = 0, lots = 1;
         unsigned across = 0;
         if (!lot_picked(b) || (test && !visible_sides(b, fr, eye, &across)) || (b->chunk >= 0 && !g_chunk_vbo[b->chunk]) ||
             (b->glow && !omni_on(b->glow - 1))) {
-            i++;
+            i = walk_next(i + 1, cells);
             continue;
         }
         if (g_fp_on && g_lot_pick == 2) fp_add(b->c, sqrtf(b->e[0] * b->e[0] + b->e[1] * b->e[1] + b->e[2] * b->e[2]));
         if (b->chunk < 0 || b->tex || b->cloud) {
             int t, times = scg_times(b);
             for (t = 0; t < times; t++) draw_batch(b, st);
-            i++;
+            i = walk_next(i + 1, cells);
             continue;
         }
-        n = lot_ranges(g_vis, 0, g_order[i], fr, test && !g_whole_lots ? across : 0u);
-        for (j = i + 1; j < e; j++) {
+        n = lot_ranges(g_vis, 0, g_order[i], fr, eye, lot_sides(across, test));
+        for (j = walk_next(i + 1, cells); j < e; j = walk_next(j + 1, cells)) {
             const Batch *c = &g_batches[g_order[j]];
             if (c->chunk != b->chunk || c->mat != b->mat || c->tex || c->cloud) break;
             /* Lots of other omni lights are another draw while the scene has a light on (spec_eclairage 3). */
@@ -522,7 +645,7 @@ void draw_range(int s, int e, const struct Frustum *fr, const float eye[3], Draw
             if (!lot_picked(c) || (c->glow && !omni_on(c->glow - 1))) continue;
             if (test && !visible_sides(c, fr, eye, &across)) continue;
             if (g_fp_on && g_lot_pick == 2) fp_add(c->c, sqrtf(c->e[0] * c->e[0] + c->e[1] * c->e[1] + c->e[2] * c->e[2]));
-            n = lot_ranges(g_vis, n, g_order[j], fr, test && !g_whole_lots ? across : 0u);
+            n = lot_ranges(g_vis, n, g_order[j], fr, eye, lot_sides(across, test));
             lots++;
         }
         if (n) draw_lots(g_vis, n, lots, st);
@@ -537,7 +660,7 @@ void draw_range(int s, int e, const struct Frustum *fr, const float eye[3], Draw
                     const Batch *c = &g_batches[g_order[k]];
                     unsigned ac = 0;
                     if (scg_times(c) < t || !lot_picked(c) || (c->glow && !omni_on(c->glow - 1)) || (test && !visible_sides(c, fr, eye, &ac))) continue;
-                    n2 = lot_ranges(g_vis, n2, g_order[k], fr, test ? ac : 0u);
+                    n2 = lot_ranges(g_vis, n2, g_order[k], fr, eye, test ? ac : 0u);
                     lots2++;
                 }
                 if (n2) draw_lots(g_vis, n2, lots2, st);
@@ -548,6 +671,162 @@ void draw_range(int s, int e, const struct Frustum *fr, const float eye[3], Draw
     }
 }
 
+/* ---- The regions seen while driving (track_view.c) ---- */
+
+/* Stretches of a seen region's lot that follow each other in its buffers, drawn as one; its material bound at its
+   first draw, and again for another set of omni lights while the scene has a light on (its groups' set: set); its
+   animated map stepped at its first draw in the view (stepped; off: mode 4 ran out, not drawn). */
+typedef struct ViewRun {
+    Batch *b;
+    const ViewDrawn *d;
+    int first, count, bound, set;
+    int stepped, off;
+} ViewRun;
+
+/* A seen set's list for the lights on now, made again when one went on or off (the scene's oset_list). */
+static const OmniList *view_set_list(const ViewDrawn *d, int s) {
+    ViewSet *vs = &d->set[s];
+    if (vs->epoch != omni_epoch()) {
+        omni_list_from(d->set_cand + vs->cand, vs->n, vs->c, &vs->list);
+        vs->epoch = omni_epoch();
+        g_omni_made++;
+    }
+    return &vs->list;
+}
+
+static void view_run_flush(ViewRun *run, DrawState *st) {
+    if (!run->count) return;
+    /* the sun's kept cascades: what is drawn added to the signature (draw_lots) */
+    if (g_sig) sig_add((uint64_t)run->first << 32 | (uint32_t)run->count);
+    if (!g_sig_dry) {
+        /* An animated map steps at each draw of its mesh in a view (spec_circuits 11.0), as the scene's (draw_batch):
+           once a view, at the lot's first stretch drawn. */
+        if (run->b->anim && !run->stepped) {
+            run->stepped = 1;
+            run->off = !banim_drawn(run->b);
+        }
+        if (run->off) {
+            run->count = 0;
+            return;
+        }
+        if (!run->bound) {
+            g_view_lit = 1;
+            g_view_list = run->set >= 0 && omni_live() > 0 ? view_set_list(run->d, run->set) : 0;
+            g_view_key = run->set >= 0 ? run->d->set[run->set].key : 0x7FFFFFFFu;
+            batch_prepare(run->b, st);
+            g_view_lit = 0;
+            run->bound = 1;
+        }
+        draw_elements(st, run->b->ibo, run->count, run->first);
+        prof_count(PROFC_TRACK_DRAWS, 1);
+        glview_count(GLC_LOTS, 1);
+        glview_count(GLC_TRACK_TRIS, run->count / 3);
+    }
+    run->count = 0;
+}
+
+static void view_run_add(ViewRun *run, int first, int count, DrawState *st) {
+    if (run->count && run->first + run->count == first) {
+        run->count += count;
+        return;
+    }
+    view_run_flush(run, st);
+    run->first = first;
+    run->count = count;
+}
+
+/* A set's list now (none: -1), and two lists the same lights in the same order (none: no light). */
+static const OmniList *view_run_list(const ViewDrawn *d, int set) {
+    return set >= 0 ? view_set_list(d, set) : 0;
+}
+
+static int same_lights(const OmniList *a, const OmniList *b) {
+    int n = a ? a->n : 0;
+    return n == (b ? b->n : 0) && (!n || memcmp(a->id, b->id, (size_t)n * sizeof(a->id[0])) == 0);
+}
+
+/* The run takes a member's set of omni lights: while the scene has a light on and the lot's material a program with
+   them, another draw, bound again, when the lights the set gives now are not those of the run's (draw_range's rule
+   for the scene's sets; sets with the same lights drawn as one). */
+static void view_run_set(ViewRun *run, int set, DrawState *st) {
+    if (run->set == set) return;
+    if (omni_live() > 0 && g_mats[run->b->mat].r.prog_omni >= 0 &&
+        !same_lights(view_run_list(run->d, run->set), view_run_list(run->d, set))) {
+        view_run_flush(run, st);
+        run->bound = 0;
+    }
+    run->set = set;
+}
+
+/* A seen lot's group (its members of one LOD range and glow): not drawn while its glow's lamp is off; else whole when
+   it lies in its range and inside the view's sides (member by member for their sets of omni lights when it has
+   several and the scene a light on), else its members in their range and not wholly outside the sides it reaches
+   across (lot_ranges' rule). */
+static void view_group_draw(const ViewDrawn *d, const ViewGroup *g, const Frustum *fr, const float eye[3],
+                            ViewRun *run, DrawState *st) {
+    unsigned across = 0;
+    int split = 0, p, lit;
+    if ((g->glow && !omni_on(g->glow - 1)) || !lod_box_reach(g->lod_c, g->lod_e, g->in2, g->out2, eye, &split) ||
+        !box_sides(g->box.c, g->box.e, fr, &across)) {
+        return;
+    }
+    lit = g->set == -2 && omni_live() > 0 && g_mats[run->b->mat].r.prog_omni >= 0;
+    if (g_whole_lots) across = 0;
+    if (!split && !across && !lit) {
+        if (g->set != -2) view_run_set(run, g->set, st);
+        view_run_add(run, g->first, g->count, st);
+        return;
+    }
+    for (p = 0; p < g->mem_n; p++) {
+        const ViewMember *m = &d->memb[g->mem + p];
+        if (split && !lod_point_in(m->c, g->in2, g->out2, eye)) continue;
+        if (across && piece_out(&m->box, fr, across)) {
+            glview_count(GLC_PIECE_TRIS, m->count / 3);
+            continue;
+        }
+        view_run_set(run, m->set, st);
+        view_run_add(run, m->first, m->count, st);
+    }
+}
+
+void draw_view_classes(int c0, int c1, const struct Frustum *fr, const float eye[3], DrawState *st) {
+    const ViewDrawn *list;
+    int n, i, k, gi;
+    /* Never in a mapper's view nor the wet ground's (track_view.c). */
+    if (g_refl_draw || g_wet_view) return;
+    n = view_regions_drawn(&list);
+    for (i = 0; i < n; i++) {
+        const ViewDrawn *d = &list[i];
+        unsigned across = 0;
+        int split = 0;
+        if (!box_sides(d->box.c, d->box.e, fr, &across) ||
+            !lod_box_reach(d->box.c, d->box.e, 0.0f, d->out2, eye, &split)) {
+            continue;
+        }
+        for (k = 0; k < d->lot_n; k++) {
+            ViewLot *l = &d->lot[k];
+            ViewRun run = {&l->b, d, 0, 0, 0, -1, 0, 0};
+            unsigned lot_across = 0;
+            /* The sun's kept cascades: a lot whose animated map plays is a moving caster, the others fixed ones
+               (lot_picked). */
+            if (l->cls < c0 || l->cls >= c1 || !l->b.vbo || !l->b.ibo || !lot_picked(&l->b)) continue;
+            if (!box_sides(l->b.c, l->b.e, fr, &lot_across)) continue;
+            if (g_fp_on && g_lot_pick == 2) fp_add(l->b.c, v3_len(l->b.e));
+            if (g_sig) {
+                sig_add((uint64_t)d->serial << 32 ^ (uint64_t)k);
+                sig_anim(&l->b);
+            }
+            for (gi = 0; gi < l->group_n; gi++) view_group_draw(d, &d->group[l->group + gi], fr, eye, &run, st);
+            view_run_flush(&run, st);
+        }
+    }
+}
+
+void draw_classes(int c0, int c1, const struct Frustum *fr, const float eye[3], DrawState *st) {
+    draw_range(g_order_start[c0], g_order_start[c1], fr, eye, st, 1);
+    draw_view_classes(c0, c1, fr, eye, st);
+}
+
 void state_end(DrawState *st) {
     if (st->test > 0) gfx_basic_alpha_test(0, 0.0f);
     if (st->cull > 0) gfx_cull(0);
@@ -555,6 +834,11 @@ void state_end(DrawState *st) {
     gfx_bind_indices(0);
     shader_unbind();
     state_reset(st);
+}
+
+int track_lot_seen(int p, const Frustum *fr, const float eye[3]) {
+    unsigned across = 0;
+    return visible_sides(&g_batches[g_order[p]], fr, eye, &across);
 }
 
 Frustum g_live_fr;
@@ -595,9 +879,18 @@ static int piece_out(const Piece *p, const Frustum *fr, unsigned across) {
     return 0;
 }
 
-/* The view's tests on a batch (the game's, spec_perf 3.2); across: the sides of the view its box reaches across. */
+/* A merged lot's LOD test (~Merge LOD Lots): its members' centres lie in the box lod_c +- lod_e. 0 when none can be
+   in its range; else 1, *split set when some may be outside it (then each is tested as its mesh was, member_in). The
+   box's nearest and farthest distances are widened by a thousandth, so that a member at the range's edge is tested
+   alone. */
+static int members_reach(const Batch *b, const float eye[3], int *split) {
+    return lod_box_reach(b->lod_c, b->lod_e, b->lod_in2, b->lod_out2, eye, split);
+}
+
+/* The view's tests on a batch (the game's, spec_perf 3.2); across: the sides of the view its box reaches across, and
+   LOT_SPLIT for a merged lot that straddles its LOD range. */
 static int visible_sides(const Batch *b, const Frustum *fr, const float eye[3], unsigned *across) {
-    int i;
+    int split = 0;
     *across = 0;
     if (b->pit && !g_pit_on[b->pit]) {
         return 0;
@@ -610,24 +903,14 @@ static int visible_sides(const Batch *b, const Frustum *fr, const float eye[3], 
     if (g_refl_draw && !rmap_lot_in(b, 0)) {
         return 0;
     }
-    if (b->lod && !g_refl_draw) {
+    if (b->lod && !g_refl_draw && b->mem_n) {
+        if (!members_reach(b, eye, &split)) return 0;
+    } else if (b->lod && !g_refl_draw) {
         /* Drawn when LODIn m < d <= LODOut m (spec_perf 3.2). */
-        float dx = b->lod_c[0] - eye[0], dy = b->lod_c[1] - eye[1], dz = b->lod_c[2] - eye[2];
-        float d2 = (dx * dx + dy * dy + dz * dz) * track_lod_bias();
-        if (d2 <= b->lod_in2 || d2 > b->lod_out2) {
-            return 0;
-        }
+        if (!lod_point_in(b->lod_c, b->lod_in2, b->lod_out2, eye)) return 0;
     }
-    for (i = 0; i < 5; i++) {
-        const float *n = fr->n[i];
-        float s = n[0] * b->c[0] + n[1] * b->c[1] + n[2] * b->c[2] + fr->d[i];
-        float reach = fabsf(n[0]) * b->e[0] + fabsf(n[1]) * b->e[1] + fabsf(n[2]) * b->e[2];
-        if (s + reach < 0.0f) {
-            return 0;
-        }
-        if (s - reach < 0.0f) *across |= 1u << i;
-    }
-    return 1;
+    if (split) *across |= LOT_SPLIT;
+    return box_sides(b->c, b->e, fr, across);
 }
 
 int sphere_in(const Frustum *fr, const float c[3], float radius) {
@@ -962,11 +1245,11 @@ static void beam_lists_make(BeamLists *bl, const LightsBeam *lb) {
    those of the game's lists inside the volume; the console's GPU pays for each triangle sent. */
 static void project_pieces(const LightsBeam *lb, unsigned *draws, unsigned *tris) {
     unsigned nd = 0, nt = 0, vbo = 0;
-    int cls, i, mat = -1;
+    int cls, i, mat = -1, cells = draw_cells_view(&g_live_fr, g_live_eye);
     g_track_cur_mv = g_view_mv;
     g_mv_serial++;
     for (cls = ORD_OPAQUE; cls < ORD_COUNT; cls++) {
-        for (i = g_order_start[cls]; i < g_order_start[cls + 1]; i++) {
+        for (i = walk_next(g_order_start[cls], cells); i < g_order_start[cls + 1]; i = walk_next(i + 1, cells)) {
             const Batch *b = &g_batches[g_order[i]];
             unsigned across = 0, ibo;
             int p, run_first = -1, run_count = 0;
@@ -975,6 +1258,10 @@ static void project_pieces(const LightsBeam *lb, unsigned *draws, unsigned *tris
             if (!project_lot_bind(b, lb, &vbo, &mat)) continue;
             ibo = b->chunk >= 0 ? g_chunk_ibo[b->chunk] : b->ibo;
             gfx_bind_indices(ibo);
+            if (across & LOT_SPLIT) {
+                member_draws(b, g_live_eye, &nd, &nt);
+                continue;
+            }
             if (!b->piece_n) {
                 gfx_draw_indexed(b->chunk >= 0 ? b->first : 0, b->icount);
                 nd++;
@@ -1159,8 +1446,9 @@ static void shadow_lot(const Batch *b, const ShadowProj *p, unsigned across, uns
 void track_shadow_receive(const ShadowProj *p) {
     GfxShadowParams sp = p->sp;
     unsigned nd = 0, nt = 0, vbo = 0;
-    int cls, i, k, mat = -1, pass;
+    int cls, i, k, mat = -1, pass, cells;
     if (!g_scene_loaded || !g_live_on) return;
+    cells = draw_cells_view(&g_live_fr, g_live_eye);
     g_track_cur_mv = g_view_mv;
     g_mv_serial++;
     for (pass = 1; pass <= (p->mobile ? 2 : 1); pass++) {
@@ -1168,7 +1456,7 @@ void track_shadow_receive(const ShadowProj *p) {
         sp.dir[3] = pass == 1 && !(shadows_debug() & 1) ? 1.0f : 0.0f;
         for (cls = ORD_OPAQUE; cls < ORD_COUNT; cls++) {
             if (cls == ORD_B4) continue;
-            for (i = g_order_start[cls]; i < g_order_start[cls + 1]; i++) {
+            for (i = walk_next(g_order_start[cls], cells); i < g_order_start[cls + 1]; i = walk_next(i + 1, cells)) {
                 const Batch *b = &g_batches[g_order[i]];
                 unsigned across = 0, v;
                 if (b->recv != pass || b->cloud || (b->chunk >= 0 ? !g_chunk_vbo[b->chunk] : !b->vbo)) continue;
@@ -1235,7 +1523,7 @@ void track_shadow_receive(const ShadowProj *p) {
 
 void track_project(const LightsBeam *lb, unsigned *draws, unsigned *tris) {
     unsigned nd = 0, nt = 0, vbo = 0;
-    int cls, i, mat = -1;
+    int cls, i, mat = -1, cells;
     BeamLists *bl;
     *draws = *tris = 0;
     if (!g_scene_loaded || !g_live_on || lb->car + 2 < 0 || lb->car + 2 >= (int)(sizeof(g_beam_lists) / sizeof(g_beam_lists[0]))) return;
@@ -1244,6 +1532,7 @@ void track_project(const LightsBeam *lb, unsigned *draws, unsigned *tris) {
         return;
     }
     bl = &g_beam_lists[lb->car + 2];
+    cells = draw_cells_view(&g_live_fr, g_live_eye);
     /* The game makes a projector's list again when 0.1033 s have passed since it last did (lights.c holds the clock:
        lb->refresh); between two, the list stays while the texture follows the car. */
     if (lb->refresh || !bl->mesh || bl->mesh_n != g_recv_mesh_n || bl->dyn_n != g_dyn_count || bl->epoch != lb->epoch) beam_lists_make(bl, lb);
@@ -1252,7 +1541,7 @@ void track_project(const LightsBeam *lb, unsigned *draws, unsigned *tris) {
     /* The fixed scene's lots, every bucket but the sky's, that the view draws: of each, the stretches of the meshes in
        the beam's list, whole (the GPU clips what the view does not show, as in the game, which draws the whole list). */
     for (cls = ORD_OPAQUE; cls < ORD_COUNT; cls++) {
-        for (i = g_order_start[cls]; i < g_order_start[cls + 1]; i++) {
+        for (i = walk_next(g_order_start[cls], cells); i < g_order_start[cls + 1]; i = walk_next(i + 1, cells)) {
             const Batch *b = &g_batches[g_order[i]];
             unsigned across = 0, ibo = 0;
             int k, base, run_first = -1, run_count = 0, bound = 0; /* bound: 1 the lot's program and buffers, -1 none */
@@ -1720,7 +2009,7 @@ static void draw_blended(DrawState *st, const float eye[3], Frustum *fr, int sol
         gfx_depth_write(k_bucket[c] == 4);
         t_track = glview_now();
         if (!solo) {
-            if (!(g_gpu_test & 4)) draw_range(g_order_start[k_cls[c]], g_order_start[k_cls[c] + 1], fr, eye, st, 1);
+            if (!(g_gpu_test & 4)) draw_classes(k_cls[c], k_cls[c] + 1, fr, eye, st);
             draw_dyn(k_cls[c], fr, st);
             if (!g_refl_draw && !g_wet_view) sky_draw_class(k_cls[c], st);
         }
@@ -1794,6 +2083,7 @@ void track_draw(float x, float y, float w, float h, const float eye[3], const fl
 
     sky_picture_view(x, y, w, h, eye, m);
     view_begin(x, y, &w, &h, eye, f, r, u, &fr);
+    track_view_eye(eye);   /* after view_begin, which says whether this view is the rear view (track_internal.h) */
     /* "carsolo" (a test): the main view's cars alone, over black and white in turn (a pair of pictures gives the cars'
        own colour and coverage: tools/matte_pair.py). */
     solo = g_car_solo && !g_in_mirror && !g_refl_draw && !g_wet_view;
@@ -1854,13 +2144,13 @@ void track_draw(float x, float y, float w, float h, const float eye[3], const fl
     t_track = glview_now();
     part = view_part(GFX_ZONE_V_SCENE);
     if (!solo) {
-        draw_range(g_order_start[ORD_OPAQUE], g_order_start[(g_gpu_test & 64) ? ORD_TESTED : ORD_TESTED + 1], &fr, eye, &st, 1);
+        draw_classes(ORD_OPAQUE, (g_gpu_test & 64) ? ORD_TESTED : ORD_TESTED + 1, &fr, eye, &st);
         /* Free objects at their pose, ROTATE instances turning. */
         draw_dyn(ORD_OPAQUE, &fr, &st);
         if (!g_refl_draw && !g_wet_view) sky_draw_class(ORD_OPAQUE, &st);
     }
     state_end(&st);
-    if (!g_refl_draw && !g_wet_view && !solo && crew_active()) draw_crews(&st, eye, &fr);
+    if (!g_refl_draw && !g_wet_view && !solo && crew_drawn()) draw_crews(&st, eye, &fr);
     gfx_gpu_zone(part);
     glview_time(GLT_TRACK, glview_now() - t_track);
     if (extra) {

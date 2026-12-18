@@ -3,7 +3,7 @@
 #pragma once
 
 /* Non-cryptographic hashes, written once: FNV-1a in 32 and 64 bits (each byte xored in, then a product by the FNV
-   prime), and a 32-bit integer mix. Tables, caches' keys and fingerprints rely on their exact values: never change
+   prime), a 32-bit integer mix, and a 64-bit hash of large blocks taken 8 bytes at a time (hash64_words). Tables, caches' keys and fingerprints rely on their exact values: never change
    them. */
 
 #include <stddef.h>
@@ -32,6 +32,33 @@ static inline uint64_t fnv1a64(uint64_t h, const void *data, size_t n) {
     const uint8_t *b = data;
     size_t i;
     for (i = 0; i < n; i++) h = (h ^ b[i]) * 1099511628211ull;
+    return h;
+}
+
+/* A large block's hash (the scene cache's buffers, track_cache.c), some ten times FNV-1a's speed: each 8-byte word
+   (little-endian, the last ones padded with zeros) multiplied by an odd constant, xored in, the state turned by 31 bits
+   and multiplied by another; the length and a last mix at the end. It tells a block changed or damaged, not one made
+   to collide. */
+static inline uint64_t hash64_words(const void *data, size_t n) {
+    const uint8_t *b = data;
+    uint64_t h = 0x9E3779B97F4A7C15ull, w;
+    size_t i, k;
+    for (i = 0; i + 8 <= n; i += 8) {
+        w = 0;
+        for (k = 0; k < 8; k++) w |= (uint64_t)b[i + k] << (8 * k);
+        h ^= w * 0xFF51AFD7ED558CCDull;
+        h = ((h << 31) | (h >> 33)) * 0xC4CEB9FE1A85EC53ull;
+    }
+    if (i < n) {
+        w = 0;
+        for (k = 0; i + k < n; k++) w |= (uint64_t)b[i + k] << (8 * k);
+        h ^= w * 0xFF51AFD7ED558CCDull;
+        h = ((h << 31) | (h >> 33)) * 0xC4CEB9FE1A85EC53ull;
+    }
+    h ^= (uint64_t)n;
+    h ^= h >> 33;
+    h *= 0xFF51AFD7ED558CCDull;
+    h ^= h >> 33;
     return h;
 }
 

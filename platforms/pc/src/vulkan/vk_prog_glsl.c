@@ -893,6 +893,32 @@ static const char k_car_rain[] =
     " return mix(mix(car_cell(rc, c), car_cell(rc, c + ivec2(1, 0)), f.x), mix(car_cell(rc, c + ivec2(0, 1)), car_cell(rc, c + ivec2(1, 1)), f.x), f.y);\n"
     "}\n"
     "vec4 car_tx(uint t, vec2 uv, vec2 gx, vec2 gy) { return textureGrad(sampler2D(T2D[TIX(t)], SMP[SIX(t)]), uv, gx, gy); }\n"
+    /* the water's share an arc holds again at u of the sweep, D the wiper's phase, cycle and time parked */
+    "float car_refill(RainC rc, vec4 D, float u) {\n"
+    " float p1 = D.y < 0.0 ? 0.5 * u : acos(1.0 - 2.0 * u) * 0.15915494;\n"
+    " float ago = D.z + abs(D.y) * min(fract(D.x - p1), fract(D.x + p1));\n"
+    " return clamp(ago * 0.5 * clamp(5.0 * rc.d.x, 0.0, 1.0), 0.0, 1.0);\n"
+    "}\n"
+    /* a jointed blade's (rc.wp[32 + k].y its arm: rainfx.h rainfx_wiper_line), the place q across its axis from its
+       way at the sweep's start: the arm's angles that bring the blade over it (vk_glass.c wipe_at) */
+    "float car_wipe_arm(RainC rc, vec2 q, vec4 L, vec4 D, float r0, float r1, float sweep) {\n"
+    " float f = 1.0;\n"
+    " for (int i = 0; i < 2; i++) {\n"
+    "  float t = 0.0, w = 0.0, s = 0.0;\n"
+    "  for (int j = 0; j < 3; j++) {\n"
+    "   w = t * (L.z + L.w * t);\n"
+    "   s = (q.y * cos(w) - q.x * sin(w)) / L.y;\n"
+    "   float g = asin(clamp(s, -1.0, 1.0));\n"
+    "   t = (i == 0 ? g : 3.14159265 - g) - L.x + w;\n"
+    "   t -= 6.2831853 * floor((t + 3.14159265 - 0.5 * sweep) / 6.2831853);\n"
+    "   if (L.z == 0.0 && L.w == 0.0) break;\n"
+    "  }\n"
+    "  if (abs(s) > 1.0 || t < 0.0 || t > sweep) continue;\n"
+    "  float r = dot(q - L.y * vec2(cos(L.x + t), sin(L.x + t)), vec2(cos(w), sin(w)));\n"
+    "  if (r >= r0 && r <= r1) f = min(f, car_refill(rc, D, t / max(sweep, 1e-3)));\n"
+    " }\n"
+    " return f;\n"
+    "}\n"
     "float car_wipe(RainC rc, vec3 p) {\n"
     " float f = 1.0;\n"
     " for (int k = 0; k < 8; k++) {\n"
@@ -902,17 +928,18 @@ static const char k_car_rain[] =
     "  float h = dot(d, B.xyz);\n"
     "  vec3 dp = d - h * B.xyz;\n"
     "  float r = length(dp);\n"
-    "  if (abs(h) > D.w || r < A.w || r > B.w) continue;\n"
+    "  vec4 L = rc.wp[32 + k];\n"
+    "  if (L.y > 0.0 && abs(h) <= D.w)\n"
+    "    f = min(f, car_wipe_arm(rc, vec2(dot(dp, C.xyz), dot(dp, cross(B.xyz, C.xyz))), L, D, A.w, B.w, C.w));\n"
+    "  if (L.y > 0.0 || abs(h) > D.w || r < A.w || r > B.w) continue;\n"
     /* its angle from the sweep's start less the blade's own at that distance (its line off the centre, rc.wp[32 + k].x:
        the arc starts and ends along the blade, rainfx.h RainWiper off) */
-    "  float al = atan(dot(dp, cross(B.xyz, C.xyz)), dot(dp, C.xyz)) - asin(clamp(rc.wp[32 + k].x / max(r, 1e-4), -1.0, 1.0));\n"
+    "  float al = atan(dot(dp, cross(B.xyz, C.xyz)), dot(dp, C.xyz)) - asin(clamp(L.x / max(r, 1e-4), -1.0, 1.0));\n"
     "  if (al < -1.0) al += 6.2831853;\n"
     "  else if (al >= 5.2831853) al -= 6.2831853;\n"
     "  float u = al / max(C.w, 1e-3);\n"
     "  if (u < 0.0 || u > 1.0) continue;\n"
-    "  float p1 = D.y < 0.0 ? 0.5 * u : acos(1.0 - 2.0 * u) * 0.15915494;\n"
-    "  float ago = D.z + abs(D.y) * min(fract(D.x - p1), fract(D.x + p1));\n"
-    "  f = min(f, clamp(ago * 0.5 * clamp(5.0 * rc.d.x, 0.0, 1.0), 0.0, 1.0));\n"
+    "  f = min(f, car_refill(rc, D, u));\n"
     " }\n"
     " return f;\n"
     "}\n"
@@ -1132,19 +1159,6 @@ int vk_prog_reads_rain(const GfxProgDesc *k) {
     return k->mod < 0 && rain_reads(k) ? 1 : 2;
 }
 
-/* A map the combination multiplies in (its digit next to a '*') read at another uv pair than the base map: a lightmap
-   (game/port.h PORT_SHADOW_LIGHTMAPS). */
-static int lightmap_stage(const GfxProgDesc *k, int t) {
-    const char *c = k->f.combo;
-    int i;
-    if (t < RS_T1 || t > RS_T3 || k->f.lerp2 || k->uv[t] < 0 || k->uv[t] == k->uv[RS_T0]) return 0;
-    for (i = 0; c[i]; i++) {
-        if (c[i] != (char)('0' + t)) continue;
-        if ((i > 0 && c[i - 1] == '*') || c[i + 1] == '*') return 1;
-    }
-    return 0;
-}
-
 /* The wet look's probe in the pixel program being written (fragment_glsl: a lit program that cuts nothing by its alpha,
    on a device with the pixel programs' stores): its define before the views' block, and the depth's test before the
    program (a program that stores runs for every fragment otherwise, the hidden ones too: its cost doubled the main
@@ -1152,6 +1166,12 @@ static int lightmap_stage(const GfxProgDesc *k, int t) {
 static int g_prelude_wetp;
 /* The text being written reads the rain on the cars (rain_reads). */
 static int g_prelude_rain;
+/* The text being written is a vertex program that moves its vertices (game/gfx.h GfxProgFeat.motion): its block has
+   the motion's rows after the others (vk_frame_draw.c vkg_prog_material). */
+static int g_prelude_motion;
+#define MOTION_ROWS_TEXT(n) " vec4 mo[" #n "];"
+#define MOTION_ROWS_OF(n) MOTION_ROWS_TEXT(n)
+static const char k_motion_rows[] = MOTION_ROWS_OF(GFX_MOTION_ROWS);
 /* ... and is the glass's water (glass_vertex_glsl): the blocks with their windscreen's words, no exposure passed */
 static int g_prelude_glass;
 /* ... and is the rain drawn over a part (rain_over_vertex_glsl): the part's block with its cover's words */
@@ -1178,9 +1198,9 @@ void glsl_prelude(GlslText *s, int fragment, int basic) {
         glsl_put(s, "layout(buffer_reference, std430, buffer_reference_align = 16) readonly buffer FrameP { mat4 P; vec4 fog; vec4 sun; vec4 fogc; "
                "vec4 w0; vec4 w1; vec4 w2; SunP sh; };\n"
                "layout(buffer_reference, std430, buffer_reference_align = 16) readonly buffer MatP { vec4 amb; vec4 dif; vec4 spc; vec4 tint; "
-               "vec4 kr; vec4 op[6]; vec4 oc[6]; vec4 on; vec4 la; };\n"
+               "vec4 kr; vec4 op[6]; vec4 oc[6]; vec4 on; vec4 la;%s };\n"
                "layout(push_constant) uniform PC { mat4 mv; FrameP fp; MatP mp; uint tex[8]%s; } pc;\n",
-            g_prelude_rain ? "; uvec2 rd" : "");
+            g_prelude_motion ? k_motion_rows : "", g_prelude_rain ? "; uvec2 rd" : "");
         if (g_prelude_rain) {
             /* the rain on the cars: the car's block (game/gfx.h GfxRainCar), the part's (vk_frame_rain.c
                vkg_rain_part); the glass's water (g_prelude_glass) reads their windscreen's words too */
@@ -1648,6 +1668,37 @@ static void skin_prelude(GlslText *s) {
            "layout(location = 9) in vec4 aJnt;\nlayout(location = 10) in vec4 aWgt;\n");
 }
 
+/* The start of a vertex program that moves its vertices (game/gfx.h GfxProgFeat.motion, game/track_motion.h): the
+   motion pair (its last uv pair: the weight, the phase) and the block's rows (mo[0] the wind times its strength, the
+   time's phase; mo[1] the up axis, a flag's strength; mo[2] the material's numbers; mo[3..] the cars), eye space. A
+   sway: wind x Fact.x x 0.02 x weight^Fact.y x (1 + sin(t + phase)), then away from each car within the Push radius,
+   across the up axis, by its strength x weight x (1 - d / radius)^2. A flag: along its face's normal (the weight's
+   sign its side), amplitude x weight x sin(2 pi x waves x weight - speed x t + phase) x the flag's strength. */
+static void motion_glsl(const GfxProgDesc *k, GlslText *s) {
+    glsl_put(s, " vec4 pe = pc.mv * vec4(aPos, 1.0);\n vec3 nr = (pc.mv * vec4(aNrm, 0.0)).xyz;\n vec2 mw = aUv%d;\n",
+             k->uv_sets - 1);
+    if (k->f.motion == 1) {
+        glsl_put(s, " float w = max(mw.x, 0.0);\n"
+                    " vec3 md = pc.mp.mo[0].xyz * (pc.mp.mo[2].x * 0.02 * pow(w, pc.mp.mo[2].y) *\n"
+                    "  (1.0 + sin(pc.mp.mo[0].w + mw.y)));\n"
+                    " if (pc.mp.mo[2].z > 0.0) for (int i = 3; i < %d; i++) {\n"
+                    "  vec4 c = pc.mp.mo[i];\n"
+                    "  if (c.w < 0.5) break;\n"
+                    "  vec3 r = pe.xyz - c.xyz;\n  r -= pc.mp.mo[1].xyz * dot(r, pc.mp.mo[1].xyz);\n"
+                    "  float l = length(r), f = clamp(1.0 - l / pc.mp.mo[2].z, 0.0, 1.0);\n"
+                    "  md += r / max(l, 0.01) * (pc.mp.mo[2].w * w * f * f);\n"
+                    " }\n",
+                 GFX_MOTION_ROWS);
+    } else {
+        glsl_put(s, " float w = abs(mw.x);\n"
+                    " vec3 md = normalize(nr) * (mw.x < 0.0 ? -1.0 : 1.0) * (pc.mp.mo[2].x * w * pc.mp.mo[1].w * "
+                    "sin(6.2831853 * pc.mp.mo[2].y * w - pc.mp.mo[0].w + mw.y));\n");
+    }
+    glsl_put(s, " pe.xyz += md;\n"
+                " gl_Position = pc.fp.P * pe;\n"
+                " gl_Position.z = (gl_Position.z + gl_Position.w) * 0.5;\n");
+}
+
 /* The vertex program of a family: declarations here, what it computes in game/shaders.c (shader_vertex_body). */
 void vertex_glsl(const GfxProgDesc *k, GlslText *s) {
     int slot[RS_COUNT], n, i;
@@ -1671,8 +1722,9 @@ void vertex_glsl(const GfxProgDesc *k, GlslText *s) {
         skin_prelude(s);
     } else {
         g_prelude_rain = rain_reads(k);
+        g_prelude_motion = k->f.motion != 0;
         glsl_prelude(s, 0, 0);
-        g_prelude_rain = 0;
+        g_prelude_rain = g_prelude_motion = 0;
     }
     shared_names(s, 0);
     if (dl_reads(k) && k->f.light == 1) glsl_put(s, "%s", k_dl_funcs);
@@ -1708,6 +1760,9 @@ void vertex_glsl(const GfxProgDesc *k, GlslText *s) {
                " gl_Position = pc.fp.P * pe;\n"
                " gl_Position.z = (gl_Position.z + gl_Position.w) * 0.5;\n"
                " vec3 nr = (pc.mv * vec4(sn, 0.0)).xyz;\n");
+    } else if (k->f.motion) {
+        /* a track's material that moves (game/track_motion.h): its point moved in eye space before the projection */
+        motion_glsl(k, s);
     } else {
         glsl_put(s, " vec4 pe = pc.mv * vec4(aPos, 1.0);\n"
                " gl_Position = pc.fp.P * pe;\n"
@@ -1839,7 +1894,7 @@ void fragment_glsl(const GfxProgDesc *k, GlslText *s) {
     for (t = 0; t <= RS_BUMP; t++) {
         if (k->uv[t] >= 0) glsl_put(s, " vec4 t%d = tex2(%du, %s);\n", t, unit[t], shader_uv_pair(slot[t]));
         else glsl_put(s, " vec4 t%d = %s;\n", t, t == RS_BUMP ? "vec4(0.5, 0.5, 1.0, 1.0)" : "vec4(1.0)");
-        if (sun && lightmap_stage(k, t)) glsl_put(s, " t%d = mix(t%d, vec4(1.0), (1.0 - SUNV) * pc.fp.sh.cl.y);\n", t, t);
+        if (sun && (k->f.lightmaps >> t & 1)) glsl_put(s, " t%d = mix(t%d, vec4(1.0), (1.0 - SUNV) * pc.fp.sh.cl.y);\n", t, t);
     }
     text = malloc(16384);
     if (!text) abort();

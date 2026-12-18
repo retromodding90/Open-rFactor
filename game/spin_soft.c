@@ -255,13 +255,32 @@ static int soft_clip_vertex(SoftClip *c, const SpinPart *part, int a, int b, int
     return i;
 }
 
+/* Room for one more triangle in a list of indices (idx, of *cap) and, when they are kept, of the triangles' numbers
+   (num): 0 out of memory. */
+static int soft_clip_room(uint16_t **idx, uint32_t **num, int n, int *cap) {
+    uint16_t *i;
+    uint32_t *t;
+    if (n + 3 <= *cap) return 1;
+    i = realloc(*idx, (size_t)*cap * 2 * sizeof(uint16_t));
+    if (!i) return 0;
+    *idx = i;
+    if (*num) {
+        t = realloc(*num, (size_t)*cap * 2 / 3 * sizeof(uint32_t));
+        if (!t) return 0;
+        *num = t;
+    }
+    *cap *= 2;
+    return 1;
+}
+
 #define SOFT_CLIP_MAX 16
 static int soft_clip_part(SpinPart *part, const SoftLayout *L) {
     float plane[SOFT_COLS + SOFT_ROWS];
     int axis[SOFT_COLS + SOFT_ROWS], np = 0, k, t, any = 0;
     SoftClip c;
     uint16_t *idx = 0;
-    int ni = 0, icap;
+    uint32_t *num = 0; /* the triangles' numbers in their mesh (wt_tri): the pieces of one keep its number */
+    int ni = 0, icap, numbered = part->wt_tri || g_wt_keep;
     if (!part->indices || part->icount < 3 || part->vcount <= 0) return 0;
     for (k = 1; k < L->nu; k++) {
         plane[np] = L->lo[L->a] + (float)k * (L->hi[L->a] - L->lo[L->a]) / (float)L->nu;
@@ -295,7 +314,9 @@ static int soft_clip_part(SpinPart *part, const SoftLayout *L) {
     if (part->bump) c.bump = malloc((size_t)c.cap * 6 * sizeof(float));
     icap = part->icount * 3 + 64;
     idx = malloc((size_t)icap * sizeof(uint16_t));
-    if (!c.verts || !c.key || (part->uv4 && !c.uv4) || (part->colors && !c.colors) || (part->bump && !c.bump) || !idx) goto fail;
+    if (numbered) num = malloc((size_t)icap / 3 * sizeof(uint32_t));
+    if (!c.verts || !c.key || (part->uv4 && !c.uv4) || (part->colors && !c.colors) || (part->bump && !c.bump)) goto fail;
+    if (!idx || (numbered && !num)) goto fail;
     memcpy(c.verts, part->verts, (size_t)part->vcount * 8 * sizeof(float));
     if (c.uv4) memcpy(c.uv4, part->uv4, (size_t)part->vcount * 8 * sizeof(float));
     if (c.colors) memcpy(c.colors, part->colors, (size_t)part->vcount * 2 * sizeof(uint32_t));
@@ -342,12 +363,8 @@ static int soft_clip_part(SpinPart *part, const SoftLayout *L) {
         }
         for (q = 0; q < npoly; q++) {
             for (k = 1; k + 1 < pn[q]; k++) {
-                if (ni + 3 > icap) {
-                    uint16_t *g = realloc(idx, (size_t)(icap * 2) * sizeof(uint16_t));
-                    if (!g) goto fail;
-                    idx = g;
-                    icap *= 2;
-                }
+                if (!soft_clip_room(&idx, &num, ni, &icap)) goto fail;
+                if (num) num[ni / 3] = WT_NUMBER(part, t / 3);
                 idx[ni++] = (uint16_t)poly[q][0];
                 idx[ni++] = (uint16_t)poly[q][k];
                 idx[ni++] = (uint16_t)poly[q][k + 1];
@@ -360,6 +377,8 @@ static int soft_clip_part(SpinPart *part, const SoftLayout *L) {
     track_scratch_free(part->uv4);
     track_scratch_free(part->colors);
     track_scratch_free(part->bump);
+    free(part->wt_tri);
+    part->wt_tri = num;
     part->verts = c.verts;
     part->uv4 = c.uv4;
     part->colors = c.colors;
@@ -376,6 +395,7 @@ fail:
     free(c.bump);
     free(c.key);
     free(idx);
+    free(num);
     return 0;
 }
 

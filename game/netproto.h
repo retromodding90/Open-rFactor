@@ -24,16 +24,15 @@
    client's proof sealed in JOIN. 7 (step 3): the files a client lacks (FILES: the server's offer, the manifests, the
    chunks; netdl.h). 8 (step 4): the platforms a server takes and its port as the Internet sees it, the NAT message. 9
    (the rest of steps 3 and 4): a setup file (SVM: the vote page's Setup, the server's fixed setup; netsvm.h). 10 (the
-   rendezvous through the DHT and IPv6): the NAT message's rendezvous of a join (RDV_JOIN, RDV_OK) and its addresses
+   rendezvous and IPv6): the NAT message's rendezvous of a join (RDV_JOIN, RDV_OK) and its addresses
    with their family (IPv4 or IPv6), how a server is reached and its identifier in its information (way, sid: the list
    shows a server that answers in both families once). 11 (the downloads' speed): a file's bytes in the downloads' own
    flow (FDATA and FACK, outside the reliable layer: netflow.h), the files of an item asked as one list (GET), a stream
    stopped (STOP); each file of a manifest with the form its bytes travel in (its own, or its zip member's deflated
    bytes as the server's archive holds them: netwire.h), their count and the content's CRC-32; a mod archive of the
-   server's sent whole and the same (ARCHIVE, its map, its pieces: netarc.h). 12 (the DHT made reliable): each player's
-   public key (ed25519, its BEP 44 record's in the DHT) in the server's information and in JOIN, with the client's list
-   socket as the DHT's nodes see it (the players who met remember each other: docs/MULTIPLAYER.md, "The DHT made
-   reliable"). 13 (step 5): host migration, reconnection, the administrators' keys, the sealed commands. 14 (step 5's
+   server's sent whole and the same (ARCHIVE, its map, its pieces: netarc.h). 12 (the players who met): each player's
+   public key (ed25519) in the server's information and in JOIN, with the client's list socket as the Internet sees it
+   (the players who met remember each other: netmet.h). 13 (step 5): host migration, reconnection, the administrators' keys, the sealed commands. 14 (step 5's
    dedicated server): the server information's dedicated bit set by a dedicated server (the clients' /vote and /callvote
    go to it), BYE 7 (the dedicated server loads its next circuit: its clients join it again). 15 (the remote cars in
    sync): the cars' effects (FX: their compact states, backfires and wall skids, as the game's class 1 events) and their
@@ -65,8 +64,16 @@
    countdown's end, its outcome); docs/MULTIPLAYER.md, "The start when every driver is ready". 24 (the car each driver
    follows): the server's race control tells each driver's machine the car its steward has him follow in a formation
    or a caution's queue (NET_EV_FOLLOW: the car of the "Stay Behind" message, the safety car for the head); the
-   client's message and ~Formation Guide's chevron come from it (docs/MULTIPLAYER.md, "The car each driver follows"). */
-#define NET_PROTOCOL 24
+   client's message and ~Formation Guide's chevron come from it (docs/MULTIPLAYER.md, "The car each driver follows"). 25
+   (the list server): the NAT message without the Hosting Test (the list server makes it), its
+   introductions behind a cookie and the registration's secret, the server named by its identifier; the open servers
+   that can introduce a driver back to his server (SESSION); docs/MULTIPLAYER.md, "The list
+   server". 26 (the AI the server chooses): the server's information says whether the AI cars of its session run on
+   the player's physics (NetServerInfo.ai_physics, ~AI Player Physics); docs/MULTIPLAYER.md, "The AI the server
+   chooses". 27 (the pit crews online): the server's information says whether it shows the animated crews on every
+   machine (crews_forced, ~MP Force Pit Crews) and names its crew pack of each kind (crew); a client's JOIN gives its
+   own packs' prints, and another one is refused (NET_REFUSE_CREW); docs/MULTIPLAYER.md, "The pit crews online". */
+#define NET_PROTOCOL 27
 /* Below every common MTU (IPv4 576 less nothing the port sends beyond it; IPv6 1280 less its 48 bytes of headers). */
 #define NET_MTU 1200
 #define NET_HEADER 24
@@ -116,7 +123,9 @@ enum {
     NET_REFUSE_BANNED = 5,  /* the ban's text */
     NET_REFUSE_TIMEOUT = 6, /* "Join timed out." */
     NET_REFUSE_PLATFORM = 7,/* the port's: the server does not take this machine's platform (~Accept Platforms) */
-    NET_REFUSE_MAX = 7
+    NET_REFUSE_CREW = 8,    /* the port's: another crew pack than the server's ("The server has another pit crew pack:
+                               update Open-rFactor.") */
+    NET_REFUSE_MAX = 8
 };
 
 /* Bounds of the fields (the game's where it has one). */
@@ -130,6 +139,7 @@ enum {
 #define NET_BUILD_MAX 31    /* "unofficial build", or the official release's version */
 #define NET_NATIONS 165     /* the game's list of nationalities */
 #define NET_SLOTS 105       /* GAME_SLOTS */
+#define NET_INTRO_MAX 3     /* the open servers a server registers with */
 #define NET_CHECK_MAX 32    /* file sums in one CHECK */
 #define NET_CAR_BYTES 50    /* the game's compact car state (spec_replay 3.1: the replay's record), replay_car_pack */
 #define NET_CAR_SHORT 18    /* the port's short form of a far car (spec_multijoueur 9.2 "short form"): position, orientation, speed */
@@ -141,6 +151,9 @@ enum {
 #define NET_SESSIONS 8      /* the weekend's sessions in the server's information: practice 1-4, qualifying, warm-up, race */
 #define NET_RULES 24        /* the server's current rules (net.c's table of the player file's keys) */
 #define NET_ZONES 16        /* the local yellows in one race control event */
+#define NET_CREW_PACKS 3    /* the kinds of Mods/PitCrew: GT, F1, NASCAR (modfs.h MODFS_CREW_KINDS) */
+#define NET_CREW_NAME_MAX 31    /* a crew pack's name (crew.h CREW_PACK_NAME_MAX) */
+#define NET_CREW_VERSION_MAX 15 /* its set's Version= (crew.h CREW_PACK_VERSION_MAX) */
 
 typedef struct NetHeader {
     uint16_t version;
@@ -220,46 +233,67 @@ typedef struct NetServerInfo {
     /* The server's identifier for this opening (protocol 10; random, 8 bytes, never all zero): the same server found in
        both families, or at two addresses, is one row of the list. */
     uint8_t sid[8];
-    /* The host's public key (protocol 12; ed25519, its signed record in the DHT: netfind.h's netfind_player_key; all zero
+    /* The host's public key (protocol 12; ed25519: netmet.h's netmet_player_key; all zero
        none): a player who joined it remembers it by this key. */
     uint8_t key[32];
+    /* The AI cars of its session on the player's physics (protocol 26; ~AI Player Physics as the server runs it), 0..1:
+       every machine of the session plans on it (docs/MULTIPLAYER.md, "The AI the server chooses"). */
+    uint8_t ai_physics;
+    /* Protocol 27 (docs/MULTIPLAYER.md, "The pit crews online"): the session's animated crews shown on every machine,
+       the whole crew whatever each player's choice (~MP Force Pit Crews), 0..1; the server's crew pack of each kind of
+       Mods/PitCrew, in NET_CREW_PACKS order (crew.h crew_pack_id: its name, its set's Version=, its print; zeros
+       none): a client's must be the same (NetJoin.crew). */
+    uint8_t crews_forced;
+    struct {
+        char name[NET_CREW_NAME_MAX + 1];
+        char version[NET_CREW_VERSION_MAX + 1];
+        uint8_t print[32];
+    } crew[NET_CREW_PACKS];
 } NetServerInfo;
 enum {
-    NET_WAY_UNKNOWN = 0, /* not tested yet (or no other node to test it) */
+    NET_WAY_UNKNOWN = 0, /* not tested yet (or no list server to test it) */
     NET_WAY_OPEN = 1,    /* reached as it is: a public address, or its ports forwarded by hand */
     NET_WAY_ROUTER = 2,  /* its router opened its ports (PCP, NAT-PMP or UPnP IGD) */
-    NET_WAY_CLOSED = 3   /* behind a router that lets nobody in: reached by a rendezvous through the DHT or an introducer */
+    NET_WAY_CLOSED = 3   /* behind a router that lets nobody in: reached by a rendezvous */
 };
 
-/* NET_NAT (step 4; docs/MULTIPLAYER.md, "Home routers"): outside any connection, on the query and session ports.
-   - REACH_ASK (a server -> a reachable port node): "probe these two ports of the address you see me from"; REACH_ACK
-     the node's answer; PROBE the probe itself, sent to that address only (never another), at most one test per address
-     every 5 s;
-   - REGISTER (a server that cannot be reached -> an introducer, from its query and its session socket, every 20 s):
-     id ties the two; REGISTER_ACK the address the introducer saw (a);
-   - INTRO_ASK (a client -> the introducer, from its list or its session socket, which 0 or 1): the server's query
-     address (a); INTRO_PEER (the introducer -> the server's socket of that kind): the client's address as seen (a);
-     INTRO_OK (the introducer -> the client): the server's query (a) and session (b) addresses as seen; INTRO_NO: unknown;
-   - PUNCH: an empty datagram both sides send at once to open their routers' way (BEP 55's idea, no relay);
-   - RDV_JOIN (protocol 10; a client -> the server's query socket, from its list socket, once the rendezvous through the
-     DHT opened that way): the client's session socket as the Internet sees it (a, its own address: the server sends
-     only there); RDV_OK (the server -> the client): the server's session socket as the Internet sees it (a; port 0 not
-     known yet), the server sending at once towards the client's (docs/MULTIPLAYER.md, "Step 4: the rendezvous"). */
+/* An address on the wire: its family, then its bytes and its port. */
+typedef struct NetAddr {
+    uint8_t v6, ip[16]; /* IPv4 in the first 4 bytes */
+    uint16_t port;      /* 0 none */
+} NetAddr;
+
+/* NET_NAT (docs/MULTIPLAYER.md, "The list server"): outside any connection, on the query and
+   session ports; the ways through the routers that need no list server.
+   An open server introduces players to the servers registered with it:
+   - REGISTER (a server nobody can reach -> an open server, from its query and its session socket, every 20 s): its
+     identifier and its registration's secret; REGISTER_ACK the address it was seen at (a);
+   - INTRO_ASK (a client -> the open server, from its list or its session socket, which 0 or 1): the server wanted, by
+     its identifier, or by its query address (a) alone; INTRO_PEER (the open server -> the server's socket of that kind):
+     the client's address as seen (a), the registration's secret; INTRO_OK (the open server -> the client): the server's
+     query (a) and session (b) addresses as seen; INTRO_NO: unknown;
+   - COOKIE (its answer to a REGISTER or an INTRO_ASK whose cookie is not right: again, the kind asked): nothing is kept
+     and nothing is sent elsewhere before the asker proved its address by sending the message again with that cookie.
+   The server itself, once its list's way is open:
+   - RDV_JOIN (a client -> the server's query socket, from its list socket): the port of the client's session socket as
+     the Internet sees it (a: the host is the one the message comes from, never another); RDV_OK (the server -> the
+     client): the server's session socket as the Internet sees it (a; port 0 not known), the server sending at once
+     towards the client's;
+   - PUNCH: an empty datagram that opens the sender's router towards an address. */
 enum {
-    NET_NAT_REACH_ASK = 1, NET_NAT_REACH_ACK = 2, NET_NAT_PROBE = 3, NET_NAT_REGISTER = 4, NET_NAT_REGISTER_ACK = 5,
-    NET_NAT_INTRO_ASK = 6, NET_NAT_INTRO_PEER = 7, NET_NAT_INTRO_OK = 8, NET_NAT_INTRO_NO = 9, NET_NAT_PUNCH = 10,
-    NET_NAT_RDV_JOIN = 11, NET_NAT_RDV_OK = 12,
-    NET_NAT_KINDS = 12
+    NET_NAT_REGISTER = 1, NET_NAT_REGISTER_ACK = 2, NET_NAT_INTRO_ASK = 3, NET_NAT_INTRO_PEER = 4, NET_NAT_INTRO_OK = 5,
+    NET_NAT_INTRO_NO = 6, NET_NAT_COOKIE = 7, NET_NAT_RDV_JOIN = 8, NET_NAT_RDV_OK = 9, NET_NAT_PUNCH = 10,
+    NET_NAT_KINDS = 10
 };
 typedef struct NetNat {
     uint8_t kind;     /* NET_NAT_*, 1..NET_NAT_KINDS */
     uint8_t which;    /* 0 a query or list socket, 1 a session socket */
     uint32_t nonce;   /* the asker's */
-    uint32_t id;      /* a server's registration (random) */
+    uint8_t again;    /* COOKIE: the kind to send again, else 0 */
+    uint8_t cookie[8], sid[8], secret[8];
     uint8_t a_ip[16], b_ip[16]; /* IPv4 in the first 4 bytes (the rest 0 on the wire's reading), or IPv6's 16 */
     uint8_t a_v6, b_v6;         /* protocol 10: each address's family, 0 IPv4, 1 IPv6 (on the wire: 4 or 16 bytes follow) */
     uint16_t a_port, b_port; /* 0 none, else 1..65535 */
-    uint16_t port[2];        /* REACH_ASK: the two ports to probe, 1..65535 */
 } NetNat;
 
 /* A list's query: its nonce (the answers carry it), and protocol 19's ask (NET_ASK_USED: the cars in use too, from a
@@ -304,8 +338,8 @@ typedef struct NetJoin {
     uint16_t hz;        /* the client's rate (~MP Net Rate), NET_HZ_MIN..NET_HZ_MAX */
     uint8_t spectator;
     uint8_t platform;
-    /* Protocol 12: the client's public key (its signed record in the DHT; zeros none) and its list socket as the DHT's
-       nodes see it (IPv4: 4 bytes and the port; IPv6: 16 and the port; a port of 0 none): the server remembers the
+    /* Protocol 12: the client's public key (zeros none) and its list socket as the Internet
+       sees it (IPv4: 4 bytes and the port; IPv6: 16 and the port; a port of 0 none): the server remembers the
        players who joined it, and opens its router's way towards them when it hosts again (a server keeps an address only
        on the same host as the join's own). */
     uint8_t key[32];
@@ -316,6 +350,9 @@ typedef struct NetJoin {
     uint8_t ksig[64];
     uint8_t rslot;
     uint8_t rproof[32];
+    /* Protocol 27: the prints of this machine's crew packs (NetServerInfo.crew's order; zeros none): a server whose own
+       differ refuses the join (NET_REFUSE_CREW). */
+    uint8_t crew[NET_CREW_PACKS][32];
 } NetJoin;
 typedef struct NetSession {
     uint32_t token;     /* the connection's token, never 0 */
@@ -329,6 +366,10 @@ typedef struct NetSession {
     uint8_t skey[32];
     uint8_t box_nonce[24], box_mac[16], box[32];
     uint16_t hold;
+    /* Protocol 25: the open servers this server is registered with (its router lets nobody in): a driver who lost his
+       connection is introduced back by them when no list server answers. */
+    uint8_t intro_n;    /* 0..NET_INTRO_MAX */
+    NetAddr intro[NET_INTRO_MAX];
 } NetSession;
 typedef struct NetReady {
     char veh[NET_VEH_MAX + 1];

@@ -113,8 +113,9 @@ uint64_t g_dv_us;
 int g_dv_ok;
 /* The multiplayer's mode (race_net_mode: 0 off line, 1 the server, 2 a client), and the server's Must Be Stopped and
    Forced Driving View (spec_multijoueur 8.7: its information's bits, applied by every machine, the host's too):
-   race_net_rules. */
-int g_net_mode, g_net_must_stop, g_net_forced_view;
+   race_net_rules. The session's ~AI Player Physics (race_net_ai_set: its server's, docs/MULTIPLAYER.md, "The AI the
+   server chooses"). */
+int g_net_mode, g_net_must_stop, g_net_forced_view, g_net_ai;
 float g_swing_pitch;
 int g_camera;      /* current view */
 /* A cinematic script holds the cameras (CAMERA_ACQUIRE_CONTROL): the track camera's automatic choice stops
@@ -192,6 +193,9 @@ static void learn_read_note(void);
 void start_field(int on_grid) {
     /* The AI reads the session's kind for its pit (the qualifying order in a race). */
     push_race_control();
+    /* ~AI Player Physics: offline the player's own choice; online its server's for the session, on every machine of it
+       that can run it (docs/AI_PLAYER_PHYSICS.md, "The choice"). */
+    ai_set_full_physics(net_active() ? g_net_ai && phys_full_possible() : phys_full_wanted());
     ai_start(g_weekend.grid_slot, on_grid);
     field_sounds_prepare();
     pitboxes_update();
@@ -787,6 +791,7 @@ void race_update(const RaceInput *in, float dt) {
         phys_step(&p, dt);
         netreplay_call_end(&p, dt);
         prof_add(PROF_PLAYER, prof_now() - t0);
+        ai_test_heat_player(g_lap, g_last_lap, dt);
         /* ~Standing Water: the player's wheels of this step (applied at its end, step_field) */
         water_car_wheels_add(0, dt);
         g_steer_input = stepin_steer();
@@ -926,12 +931,23 @@ void race_test_slow(int us) {
     g_test_slow_us = us;
 }
 
+/* The regions loaded while driving (track.h, port choice ~Drive Regions): every car's place at the step's start, the
+   player's and those the AI moves; the ground the step's queries see follows from them alone. */
+static void drive_regions_step(void) {
+    static float at[GAME_SLOTS + 3][3];
+    float rot[9];
+    if (!track_drive_on()) return;
+    phys_pose(at[0], rot);
+    track_drive_step((const float (*)[3])at, 1 + ai_places(at + 1, GAME_SLOTS + 2));
+}
+
 void race_run_steps(const RaceInput *first, int steps) {
     RaceInput in = *first;
     int k;
     if (g_active && g_driving && g_rp_instant) {
         /* An instant replay moves once a frame, by the frame's time (rp_frame_time); the session waits. */
         float dt = rp_frame_time(steps);
+        drive_regions_step();
         if (dt > 0) race_update(&in, dt);
         if (g_rp_instant) {
             if (steps > 0) rp_pass();
@@ -944,6 +960,7 @@ void race_run_steps(const RaceInput *first, int steps) {
     for (k = 0; k < steps; k++) {
         /* The game time of the step's passes (their commands, stepin.h). */
         stepin_step(k);
+        drive_regions_step();
         race_update(&in, 1.0f / 60.0f);
         if (g_active && !g_rp_replay_mode) {
             /* The player car's driving time above 1 m/s: its own control, else another's. */

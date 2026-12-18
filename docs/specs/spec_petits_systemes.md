@@ -251,6 +251,38 @@ characters: "Season name "%s" for RFM "%s" too long for multiplayer transfer…"
 level ≥ 1): the mod and the season stay usable, online as offline; the limit plays only for the
 network's transfer, absent from the port.
 
+### 5.4 Number of seasons and of starting vehicles, length of the career file's lines — H (read on 14 December 2026)
+
+- **Seasons.** The rFm is read into the game's generic tree of nodes; a season is looked up by walking the linked list
+  of its `Season` nodes (`sub_4654D0`), and the menu's list of seasons (`sub_4EC820`) walks every one of them, each
+  row an item of a list grown on the heap. No count is kept and no bound is tested: an rFm has as many seasons as it
+  writes, the `*.aos` ones after them (§4). No message of the executable speaks of too many seasons.
+- **Starting vehicles.** At a new career (`sub_474BE0`, `spec_carriere` §2.10) every `StartingVehicle` key of the root
+  is walked, its words split at ",", space and tab, each word (122 characters at most, ".veh" added) kept when it names
+  a known vehicle, one drawn per key: no bound on the keys either.
+- **Lines of the rFm.** The rFm's tree reader takes a line of 511 characters at most (`sub_60DA80`).
+- **Lines of the career file (`.cch`).** Its reader (`sub_475150`) asks for a line with a buffer of 768 bytes
+  (`sub_60AC00` → `sub_609CB0`). The file is opened in binary (`sub_60A1E0`, mode "rb"). A file whose first line is a
+  "//[[gM" header carrying the key 971 would be read by a buffered path that unscrambles it (`sub_60A000`); the game
+  writes its `.cch` with the header `//[[gMa1.002f (c)2007    ]] [[            ]]`, whose key is 0 (two words of
+  spaces taken one from the other), so the plain path reads it: `sub_60FD90`, a reader of bytes that stores up to 767
+  of them and stops after storing the LF. A line is therefore read 767 bytes at most, **its CR and its LF counted**
+  (**H**, read on 14 December 2026); a longer one is cut there and its rest comes back as the next line. When only the
+  line's end is left (a line of 766 characters and CR LF: its LF; of 767: its CR LF), that next line is empty: the
+  line's reading (`sub_60AE60`: the comment taken off, CR and LF ignored) finds it empty, and an empty line among the
+  career's keys ends the reading of the file (`sub_475150` leaves its loop: the vehicles, the seasons and the rest are
+  not read), one in a `[CAREERSEASON]` block closes the block (`sub_46DB00`). A key's value (`sub_60B1B0`) is the text
+  after "=" up to the next double quote, the opening quotes skipped. With CR LF, `SinglePlayerFilter="..."` (20
+  characters before the value, the closing quote after it) keeps a value of 744 characters at most whole with the rest
+  of the file; of 745 or 746 characters the value is whole but nothing after its line is read; from 747 the value is cut
+  at 747 characters, its closing quote lost, the rest of its line read as a line of its own (no key: nothing) and the
+  rest of the file read. `MultiPlayerFilter` (one character shorter) keeps 745. The file is written with a stack
+  buffer of 2,048 bytes per line (`sub_46F310`, `sub_609C00`). Real file: `VLM_PTC.cch` of the author's rFactor (a mod
+  of 61 classes) has a `SinglePlayerFilter` of 743 characters on a line of 764.
+- **Vehicle filters.** The grammar (`sub_477AB0`) splits the filter at `" ,\t|&!"` into OR, AND and NOT terms (pointers
+  into a copy of the text, up to 4,095 of each kind) and the vehicle's `Classes` at `" ,\t"` (up to 4,095 words):
+  no length of word, no practical number of terms.
+
 ## 6. Keys without a reader — H
 
 | Key | Where the game stores it | Proof |

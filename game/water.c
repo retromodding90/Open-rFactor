@@ -132,6 +132,12 @@ static float film_k(float rain) {
     return i > 0.0f ? FILM_K * sim_powf(i, FILM_EA) : 0.0f;
 }
 
+float water_film_mean_mm(float rain, float length, float slope) {
+    float i = water_rain_mmh(rain);
+    if (!(i > 0.0f) || !(length > 0.0f) || !(slope > 0.0f)) return 0.0f;
+    return FILM_K * sim_powf(length * i, FILM_EA) * sim_powf(slope, -FILM_ES) / (1.0f + FILM_EA);
+}
+
 /* The deficit D (m: the spill's height less the water's) of a pond holding v m3: with its cells' depths c_1 >= c_2 >=
    ... and S_k their sums, v = A (S_k - k D) for the k cells deeper than D (A a cell's area). */
 static float deficit(const Pond *p, double v) {

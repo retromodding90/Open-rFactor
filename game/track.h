@@ -151,7 +151,8 @@ float track_gdb_value(const char *key, float fallback);
 int track_is_oval(void);
 /* AIW [TELEPORT] slot, for the "teleport to track" start of non-race sessions. */
 int track_teleport(int index, float pos[3], float *yaw);
-/* AIW [AUX] location: 0 the safety car's start on the track, 1 its place in the pits. */
+/* AIW [AUX] location: 0 the safety car's start on the track, 1 its place in the pits; the world's origin, heading 0,
+   where the AIW gives none (0 returned). */
 int track_aux(int index, float pos[3], float *yaw);
 /* Highest surface of the game's ground (hat.h, PORTING "Curved ground (the game's rule)") under (x, z) at or below
    y_hint: each triangle of the ground carries a surface of the second degree, lowered by its material's Sink; the
@@ -159,6 +160,28 @@ int track_aux(int index, float pos[3], float *yaw);
 int track_height(float x, float z, float y_hint, float *y, float normal[3]);
 /* The same answer for the drawing's thread (spin's debris), without the steps' counters (simthread.h). */
 int track_height_draw(float x, float z, float y_hint, float *y, float normal[3]);
+/* The regions loaded while driving (port choice ~Drive Regions; track_drive.c, PORTING "Regions while driving"):
+   whether the scene has some; at the start of each step, every car's place (track_drive_step, the steps' thread):
+   the regions within their reach of a car make the ground the step's queries see, built first when they are not (the
+   step waits); between frames, when nothing reads the ground (track_drive_frame, the main thread): what no longer
+   serves freed, a log line now and then. */
+int track_drive_on(void);
+void track_drive_step(const float (*cars)[3], int n);
+void track_drive_frame(void);
+/* The regions seen while driving (port choice ~View Regions; track_view.c, PORTING "Regions seen while driving"):
+   between frames, after the steps (the main thread), the regions near the camera asked, their materials made and
+   their lots given to the graphics card within a budget, the far ones freed; at the session's first frame, those
+   within reach of the camera made ready before it is drawn. track_view_warm: places besides the camera's (at most
+   2; the TV cameras the followed car calls now and next, race.h tcam_ahead_places) the regions are read and kept
+   around from this frame on, never drawn for them. track_view_on: 1 when the track has seen regions (the choice on
+   and ViewRegion lines in its layout). */
+void track_view_frame(void);
+void track_view_warm(const float (*at)[3], int n);
+int track_view_on(void);
+/* Before a frame's first draw (race_draw.c race_offscreen_prepare, track_view_frame): once the graphics device was
+   made again after a loss (gfx_targets_epoch moved), the scene's static buffers filled again from the scene cache and
+   the seen regions read again (track_cache.c, PORTING "The scene cache"). */
+void track_device_check(void);
 
 /* TDF Sound= names, in this order. Then two hit classes that are not Sound= names (spec_circuits 3.5): a block with
    InsideColl/OutsideColl and no Sound= (its own collision files, the vehicle sound 51; rolling and skids stay dry),
@@ -419,10 +442,14 @@ void track_test_car_solo(int on);
    journal"): the sun's cascades drawn as always but not read by the main view's programs (its shadows gone), so that
    the card's time of the view with and without their reading tells what the reading costs. */
 void track_test_sun_read(int on);
+/* Test words of the scene cache (track_cache.c): "scenecachefail" (its file refused as if it could not be written: the
+   graphics keep their copies), "scenecachedamage" (after a lost device, one buffer in four read back with one byte
+   changed: found, logged, left empty and not drawn). */
+void track_test_scene_cache(int fail, int damage);
 /* Test word "skylayers=M" (sky.h sky_test_layers): bit 1 leaves SKYBOXI's own meshes out (all but the SKY dome). */
 void track_test_sky_layers(int mask);
 /* Multiply a distance squared by this before comparing it to LODIn^2 / LODOut^2: 1 / m^2, m = the camera's
-   LODMultiplier x f in the main view, 0.5 in the rear view. */
+   LODMultiplier x f in the main view, 0.5 in the rear view, either times ~Detail Distance (port.h). */
 float track_lod_bias(void);
 /* The vertical field (degrees) a view of the scene gets with the lens `fov_y` (track_set_lens: its own above 1 degree,
    else the scene's). */

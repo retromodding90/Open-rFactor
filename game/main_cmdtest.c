@@ -381,11 +381,18 @@ static void cmdt_all_unbound(void) {
 
 /* Whether the first `lines` of the lines from eye v to the man's chest, hips and head (the view's target v + 3 raised
    by k_up) meet none of the track's walls (track_collide: the garages' fronts and pillars, the pit wall), nor his car,
-   his garage's inside or the fuel trolley (crew_test_view_clear). */
-static int crewpic_lines_clear(const float v[6], int lines) {
+   his garage's inside or the fuel trolley (crew_test_view_clear); a hand's close view (c's role "role/l", "role/r"):
+   its line to his fist alone, its eye outside his own body (g_crewpic_through: its line may cross the damage crew's
+   pieces). */
+static int g_crewpic_through;
+static int crewpic_lines_clear(const CrewPic *c, const float v[6], int lines) {
     static const float k_up[] = {0.45f, 0.1f, 0.8f}; /* m over the view's target: his chest, his hips, his head */
     float p[3], t, n[3];
     int j;
+    if (strchr(c->role, '/')) {
+        return !track_collide(v, v + 3, &t, n, 0) && crew_test_view_clear(g_crewslot, v, v + 3) &&
+               crew_test_view_body(g_crewslot, c->role, v, v + 3, g_crewpic_through);
+    }
     for (j = 0; j < lines && j < (int)(sizeof(k_up) / sizeof(k_up[0])); j++) {
         memcpy(p, v + 3, sizeof(p));
         p[1] += k_up[j];
@@ -394,33 +401,59 @@ static int crewpic_lines_clear(const float v[6], int lines) {
     return 1;
 }
 
-/* Picture c's view (eye v, target v + 3): the first of its turns round the man whose lines from the eye to his chest,
-   hips and head are clear (crewpic_lines_clear), turned by 12.5 degrees at a time, at the asked distance, then nearer
-   him (a man deep in his garage, by its side), then the same for his chest's line alone (his rig or a pillar before
-   his legs; g_crewpic_lines); the asked one when none is (g_crewpic_turn: the turn, 999). 0: he is not drawn. */
-static int crewpic_clear_view(const CrewPic *c, float v[6]) {
+/* A close view's eye lowered or raised from its asked height when none of its turns is clear: under or over the piece
+   his hand holds; then the same with its line through the pieces, the eye alone outside them (before 14 December 2026
+   the old nose's men's hands under the nose they carried had no clear view, their pictures black from inside it). */
+static const float k_close_rise[] = {0.0f, -0.45f, 0.45f}; /* m */
+
+/* crewpic_clear_view's search with the eye rise metres over the asked height: its turns round the man, 12.5 degrees at
+   a time, at the asked distance, then nearer him, the first whose lines are clear (crewpic_lines_clear; a man's view
+   then with his chest's line alone: g_crewpic_lines). 1: found (v, g_crewpic_turn, g_crewpic_dist), 0: he is not
+   drawn, -1: none clear. */
+static int crewpic_turns(const CrewPic *c, float v[6], float rise) {
     static const float nearer[] = {1.0f, 0.6f, 0.4f}; /* the asked distance's share */
     const int turns = 29, dists = (int)(sizeof(nearer) / sizeof(nearer[0]));
+    /* (a close view tests its one line: one round) */
+    const int rounds = strchr(c->role, '/') ? 1 : 2;
     float cam[4], turn;
     int k;
-    for (k = 0; k < 2 * dists * turns; k++) {
+    for (k = 0; k < rounds * dists * turns; k++) {
         /* (0, +12.5, -12.5, +25, ... -175) */
         turn = 12.5f * (float)((k % turns + 1) / 2) * ((k % turns) % 2 ? 1.0f : -1.0f);
         memcpy(cam, c->cam, sizeof(cam));
         cam[0] += turn;
         cam[1] *= nearer[k / turns % dists];
+        cam[2] += rise;
         g_crewpic_lines = k < dists * turns ? 3 : 1;
         if (!crew_test_view(g_crewslot, c->role, cam, g_crewsolo, v, v + 3)) return 0;
-        if (crewpic_lines_clear(v, g_crewpic_lines)) {
+        if (crewpic_lines_clear(c, v, g_crewpic_lines)) {
             g_crewpic_turn = turn;
             g_crewpic_dist = cam[1];
             return 1;
         }
     }
+    return -1;
+}
+
+/* Picture c's view (eye v, target v + 3): the first clear one of crewpic_turns (his rig or a pillar before his legs:
+   his chest's line alone), a close view's at its height, then lower and higher, then through the pieces
+   (k_close_rise); the asked one when none is (g_crewpic_turn: the turn, 999). 0: he is not drawn. */
+static int crewpic_clear_view(const CrewPic *c, float v[6]) {
+    const int close_view = strchr(c->role, '/') != 0;
+    const int rises = close_view ? (int)(sizeof(k_close_rise) / sizeof(k_close_rise[0])) : 1;
+    int k, found = -1;
+    for (k = 0; k < (close_view ? 2 : 1) * rises && found < 0; k++) {
+        g_crewpic_through = k >= rises;
+        found = crewpic_turns(c, v, k_close_rise[k % rises]);
+    }
+    g_crewpic_through = 0;
+    if (found >= 0) return found;
     g_crewpic_turn = 999.0f;
     g_crewpic_dist = c->cam[1];
     return crew_test_view(g_crewslot, c->role, c->cam, g_crewsolo, v, v + 3);
 }
+
+#define HAND_VIEW_NEAR_M 0.05f /* m: a hand's close view's near plane (its eye 0.12 m clear of the man: crew.c) */
 
 /* "crewpics=": the picture due now, in the car (cmdtest_frame) or at the monitor (the frame's loop: a stop left by
    Escape, "A stop that ends early"). */
@@ -428,6 +461,7 @@ void crewpics_frame(void) {
     const CrewPic *c = g_crewpic_done < g_crewpic_cap ? &g_crewpic[g_crewpic_done] : 0;
     if (c && c->role[0]) {
         float v[6];
+        race_test_view_near(strchr(c->role, '/') ? HAND_VIEW_NEAR_M : 0.0f);
         if (crewpic_clear_view(c, v)) race_test_view_world(v);
     }
     if (g_crewpic_done < g_crewpic_n) {

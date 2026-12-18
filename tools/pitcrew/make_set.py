@@ -110,7 +110,7 @@ def main():
     if not a.no_low:
         gt_set.write_model(os.path.join(a.out, 'crew_low.glb'), rig, solver, sts, solved, a.inputs, low=1)
     with open(os.path.join(a.out, 'crew.ini'), 'w', encoding='utf-8', newline='') as f:
-        f.write(gt_set.ini_text(sts))
+        f.write(gt_set.ini_text(sts, solver))
     with open(os.path.join(a.out, 'CREDITS.txt'), 'w', encoding='utf-8', newline='') as f:
         f.write((CREDITS + MOCAP_CREDITS).replace('\n', '\r\n'))
     for name in ('crew.glb', 'crew_low.glb', 'crew.ini'):

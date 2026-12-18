@@ -7,11 +7,12 @@
 #include "build_id.h"
 #include "common.h"
 #include "lang.h"
+#include "listclient.h"
 #include "net_internal.h"
 #include "netaddr.h"
 #include "netauth.h"
 #include "netdl.h"
-#include "netfind.h"
+#include "netmet.h"
 #include "netrel.h"
 #include "netreplay.h"
 #include "plat.h"
@@ -429,12 +430,12 @@ void client_datagram(const PlatAddr *from, const uint8_t *d, int n) {
     }
 }
 
-int g_list_rdv_n, g_list_intro_n, g_unproven_n;
+int g_list_rdv_n, g_list_intro_n;
 
 static void list_other_version(const PlatAddr *from, int version, const uint8_t *p, int n) {
-    int k, source = LQ_LAN, head;
-    double sent = g_list_sent;
+    int k, head;
     char a[64];
+    ListQuery asked = {.source = LQ_LAN, .sent = g_list_sent};
     NetInfo in;
     if (thread_now_s() - g_list_sent > 5.0) return;
     head = net_read_info_head(p, n, &in);
@@ -444,14 +445,14 @@ static void list_other_version(const PlatAddr *from, int version, const uint8_t 
         in.si.max_players = 2;
         in.si.game_port = (uint16_t)(from->port + 100);
     }
-    lq_take(from, &source, &sent, 0, 0);
+    lq_take(from, &asked);
     addr_text(from, a, sizeof(a));
     for (k = 0; k < g_list_n && !(na_host_eq(&g_list[k].addr, from) && g_list[k].version == version &&
                                   g_list[k].si.game_port == in.si.game_port); k++) {
     }
     if (k == g_list_n) {
-        if (g_list_n >= LIST_MAX) return;
-        g_list_n++;
+        if (g_list_n >= LIST_MOST || !LIST_ROOM(g_list, g_list_cap, g_list_n + 1)) return;
+        memset(&g_list[g_list_n++], 0, sizeof(g_list[0]));
         net_say("net: list: \"%s\" at %s answers with protocol %d (this one %d, build \"%s\"): listed by its name, its join will be refused "
             "(Incompatible game versions.)", in.si.name, a, version, NET_PROTOCOL, head ? in.si.build : "?");
     }
@@ -468,9 +469,9 @@ static void list_other_version(const PlatAddr *from, int version, const uint8_t 
     g_list[k].addr.port = g_list[k].si.game_port;
     g_list[k].version = version;
     g_list[k].qaddr = *from;
-    g_list[k].source = source;
-    g_list[k].ping = (int)((thread_now_s() - sent) * 1000.0 + 0.5);
-    netfind_seen(from, thread_now_s());
+    g_list[k].source = asked.source;
+    g_list[k].ping = (int)((thread_now_s() - asked.sent) * 1000.0 + 0.5);
+    netmet_seen(from, thread_now_s());
     list_shown(k);
 }
 
@@ -538,11 +539,11 @@ static void query_used(const PlatAddr *from, const uint8_t *p, int len) {
 }
 
 /* A server's answer to the list's query as it came: its information; where the list asked it and how (the list's
-   queue: its source, its way, whether it was queued, when it was asked and first asked). */
+   queue: whether it was there, its source, its way, when it was asked). */
 typedef struct ListAnswer {
     NetInfo in;
-    int source, way, queued;
-    double sent, t0;
+    int queued;
+    ListQuery asked;
 } ListAnswer;
 
 /* 1 when the answer is not shown: a server that does not take the PC, or this machine's own. */
@@ -552,7 +553,7 @@ static int list_answer_hidden(const PlatAddr *from, const NetInfo *in) {
         net_say("net: list: \"%s\" not shown: it does not take the PC", in->si.name);
         return 1;
     }
-    if (own_server(in->si.sid, in->si.key)) {
+    if (own_server(in->si.sid, in->si.key, sizeof(in->si.key))) {
         /* this machine's own server, the one it runs (its identifier) or another under its key: never offered (nor
            remembered among the servers seen). The game never shows a host his own server (spec_multijoueur 8.8.1:
            his JOIN tab opens the monitor), and it cannot be joined. */
@@ -561,7 +562,7 @@ static int list_answer_hidden(const PlatAddr *from, const NetInfo *in) {
             char a[64];
             addr_text(from, a, sizeof(a));
             net_say("net: list: \"%s\" at %s is %s: not shown", in->si.name, a,
-                own_server(in->si.sid, in->si.key) == 1 ? "this machine's own server (its identifier)" : "another server of this machine (its host key)");
+                own_server(in->si.sid, in->si.key, sizeof(in->si.key)) == 1 ? "this machine's own server (its identifier)" : "another server of this machine (its host key)");
             said = thread_now_s();
         }
         return 1;
@@ -569,14 +570,20 @@ static int list_answer_hidden(const PlatAddr *from, const NetInfo *in) {
     return 0;
 }
 
-/* The list's row of the server that answered: the same query address and session port, or the same identifier;
-   g_list_n when it has none. */
+/* Row k is this server's: its identifier and its key (an identifier is public: a copy of it under another key is
+   another server). */
+static int row_same_server(int k, const NetInfo *in) {
+    return sid_set(in->si.sid) && memcmp(g_list[k].si.sid, in->si.sid, sizeof(in->si.sid)) == 0 &&
+           memcmp(g_list[k].si.key, in->si.key, LIST_KEY_SHORT) == 0;
+}
+
+/* The list's row of the server that answered: the same server, or the same machine's session port; g_list_n when it
+   has none. */
 static int list_row_of(const PlatAddr *from, const NetInfo *in) {
     int k;
-    for (k = 0; k < g_list_n && !(na_host_eq(&g_list[k].qaddr, from) && g_list[k].si.game_port == in->si.game_port) &&
-                !(sid_set(in->si.sid) && memcmp(g_list[k].si.sid, in->si.sid, 8) == 0);
-         k++) {
-    }
+    for (k = 0; k < g_list_n && !row_same_server(k, in); k++) {}
+    if (k < g_list_n) return k;
+    for (k = 0; k < g_list_n && !(na_host_eq(&g_list[k].qaddr, from) && g_list[k].si.game_port == in->si.game_port); k++) {}
     return k;
 }
 
@@ -584,24 +591,23 @@ static int list_row_of(const PlatAddr *from, const NetInfo *in) {
    answered (docs/MULTIPLAYER.md, "Step 4: IPv6"). 1 when the answer is only that other way (an IPv4 answer of a row
    IPv6 already has). */
 static int list_other_family(int k, const PlatAddr *from, const ListAnswer *a) {
-    if (!(k < g_list_n && g_list[k].qaddr.v6 != from->v6 && sid_set(a->in.si.sid) && memcmp(g_list[k].si.sid, a->in.si.sid, 8) == 0)) return 0;
+    if (k == g_list_n || g_list[k].qaddr.v6 == from->v6 || !row_same_server(k, &a->in) || g_list[k].pend_t > 0) return 0;
     if (!from->v6) {
         /* an IPv4 answer of a row IPv6 already has: its IPv4 way kept for a join that IPv6 does not take */
         int said = g_list[k].alt.port != 0;
         g_list[k].alt = *from;
         g_list[k].alt.port = a->in.si.public_port ? a->in.si.public_port : a->in.si.game_port;
         g_list[k].alt_q = *from;
-        if (a->queued) g_list[k].alt_way = a->way;
-        if (a->way == LW_RDV) netfind_rdv_stop(from);
-        netfind_seen(from, thread_now_s());
-        if (!said) net_say("net: ipv6: \"%s\" answers in IPv4 too (%s), shown once: IPv6 first", a->in.si.name, way_text(a->way, a->in.si.way));
+        if (a->queued) g_list[k].alt_way = a->asked.way;
+        netmet_seen(from, thread_now_s());
+        if (!said) net_say("net: ipv6: \"%s\" answers in IPv4 too (%s), shown once: IPv6 first", a->in.si.name, way_text(a->asked.way, a->in.si.way));
         return 1;
     }
     /* an IPv6 answer of a row IPv4 had: the row becomes IPv6's, IPv4's kept as the other way */
     g_list[k].alt = g_list[k].addr;
     g_list[k].alt_q = g_list[k].qaddr;
     g_list[k].alt_way = g_list[k].way;
-    g_list[k].way = a->way;
+    g_list[k].way = a->asked.way;
     net_say("net: ipv6: \"%s\" answers in IPv6 too, shown once: IPv6 first, IPv4 kept", a->in.si.name);
     return 0;
 }
@@ -610,41 +616,48 @@ static int list_other_family(int k, const PlatAddr *from, const ListAnswer *a) {
    entry's keepalive, or a late answer) keeps the row's source and way; a queued one gives the row its better way.
    0 when the list is full. */
 static int list_row_take(int k, ListAnswer *a) {
+    ServerList *s;
     if (k == g_list_n) {
-        if (g_list_n >= LIST_MAX) return 0;
-        g_list_n++;
-        g_list[k].source = a->source;
-        g_list[k].way = a->way;
+        if (g_list_n >= LIST_MOST || !LIST_ROOM(g_list, g_list_cap, g_list_n + 1)) return 0;
+        memset(&g_list[g_list_n++], 0, sizeof(g_list[0]));
+        g_list[k].source = a->asked.source;
+        g_list[k].way = a->asked.way;
         g_list[k].kept = thread_now_s();
-        memset(&g_list[k].alt, 0, sizeof(g_list[k].alt));
-    } else if (!a->queued) {
-        a->source = g_list[k].source;
-        a->way = g_list[k].way;
-        g_list[k].kept = thread_now_s();
-    } else if (a->way > g_list[k].way) {
-        g_list[k].way = a->way;
+        return 1;
+    }
+    s = &g_list[k];
+    if (!a->queued) {
+        a->asked.source = s->source;
+        a->asked.way = s->way;
+        s->kept = thread_now_s();
+    } else if (s->pend_t > 0 || a->asked.way > s->way) {
+        s->way = a->asked.way;
     }
     return 1;
 }
 
-/* Row k as the server answered: the rendezvous asked for it over, its information, its addresses, its ping. */
+/* A server reached by hole punching, counted for the list's note. */
+static void count_way(int way) {
+    g_list_rdv_n += way == LW_RDV;
+    g_list_intro_n += way == LW_INTRO;
+}
+
+/* Row k as the server answered: its information, its addresses, its ping. */
 static void list_row_fill(int k, const PlatAddr *from, const ListAnswer *a, int fresh) {
-    /* the rendezvous asked for it is over: it answered */
-    if (a->way == LW_RDV) netfind_rdv_stop(from);
     if (!fresh && g_list[k].pend_t > 0) {
         char t[64];
         addr_text(from, t, sizeof(t));
-        net_say("net: list: \"%s\" at %s answers now, %.1f s after its signed record showed it (%s)", a->in.si.name, t, thread_now_s() - g_list[k].pend_t,
-            way_text(a->way, a->in.si.way));
-        if (a->way == LW_RDV) g_list_rdv_n++;
+        net_say("net: list: \"%s\" at %s answers, %.2f s after the list server named it, ping %d ms; reached %s", a->in.si.name, t,
+            thread_now_s() - g_list[k].pend_t, (int)((thread_now_s() - a->asked.sent) * 1000.0 + 0.5), way_text(a->asked.way, a->in.si.way));
+        count_way(a->asked.way);
     }
-    g_list[k].pend_t = 0;
+    g_list[k].pend_t = g_list[k].gone_t = 0;
     g_list[k].si = a->in.si;
     g_list[k].addr = *from;
     g_list[k].addr.port = a->in.si.game_port;
     g_list[k].qaddr = *from;
     g_list[k].version = NET_PROTOCOL;
-    if (a->queued || fresh) g_list[k].ping = (int)((thread_now_s() - a->sent) * 1000.0 + 0.5);
+    if (a->queued || fresh) g_list[k].ping = (int)((thread_now_s() - a->asked.sent) * 1000.0 + 0.5);
     memset(&g_list[k].via, 0, sizeof(g_list[k].via));
 }
 
@@ -653,8 +666,7 @@ static void list_row_fill(int k, const PlatAddr *from, const ListAnswer *a, int 
    others. */
 static void list_row_way(int k, const PlatAddr *from, const ListAnswer *a) {
     PlatAddr via, game;
-    int internet = a->source == LQ_DHT || a->source == LQ_ANY || a->source == LQ_SEEN || a->source == LQ_TYPED || a->source == LQ_BOOKMARK ||
-                   a->source == LQ_MET;
+    int internet = a->asked.source != LQ_LAN;
     if (introduced_of(from, &via, &game)) {
         g_list[k].via = via;
         if (game.port) g_list[k].addr = game;
@@ -663,7 +675,7 @@ static void list_row_way(int k, const PlatAddr *from, const ListAnswer *a) {
         uint16_t pub = from->v6 ? a->in.si.public_port6 : a->in.si.public_port;
         if (internet && pub) g_list[k].addr.port = pub;
         /* (a server behind a router that lets nobody in introduces nobody) */
-        if (internet && a->way == LW_DIRECT && a->in.si.way != NET_WAY_CLOSED) introducer_add(from);
+        if (internet && a->asked.way == LW_DIRECT && (a->in.si.way == NET_WAY_OPEN || a->in.si.way == NET_WAY_ROUTER)) introducer_add(from);
     }
 }
 
@@ -673,25 +685,18 @@ static void list_fresh_say(int k, const ListAnswer *a) {
     addr_text(&g_list[k].addr, t, sizeof(t));
     net_say("net: list: \"%s\" at %s, %s, %s, %d/%d players, ping %d ms, from %s%s; reached %s, %.1f s after the list opened", a->in.si.name, t,
         a->in.si.track, a->in.si.rfm, a->in.si.players, a->in.si.max_players, g_list[k].ping, k_lq_name[g_list[k].source],
-        memcmp(a->in.si.identity, g_identity, 32) == 0 ? "" : " (another version)", way_text(a->way, a->in.si.way),
+        memcmp(a->in.si.identity, g_identity, 32) == 0 ? "" : " (another version)", way_text(a->asked.way, a->in.si.way),
         g_list_t0 > 0 ? thread_now_s() - g_list_t0 : 0.0);
-    if (a->way == LW_RDV && a->t0 > 0)
-        net_say("net: punch: \"%s\" reached by the rendezvous through the DHT %.1f s after it was first asked (no introducer, no relay)", a->in.si.name,
-            thread_now_s() - a->t0);
-    if (a->way == LW_RDV) g_list_rdv_n++;
-    else if (a->way == LW_INTRO) g_list_intro_n++;
+    count_way(a->asked.way);
 }
 
 /* A server's answer to the list's query (its payload p of len bytes): its row found or added, its ways, shown. */
 static void list_info_in(const PlatAddr *from, const uint8_t *p, int len) {
     ListAnswer a;
     int k, fresh;
-    a.source = LQ_LAN;
-    a.way = LW_DIRECT;
-    a.sent = g_list_sent;
-    a.t0 = 0;
     if (!net_read_info(p, len, &a.in) || a.in.nonce != g_list_nonce) return;
-    a.queued = lq_take(from, &a.source, &a.sent, &a.way, &a.t0);
+    a.asked = (ListQuery){.source = LQ_LAN, .way = LW_DIRECT, .sent = g_list_sent};
+    a.queued = lq_take(from, &a.asked);
     if (list_answer_hidden(from, &a.in)) return;
     k = list_row_of(from, &a.in);
     if (list_other_family(k, from, &a)) return;
@@ -699,7 +704,7 @@ static void list_info_in(const PlatAddr *from, const uint8_t *p, int len) {
     if (!list_row_take(k, &a)) return;
     list_row_fill(k, from, &a, fresh);
     list_row_way(k, from, &a);
-    netfind_seen(from, thread_now_s());
+    netmet_seen(from, thread_now_s());
     if (fresh) list_fresh_say(k, &a);
     list_shown(k);
 }
@@ -708,11 +713,8 @@ static void list_info_in(const PlatAddr *from, const uint8_t *p, int len) {
 void query_in(int sock, const PlatAddr *from, const uint8_t *d, int n) {
     NetHeader h;
     int off;
-    /* The DHT's datagrams share the socket (a bencoded dictionary begins with 'd', the port's with its magic). */
-    if (n > 0 && d[0] == 'd') {
-        netfind_input(from, d, n, thread_now_s());
-        return;
-    }
+    /* (the list server's messages share the socket, under their own magic) */
+    if (listclient_input(LC_QUERY, from, d, n, thread_now_s())) return;
     off = net_header_read(d, n, &h);
     if (off >= 0 && h.type == NET_NAT) {
         nat_in(sock, 0, from, d + off, h.len);

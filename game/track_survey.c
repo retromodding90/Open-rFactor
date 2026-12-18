@@ -461,7 +461,9 @@ static void survey_places(TrackSurveyOut out, void *ctx, const int *sv_of_sinst,
             if (g_garage_valid[i][k]) sv_place(out, ctx, k ? "garage+" : "garage", i, g_garage[i][k], g_garage[i][k][3], sv_of_sinst, pc);
         }
     }
-    for (i = 0; i < g_aux_count; i++) sv_place(out, ctx, "aux", i, g_aux[i], g_aux[i][3], sv_of_sinst, pc);
+    for (i = 0; i < AUX_PLACES; i++) {
+        if (g_aux_given & (1u << i)) sv_place(out, ctx, "aux", i, g_aux[i], g_aux[i][3], sv_of_sinst, pc);
+    }
 }
 
 void track_survey_write(TrackSurveyOut out, void *ctx, TrackSurveyCounts *cn) {

@@ -582,7 +582,6 @@ void apps_start_series(const char *root, char *out, size_t cap) {
 
 void open_mod(int index) {
     const Rfm *rfm;
-    char mp[256];
     /* The system's cursor waits while the mod loads (shape 1; spec_pc_video 9.2), the normal one after. */
     display_cursor_wait(1);
     g_rfm = index;
@@ -611,24 +610,26 @@ void open_mod(int index) {
     content_filter(g_cat, rfm, owned_test, 0);
     g_classes_rfm = -2;
     /* The career of the rFm left is saved first (its current season takes the championship options), then the new
-       one's current season gives them (spec_reglages E.3). A new career starts with every class of the rFm's vehicles
-       as its opponents' filter and the player file's multiplayer filter. Without a profile (first start) there is no
-       career file. */
+       one's current season gives them (spec_reglages E.3). A new career given a starting vehicle has every class of
+       the rFm's vehicles as both its filters, the single and the multiplayer one; without one, both are empty (filled
+       at once, career_filters_loaded). Without a profile (first start) there is no career file. */
     if (g_career.path[0]) career_save(&g_career);
     if (g_player_name[0]) {
-        profile_get("MULTI Allowed Vehicles", mp, sizeof(mp));
-        int opened = career_open(&g_career, g_game_root, g_player_name, rfm, g_deals, g_deal_count, "", mp);
+        int opened = career_open(&g_career, g_game_root, g_player_name, rfm, g_deals, g_deal_count, "", "");
         {
             /* The multipliers with the player file's Season (spec_carriere 1.4). */
             char season_name[128] = "";
             profile_get("Season", season_name, sizeof(season_name));
             career_load_mults(season_name);
         }
+        if (opened == 1) career_ai_to_settings(&g_career);
         if (opened == 2) {
             /* A new career: the class table is made now (else only when the opponents' page needs it). */
             ensure_classes();
-            classes_all(g_career.sp_filter, sizeof(g_career.sp_filter));
-            if (!g_career.mp_filter[0]) str_copy(g_career.mp_filter, sizeof(g_career.mp_filter), g_career.sp_filter);
+            if (g_career.vehicle_count > 0) {
+                classes_all(g_career.sp_filter, sizeof(g_career.sp_filter));
+                str_copy(g_career.mp_filter, sizeof(g_career.mp_filter), g_career.sp_filter);
+            }
             classes_ticks();
             career_save(&g_career);
             if (g_career.vehicle_count > 0) {
@@ -650,10 +651,10 @@ void open_mod(int index) {
             g_career.experience = rfm->starting_experience;
         }
     }
-    /* The career's filter into the single player modes' at each loading of the mod; without one, the player file's
-       own. */
-    if (g_career.sp_filter[0]) str_copy(g_sp_filter, sizeof(g_sp_filter), g_career.sp_filter);
-    else if (!g_player_name[0] || !profile_get("PRACT Allowed Vehicles", g_sp_filter, sizeof(g_sp_filter))) g_sp_filter[0] = 0;
+    /* The career's filters into the player file's at each loading of the mod, each checked against the rFm's vehicles
+       (career_filters_loaded); without a profile, none. */
+    if (g_player_name[0]) career_filters_loaded();
+    else g_sp_filter[0] = 0;
     g_career_gen++;
     if (g_classes_rfm == g_rfm) classes_ticks();
     career_season_to_settings(&g_career);
@@ -1686,7 +1687,9 @@ void apps_test_line(char *out, size_t cap) {
     refresh_upgrades();
     n = (size_t)snprintf(out, cap, " | rfm %s drive %d filter \"%s\" classes %d pool %d | season %d sv %d keep %d states", rfm ? rfm->stem : "-",
                          rfm ? rfm->drive_any_unlocked : -1, g_sp_filter, g_opp_count, g_pool_count, g_season, g_season_car_count, g_season_vehicle);
-    for (i = 0; rfm && i < rfm->season_count && n < cap; i++) n += (size_t)snprintf(out + n, cap - n, " %s", st[g_season_state[i]]);
+    for (i = 0; rfm && i < rfm->season_count && n < cap; i++) {
+        n += (size_t)snprintf(out + n, cap - n, " %s", st[season_state(i)]);
+    }
     if (n < cap) {
         snprintf(out + n, cap - n, " | car %s owned %d allowed %d class \"%s\" money %d exp %d seasons %d cur %d", car ? car->stem : "-", owned != 0,
                  car ? vehicle_allowed(car) : 0, owned ? upgrades_class(&g_upgrades, owned, car->category) : "", g_career.money, g_career.experience,

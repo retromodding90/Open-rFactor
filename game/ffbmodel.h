@@ -126,7 +126,10 @@ typedef struct FfbRfSet {
     int on;            /* RealFeelIsOn */
     float input_max;   /* SteerForceInputMax: the controller file's input max the value is made for (11,500) */
     float key_delay;   /* KeyRepeatDelay (s) */
-    float min_speed;   /* MinSpeed: read and kept, it acts on nothing in the plugin */
+    float min_speed;   /* MinSpeed (km/h, the unit of the speed the plugin keeps beside it): read and kept, it acts
+                          on nothing in the plugin; ~Real Feel Min Speed fades Real Feel's share in under it */
+    int fade;          /* ~Real Feel Min Speed (set by ffb.c, not a key of the file): under MinSpeed Real Feel's share
+                          grows from 0 at rest to its own at MinSpeed (ffbm_rf_fade), the game's value the rest */
     int delimiter;     /* VehicleDelimiterSize: the characters of the car's name that name its section (32) */
     /* [General]'s defaults of a car's keys */
     float d_max_force, d_damper, d_grip_effect, d_kf, d_ks, d_a, d_kr;
@@ -153,7 +156,9 @@ typedef struct FfbRf {
     float rack[10];    /* the telemetry's rack forces (N), the newest first */
     int have;
     float grip[2];     /* the front wheels' grip of the last telemetry (g, 1 gripping) */
-    float last;        /* the value given back at the last call, mixed (the growth's limit starts from it) */
+    float last;        /* the value given back at the last call, mixed (the growth's limit starts from it); the
+                          plugin's own mix, never faded (~Real Feel Min Speed leaves the plugin's state as it is) */
+    float kmh;         /* the last telemetry's speed (km/h), as the plugin keeps it beside MinSpeed */
     /* the standstill model: armed (on its first telemetry under its speed the rubber takes the wheel where it is), the
        steering's position (Ks x the command), the last one, the anchor the rubber is stretched from and the virtual one
        a linear spring would have, its force -1..1 */
@@ -164,12 +169,18 @@ typedef struct FfbRf {
     float f_rack, f_rf, f_still, f_game, f_out;
 } FfbRf;
 void ffbm_rf_reset(FfbRf *rf);
-/* One telemetry (every four steps): the rack force (N), the raw steering command (-1..1, + right), the car's horizontal
-   speed (m/s), the telemetry's interval (s, 1/90), the front wheels' grip (g) and ground (TERRAIN_SOUND_*, -1 none). */
+/* One telemetry (every four steps): the rack force (N), the raw steering command (-1..1, + right), the car's speed
+   (m/s), the telemetry's interval (s, 1/90), the front wheels' grip (g) and ground (TERRAIN_SOUND_*, -1 none). */
 void ffbm_rf_telemetry(FfbRf *rf, const FfbRfSet *s, float rack, float steer, float speed, float dt, const float grip[2], const int ground[2]);
 /* One call (once a frame, the player driving): game the game's value (input max x a); returns the value the game takes
-   instead (input max's units). Not on, or a car with no force (max_force 0): the game's. */
+   instead (input max's units). Not on, or a car with no force (max_force 0): the game's. With fade, under MinSpeed
+   (the last telemetry's speed) Real Feel's share is FFBMixerRealFeelPercent x ffbm_rf_fade; at MinSpeed and above, and
+   without fade, the plugin's value to the bit. */
 float ffbm_rf_force(FfbRf *rf, const FfbRfSet *s, float game);
+/* ~Real Feel Min Speed: the part of Real Feel's share at kmh (km/h) under min_speed, 0 at rest to 1 at min_speed,
+   smooth at both ends (3x^2 - 2x^3 of x = kmh / min_speed: no sudden change of the force's slope at rest nor at
+   MinSpeed); 1 at min_speed and above, and when min_speed is 0 or less. */
+float ffbm_rf_fade(float kmh, float min_speed);
 /* Its keys (once a frame with the call; ffb.c reads them): the right or the left Ctrl with a key of the numeric keypad.
    Returns 1 when the key acted, its message in msg (the plugin speaks it, or says only the number when the same kind
    of key was pressed last; the port shows it whole). */

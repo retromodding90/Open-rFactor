@@ -343,7 +343,7 @@ def take_of(src, solver, a, b, name=None, relaxed=False):
                              math.radians(sp['nod']))
         for s in 'lr':
             b_.foot[s] = _foot(src, mp, P[k], R[k], s, b_.yaw)
-            b_.grip[s] = 0.25
+            b_.grip[s] = 0.45   # (an empty hand relaxed: mocap_walk.GRIP_RELAXED)
         _arms(src, mp, solver, b_, P[k], R[k], pelvis, relaxed)
         frames.append(local_of(b_, ground[k], yaw[k]))
     return Take(name or '%s[%d:%d]' % (src.name, a, b), frames, ground, yaw, contacts, src.name)

@@ -10,20 +10,28 @@ import math
 import numpy as np
 
 import acts
+import alive
+import gaze
 import mocap_walk
 import mocap_work
 import secondary
-from body import hand_flat, held_from_grip
+from body import Limb, hand_flat, held_from_grip
 from car import GT
 from mathx import axis_angle, ease, unit
 from motion import FPS, Builder
 from postures import dir_at, stand
-from props import GUN_LEFT_TOP, GUN_RIGHT, gun_at_nut
+from props import GUN_LEFT_SIDE, GUN_LEFT_SIDE_GRIP, GUN_RIGHT, gun_at_nut
 
 UP = np.array([0.0, 1.0, 0.0])
 WHEELS = ('FL', 'FR', 'RL', 'RR')
 KNEE_HAND_UP = 0.075   # m: a hand resting on a man's knee, its middle above the knee's joint
 
+
+GLOVE_OFF = 0.045    # m: a hand flat on a face of a piece, its middle off it (the glove and the fingers' curl)
+
+
+def forward_of(yaw):
+    return np.array([math.sin(yaw), 0.0, math.cos(yaw)])
 
 class Story:
     """One role's clips, step by step. Each clip starts where the last one ended (a looping clip ends where it began,
@@ -40,6 +48,7 @@ class Story:
         self.marks = {}     # label -> (clip name, time): moments the role's lines name
         self.meshes = []    # the props' meshes he shows (crew.ini Meshes= after the body's)
         self.nodes = []     # other nodes his clips move (his WheelNode, the piece)
+        self.piece_half = None  # the damage crew's: the piece's half sizes (holds.py: his hands on it)
 
     def clip(self, step, suffix, make, loop=False, settle=True):
         """A clip of step: make(B) appends its motion to a Builder B. Returns the clip."""
@@ -48,6 +57,17 @@ class Story:
         make(B)
         wheels_off_ground(B.frames)
         c = B.clip()
+        # (each frame its own body: the passes below change them in place)
+        seen = set()
+        for k, b in enumerate(c.frames):
+            if id(b) in seen:
+                c.frames[k] = b = copy.deepcopy(b)
+            seen.add(id(b))
+        # his eyes before his hands, and never a statue between two gestures nor in a loop (a wait made by idle breathes
+        # already)
+        gaze.lead_hands(c.frames, loop)
+        if not getattr(B, 'idle', False):
+            alive.breathe_still(c.frames, self.style, loop)
         if settle and not loop:
             secondary.apply(c.frames)
         for label, t in B.events.items():
@@ -81,32 +101,79 @@ def upright(solver, style, b):
     return abs(float(b.hips[1] - ref.hips[1])) <= UPRIGHT_HIPS_M and abs(b.lean - ref.lean) <= UPRIGHT_LEAN
 
 
+# A waiting man standing: his weight from one foot to the other (style.sway's share: 1 is 25 mm of his hips each way)
+# over about WAIT_SWAY_S, his chest turned towards where he looks (LOOK_TWIST of the way, LOOK_TWIST_MAX at most).
+# Before (the coordinator's review of 14 December 2026): the fuel man waited for the car 5 s in the same pose, his
+# head towards the rig, the tyre man stood stiff by his second wheel.
+WAIT_SWAY = 1.2
+WAIT_SWAY_S = 4.0
+LOOK_TWIST = 0.45
+LOOK_TWIST_MAX = 0.5   # radians
+
+
+def _kneeling(b):
+    return any(b.foot[s] is not None and b.foot[s].mid is not None for s in 'lr')
+
+
+def turned_to_look(b):
+    """His chest turned towards where he looks (a standing man: LOOK_TWIST of the way, LOOK_TWIST_MAX at most)."""
+    if b.look is None or _kneeling(b):
+        return b
+    d = np.asarray(b.look, dtype=np.float64) - (np.asarray(b.ground, dtype=np.float64) + UP * 1.4)
+    if math.hypot(d[0], d[2]) < 0.3:
+        return b
+    off = math.atan2(d[0], d[2]) - b.yaw
+    off = (off + math.pi) % (2 * math.pi) - math.pi
+    b.twist += max(-LOOK_TWIST_MAX, min(LOOK_TWIST_MAX, off * LOOK_TWIST))
+    return b
+
+
 def idle(B, dur, style, look_points=None, amount=1.0, extra=None):
-    """A loop of dur seconds standing (or kneeling) where he is: breathing, his weight shifting, his look going round
-    look_points (his own rhythm: style). Standing upright, with the walks' motion capture: its wait, played on and back
-    (its end his start again: a seamless loop)."""
+    """A loop of dur seconds standing (or kneeling) where he is: breathing, his weight shifting (standing), his look
+    going round look_points (his own rhythm: style), his chest turned with it. Standing upright, with the walks'
+    motion capture: its wait, played on and back (its end his start again: a seamless loop)."""
     pts = look_points or []
+    B.idle = True
+    period = dur / max(1, round(dur / WAIT_SWAY_S))
+
+    def shifting(b, t):
+        if not _kneeling(b):
+            acts.sway(b, t, loop=dur, amount=style.sway * WAIT_SWAY * amount, period=period)
+        return b
 
     def fn(b, t):
         acts.breathe(b, t, loop=dur, amount=amount)
-        acts.sway(b, t, loop=dur, amount=style.sway * 0.6 * amount, period=dur / max(1, round(dur / 5.0)))
+        shifting(b, t)
         if pts:
             acts.glance(b, t, pts, dur, hold=0.65)
+            turned_to_look(b)
         if extra:
             extra(b, t)
         return b
+    # (a wait that begins its clip begins as the loop's start, not as the step before left him: before (the
+    # coordinator's review of 14 December 2026) 38 waits' first frame lacked his chest's turn to his look, his
+    # shoulders 6 to 10 cm off the next frame and the last, a jerk each time the loop came round)
+    first = len(B.frames) == 1
     if mocap_walk.library(B.solver) is None or not upright(B.solver, style, B.cur):
+        start = B.cur
         B.hold(dur, fn)
+        if first:
+            B.first_as(fn(copy.deepcopy(start), 0.0))
         return
 
     def captured(b, k):
+        shifting(b, k / FPS)
         if pts:
             acts.glance(b, k / FPS, pts, dur, hold=0.65)
+            turned_to_look(b)
         if extra:
             extra(b, k / FPS)
         return b
     half = mocap_work.idle_frames(B.solver, B.cur, dur * 0.5, fn=captured)
-    B.act(*mocap_walk.as_act(half + [f.copy() for f in reversed(half[:-1])]))
+    frames = half + [f.copy() for f in reversed(half[:-1])]
+    if first:
+        B.first_as(frames[0].copy())     # (its length kept: the stop's times are the same)
+    B.act(*mocap_walk.as_act(frames))
 
 
 def loop_len(style, base):
@@ -190,7 +257,7 @@ def gun_in_right(b):
 
 
 def gun_on_nut(b, nut, axis_in, roll=0.0, buzz=None, left=True):
-    """The gun placed with its socket on the nut, his right hand on its handle, his left on its top."""
+    """The gun placed with its socket on the nut, his right hand on its handle, his left on the side of its motor."""
     pos, rot = gun_at_nut(nut, axis_in, roll)
     if buzz is not None and np.any(buzz):
         pos = pos + buzz
@@ -199,8 +266,8 @@ def gun_on_nut(b, nut, axis_in, roll=0.0, buzz=None, left=True):
     from body import hand_holding
     b.hand['r'] = hand_holding(pos, rot, GUN_RIGHT)
     if left:
-        b.hand['l'] = hand_holding(pos, rot, GUN_LEFT_TOP)
-        b.grip['l'] = 0.75
+        b.hand['l'] = hand_holding(pos, rot, GUN_LEFT_SIDE)
+        b.grip['l'] = GUN_LEFT_SIDE_GRIP
     b.grip['r'] = 0.9
     return b
 
@@ -224,6 +291,17 @@ def socket_spin(clip, t0, t1, turns, sign=1.0):
 
 def garage_spot(x_off, z):
     return np.array([GT.garage_x + x_off, 0.0, z])
+
+
+def shift_body(b, off):
+    """Body b moved along the ground by off, his feet (and a knee on the ground) with him."""
+    b.ground = b.ground + off
+    for s in 'lr':
+        f = b.foot[s]
+        if f is not None:
+            b.foot[s] = Limb(f.pos + off, None if f.pole is None else f.pole + off, f.orient,
+                             None if f.mid is None else f.mid + off)
+    return b
 
 
 def standing(solver, style, ground, yaw, **kw):

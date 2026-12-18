@@ -16,6 +16,7 @@
 #include "garage.h"
 #include "glview.h"
 #include "hud.h"
+#include "hudwidgets.h"
 #include "lang.h"
 #include "lights.h"
 #include "loadbar.h"
@@ -134,6 +135,7 @@ static void prepare_view(float x, float y, float w, float h, const float eye0[3]
             if (g_test_view_on == 2) eye[a] = g_test_view[a], target[a] = g_test_view[3 + a];
         }
         g_dp.have_up = 0;
+        if (g_test_view_near > 0.0f && g_dp.lens[1] > g_test_view_near) g_dp.lens[1] = g_test_view_near;
     }
     if (g_campath_n) {
         /* Test word "campath=" (the trailer's moving cameras): at the frame's drawn clock, the clock of the poses its
@@ -335,6 +337,7 @@ static void instruments(int ai, const AiDash *ad, int inside) {
     v.rev_logic = phys_rev_logic();
     v.clock = g_clock;
     v.laps = race_session_is_race() ? laps_total() : 0;
+    v.session = race_session_kind();
     if (ai >= 0) {
         RaceStanding st[race_field_n()];
         int n = race_standings(st, race_field_n()), k;
@@ -367,6 +370,8 @@ static void instruments(int ai, const AiDash *ad, int inside) {
         v.oil_kpa = probe.oil_kpa;
         v.fuel_kpa = probe.fuel_kpa;
         v.fuel_frac = phys_fuel_capacity() > 0 ? phys_fuel() / phys_fuel_capacity() : 0;
+        v.fuel_l = phys_fuel();
+        v.fuel_shown = 1;
         v.powered = phys_ignition();
         v.pit_lights = g_pit_state >= PIT_REQUESTED && g_pit_state <= PIT_SERVICE;
         v.gear = phys_gear_shown();
@@ -403,6 +408,7 @@ static void instruments(int ai, const AiDash *ad, int inside) {
         v.gear = rv.gear;
         v.powered = v.rpm > 0.0f;
         v.pit_lights = 0;
+        v.fuel_shown = 0;
     }
     v.status_leds = v.powered && (kind == 0 || (kind == 1 && shown));
     v.place_laps = kind != 3;
@@ -429,6 +435,19 @@ static void instruments(int ai, const AiDash *ad, int inside) {
         }
         cockpit_lcd(&lcd);
     }
+    if (cockpit_lap_time_wanted(inside)) {
+        /* The second reading of the lap time (~Full Cockpit Displays): page 0's first line, when the LCD would show
+           page 0 (the player's car or a watched AI car, powered). */
+        char time[sizeof(lcd.text.line[0].value)] = "";
+        if (v.powered && (kind == 0 || kind == 1)) {
+            RaceHud h;
+            HudPageText t;
+            race_hud_car(ai, &h);
+            hud_page_text(0, &h, ai, &t);
+            str_copy(time, sizeof(time), t.line[0].value);
+        }
+        cockpit_lap_time(time);
+    }
 }
 
 static void *ref_block(size_t bytes) {
@@ -439,6 +458,8 @@ static void *ref_block(size_t bytes) {
 void race_offscreen_prepare(void) {
     AiDash ad;
     int ai = -1, inside;
+    /* after a lost graphics device, the scene's buffers whole again before anything is drawn */
+    track_device_check();
     publish();
     g_dp.instr = g_dp.mirror = 0;
     push_signals();
@@ -649,6 +670,9 @@ void race_draw_prepare(float x, float y, float w, float h, int monitor) {
         int seen = cam == CAM_NOSE || cam == CAM_TV_COCKPIT || (cam == CAM_SWINGMAN && settings_value("Allow Rearview In Swingman", 0.0f) != 0.0f) ||
                    (cam == CAM_COCKPIT && settings_value("Virtual Rearview In Cockpit", 0.0f) != 0.0f);
         g_dp.disp_mode = disp_mode_of(cam);
+        /* (a test's eye in the world, "viewworld=" and the crew's sheets: the car seen from outside, in the outside's
+           display mode; before 14 December 2026 the cockpit's, its rear wheels left out of the crew's sheets) */
+        if (g_test_view_on == 2) g_dp.disp_mode = 0;
         g_dp.watch_ai = g_follow_ai;
         /* The car WORLDREF follows (spec_scene_reflets 5.4), from the display modes' changes. */
         worldref_frame();
@@ -1071,16 +1095,46 @@ void race_draw(float x, float y, float w, float h, int monitor) {
    the rear view's map on two triangles a mirror in the interface's zone (centre u 0.35 to 0.65, the sides 0 to 0.25 and
    0.75 to 1, turned by -0.08 and +0.08 rad), over a black frame 2 px larger drawn first. The map is drawn opaque (the
    game's MIRROR.BMP has no alpha). */
+/* The mirrors' frames' bounds, pixels: lo the top left corner, hi the bottom right. */
+static void mirrors_bounds(const RvQuad *q, int n, float lo[2], float hi[2]) {
+    int i, k;
+    lo[0] = lo[1] = 1e30f;
+    hi[0] = hi[1] = -1e30f;
+    for (i = 0; i < n; i++) {
+        for (k = 0; k < 8; k++) {
+            lo[k & 1] = sim_fminf(lo[k & 1], q[i].xy[k]);
+            hi[k & 1] = sim_fmaxf(hi[k & 1], q[i].xy[k]);
+        }
+    }
+}
+
 void race_virtual_mirrors(void) {
     const UiZone *z = display_zone();
+    HudwZone base = {(float)z->x, (float)z->y, (float)z->w, (float)z->h}, at;
     RvQuad frame[3], pic[3];
     unsigned tex = cockpit_mirror_tex();
+    float lo[2], hi[2], box[4];
     int n, i;
     if (!g_dp.vmirror || !tex) return;
-    /* the rear view is the world's (~Tone Mapping: drawn with it, through the same curve) */
-    glview_world(1, (float)z->x, (float)z->y, (float)z->w, (float)z->h);
-    n = rv_virtual_quads((float)z->x, (float)z->y, (float)z->w, (float)z->h, g_dp.vmirror, 1, frame);
-    rv_virtual_quads((float)z->x, (float)z->y, (float)z->w, (float)z->h, g_dp.vmirror, 0, pic);
+    /* The HUD's widget of the mirrors (hudwidgets.h; its on/off stays the game's): its box, the frames' bounds at the
+       game's place, and the zone they are drawn in. */
+    n = rv_virtual_quads(base.x, base.y, base.w, base.h, g_dp.vmirror, 1, frame);
+    mirrors_bounds(frame, n, lo, hi);
+    box[0] = (lo[0] - base.x) / base.w;
+    box[1] = (lo[1] - base.y) / base.h;
+    box[2] = (hi[0] - lo[0]) / base.w;
+    box[3] = (hi[1] - lo[1]) / base.h;
+    hudw_part(HUDW_MIRROR, &base, box, &at);
+    if (memcmp(&at, &base, sizeof(at)) != 0) {
+        n = rv_virtual_quads(at.x, at.y, at.w, at.h, g_dp.vmirror, 1, frame);
+        mirrors_bounds(frame, n, lo, hi);
+        /* moved: the world's part of the screen is the mirrors' own */
+        glview_world(1, lo[0], lo[1], hi[0] - lo[0], hi[1] - lo[1]);
+    } else {
+        /* the rear view is the world's (~Tone Mapping: drawn with it, through the same curve) */
+        glview_world(1, (float)z->x, (float)z->y, (float)z->w, (float)z->h);
+    }
+    rv_virtual_quads(at.x, at.y, at.w, at.h, g_dp.vmirror, 0, pic);
     for (i = 0; i < n; i++) glview_draw_quad_flat(frame[i].xy, 0xFF000000u);
     glview_flush();
     gfx_blend(0);

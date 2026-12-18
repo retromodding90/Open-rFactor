@@ -7,8 +7,11 @@
 #include "ai.h"
 #include "apps.h"
 #include "build_id.h"
+#include "byteorder.h"
 #include "common.h"
 #include "lang.h"
+#include "listclient.h"
+#include "listfile.h"
 #include "netauth.h"
 #include "netcar.h"
 #include "netflow.h"
@@ -22,7 +25,9 @@
 
 #include <math.h>
 
-#define LIST_MAX 64
+#define LIST_MOST 2048       /* the list's rows, and the addresses asked at once, at most */
+#define LIST_PEND_MAX 20.0   /* a server the list server named: so long to answer, or it leaves the list */
+#define LIST_GONE_WAIT 3.0   /* a server said closed: asked once more, so long */
 
 #define XQ 16
 
@@ -142,6 +147,8 @@ typedef struct Slot {
     uint8_t secret[16], pkey[32];
     int held;
     double held_until;
+    PlatAddr driver_at;   /* a held car's driver: his last address, his way back kept open (port 0 not known) */
+    double driver_punched;
     unsigned ctl_cur;
     int ctl_laps;
 } Slot;
@@ -185,7 +192,7 @@ typedef struct HostRide {
     uint8_t nation;
 } HostRide;
 
-/* The list (LAN search, added servers, the Internet list's addresses: netfind.h). */
+/* The list (the LAN's search, the servers typed, the Internet list's). */
 typedef struct ServerList {
     NetServerInfo si;
     PlatAddr addr;  /* the session's address (its game port) */
@@ -196,32 +203,34 @@ typedef struct ServerList {
     int version; /* its protocol's version (another one's server: listed by its header alone) */
     int source;  /* LQ_* where its address came from */
     PlatAddr via; /* the introducer that opened its way (port 0: none) */
-    int way;     /* LW_*: how its answer came (directly, by a rendezvous through the DHT, through an introducer) */
+    int way;     /* LW_*: how its answer came (directly, by a rendezvous, through an introducer) */
     double kept; /* a punched way kept open: its query port asked last (~NAT Keepalive) */
     /* The same server in the other family (IPv4 when the row is IPv6's: port 0 none): its session and query addresses, how
        it was reached; a join tries it when the row's own does not answer. */
     PlatAddr alt, alt_q;
     int alt_way;
-    /* Shown from its signed record (netfind.h's NetFindRec) before it answered: since when (0: it answered). */
+    /* Shown as the list server names it, before it answered: since when (0: it answered). */
     double pend_t;
+    double gone_t; /* the list server says it closed: since when (0: no) */
 } ServerList;
 
 /* The addresses to ask (the Internet list, the favourites, the addresses typed): at most Concurrent Server Updates
    asked at once (spec_multijoueur 10.5), each asked again after a second, three times. */
-enum { LQ_LAN = 0, LQ_TYPED = 1, LQ_BOOKMARK = 2, LQ_SEEN = 3, LQ_DHT = 4, LQ_ANY = 5, LQ_MET = 6 };
+enum { LQ_LAN = 0, LQ_TYPED = 1, LQ_BOOKMARK = 2, LQ_SEEN = 3, LQ_LIST = 4, LQ_MET = 5, LQ_FILE = 6 };
 
-#define LQ_MAX 256
-
-/* How an address of the list is tried, in this order (docs/MULTIPLAYER.md, "Step 4: the rendezvous"): directly (its
-   address from the DHT is the router's opened port when a server's router opened it), then by a rendezvous through the
-   DHT (~DHT Rendezvous), then through an introducer. */
+/* How an address of the list is tried (docs/MULTIPLAYER.md, "The list server"): directly, and by a
+   rendezvous the list server announces to a server behind a router; then through an open server's introduction. */
 enum { LW_DIRECT = 0, LW_RDV = 1, LW_INTRO = 2 };
 
 typedef struct ListQuery {
     PlatAddr a;
-    int source, tries, intro, way;
-    int rec_ok; /* its signed record found and tied to it (netfind_server_probe): a server of the port */
-    double sent, t0, rdv_t0;
+    int source, tries, way;
+    int intro;     /* the open servers were asked to introduce this machine */
+    int named;     /* the list server named it: who it is, and whether anyone reaches it there */
+    int open;
+    ListWho who;
+    int meets;     /* rendezvous asked of the list server */
+    double sent, t0;
 } ListQuery;
 
 /* "mpcheat=KIND,T" (test, the cheating checks): a client's cheat from its session clock T, in what it sends of its own
@@ -287,7 +296,7 @@ typedef struct UsedCarsClient {
    The game's administrators come by a password (spec_multijoueur 5.1: /admin, now sealed, NET_SEAL). The port's: the
    server's profile folder may hold admin_keys.txt, a line a key: "super" or "admin", the player key's 64 hexadecimal
    digits (as /mykey shows it on the player's machine), then a name ('#' a comment). A driver whose join proved one of
-   these keys (his player key's signature, netfind_player_sign; the private half never leaves his machine) is that
+   these keys (his player key's signature, netmet_player_sign; the private half never leaves his machine) is that
    administrator at once, without a password. The super-administrator or the host gives a connected driver's key a right
    with /adminkey <name> [admin|super|none], written to the file. The list goes to the backup with the server's state:
    the rights survive a migration (the machine that takes the server keeps them for the session, its own file untouched). */
@@ -298,10 +307,6 @@ typedef struct AKey {
     char name[NET_NAME_MAX + 1];
 } AKey;
 
-/* The server list refreshed (the JOIN tab, Refresh; spec_multijoueur 3.2): the game starts its Internet update
-   (Multiplayer Enum Type 1) or its LAN update (0). The port's Internet update is the DHT's (~Internet List): the
-   servers already seen asked at once, every shard and the key of every version looked up, the LAN and the favourites
-   asked at the same time. */
 #define BOOK_MAX 64
 
 /* net.c: the session's state, its sockets, its slots, its opening and closing */
@@ -375,24 +380,23 @@ extern float g_own_hz;
 extern unsigned g_own_sent_n;
 extern float g_clk_rtt;
 extern int g_xout_n;
-extern ServerList g_list[LIST_MAX];
-extern int g_list_n;
+extern ServerList *g_list;
+extern int g_list_n, g_list_cap;
 extern uint32_t g_list_nonce;
 extern double g_list_sent;
 extern const char *const k_lq_name[];
-extern ListQuery g_lq[LQ_MAX];
-extern int g_lq_n;
-extern double g_list_t0, g_dht_start_t;
+extern ListQuery *g_lq;
+extern int g_lq_n, g_lq_cap;
+extern double g_list_t0;
 extern int g_list_first;
-extern char g_test_boot[160];
 extern int g_test_list, g_unreach_n;
-extern int g_tsock[2], g_rsock, g_reach, g_registered, g_my_intro_n, g_reg_n, g_gate_asked, g_gate_done, g_join_intro,
-    g_symmetric;
-extern unsigned short g_seen_game_port, g_public_port, g_public_port6;
-extern int g_reach6;
+extern int g_gate_asked, g_gate_done, g_symmetric;
+extern unsigned short g_public_port, g_public_port6;
 extern uint8_t g_sid[8];
+extern char g_matchmaker[64];
+extern int g_matchmaker_port[2];
 int sid_set(const uint8_t sid[8]);
-int own_server(const uint8_t sid[8], const uint8_t key[32]);
+int own_server(const uint8_t sid[8], const uint8_t *key, size_t key_bytes);
 extern double g_join_click_t;
 extern int g_join_way;
 extern unsigned g_cars_sent, g_cars_recv, g_dropped, g_refused_pk;
@@ -411,7 +415,7 @@ extern float g_test_cheat_t;
 extern float g_test_cut, g_test_cut_len;
 extern int g_test_cut_on, g_test_retake;
 extern float g_test_vanish;
-extern int g_test_refl_mute, g_join_n;
+extern int g_join_n;
 extern TestSay g_test_say[SAY_MAX];
 extern int g_test_say_n;
 extern char g_test_join[96], g_test_name[NET_NAME_MAX + 1], g_test_chat[NET_CHAT_MAX + 1],
@@ -621,15 +625,47 @@ void client_clock(const NetClock *c);
 /* net_receive.c: the datagrams received */
 void host_datagram(const PlatAddr *from, const uint8_t *d, int n);
 void client_datagram(const PlatAddr *from, const uint8_t *d, int n);
-extern int g_list_rdv_n, g_list_intro_n, g_unproven_n;
+extern int g_list_rdv_n, g_list_intro_n;
 void query_in(int sock, const PlatAddr *from, const uint8_t *d, int n);
 
-/* net_internet.c: the Internet list, the router, the hosting test, the favourites */
-void internet_start(void);
+/* net_list.c: the server list, its queries */
 void list_shown(int k);
-int lq_take(const PlatAddr *from, int *source, double *sent, int *way, double *t0);
-void list_query(const PlatAddr *q, int source);
-void list_queue_frame(double now);
+int lq_take(const PlatAddr *from, ListQuery *asked);
+int list_query(const PlatAddr *q, int source);
+int list_who(int k, ListWho *who);
+int way_open(int way);
+int list_open(void);
+void list_permanent_ask(void);
+void list_server_row(const ListRow *row);
+void list_server_live(const ListWho *who, int players, int session);
+void list_server_gone(const ListWho *who);
+void list_changed(void);
+void list_socket(void);
+void list_frame(double now);
+
+/* net_listfile.c: the signed file of the list servers' addresses. listfile_ask: the kept copy read once, the site asked
+   when it is time; listfile_awaited: its answer is awaited and no list server of a file is known meanwhile;
+   listfile_frame: 1 when a newer file came; listfile_now: the one in use (its number 0: none) */
+extern char g_test_listsite[160], g_test_listkey[80];
+void listfile_ask(double now);
+int listfile_awaited(void);
+int listfile_frame(void);
+const ListFile *listfile_now(void);
+
+/* net_listserver.c: the list server, the hosting test, the router */
+extern char g_test_listserver[160];
+extern int g_rsock, g_tsock[2], g_reach, g_reach6;
+int internet_v6(void);
+void internet_start(void);
+void announce_frame(double now);
+void announce_over(double now);
+int my_game_port(void);
+void reach_start(int from_page);
+void reach_over(void);
+void gate_log(const char *line);
+void ways_frame(double now);
+
+/* net_internet.c: the simulated routers of the tests, the open servers' introductions, the favourites */
 extern NetBookmark g_book[BOOK_MAX];
 extern int g_book_n;
 extern PlatAddr g_nat;
@@ -638,41 +674,49 @@ extern char g_test_gateway[40], g_test_gateway6[64];
 extern int g_test_router, g_test_reach;
 int nat_wrap_send(int sock, const PlatAddr *to, const uint8_t *d, int n);
 int net_recv(int sock, PlatAddr *from, uint8_t *d, int cap);
-extern int g_rsock, g_reach, g_reach_page, g_reach_acks, g_reach_got[2], g_reach_helpers;
-extern int g_gate_asked, g_gate_done;
-extern int g_reg_n;
-extern int g_my_intro_n, g_registered;
-extern unsigned short g_seen_game_port;
-extern int g_introducer_n;
-extern PlatAddr g_join_via, g_join_target;
-extern int g_join_intro, g_join_intro_n;
+extern PlatAddr g_join_via[NET_INTRO_MAX], g_join_target;
+extern int g_join_via_n, g_join_intro_n;
+extern ListWho g_join_target_who;
 extern double g_join_intro_t;
-extern int g_tsock[2];
 int introduced_of(const PlatAddr *q, PlatAddr *via, PlatAddr *game);
+void introducer_add(const PlatAddr *q);
+void intro_mine(const PlatAddr *q);
+void intro_tell(NetSession *s);
+void intro_register(void);
+int intro_ask(int sock, int which, const PlatAddr *target, const ListWho *who);
+void introductions_frame(double now);
+void introductions_over(void);
 void nat_send(int sock, const PlatAddr *to, const NetNat *m);
 void nat_put(NetNat *m, int b, const PlatAddr *a);
 void nat_get(const NetNat *m, int b, PlatAddr *a);
-int addr_usable(const PlatAddr *a);
-void introducer_add(const PlatAddr *q);
-int my_game_port(void);
-void reach_start(int from_page);
 void nat_in(int sock, int which, const PlatAddr *from, const uint8_t *p, int n);
-void gate_log(const char *line);
-void ways_frame(double now);
+int addr_usable(const PlatAddr *a);
 
-/* net_rendezvous.c: the rendezvous through the DHT */
-extern PlatAddr g_join_alt, g_join_alt_q;
-void rdv_reset(void);
+/* net_crews.c: the pit crews online (docs/MULTIPLAYER.md, "The pit crews online"): this machine's crew packs read at
+   its server's opening (with the session's forcing, ~MP Force Pit Crews) or at its join's start; the server's
+   information's crews; the client's prints in its JOIN; the server's refusal of other packs (0, the refusal sent); the
+   client's session's forcing and the server's packs in its journal. */
+void crews_host_start(void);
+void crews_join_start(void);
+void crews_si(NetServerInfo *s);
+void crews_join(NetJoin *j);
+int crews_join_ok(const PlatAddr *from, const NetJoin *j);
+void crews_session(const NetServerInfo *si);
+
+/* net_rendezvous.c: the rendezvous of a list and of a join */
 const char *way_text(int way, int si_way);
-void rdv_reached(const PlatAddr *from, int sock_kind);
-void rdv_found(const PlatAddr *peer);
-int rdv_reflect_in(const PlatAddr *from, const uint8_t *d, int n);
-extern PlatAddr g_join_q;
-void rdv_join_begin(int k);
-int rdv_join_late(double now);
-int join_try_alt(double now);
+int rdv_target(const PlatAddr *to, int session, double now);
+void rdv_reached(const PlatAddr *from, int session);
+void rdv_peer(const PlatAddr *player, int session);
+void rdv_punch_met(const PlatAddr *to);
+void rdv_punch_session(const PlatAddr *to);
+void rdv_symmetric(void);
+void rdv_join_begin(const PlatAddr *server);
+void rdv_joined(const NetSession *s);
+int rdv_last_port(const PlatAddr *server);
+int rdv_join_queries(PlatAddr out[2]);
 int rdv_join_steps(double now);
+void rdv_answered(const PlatAddr *session, const char *by);
 void rdv_nat_in(int sock, const PlatAddr *from, const NetNat *m);
+void rdv_reset(void);
 void rdv_frame(double now);
-void list_socket(void);
-void list_done_watch(void);

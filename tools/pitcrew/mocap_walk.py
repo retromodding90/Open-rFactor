@@ -28,7 +28,10 @@
 
 fn(body, u, s, phase), upper, look, arms and plain_end mean what they mean in gait.walk_frames: fn puts his hands on
 what he carries every frame (u: 0..1 through the piece, s: m along the way, phase: 0..1 between two landings). What
-he holds and how (props, held, grip) stays as it was at start in every frame, as in gait.py, unless fn changes it.
+he holds and how (props, held, grip) stays as it was at start in every frame, as in gait.py, unless fn changes it;
+a hand that holds nothing, swinging with the capture's arm and no fn to place it, eases to a relaxed hand
+(GRIP_RELAXED: its fingers a little curled, together). Before (the coordinator's review of 12 December 2026): it
+kept the grip of his last gesture, a claw after a tool or an open hand, fingers spread, after a palm laid flat.
 """
 import math
 
@@ -51,6 +54,7 @@ TRANSFER_IN = (0.3, 0.3)       # s: ... his facing onto his way over the first a
 TRANSFER_OUT = (0.45, 0.25)    # s: ... and onto the work likewise, as he pulls up
 STOP_SETTLE = 0.2              # s: ... standing after the stop's last step
 UPPER_IN = 0.35                # s: from his pose as the walk takes him to the capture's
+GRIP_RELAXED = 0.45            # an empty swinging hand's grip (body.py: a finger's joints some 23, 35, 23 degrees)
 BACK_SPEED = 0.7               # m/s: his steps backwards (as captured)
 STEP_RATE = 1.5                # side steps and steps backwards played this much faster than captured
 TURN_TIME = (0.45, 0.35)       # s: a turn in place lasts the first and the second a quarter turn (a mechanic at work,
@@ -448,7 +452,7 @@ def _walk_world(solver, lib, start, path, S, speed, yaw1, upper, fn, look, arms,
         ahead = path.point(min(S, s + LOOK_AHEAD + 0.5 * speed))
         world[k].look = turned_look(world[k].ground, np.array([ahead[0], EYES, ahead[1]]), last,
                                     window(s, max(0.0, S - 1.2), S), wrap_angle(yaw1 - path.yaw_at(S)))
-        b = dressed(world[k], start, k, upper, look, arms)
+        b = dressed(world[k], start, k, upper, look, arms, relax=arms and fn is None)
         b._plain = b.copy()
         if fn is not None:
             i = int(np.searchsorted(landings, k, side='right'))
@@ -499,10 +503,11 @@ def _from_his_feet(world, start, k1):
     return out
 
 
-def dressed(b, start, k, upper, look, arms):
+def dressed(b, start, k, upper, look, arms, relax=False):
     """A captured frame with the man's own: his pose before the piece blended out over UPPER_IN s (his feet and facing
     the capture's, his pelvis and ground point from his own), the load's trunk (upper), the point he looks at, his arms
-    held as they were (arms False), what he holds (props, held, grip) as it was."""
+    held as they were (arms False), what he holds (props, held, grip) as it was; relax: a hand holding nothing eased
+    to GRIP_RELAXED over UPPER_IN s."""
     t = k / FPS
     w = window(t, 0.0, UPPER_IN)
     if upper is not None:
@@ -521,6 +526,11 @@ def dressed(b, start, k, upper, look, arms):
         b = o
     # (what he holds and how, and what lies around, as they were: gait.py's; fn changes them)
     b.props, b.held, b.grip = dict(start.props), dict(start.held), dict(start.grip)
+    if relax:
+        holding = {h[0] for h in start.held.values()}
+        for s in 'lr':
+            if s not in holding:
+                b.grip[s] += (GRIP_RELAXED - b.grip[s]) * w
     return b
 
 
@@ -565,7 +575,7 @@ def turn_frames(solver, start, yaw, fn=None):
     out = []
     n = len(world)
     for k in range(1, n):
-        b = dressed(_level(world[k]), start, k, None, None, True)
+        b = dressed(_level(world[k]), start, k, None, None, True, relax=fn is None)
         b._plain = b.copy()
         if fn is not None:
             b = fn(b, k / (n - 1), 0.0, 0.0) or b
@@ -600,7 +610,7 @@ def step_frames(solver, start, to, end_yaw=None, fn=None):
     out = []
     n = len(world)
     for k in range(1, n):
-        b = dressed(_level(world[k]), start, k, None, None, True)
+        b = dressed(_level(world[k]), start, k, None, None, True, relax=fn is None)
         b._plain = b.copy()
         if fn is not None:
             b = fn(b, k / (n - 1), 0.0, 0.0) or b

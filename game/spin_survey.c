@@ -350,7 +350,7 @@ int spin_mat_for(const GmtMaterial *m) {
     SpinMat sm;
     int s, i;
     memset(&sm, 0, sizeof(sm));
-    shader_resolve(m, &sm.r);
+    shader_resolve(m, SHADER_MODEL, &sm.r);
     sv_material(m, &sm.r);
     if (sm.r.prog >= 0) {
         for (s = RS_T1; s < RS_COUNT; s++) {

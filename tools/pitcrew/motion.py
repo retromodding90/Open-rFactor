@@ -168,6 +168,11 @@ def blend_body(a, b, u):
             continue
         o.props[name] = (lerp(pa[0], pb[0], u), slerp(pa[1], pb[1], u))
     o.held = dict(b.held if u >= 0.5 else a.held)
+    # (a thing put down, held in a and placed in b, in its hand until it is placed: before (the coordinator's review of
+    # 14 December 2026) placed from half the way on, ahead of the hand bringing it, as a gun onto its nut)
+    for name, h in a.held.items():
+        if name not in b.held and name in b.props and u < 1.0:
+            o.held[name] = h
     return o
 
 
@@ -197,6 +202,8 @@ class Clip:
         self.loop = loop
         self.events = events
         self.post = post or []
+        # (holds.on_way, once solved: the (frame, hand) pairs of a hand on its way onto what it holds or away from it)
+        self.on_way = set()
 
     @property
     def duration(self):
@@ -229,6 +236,12 @@ class Builder:
         self.frames[-1] = self.cur
         self._plain = None
 
+    def first_as(self, body):
+        """The clip's first frame made body (a loop's: as it ends); where he is too while it is the only one."""
+        self.frames[0] = self.solver.resolve(body)
+        if len(self.frames) == 1:
+            self._end(self.frames[0])
+
     def hold(self, dur, fn=None):
         """The man as he is for dur seconds, fn(body, t) changing each frame."""
         n = max(1, int(round(dur * FPS)))
@@ -238,6 +251,20 @@ class Builder:
             if fn:
                 b = fn(b, i / FPS) or b
             self.frames.append(b)
+        self._end(self.frames[-1])
+
+    def within(self, dur):
+        """The clip so far played in dur seconds if it takes longer (the stop's time: its gestures fit it, never the
+        other way), each frame blended between the two it falls between, its marks moved with them."""
+        n = int(round(dur * FPS)) + 1
+        if len(self.frames) <= n or self.post:
+            return
+        at = np.linspace(0.0, len(self.frames) - 1.0, n)
+        last = len(self.frames) - 1
+        scale = (n - 1.0) / last
+        self.frames = [self.frames[0]] + [blend_body(self.frames[int(i)], self.frames[min(last, int(i) + 1)],
+                                                     i - int(i)) for i in at[1:]]
+        self.events = {k: round(v * scale, 4) for k, v in self.events.items()}
         self._end(self.frames[-1])
 
     def act(self, dur, fn):
@@ -435,8 +462,37 @@ class Builder:
             self._plain = self.solver.resolve(last)
 
     def clip(self):
+        even_stalls(self.frames)
         smooth_hands(self.solver, self.frames)
         return Clip(self.name, self.frames, self.loop, dict(self.events), list(self.post))
+
+
+STALL_STILL_M = 0.002  # m: his ground moving less than this over a frame, between two frames moving
+STALL_MOVING_M = 0.02  # m (or more each): a frame where his walk stalls
+STALL_SPAN = 3         # frames either side of a stall its walk is spread evenly over
+
+
+def even_stalls(frames):
+    """A walk's stalled frame (his ground still for one frame between two that move: two pieces of motion joined with
+    the same pose twice) spread out: the frames STALL_SPAN either side of it posed again at even steps along his way
+    (changed in place). Before (14 December 2026): the pieces of a walk met on a repeated frame, his whole body stopping
+    dead for a frame at a walk's speed (a stutter each time)."""
+    g = [np.asarray(b.ground, dtype=np.float64) for b in frames]
+    step = lambda f: float(np.linalg.norm(g[f] - g[f - 1]))
+    for f in range(2, len(frames) - 1):
+        if not (step(f) < STALL_STILL_M and step(f + 1) > STALL_MOVING_M and step(f - 1) > STALL_MOVING_M):
+            continue
+        a, b = max(0, f - STALL_SPAN), min(len(frames) - 1, f + STALL_SPAN)
+        if any(frames[k].hand[s] is None or frames[k].foot[s] is None for k in range(a, b + 1) for s in 'lr'):
+            continue
+        src = [copy.deepcopy(frames[k]) for k in range(a, b + 1)]
+        way = np.concatenate([[0.0], np.cumsum([np.linalg.norm(g[k] - g[k - 1]) for k in range(a + 1, b + 1)])])
+        for k in range(a + 1, b):
+            s = way[-1] * (k - a) / (b - a)
+            j = min(len(way) - 2, int(np.searchsorted(way, s, side='right')) - 1)
+            u = (s - way[j]) / max(1e-9, way[j + 1] - way[j])
+            frames[k] = blend_body(src[j], src[j + 1], min(1.0, max(0.0, u)))
+        g[a:b + 1] = [np.asarray(frames[k].ground, dtype=np.float64) for k in range(a, b + 1)]
 
 
 def stepping_feet(b, start, target, u, windows, lift):

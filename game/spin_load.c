@@ -496,9 +496,9 @@ static void parse_wipers(const char *p) {
     float v[6];
     int n, k;
     if (strncasecmp(p, "WiperRates", 10) == 0 && (n = wiper_floats(p, "WiperRates", v)) > 0) {
-        for (k = 0; k < n; k++) g_m->wiper[k / 2].rate[k % 2] = v[k];
+        for (k = 0; k < n && k / 2 < g_m->ws_n; k++) g_m->ws[k / 2].turn.rate[k % 2] = v[k];
     } else if (strncasecmp(p, "WiperAngles", 11) == 0 && (n = wiper_floats(p, "WiperAngles", v)) > 0) {
-        for (k = 0; k < n; k++) g_m->wiper[k / 2].angle[k % 2] = v[k];
+        for (k = 0; k < n && k / 2 < g_m->ws_n; k++) g_m->ws[k / 2].turn.angle[k % 2] = v[k];
     }
 }
 
@@ -676,19 +676,19 @@ static void steering_pivot(const GmtMesh *mesh, int first) {
 }
 void wiper_pivot(const GmtMesh *mesh, int first, int inst, int blk) {
     int w = wslot_of_name(g_inst[inst].name), p, v, k;
-    if (w < 0 || g_m->wiper_pivot_ok[w]) return;
+    if (w < 0 || g_m->ws[w].pivot_ok) return;
     if (w != 2 && blk >= 0 && blk < g_blk_n) {
         int pb = g_blk[blk].parent;
         if (pb >= 0 && !(g_blk[pb].parent < 0 && g_blk[pb].inst >= 0 && strcasecmp(g_inst[g_blk[pb].inst].name, "SLOT") == 0)) {
-            memcpy(g_m->wiper_pivot[w], g_blk[blk].target + 9, sizeof(g_m->wiper_pivot[w]));
-            memcpy(g_m->wiper_axis[w], g_blk[pb].world + 3, sizeof(g_m->wiper_axis[w]));
-            g_m->wiper_pivot_ok[w] = 1;
+            memcpy(g_m->ws[w].pivot, g_blk[blk].target + 9, sizeof(g_m->ws[w].pivot));
+            memcpy(g_m->ws[w].axis, g_blk[pb].world + 3, sizeof(g_m->ws[w].axis));
+            g_m->ws[w].pivot_ok = 1;
             return;
         }
     }
     if (mesh->origin[0] != 0.0f || mesh->origin[1] != 0.0f || mesh->origin[2] != 0.0f) {
-        memcpy(g_m->wiper_pivot[w], mesh->origin, sizeof(g_m->wiper_pivot[w]));
-        g_m->wiper_pivot_ok[w] = 1;
+        memcpy(g_m->ws[w].pivot, mesh->origin, sizeof(g_m->ws[w].pivot));
+        g_m->ws[w].pivot_ok = 1;
         return;
     }
     {
@@ -703,8 +703,8 @@ void wiper_pivot(const GmtMesh *mesh, int first, int inst, int blk) {
             }
         }
         if (mx[0] >= mn[0]) {
-            for (k = 0; k < 3; k++) g_m->wiper_pivot[w][k] = (mn[k] + mx[k]) * 0.5f;
-            g_m->wiper_pivot_ok[w] = 1;
+            for (k = 0; k < 3; k++) g_m->ws[w].pivot[k] = (mn[k] + mx[k]) * 0.5f;
+            g_m->ws[w].pivot_ok = 1;
         }
     }
 }
@@ -797,18 +797,18 @@ static void blk_post(int b, int *order, int *n) {
    its last MeshFile (its header, read from the file's first bytes) or of its Pos= / Orient= line; its meshes in that
    pose, but the root's (drawn in the car's frame as their files hold them) and, in a race model, a corner's: the tyre
    and spindle of a wheel in the tyre's frame (its pose's place, unturned: the game turns them with the wheel). */
-/* A wiper slot's instance name (WSLOTS). */
+/* A wiper slot's instance name (SpinModel.ws). */
 void wslot_name(int w, char *out, size_t cap) {
     static const char *const k_wiper[3] = {"WIPERLEFT", "WIPERFIGHT", "WIPERREAR"};
-    if (w < 3) str_copy(out, cap, k_wiper[w < 0 ? 0 : w]);
-    else wiper_port_name(w - 3, out, cap);
+    if (w < WSLOTS_GAME) str_copy(out, cap, k_wiper[w < 0 ? 0 : w]);
+    else wiper_port_name(w - WSLOTS_GAME, out, cap);
 }
 
 /* The slot of a wiper's instance name, -1 none. */
 int wslot_of_name(const char *name) {
     char n[24];
     int w;
-    for (w = 0; w < WSLOTS; w++) {
+    for (w = 0; w < g_m->ws_n; w++) {
         wslot_name(w, n, sizeof(n));
         if (strcasecmp(name, n) == 0) return w;
     }
@@ -884,18 +884,10 @@ static void gen_poses(void) {
 /* A showroom scene's SearchPath and MASFile lines into the window, base its folder (SearchPath=.). left (may be 0):
    the MASFile lines no folder of the window so far holds. */
 static void scene_window(const char *base, const char *text, GenDirs *left) {
-    const char *cursor = text;
     GenDirs scene = {0, 0, 0};
     int i;
     str_copy(g_search.base, sizeof(g_search.base), base);
-    while (*cursor) {
-        char raw[256];
-        char line[256];
-        cursor = next_line(cursor, raw, sizeof(raw));
-        if (normalize_line(raw, line, sizeof(line))) {
-            gen_dir_line(line, &scene);
-        }
-    }
+    gen_dirs(text, 0, &scene);
     for (i = 0; i < scene.n; i++) {
         if (scene.v[i].kind == 'P') {
             mas_search_path(&g_search, scene.v[i].value);
@@ -1051,11 +1043,12 @@ static void open_window(const GenDirs *list, int variant, const char *veh_path) 
         mas_search_mas(&g_search, rel);
     }
 }
-int g_ps_on;
+int g_ps_on, g_ps_every, g_ps_loads;
 int g_ps_n[PS_CAUSES];
 int g_ps_meshes, g_ps_parts;
 char g_ps_list[PS_CAUSES][1600];
-char (*g_ps_name)[64];
+PsReq *g_ps_req;
+int g_ps_req_n;
 int *g_ps_part, g_ps_part_n;
 
 void ps_add(int cause, const char *name, const char *more) {
@@ -1133,22 +1126,37 @@ static void ps_refused(MeshReq *r) {
     r->ps_lost = 1;
 }
 
-/* After the load's LOD: each car part's mesh name, the meshes read that made no part. */
+/* After the load's LOD: each request's mesh, instance and fate, each car part's request, the meshes read without being
+   drawn by a Render= (their line's or their instance's), the meshes read that made no part. */
 static void ps_census(const MeshReq *reqs, int count, int car_parts) {
     int i, p;
-    free(g_ps_name);
+    g_ps_loads++;
+    free(g_ps_req);
     free(g_ps_part);
-    g_ps_name = count > 0 ? calloc((size_t)count, sizeof(*g_ps_name)) : 0;
+    g_ps_req = count > 0 ? calloc((size_t)count, sizeof(*g_ps_req)) : 0;
+    g_ps_req_n = g_ps_req ? count : 0;
     g_ps_part = car_parts > 0 ? malloc((size_t)car_parts * sizeof(int)) : 0;
     g_ps_part_n = g_ps_part ? car_parts : 0;
     for (p = 0; p < g_ps_part_n; p++) g_ps_part[p] = -1;
     for (i = 0; i < count; i++) {
         const MeshReq *r = &reqs[i];
-        if (g_ps_name) str_copy(g_ps_name[i], sizeof(g_ps_name[0]), r->file);
+        const char *inst = r->inst >= 0 && r->inst < g_inst_count ? g_inst[r->inst].name : "-";
+        if (g_ps_req) {
+            str_copy(g_ps_req[i].name, sizeof(g_ps_req[0].name), r->file);
+            str_copy(g_ps_req[i].inst, sizeof(g_ps_req[0].inst), inst);
+            g_ps_req[i].inst_i = r->inst;
+            g_ps_req[i].hide = r->hide;
+            g_ps_req[i].lost = r->ps_lost;
+        }
+        if (r->hide == MESH_OFF_LINE || r->hide == MESH_OFF_INST) {
+            char more[40];
+            snprintf(more, sizeof(more), "(%s)", inst);
+            ps_add(r->hide == MESH_OFF_LINE ? PS_OFF_LINE : PS_OFF_INST, r->file, more);
+        }
         if (r->feel_only || r->reg_only) continue;
         if (r->part_end <= r->first_part && !r->ps_lost) ps_add(PS_EMPTY, r->file, "(no part)");
         for (p = r->first_part; p < r->part_end && p < g_ps_part_n; p++) {
-            if (g_ps_name) g_ps_part[p] = i;
+            if (g_ps_req) g_ps_part[p] = i;
             g_ps_parts++;
         }
     }
@@ -1256,6 +1264,101 @@ static void lod_chains(MeshReq *reqs, int count) {
             memcpy(g_parts[p].lod_c, reqs[i].centre, sizeof(g_parts[p].lod_c));
         }
     }
+}
+
+/* ~Compound Tyre Meshes (port.h; spec_modeles_voiture 3.10): the tyres a mod writes one per compound for a third-party
+   plugin, in the tyre instances (LFTIRE..RRTIRE). A line of such an instance with parts the GEN draws. */
+static int compound_tyre_line(const MeshReq *r) {
+    return r->hide == MESH_DRAWN && r->part_end > r->first_part && g_parts[r->first_part].corner >= 1 &&
+           g_parts[r->first_part].corner <= 4;
+}
+
+/* A compound's tyre written for the plugin: its LODIn raised by CMP_LOD_RAISE over a range that holds a distance once the
+   raise is taken off (the game never draws it: LODOut not past LODIn). */
+static int raised_line(const MeshReq *r) {
+    return r->lod_in >= CMP_LOD_RAISE && r->lod_in - CMP_LOD_RAISE < r->lod_out;
+}
+
+/* A run of lines of one tyre instance: one mesh, raised or not, its lines at[from] to at[from + n - 1]. */
+typedef struct TyreRun {
+    int from, n, raised;
+} TyreRun;
+#define TYRE_LINES 256 /* the lines of a tyre instance looked at; one with more is left as the GEN draws it */
+#define TYRE_RUNS 32
+
+/* The first compound's tyre when the GEN draws it: the run just before the first raised one, not raised, of as many
+   lines, each line's range that of the raised run's with the raise taken off (Shift Street's F1 2014 <OPTION>). */
+static int drawn_first_run(const MeshReq *reqs, const int *at, const TyreRun *a, const TyreRun *b) {
+    int k;
+    if (a->raised || a->n != b->n) return 0;
+    for (k = 0; k < a->n; k++) {
+        const MeshReq *x = &reqs[at[a->from + k]], *y = &reqs[at[b->from + k]];
+        if (fabsf(x->lod_in - (y->lod_in - CMP_LOD_RAISE)) > 1e-3f || fabsf(x->lod_out - y->lod_out) > 1e-3f) return 0;
+    }
+    return 1;
+}
+
+/* Each part of a run: its compound, the instance's count of them and its range while that compound is mounted, the
+   levels of the run chained as lod_chains chains an instance's (a LODOut that meets the next level's LODIn stretched by
+   1.0001, the next level measured from the same centre). */
+static void mark_tyre_run(MeshReq *reqs, const int *at, const TyreRun *run, int compound, int compounds) {
+    float raise = run->raised ? CMP_LOD_RAISE : 0.0f;
+    int k, p;
+    for (k = 0; k < run->n; k++) {
+        MeshReq *r = &reqs[at[run->from + k]];
+        float in = r->lod_in - raise, out = r->lod_out;
+        if (k + 1 < run->n && fabsf(out - (reqs[at[run->from + k + 1]].lod_in - raise)) <= 1e-4f) {
+            out *= 1.0001f;
+            if (run->raised) memcpy(reqs[at[run->from + k + 1]].centre, r->centre, sizeof(r->centre));
+        }
+        for (p = r->first_part; p < r->part_end; p++) {
+            g_parts[p].cmp = (uint8_t)(1 + compound);
+            g_parts[p].cmp_n = (uint8_t)compounds;
+            g_parts[p].cmp_in = in;
+            g_parts[p].cmp_out = out;
+        }
+    }
+}
+
+/* The compound tyres of each tyre instance (before lod_chains: the lines' ranges as written). Its lines in file order
+   make runs of one mesh; the raised runs are the compounds' tyres in the order of the car's TBC, the first compound's
+   the run just before them when the GEN draws it (drawn_first_run), else the first raised run. The game's own ranges
+   stay as they are: the port's choice reads cmp at each frame (part_lod_range). */
+static void compound_tyres(MeshReq *reqs, int count) {
+    uint8_t *seen;
+    int i;
+    if (g_inst_count <= 0) return;
+    seen = xmalloc((size_t)g_inst_count);
+    memset(seen, 0, (size_t)g_inst_count);
+    for (i = 0; i < count; i++) {
+        TyreRun run[TYRE_RUNS];
+        int at[TYRE_LINES], n = 0, runs = 0, base = -1, compounds = 0, j, k;
+        if (!compound_tyre_line(&reqs[i]) || reqs[i].inst < 0 || reqs[i].inst >= g_inst_count || seen[reqs[i].inst]) continue;
+        seen[reqs[i].inst] = 1;
+        for (j = i; j < count && n <= TYRE_LINES; j++) {
+            if (reqs[j].inst != reqs[i].inst || !compound_tyre_line(&reqs[j])) continue;
+            if (n < TYRE_LINES) at[n] = j;
+            n++;
+        }
+        if (n > TYRE_LINES) continue;
+        for (j = 0; j < n; j++) {
+            const MeshReq *r = &reqs[at[j]];
+            TyreRun *last = runs > 0 ? &run[runs - 1] : 0;
+            if (last && last->raised == raised_line(r) && strcasecmp(reqs[at[last->from]].file, r->file) == 0) last->n++;
+            else if (runs == TYRE_RUNS) break;
+            else run[runs++] = (TyreRun){.from = j, .n = 1, .raised = raised_line(r)};
+        }
+        if (j < n) continue;
+        for (k = 0; k < runs && base < 0; k++) {
+            if (run[k].raised) base = k > 0 && drawn_first_run(reqs, at, &run[k - 1], &run[k]) ? k - 1 : k;
+        }
+        if (base < 0) continue;
+        for (k = base; k < runs; k++) compounds += k == base || run[k].raised;
+        for (k = base, j = 0; k < runs; k++) {
+            if (k == base || run[k].raised) mark_tyre_run(reqs, at, &run[k], j++, compounds);
+        }
+    }
+    free(seen);
 }
 
 /* The feeler generation's directions (spin.h, SpinFeelShape; the constants of the AI's preparation). */
@@ -1530,7 +1633,7 @@ static void load_request(int i, int variant, GmtMesh *mesh, int *aux_count) {
     size_t bytes_size = 0;
     MeshReq *r = &g_ld_reqs.v[i];
     r->first_part = r->part_end = g_part_count;
-    if (g_ps_on && variant == VARIANT_SPINNER && !r->feel_only && !r->reg_only) ps_mesh(r);
+    if (g_ps_on && !r->feel_only && !r->reg_only) ps_mesh(r);
     /* Port load peak: a big GMT is read into the block the track keeps for it (track_scratch_alloc), and the file
        goes as soon as it is parsed, before its meshes join the model. */
     owned = mas_search_read_alloc(&g_search, r->file, &bytes_size, track_scratch_alloc, track_scratch_free);
@@ -1547,7 +1650,7 @@ static void load_request(int i, int variant, GmtMesh *mesh, int *aux_count) {
         parsed = scratch ? gmt_parse_full_owned(owned, bytes_size, mesh) : gmt_parse_full_heap(&owned, bytes_size, mesh);
         if (hull) gmt_need_geometry(0);
         gmt_set_allocator(0, track_scratch_free);
-        if (!parsed && g_ps_on && variant == VARIANT_SPINNER && !r->feel_only && !r->reg_only) ps_refused(r);
+        if (!parsed && g_ps_on && !r->feel_only && !r->reg_only) ps_refused(r);
         g_adopt_lay = 0;
         if (parsed && r->blk >= 0 && r->blk < g_blk_n && !g_blk[r->blk].dropped) {
             /* Where the game draws it: in its instance's pose (gen_poses); the move kept for the drawing (lay_add). */
@@ -1682,6 +1785,8 @@ static void prepare_parts(int car_parts, int variant, const char *hdv, const cha
     wf_end();
     classify_instances();
     wf_views();
+    wf_arms(1);
+    wf_both_sides();
     lamp_pairs();
     measure();
     projector_lamps();
@@ -1769,7 +1874,7 @@ static int load_vehicle_run(const char *veh_path, const SpinUpgradePick *picks, 
     shaders_init(g_root);
     memset(&ctx, 0, sizeof(ctx));
     vehicles_dir(ctx.vehdir, sizeof(ctx.vehdir));
-    team_dir(ctx.teamdir, sizeof(ctx.teamdir));
+    dir_token(g_veh_dir, ctx.teamdir, sizeof(ctx.teamdir));
     g_genstring[0] = 0;
     if (!read_file(veh_path, &text, &text_size)) {
         str_copy(g_spin_status, sizeof(g_spin_status), "spinner: veh unreadable");
@@ -1843,8 +1948,9 @@ static int load_vehicle_run(const char *veh_path, const SpinUpgradePick *picks, 
     } else {
         memset(&g_m->feel, 0, sizeof(g_m->feel));
     }
+    compound_tyres(g_ld_reqs.v, g_ld_reqs.n);
     lod_chains(g_ld_reqs.v, g_ld_reqs.n);
-    if (g_ps_on && variant == VARIANT_SPINNER) ps_census(g_ld_reqs.v, g_ld_reqs.n, g_part_count);
+    if (g_ps_on) ps_census(g_ld_reqs.v, g_ld_reqs.n, g_part_count);
     log_car_materials();
     car_parts = g_part_count;
     if (variant != VARIANT_RACE && car_parts > 0) {
@@ -1949,6 +2055,33 @@ static int scn_body(const char *path) {
     return n > 4 && strcasecmp(path + n - 4, ".scn") == 0;
 }
 
+void spin_gen_folders(const char *veh, const char *vdir, const char *gen, const char *more, MasSearch *s) {
+    char was_dir[PATH_CAP], was_root[PATH_CAP], was_string[sizeof(g_genstring)];
+    GenCtx ctx;
+    GenDirs dirs = {0, 0, 0};
+    int i;
+    str_copy(was_dir, sizeof(was_dir), g_veh_dir);
+    str_copy(was_root, sizeof(was_root), g_root);
+    str_copy(was_string, sizeof(was_string), g_genstring);
+    parent_of(veh, g_veh_dir, sizeof(g_veh_dir));
+    find_root();
+    memset(&ctx, 0, sizeof(ctx));
+    ctx.mode = GEN_MAX;
+    if (vdir) dir_token(vdir, ctx.vehdir, sizeof(ctx.vehdir));
+    else vehicles_dir(ctx.vehdir, sizeof(ctx.vehdir));
+    dir_token(g_veh_dir, ctx.teamdir, sizeof(ctx.teamdir));
+    read_veh_value(veh, "GenString", g_genstring, sizeof(g_genstring));
+    gen_dirs(gen, &ctx, &dirs);
+    mas_search_init(s, g_root, more);
+    for (i = 0; i < dirs.n; i++) {
+        if (dirs.v[i].kind == 'P') mas_search_path(s, dirs.v[i].value);
+    }
+    free(dirs.v);
+    str_copy(g_veh_dir, sizeof(g_veh_dir), was_dir);
+    str_copy(g_root, sizeof(g_root), was_root);
+    str_copy(g_genstring, sizeof(g_genstring), was_string);
+}
+
 static int read_graphics(const char *veh, char *out, size_t cap) {
     if (scn_body(veh)) {
         str_copy(out, cap, veh);
@@ -2002,6 +2135,7 @@ static int free_body(int i) {
     heap0 = heap_in_use();
     clear_model();
     dent_model_free(g_m, 1);
+    wslots_free(g_m);
     free(g_models[i]);
     g_models[i] = 0;
     use_player();

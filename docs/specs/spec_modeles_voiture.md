@@ -97,6 +97,11 @@ Already described in `spec_cameras.md` §5.2.3. Additions:
   `GEN=<RCAGEEXISTS>="//"` is `//`, `GEN=<X>=""` and `GEN=<X>=` are empty (nothing is written). **H**
 - Unknown token: message "Vehicle gen token unknown", then, if it is made only of digits 1..n valid for the
   `GenString` of the VEH, these characters (`<12345>` = `BMW09` for the BMW); otherwise `unknown_token_<name>`. **H**
+- The rewriting knows no other token than those above and the detail levels of `spec_cameras.md` §5.2.3 (`<LOW>` to
+  `<MAX>`, `<DASHLOW>`, `<DASHHIGH>`; read on 16 December 2026, the names it compares a token with): none of the
+  weather, the rain or a tyre compound. A mod's `<ISRAIN>`, `<MIN>` or `<COMPOUND3EXISTS>` is an upgrade token or
+  unknown. Written before a line's key, an unknown token makes another key (`spec_shared.md` §2.2: the line sets
+  nothing); in a `MeshFile`'s name it names a file that does not exist (§3.4, a mesh that cannot be loaded). **H**
 - Showroom mode chosen if the GEN `Spinner` is a separate file, or if the race GEN contains `<SPIN>` or
   `<NOTSPIN>`; otherwise the showroom reads the race GEN at the MAX level. **H**
 
@@ -161,6 +166,18 @@ The GMT is loaded (§4), then the keys of **the same line** are read: **H**
 | `ShadowReceiver=True[, Texture]` | receives the shadows | ignored |
 | `Reflect=True` | is reflected in the plane `ReflectPlane` (showroom); `NoLOD` or other = no | ignored |
 
+**A mesh that cannot be loaded** (read on 16 December 2026, `sub_5D4A10`, `sub_5D4E20`, `sub_5DFD30`, `sub_5E0AF0`,
+`sub_590CB0`, `sub_460FC0`): a GMT not found ("Error loading mesh file %s to memory"), of a version other than
+`GMOTOR_GMT_2.20` and `2.02` ("Wrong GMT version"), shorter than its header says, or whose material library fails,
+fails its instance's reading at once. The instance is attached to its parent only at the end of its reading, so it is
+not attached; its parent's reading fails the same way, up to the root, and the scene reader stops there: nothing after
+that line is read and the scene's load fails, as for a `MASFile` not found (`spec_shared.md` §2.2). For a car the game
+writes "Unable to read %s: %s", then looks the car's root instance up by its name; not found ("Could not find
+instance"), it loads the multiplayer's stand-in, the instance `TEMPNETVEH` of `MultiplayerVehicle.SCN`. **H** What the
+real game then shows was not seen: **?**. A `MeshFile` whose name holds an undefined token (`unknown_token_SPOTSON...`,
+§3.1) is such a mesh not found. Port: the mesh alone is passed over, the rest of its instance and of the GEN read (a
+known difference, `docs/ROADMAP.md`, "A MAS or a mesh the game cannot load: the game stops reading the scene").
+
 A same `MeshFile` cited twice is **loaded twice** (no GMT cache); its **materials**, on the other hand, are
 shared by name (§4.8). The port also loads twice (one copy per instance).
 
@@ -180,9 +197,17 @@ game loads the instance `BACKFIRE` (`AE86_Backfire.gmt`) and animates it (`Backf
   mesh equals (within 10⁻⁴) the `LODIn` of the next one, the `LODOut` of the first is multiplied by **1.0001** and the
   two share the same LOD reference: the transition leaves no hole. **H**
 - The distance test (multiplier, sphere of the mesh) is in `spec_perf.md` §3.2.
+- The two values are kept as the line writes them (`sub_5DFD30`, read again on 16 December 2026): besides the factor
+  1.0001 above, nothing changes them. A `LODOut` that is not past its `LODIn` (`LODIn=(10000.00) LODOut=(600.0)`) is a
+  mesh drawn at no distance. The tyre compound changes only the tread's image (`sub_5A0870` → `sub_588B50`,
+  `spec_objets_etat.md`), never a mesh's LOD: the mods that write their compounds' tyres so (WEC 2024-25's hypercars,
+  their `LFTIRE`...`RRTIRE` holding only such meshes; Shift Street's F1 2014, its `<PRIME>`, intermediate and wet tyres)
+  were made for a third-party plugin (RFE's tyre plugin, which Shift Street's files name), which moves them into range:
+  what the mods and the public sources say of it, 3.10. **H**
 
-Port: default 10⁶ instead of the GMT's value; `LODOut ≤ LODIn` becomes `LODIn + 1` (the game keeps the value, the
-mesh is then never visible); no factor 1.0001.
+Port: conforming (checked on 16 December 2026): without a key, the GMT's values (`spin_load.c`); `LODOut ≤ LODIn`
+kept as written (`spin_gen.c` `add_mesh_req`); the factor 1.0001 (`spin_load.c` `lod_chains`). Until then this
+paragraph still described an older port (default 10⁶, `LODOut ≤ LODIn` made `LODIn + 1`, no factor).
 
 ### 3.6 Instances that the car looks for by name (`sub_590CB0`)
 
@@ -405,7 +430,10 @@ main context zero. It **turns the body back on in TV cockpit**, which contradict
    the ordinary instances (`EXTDRIVERBODY`, lights, `BACKFIRE`…), as well as the rear wing and wheels except
    with "Self In TV Rearview" & 1. **H**; the body, the helmet and the body turned back on by the pre-rendering are **M**.
 3. **The player's cockpit**: the port skips the LOD test (`lod_on` = 0; it keeps only the meshes with LODIn = 0),
-   whereas the game does the normal test from the eye. The result is the same on the GT ONE and the NSC.
+   whereas the game does the normal test from the eye. The result is the same on the GT ONE and the NSC. Since
+   16 December 2026 it also leaves out a mesh whose `LODOut` is not past its `LODIn`, which the game's test draws from
+   no eye (§3.5; `spin_internal.h` `part_near`): Shift Street's Evo VIII drew its exterior steering wheel, written
+   `LODIn=(0.0) LODOut=(0.0)`, in its cockpit's.
 4. **"Wheels Visible In Cockpit"** of the PLR is not read: the port follows only `FrontWheelsInCockpit`. Without effect
    with xfg (1).
 5. Flags "driver present" and "wheels present": not ported. They are without effect outside replay, network and wheel
@@ -524,6 +552,56 @@ the user saw in the real game from outside in a session (28 November 2026: they 
 2 December 2026 the port kept them under `WHEEL`, whose pose is the steering wheel's pivot (0.35, 0.57, −0.33), and
 drew them in place only because it does not compose.
 
+### 3.10 Tyres written one per compound for a third-party plugin (16 December 2026)
+
+What the game does is 3.5 alone: such a tyre is a mesh drawn at no distance, and the compound changes the tread's image
+only. This section gathers what the mods and the public sources say of the plugin they were written for, so that the
+port can offer the look as a choice of its own (`~Compound Tyre Meshes`). Nothing here is the executable's.
+
+**What the installed GENs show** (every race GEN of the author's installation, read on 16 December 2026). Twelve files
+hold tyre lines whose `LODIn` is 10000 or more: Shift Street's F1 2014, 2015 and 2016 (`F1_201x_Graphics.gen`, the
+same tyre lines) and WEC 2024-25's nine hypercars (Alpine A424, Aston Martin Valkyrie, BMW M Hybrid V8, Cadillac
+V-LMDh, Ferrari 499P, Lamborghini SC63, Peugeot 9X8, Porsche 963, Toyota GR010 '24 and '25). In each, each tyre
+instance `LFTIRE` ... `RRTIRE` holds:
+
+- one tyre per compound, in the order of the car's TBC `[COMPOUND]` sections. The F1 2014: `<OPTION>_TYRE_LF.GMT`
+  (`LODIn=(0.0) LODOut=(125.0)`, then `LODIn=(125.0) LODOut=(425.0)`), `<PRIME>_TYRE_LF.GMT`, `INT_TYRE_LF.GMT` and
+  `WET_TYRE_LF.GMT` (each `LODIn=(10000.0) LODOut=(125.0)`, then `LODIn=(10125.0) LODOut=(425.0)`); its TBC
+  `F1-2014_SET1.tbc` lists Super Soft, Soft, Intermediate, Wet, and the upgrade level that loads it writes
+  `<OPTION>=SSOFT`, `<PRIME>=SOFT` (`SET2` and `SET3` alike, one step harder each). The WEC hypercars:
+  `..._TYRE_S24_LF.GMT`, `_M24_`, `_H24_` (or `_S_`, `_M_`, `_H_`), each `LODIn=(10000.00) LODOut=(600.0)`; their
+  TBC lists Soft, Medium, Hard;
+- then the rim, its blurred copy, the disc and its glow, in ordinary ranges (`LODIn=(0.0)`, `LODOut` 30 to 600).
+
+A raised tyre's line is an ordinary range with 10000 added to its `LODIn` alone: the F1's `<PRIME>` levels are the
+`<OPTION>` levels' (0 to 125 m, 125 to 425 m) so raised. The F1 draws its first compound's tyre in the game; the
+hypercars draw no tyre (the census's `lod_never`, PORTING "What each cause of partsurvey is against the game").
+
+Files that name the plugin: Shift Street's F1 2014 to 2016, `ReflectPlane=(...) //for RFE Plugin Series purpose only`
+(a comment on the reflection plane's line, not on the tyres) and its PZero 2016 TBCs' titles ("ready for RFE weather
+Plugin"). WEC 2024-25 names none. Shift Street's F1 2013 (`F1LRCLUB.gen`) hides its other compounds otherwise
+(`LODIn=(400.00)` over `LODOut` 12 and 350, `<COMPOUNDn>` tokens): not this convention.
+
+**What the public sources say.** The RFE Plugin Series 1.2 User Manual (Rev. 1.7, 30 October 2013) and the RFE Tire
+Plugin's developer guide (build 0.105, Symracing.net, 2012), both public PDFs:
+
+- its tyre component keeps each car's compounds, one per tyre (some mods change them by axle or as a set), and sends a
+  change when a car joins the session (the default compounds), joins the track (the setup's), makes a stop (they may
+  have changed) or leaves the track (the default setup's again when a stop changed them); loading a setup or turning
+  the setup's spinners does not change the compound on the car;
+- to see the compound each driver uses, the mod must be "updated to RFE Plugin Series"; each compound has its own GMT
+  files in several resolutions ("the 6 compounds of the F1 in their low, medium, high and max resolutions"), which past
+  about 20 participants can stop clients, a mod lowering it with fewer resolutions per compound.
+
+**What stays supposed.** Neither source says how the plugin picks the mesh drawn. Read from the GENs alone: each
+compound's tyre is the run of lines of one mesh in the tyre instance, the TBC's k-th compound the k-th run (the first
+one the run the game draws when there is one, as the F1's, else the first raised run); the mounted compound's run is
+drawn in its line's range with the 10000 taken off its `LODIn`, the others not. The plugin's code was not read; its
+package (readme, ini, the `RFE Tire Development.pdf` of its Support folder beyond the public copy) was not downloaded.
+
+Port: the choice `~Compound Tyre Meshes` (`port.h`; PORTING "Compound tyre meshes (port choice)") draws each wheel's
+mounted compound so, on PC and Vita; off, the game's (3.5).
+
 ---
 
 ## 4. GMT file and material library
@@ -609,6 +687,12 @@ A number of materials, then for each one: **H** (order of the colours: **M**)
 4. three shader levels, each: first stage, number of stages, name of the shader (64), 8 entries of 24 bytes;
 5. 32 bytes;
 6. number of stages (16 at most, message "Too many textures stages"), then the stages.
+
+A GMT whose file ends where its material library should start (744-byte files of a valid header and no primitive,
+`207_FLAP1.GMT` of RallyWorld's S2000 and `wrc_spotlights_NO.gmt` of its Raid cars and a few others, read on 16 December 2026):
+the game copies the count of materials from past the end of the file's buffer, without checking the size
+(`sub_5DD730`); what it reads there, and so what follows, is undefined. **M** The port refuses such a file as not a GMT;
+neither has a part to draw.
 
 The port reads all this in the same order (`read_materials`), but keeps only the name, the flags, the blends,
 and the first stage of level 0.

@@ -231,7 +231,7 @@ int rainfx_car_block(int id, const RainCarIn *in, GfxRainCar *out) {
             b[13] = wp[i].law ? -wn[i].period : wn[i].period;
             b[14] = wn[i].parked;
             b[15] = wp[i].tol;
-            out->wp[32 + i][0] = wp[i].off;
+            rainfx_wiper_line(&wp[i], out->wp[32 + i]);
         }
     }
     if (map) {

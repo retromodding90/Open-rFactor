@@ -84,49 +84,6 @@ void net_sha256(const void *data, size_t n, uint8_t out[32]) {
     net_sha256_end(&s, out);
 }
 
-/* SHA-1 (FIPS 180-4, 6.1), for BEP 44's targets. */
-static uint32_t rol32(uint32_t x, int n) {
-    return (x << n) | (x >> (32 - n));
-}
-
-static void sha1_block(uint32_t h[5], const uint8_t *p) {
-    uint32_t w[80], a = h[0], b = h[1], c = h[2], d = h[3], e = h[4], f, k, t;
-    int i;
-    for (i = 0; i < 16; i++) w[i] = (uint32_t)p[4 * i] << 24 | (uint32_t)p[4 * i + 1] << 16 | (uint32_t)p[4 * i + 2] << 8 | p[4 * i + 3];
-    for (i = 16; i < 80; i++) w[i] = rol32(w[i - 3] ^ w[i - 8] ^ w[i - 14] ^ w[i - 16], 1);
-    for (i = 0; i < 80; i++) {
-        if (i < 20) f = (b & c) | (~b & d), k = 0x5A827999u;
-        else if (i < 40) f = b ^ c ^ d, k = 0x6ED9EBA1u;
-        else if (i < 60) f = (b & c) | (b & d) | (c & d), k = 0x8F1BBCDCu;
-        else f = b ^ c ^ d, k = 0xCA62C1D6u;
-        t = rol32(a, 5) + f + e + k + w[i];
-        e = d, d = c, c = rol32(b, 30), b = a, a = t;
-    }
-    h[0] += a, h[1] += b, h[2] += c, h[3] += d, h[4] += e;
-}
-
-void net_sha1(const void *data, size_t n, uint8_t out[20]) {
-    uint32_t h[5] = {0x67452301u, 0xEFCDAB89u, 0x98BADCFEu, 0x10325476u, 0xC3D2E1F0u};
-    const uint8_t *p = (const uint8_t *)data;
-    uint8_t last[128];
-    size_t i, rest = n % 64, tail;
-    uint64_t bits = (uint64_t)n * 8u;
-    for (i = 0; i + 64 <= n; i += 64) sha1_block(h, p + i);
-    memset(last, 0, sizeof(last));
-    if (rest) memcpy(last, p + n - rest, rest);
-    last[rest] = 0x80;
-    tail = rest < 56 ? 64 : 128;
-    for (i = 0; i < 8; i++) last[tail - 1 - i] = (uint8_t)(bits >> (8 * i));
-    sha1_block(h, last);
-    if (tail == 128) sha1_block(h, last + 64);
-    for (i = 0; i < 5; i++) {
-        out[4 * i] = (uint8_t)(h[i] >> 24);
-        out[4 * i + 1] = (uint8_t)(h[i] >> 16);
-        out[4 * i + 2] = (uint8_t)(h[i] >> 8);
-        out[4 * i + 3] = (uint8_t)h[i];
-    }
-}
-
 static uint64_t rol64(uint64_t x, int n) {
     return (x << n) | (x >> (64 - n));
 }

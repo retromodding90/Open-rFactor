@@ -78,8 +78,9 @@ Menu (`REPLAY MINIMIZED`): `APP_TOGGLEBUTTON_REPLAY` ("RECORD REPLAYS"), `APP_SP
 - Remote car (network) without news for more than 4 s: its position is recorded at 10¹⁸ (hidden).
 - **Content of a sample**: the same compact state as the one sent on the network. Message of class 0, subtype 8 + variant (range 7 to 15), **50 bytes** of payload:
   - two words of flags: headlights, brake (> 0.025), **in the pit lane** (bit 0x20000), and other vehicle flags;
-  - quantised quantities: speed (x and z in 1/32 m/s up to ±256, y in 1/20 up to ±102), angular speed (in 1/64 rad/s, ranges ±1, ±4, ±2), accelerations (x and z in 1/32 up to ±64), for each wheel the suspension travel (7 non-linear bits, step of 1/256 m up to 0.12 m then 1/64 m) and the rotation speed (9 non-linear bits: 1/16 rad/s up to 4, then 1/4, 1, 4 rad/s, up to ≈ 340 rad/s), engine rpm (× 7, 14 bits), one control in 1/31 and one in 1/63 (pedals or steering, attribution not checked), one level in 1/3, **presence of 18 parts** (4 wheels and 14 detachable parts, one bit each);
+  - quantised quantities: speed (x and z in 1/32 m/s up to ±256, y in 1/20 up to ±102), angular speed (in 1/64 rad/s, ranges ±1, ±4, ±2), accelerations (x and z in 1/32 up to ±64), for each wheel the suspension travel (7 non-linear bits, step of 1/256 m up to 0.12 m then 1/64 m) and the rotation speed (9 non-linear bits: 1/16 rad/s up to 4, then 1/4, 1, 4 rad/s, up to ≈ 340 rad/s), engine rpm (× 7, 14 bits), the throttle in 1/31 and the steering command in 1/63 (attribution read on 13 December 2026), one level in 1/3, **presence of 18 parts** (4 wheels and 14 detachable parts, one bit each);
   - position (3 floats) and orientation (3 floats).
+- **Where its motion comes from** (read on 13 December 2026, every slot alike, the safety car's 104 included): the vehicle's state of its last step is first carried to the sample's instant by its own velocity and angular velocity (`sub_59C8E0`), then the sample takes that position, those angles, the vehicle's **own velocity** (its origin's, world axes), its **own angular velocity** in the car's axes and its own acceleration. Nothing is worked out from two successive poses. A vehicle just placed has both at **0** (`sub_596240`, called by every placement), so that the sample after a placement says the car is at rest at its new place.
 
 ### 3.2 Decimation (`sub_44EFD0`, `sub_44D870`)
 
@@ -97,6 +98,8 @@ The samples wait in the buffer (§3.6). At each pass, one car slot out of 12 (ro
 | 2 | 0.13 m | 0.039 rad |
 | 3 | 0.08 m | 0.024 rad |
 | 4 | 0.04 m | 0.012 rad |
+
+**Each sample is looked at once** (read on 13 December 2026): a sample taken in a window is marked in its slice, and the next window stops at the first marked one (`sub_44BB80`, `sub_44BBA0`). The windows of 9 to 12 samples therefore follow one another without sharing any. In a window, from the oldest sample on, the later neighbour is moved forward as long as **every** sample between the two is found again; the newest sample is never that neighbour. So the oldest one and the two newest ones always stay: at least 3 samples out of 12, and at most 10 sampling intervals between two samples of a car (0.5 s in Full, about 2 s in Minimum). Around a placement the last sample before and the first after the jump stay, because of the cut of §6.5.
 
 ### 3.3 Super Player Replay
 
@@ -278,13 +281,22 @@ The Replay Studio has its own states (`sub_543810`): 0 back ×8, 1 back ×4, 2 b
 - The **events** of the frames between the old and the new time are sent back into the game's event queue (at most 1023 per frame), limited to the **last 1.667 seconds** of the interval (a far jump does not replay everything). They produce their effects as live (hit sounds, sparks, messages, lights of the safety car…).
 - The cars are set to their interpolated state only when the index of the step at 40 Hz (⌊40·t⌋) changes.
 
-### 6.5 Interpolation (`sub_5C0520`)
+### 6.5 Interpolation (`sub_5C0520`, `sub_5BFEC0`)
 
-- Fraction f = (t − t₀)/(t₁ − t₀), bounded to [0; 1].
-- **Position**: linear interpolation.
-- **Orientation**: quaternions; the rotation takes into account the angular speeds recorded at both ends (rotation propagated from the previous sample with the mean of the angular speeds over the interval, then snapped onto the next sample). The detail of the snapping is not established (Uncertainty 6).
-- The other quantities (rpm, wheels, suspensions, parts) come from the samples; their interpolation has not been read.
+Corrected on 13 December 2026. The first reading gave the cars the branch of `sub_5C0520` that uses the recorded angular velocities; that branch is the free objects' (subtypes outside 7 to 15: cones, posts, signs, parts). A **car's** state goes through `sub_5BFEC0`, where the recorded angular velocity has no part. a is the earlier sample, b the later one, T = t_b − t_a, t bounded to [t_a; t_b].
+
+- **Share f** of the way from a to b:
+  - T = 0 or T > **5 s**: f = 0, the car stays as a has it;
+  - **cut**: |p_b − p_a|² / T² ≥ (max(|v_a|, |v_b|) + **25 m/s**)²: f = 1 at once. A car placed elsewhere is at its new place from the instant of a on: it neither slides nor turns on the way;
+  - otherwise f = (t − t_a) / T.
+- **Position**: for 0 < f < 1, the cubic in time that leaves a and reaches b with their recorded velocities (`sub_5BF260`); at f = 0 or 1, that sample's.
+- **Orientation**: the two samples' quaternions, made from their three angles (`sub_60C170`), the shortest way, at a constant rate (`sub_60C9F0`; the plain weights 1 − f and f, without a renormalisation, when 1 − |dot product| ≤ 0.02), then back to a matrix and three angles (`sub_60C150`).
+- **Suspension, rotation of the wheels, velocity, angular velocity, throttle, steering**: linear with f.
+- **Flags** (brake, headlights, pit lane, parts, current driver) and **gear**: b's as soon as f > 0.
+- **Engine speed**: linear when a and b have the same gear; else a's before the middle of T, b's after.
+- Afterwards the height is raised to the ground's when the state found is under it (`sub_5BF780`: the ground at the place and at four points along the velocity).
 - It is the same interpolation that serves for the decimation (§3.2): a removed point is a point that this interpolation finds again within the tolerance.
+- After the last sample of a car, the game goes on by extrapolation (`sub_44CFF0`, `sub_5C0B30`: the network's prediction, the one reader of the recorded angular velocity and acceleration).
 
 ### 6.6 Cameras
 
@@ -311,9 +323,9 @@ The Replay Studio has its own states (`sub_543810`): 0 back ×8, 1 back ×4, 2 b
 1. **Meaning of the event classes**: only the classes 0 (states, race control), 2 (contacts, penalties) and part of 1, 3, 5 have been identified; several subtypes remain without a name.
 2. **Order of the four strings of the header** (rFm, season, SCN, AIW): deduced from the order of the fields and from the call of the `ConfigOverrides` at the reading, not from a direct reading of the assignments.
 3. **Second name of the car entry** (field of the vehicle +2888): probably the livery, not checked.
-4. **Fields of the 50-byte sample**: quantisations read, exact attribution of three quantities (in 1/31, in 1/63, in 1/3) and of several flags not checked. The subtypes 8 to 15 (variants) have not been told apart.
+4. **Fields of the 50-byte sample**: quantisations read, exact attribution of one quantity (in 1/3) and of several flags not checked. The subtypes 8 to 15 (variants) have not been told apart.
 5. **Auto Monitor Replay**: reader of the flag not found.
-6. **Orientation interpolation**: the correction by the angular speeds is read in broad outline only.
+6. Resolved (§6.5, read again on 13 December 2026): a car's orientation takes the shortest way between its two samples; the angular speeds are used for the free objects only.
 7. **Block of the Replay Studio**: format of the clips noted in broad outline; content of a new recording unknown.
 8. **Default of `Record Replays` / `Record Hotlaps`**: depends on a check of the installation at the launch; not applicable to the port, which reads the key.
 9. **Header values not identified**: bit 7 of the session byte, 16-bit integer.

@@ -451,6 +451,34 @@ char *str_trim(char *text) {
     return text;
 }
 
+int ini_section_value(const char *text, const char *section, const char *key, char *out, size_t cap) {
+    const char *p = text;
+    int in_section = 0;
+    size_t kl = strlen(key), sl = strlen(section);
+    if (cap) out[0] = 0;
+    while (p && *p) {
+        const char *e = strchr(p, '\n');
+        size_t n = e ? (size_t)(e - p) : strlen(p);
+        char line[600];
+        char *s, *eq;
+        if (n >= sizeof(line)) n = sizeof(line) - 1;
+        memcpy(line, p, n);
+        line[n] = 0;
+        s = str_trim(line);
+        if (s[0] == '[') {
+            in_section = strncasecmp(s + 1, section, sl) == 0 && s[1 + sl] == ']';
+        } else if (in_section && s[0] && s[0] != ';' && s[0] != '#' && (eq = strchr(s, '=')) != 0) {
+            *eq = 0;
+            if (strlen(str_trim(s)) == kl && strcasecmp(str_trim(s), key) == 0) {
+                str_copy(out, cap, str_trim(eq + 1));
+                return 1;
+            }
+        }
+        p = e ? e + 1 : 0;
+    }
+    return 0;
+}
+
 int str_ends_ci(const char *s, const char *tail) {
     size_t n = strlen(s), m = strlen(tail);
     return n >= m && strcasecmp(s + n - m, tail) == 0;
@@ -470,19 +498,21 @@ int str_contains_ci(const char *hay, const char *needle) {
 }
 
 void str_unquote(char *dst, size_t cap, const char *src) {
-    char tmp[256];
-    char *t;
-    str_copy(tmp, sizeof(tmp), src);
-    t = str_trim(tmp);
-    if (t[0] == '"') {
-        char *end;
-        t++;
-        end = strchr(t, '"');
-        if (end) {
-            *end = 0;
-        }
+    const char *end;
+    size_t n;
+    while (*src && isspace((unsigned char)*src)) src++;
+    end = src + strlen(src);
+    while (end > src && isspace((unsigned char)end[-1])) end--;
+    if (src < end && *src == '"') {
+        const char *quote = memchr(src + 1, '"', (size_t)(end - src - 1));
+        src++;
+        if (quote) end = quote;
     }
-    str_copy(dst, cap, t);
+    n = (size_t)(end - src);
+    if (!cap) return;
+    if (n >= cap) n = cap - 1;
+    memcpy(dst, src, n);
+    dst[n] = 0;
 }
 
 const char *skip_blanks(const char *p) {
@@ -553,11 +583,4 @@ int point_in_rect(int x, int y, int rx, int ry, int rw, int rh) {
 
 int point_in_rect_float(int x, int y, float rx, float ry, float rw, float rh) {
     return x >= rx && x < rx + rw && y >= ry && y < ry + rh;
-}
-
-int bytes_all_zero(const uint8_t *p, size_t n) {
-    size_t k;
-    int any = 0;
-    for (k = 0; k < n; k++) any |= p[k];
-    return !any;
 }

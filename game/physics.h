@@ -103,16 +103,22 @@ typedef struct PhysInner {
     double life;
 } PhysInner;
 int phys_inner_get(PhysInner *out);
-/* The same of the loaded AI body (step 5: the server's field cars for its backup); 0 not an AI body. */
+/* The same of the loaded AI car (step 5: the server's field cars for its backup, a held car given back), on the AI's
+   object or on the player's model (~AI Player Physics); 0 not an AI car. */
 int phys_ai_inner_get(PhysInner *out);
 /* The co-driver takes the car in motion (spec_multijoueur 6.2): the full model posed where his machine shows the car
    (the remote car's origin, axes and velocity), every body given that velocity and no spin, each wheel at its rolling
    speed, the gear by the game's rule (pose_moving); then the inner state put back (in may be 0). 1 done. */
 int phys_take_moving(const float pos[3], const float rot[9], const float vel[3], const PhysInner *in);
+/* The same for the loaded AI car on the player's model (~AI Player Physics: a car shown from another machine that this
+   machine's AI drives from now, made again on its model, ai_take_remote): posed in motion as the human's car is. 1
+   done, 0 not a car on the player's model. */
+int phys_full_take_moving(const float pos[3], const float rot[9], const float vel[3], const PhysInner *in);
 /* A car shown from another machine and driven here from now (step 5, the port's: the server's migration, a departed
    driver's car the AI holds): the loaded AI body keeps the pose and velocities its states gave it, its wheels roll at its
    forward speed, the gear given is engaged (-1..its gears) and its engine turns at that gear's speed, its idle at least;
-   then the inner state put back (in may be 0). 1 done, 0 not an AI body. */
+   then the inner state put back (in may be 0), its collision segments started where it is (a placement). 1 done, 0 not
+   an AI body. */
 int phys_ai_resume_moving(int gear, const PhysInner *in);
 /* The multiplayer's penalty mass (/setmass, spec_multijoueur 4.3), kg 0..255, on the car in use (the player's, player
    1, or the AI state phys_state_use gave): the player's in its tank with the aids' weight penalties, an AI object's in
@@ -175,6 +181,61 @@ typedef int (*PhysWheelGround)(float x, float y, float z, float up, int *tri, fl
 int phys_ai_ahead(void *buf, const PhysInput *in, float dt, int passes, const float wake[3], PhysGround ground,
                   PhysWheelGround wheel_ground, PhysAiAhead *out);
 void phys_step_ai_after(const void *buf, const PhysInput *in, float dt, const PhysAiAhead *ahead);
+
+/* ---------- AI cars on the player's model (docs/AI_PLAYER_PHYSICS.md, port choice ~AI Player Physics) ----------
+   With the choice on, an AI car is a car of the player's kind that is not the human's (Car.ai_full): the player's step
+   of 1/360 s on a model of its own (physics_multibody.c mb_of). The engine runs a car's steps where it ran its AI
+   object, in the stock AI's pass of 1/40 s (9 steps a call), the call split as an AI body's for the game's general
+   pass (phys_step_ai_move, then phys_ai_pass: both take it). Off (the Vita, the PC at 0; online, the server's choice
+   at 0), no car is ever made one and nothing below runs. phys_full_possible: this machine can run it (not the Vita);
+   phys_full_wanted: the player's choice (0 on the Vita whatever its value). */
+int phys_full_possible(void);
+int phys_full_wanted(void);
+/* The loaded car, a vehicle's template just loaded (not an AI body), becomes one on the player's model: its model is
+   made and built from its definition and setup (mb_setup), and the AI's constants its controller reads are set with
+   its launch draws (u, nu: as phys_ai_launch). 0 when the PM gives no car the model can run: nothing is kept, and the
+   caller makes the car an AI copy as before (phys_ai_launch). Between steps only (the build's scratch is not
+   reentrant). */
+int phys_full_make(float u, float nu);
+/* The model of a car's saved state (phys_state_save's buffer) is given back: the state goes away (ai_reset, a car
+   planted again). A state without one, or 0: nothing. */
+void phys_full_free(void *car);
+/* The model's id of a car's saved state: above 1 for a car on the player's model (unique among the live ones; a
+   model's slot takes another id at each of its next 2047 uses), else 0. The id the step hook below is given. */
+int phys_full_id(const void *car);
+/* One line for the journal: the cars made, the models made and freed since the start, and the first PM refused; 0
+   (nothing written) while no model was ever made, the choice off. */
+int phys_full_note(char *out, size_t cap);
+/* The hook of an external driver at each step of 1/360 s of every car on the player's model, on the steps' thread, the
+   car loaded (the phys_* readers of the loaded car read it). before: the controls of this step, given a copy of the
+   call's commands to change (steer -1..1 of the AI's lock, throttle and brake 0..1, handbrake; the rest as the call's);
+   after: the step done, a read-only moment (nothing of the car may be written). id: the car's model id
+   (phys_full_id); t: the car's physics clock in seconds (before: at the step's start; after: at its end), 1/360 s
+   further at each step and still while the car takes none, its zero the car's own: the hook is called once a step,
+   whatever the call the step falls in. The car is mid-call at both: its CG is its body's. The hook allocates nothing,
+   draws nothing and keeps to the car it is given: the simulation stays the same byte for byte whatever the thread
+   count. 0 clears it; without a hook (the default) nothing is called and nothing changes. */
+/* What the external driver takes over for a car (PhysStepHook.aids): the aids of an AI car on the player's model step
+   aside for it. CMD: the car's commands are the driver's (the step reads its copy as the player's commands, the clutch
+   pedal and the direct gear among them). GEAR: it asks the gears (the automatic box, Auto Lift and Auto Blip step
+   aside; the auto clutch stays, the driver doing its own rev-match through the throttle), and they are its alone: the
+   stock controller's gear request of the call is not given while it holds them, a gear of its own that it asks again
+   included. CLUTCH: it works the clutch too (the auto clutch steps aside as well). 0: the car keeps the aids of an AI
+   car on the player's model. */
+#define PHYS_TAKE_CMD 1
+#define PHYS_TAKE_GEAR 2
+#define PHYS_TAKE_CLUTCH 4
+typedef struct PhysStepHook {
+    void (*before)(void *ctx, int id, PhysInput *in, double t);
+    void (*after)(void *ctx, int id, double t);
+    void *ctx;
+    /* What the driver takes over for a car (PHYS_TAKE_*), asked at its call's start (the aid levels) and at each step
+       (the command path: the commands, and the gearbox's aids, so that a latch that changes or goes within a call is
+       the step's at once): the latch of its last answer. 0 when the car is not the driver's. NULL: no driver takes any
+       (the default hook, the steps received only). */
+    int (*aids)(void *ctx, int id);
+} PhysStepHook;
+void phys_set_step_hook(const PhysStepHook *hook);
 /* The player's tyres on two threads (port; PORTING "Cost of the simulation"): at each evaluation of the player's
    multibody car the rear tyres (wheels 2 and 3, contact and forces) go to a steps' worker while the steps' thread does
    the front ones. Each wheel writes only its own state and its wheel body; the counters and the rims' spark requests of
@@ -505,6 +566,10 @@ void phys_prof_line(char *out, size_t cap, int frames);
 void phys_prof_copies(unsigned *copies, unsigned *aic_passes, unsigned *aic_us);
 /* Per wheel (LF, RF, LR, RR): steer angle, roll angle and hub offset from the modelled position, in car space. */
 void phys_wheels(float steer[4], float roll[4], float offset[4][3]);
+/* The loaded car's road wheels' steer angles, per wheel as phys_wheels gives them, read only: nothing is taken into
+   the car, so that a reader between two steps of the player's full model (the AI's plugin point, ai_plugin.c) changes
+   nothing. */
+void phys_steer_angles(float steer[4]);
 /* On the full physics (the multibody): each wheel's axle (its body's x axis) and its carrier's up axis (spindle, or the
    axle), car space, as the game draws the wheels and pulls the suspensions; 0 otherwise. */
 int phys_wheel_axes(float axle[4][3], float up[4][3]);
@@ -542,6 +607,12 @@ void phys_ai_oval(int oval);
 void phys_ai_caps(float load, float *brake_f, float *lat_f, float *drive_f);
 /* The same with both lateral tables: B (the left wheels unloaded, read for a demand below 0) and C (phys_ai_caps'). */
 void phys_ai_caps_bc(float load, float *brake_f, float *lat_b, float *lat_c, float *drive_f);
+/* ~AI Player Physics: the tables above, the slick tables and the compounds' grips taken from the player's tyre
+   (docs/AI_PLAYER_PHYSICS.md, "The controller plans on the player's tyre"). phys_ai_plan_player: on while the AI loads
+   a vehicle of such a session (its template is no car on the player's model); phys_ai_plans_player: that, or the
+   loaded car is on the player's model. Off (never set, no such car), the AI tyre's as before. */
+void phys_ai_plan_player(int on);
+int phys_ai_plans_player(void);
 /* The harness' reading (sim.c): wheels on the car, and those touching nothing (no surface, or 0.25 m clear of it). Not
    CrashRecovery's count (phys_wheel_surface). */
 void phys_wheel_contact(int *attached, int *loose);
@@ -638,7 +709,7 @@ int phys_ai_compound_for(float wet_on);
 int phys_compound_rain(int index);
 /* The AI grip of a compound (spec_ia_pneus 3.4): the four wheels' mean of AIGripMult x the mean of DryLatLong (dry) and
    of WetLatLong (wet), its D and H, and of its cold grip at the fitting (cold, spec_ia_pneus 3.3: 1 - 0.5 [GripTempPress[0]
-   (Topt - Tstart) / (Topt + 273.16)]^2); 0 without that compound. */
+   (Topt - Tstart) / (Topt + 273.16)]^2, ~Cold Slick Grip's for a slick); 0 without that compound. */
 void phys_compound_ai_grip(int index, float *dry, float *wet, float *cold);
 /* ~Slicks In The Wet: compound index's wheels' AIGripMult times DryLatLong and WetLatLong (g[i] = lat, long, wet lat, wet
    long) and whether each is a slick (s[i]), for phys_slick_table_ratio; 0 when the choice is off or none is a slick. */
@@ -659,6 +730,41 @@ void phys_bevel_teeth(int *driving, int *driven);
 float phys_hdv(const char *section, const char *key, int index, float fallback);
 /* A number from the engine ini. Missing key returns fallback. */
 float phys_engine(const char *key, int index, float fallback);
+/* The merged vehicle of a car's saved state (phys_state_save's buffer), for the AI's plugin point
+   (docs/AI_PLUGIN.md): every value the engine applies to that car, read from the state and its definition without
+   loading it (the definition's upgrades merged, the setup's settings applied over it). The steering lock is the AI's
+   (SteerLockRange's top, ai_consts), by which the plugin's steer is normalized; the ratios and final drive the
+   settings' picks; the rev limit the setting's; the torque curve the built car's points (rpm, N m, full and closed
+   throttle, the general multipliers applied at the evaluation, not here); the tyre numbers the left front's mounted
+   compound; the brake torque each corner's full-pedal value at the optimum. Reads only, writes nothing. 1 when the
+   state is a car and its definition is held; 0 otherwise (out then zeroed). Main thread, between the steps. */
+#define PHYS_VEH_GEARS 9
+#define PHYS_VEH_CURVE 64
+typedef struct PhysVehData {
+    float mass_kg;              /* the car's mass as the engine holds it (HDV Mass + its fuel) */
+    int gear_count;
+    float gear_ratio[PHYS_VEH_GEARS]; /* gears 1..min(gear_count, 9) */
+    float final_drive;
+    float steer_lock_rad;       /* the lock the engine applies (the AI's) */
+    float wheelbase_m, track_front_m, track_rear_m, cog_height_m, body_center[3];
+    float rev_limit_rpm;
+    float radius[4];            /* the mounted rolling radii, LF RF LR RR */
+    int curve_n;
+    float curve_rpm[PHYS_VEH_CURVE], curve_torque[PHYS_VEH_CURVE], curve_back[PHYS_VEH_CURVE];
+    int semi_automatic;
+    unsigned clutch_present;
+    float upshift_delay_s, downshift_delay_s;
+    float aero_drag_base, aero_vec[18]; /* the body's six direction vectors, Left Right Up Down Aft Fore */
+    float load_sens[3], dry_lat_long[2]; /* the TBC's LoadSens; the player's load cubics of each axis (LoadSensLat,
+                                            else LoadSens; LoadSensLong, else LoadSens) in load_sens_lat and _long */
+    float load_sens_lat[3], load_sens_long[3];
+    float slip_peak_lat, slip_peak_long, slip_at_peak;
+    float rolling_resistance;
+    float brake_torque[4];      /* full pedal at the optimum, LF RF LR RR */
+    unsigned brake_torque_ai_present;
+    float brake_press_max;
+} PhysVehData;
+int phys_veh_data(const void *car, PhysVehData *out);
 /* Bumps each time a vehicle's physics files are loaded. */
 int phys_generation(void);
 /* The HDV of the player's car (the path the physics read it from, under VehiclesDir), "" before one. */
@@ -1005,10 +1111,15 @@ void phys_ai_grip(float *lat, float *lon);
    AIGripMult times DryLatLong and WetLatLong (g[i] = lat, long, wet lat, wet long) and whether it is a slick (s[i]); 0
    when the choice is off, the car is not an AI body, its track is dry or none of its tyres is a slick. Then
    phys_slick_table_ratio gives the factor of the tables' capacities at v: the four wheels' AI blends with the slicks'
-   wet grip at v over the same with their WetLatLong (pure). */
+   wet grip at v blended in by the road's water x over the same with their WetLatLong at the wetness w (pure).
+   phys_slick_film: the share of the road's texture the rain h fills, 0..1 (pure); phys_slick_water: the road's water
+   x under a wheel of wetness w, the deeper of w and the weather's rain's (phys_set_weather; read between the steps or
+   in the AI's passes, which do not change it). */
 float phys_slick_share(float v);
+float phys_slick_film(float rain);
+float phys_slick_water(float w);
 int phys_ai_slick_tables(float *w, float g[4][4], int s[4]);
-float phys_slick_table_ratio(float w, const float g[4][4], const int s[4], float v);
+float phys_slick_table_ratio(float w, float x, const float g[4][4], const int s[4], float v);
 void phys_set_fuel(float litres);
 void phys_new_tyres(int mask); /* bit i = wheel i (LF RF LR RR) */
 /* GDB PlayerTireWear and PlayerFuelMult of the track, set before phys_load (1 when the track has none). */
@@ -1052,6 +1163,16 @@ void phys_water_state(float y[4], float share[4], float vp[4], float drag[4]);
    phys_engine_dead. */
 void phys_ai_failures(float dt, int run);
 void phys_ai_tyres(float wear[4], float grip[4], float warm[4], float pit[4]);
+/* Port tool (test word "heatlog", ai.h): the loaded car's tyres as they are, read only (LF RF LR RR, deg C): each
+   wheel's three tread zones and carcass, its grip Phi of the last step (the temperature's, the pressure's and the
+   wear's, spec_pneu_joueur 4.7) and its compound's optimum; the AI tyre's warm-up Theta and the share of the grip it
+   gives, Theta0 + (1 - Theta0) Theta (spec_ia_pneus 3.3). Returns 1 when the car runs the player's tyre (the human's
+   car, an AI car on the player's model: the zones and Phi are its own), 0 on the AI tyre (Theta is). */
+typedef struct PhysTyreHeat {
+    float tread[4][3], carcass[4], phi[4], opt[4];
+    float theta[4], warm[4];
+} PhysTyreHeat;
+int phys_tyre_heat(PhysTyreHeat *out);
 /* AI damage state of the loaded car (spec_degats_ia): 0 sound, 1 has to pit (drag excess from hits over 0.15, or a
    lost wing), 2 out (a wheel off); the drag excess over the prepared drag (0 .. 0.45). phys_ai_repair at its stall: state 1 back to 0, the
    excess halved, the bodywork mended (level 1) and the suspension and wheels too (level 2). */
@@ -1371,6 +1492,8 @@ void phys_ai_disc_temps(float out[4]);
 int phys_tread_image(void);
 /* Each wheel's own: the image of the compound mounted on it (~Tread Per Wheel, port.h; a drawing's reading only). */
 void phys_tread_wheels(int out[4]);
+/* Each wheel's mounted compound, its rank in the car's TBC (~Compound Tyre Meshes, port.h; a drawing's reading only). */
+void phys_wheel_compounds(int out[4]);
 
 float phys_steer_fraction(void);
 

@@ -57,10 +57,11 @@ void rainfx_studio(float h);
    below every vertex would see the open), the car's occluding parts (its nearest level of detail, not its blended
    glass) are laid in a 2048 x 2048 depth map seen along the direction, framed on the car's sphere; each vertex, 2 cm out
    along its normal, counts the directions it sees. Exposure = sat(count / (256 x 0.28)) on 0..127; a part none of whose
-   vertices passes 10/127 gets none (the inside of a cockpit stays dry). The heat: the ellipsoids given (the wheels:
-   0.3 x 0.5 x 0.5 m, intensity 0.5; the exhausts), each sat(k 0.2 (1 - d)^2), combined as a screen, on 0..255. On
-   the processor, the directions over the cores (jobs.h), at the model's load; the result in the cache folder
-   (rainexp/<key>.bin, the key a hash of the geometry and the settings). */
+   vertices passes 10/127 gets none (the inside of a cockpit stays dry; what a closed one's view draws is tried 2 mm out
+   as well, and its pieces mostly sheltered get none). The heat: the ellipsoids given (the wheels: 0.3 x 0.5 x 0.5 m,
+   intensity 0.5; the exhausts), each sat(k 0.2 (1 - d)^2), combined as a screen, on 0..255. On the processor, the
+   directions over the cores (jobs.h), at the model's load; the result in the cache folder (rainexp/<key>.bin, the key
+   a hash of the geometry and the settings). */
 typedef struct RainExpoPart {
     const float *verts;   /* x y z nx ny nz u v per vertex, car space; 0: a part without vertices (none of its own) */
     int vcount;
@@ -149,6 +150,7 @@ typedef struct RainGlassIn {
     const uint8_t *expo;  /* the vertices' exposure (rainfx_expo_model's bytes, 2 a vertex), 0: none */
     float lo[3], hi[3];   /* the body's box, car space */
     int open;             /* an open cockpit (the inside of the cockpit under the open sky) */
+    float eye[3];         /* an open cockpit's driver's eye, car space */
 } RainGlassIn;
 /* The model's unwrap; first[p] each part's first vertex in its texture (-1: not in the atlas); 0 when no glass is. */
 RainGlassModel *rainfx_glass_model(const RainGlassIn *in, int *first);
@@ -216,7 +218,8 @@ int rainfx_glass_cabin_holds(const float p[3]);
    whatever the weather; WIPERREAR stays; spin_draw.c spin_wipers_step); no car of the game's or of the mods tried names
    them, so the port draws its own, deduced from each model's windscreen (the spec's procedural wipers, 18.4: "described
    per car"): the windscreen the glass facing ahead (its outward normal 0.4 or more along the car's -z, not facing
-   down), at least 0.12 m^2, 0.5 m wide and 0.25 m high in its middle, a closed cockpit's; its plane through its area's
+   down), at least 0.12 m^2, 0.5 m wide and 0.25 m high in its middle, a closed cockpit's or one an open cockpit's
+   driver looks through (a roadster's; not the low screen under a single-seater's eyes); its plane through its area's
    centre along its mean normal; one blade, as on most racing cars, turning about the plane's normal from a pivot 3 cm
    under the glass's lowest edge in its middle, from 8 degrees above the glass's bottom on one side to 8 degrees above
    it on the other (164 degrees), its arm as long as the glass lets it be (its middle's height less 8 cm, half its width
@@ -243,7 +246,15 @@ typedef struct RainWiper {
     float a0, rate;   /* the game's: its first angle (rad), its speed (rad/s) */
     float delay;      /* the port's: its wait behind the car's cycle (s; a wiper file's Delay=) */
     int flat;         /* the port's drawn blade laid on its own plane (a glass other than the windscreen) */
+    /* A blade that keeps its way (a jointed one: wiperarm.h), arm over 0: it goes with the end of an arm of that length
+       (m), which stands `lead` from the blade's way at the sweep's start (rad, about the axis); r0, r1 lie along the
+       blade from that end (below 0 before it), off is 0; turned itself, at an angle t of the sweep, by t (turn[0] +
+       turn[1] t). */
+    float arm, lead, turn[2];
 } RainWiper;
+/* A wiper's fourth row for the shaders that wipe (gfx.h: GfxRainGlass wipe_line, GfxRainCar wp[32 + k]): off 0 0 0, or
+   lead, arm and turn. */
+void rainfx_wiper_line(const RainWiper *w, float line[4]);
 typedef struct RainWiperNow {
     float angle;      /* from the sweep's start (rad) */
     float phase;      /* in its cycle (0..1; 0 parked) */

@@ -41,6 +41,7 @@
 #include "spin.h"
 #include "pylon.h"
 #include "texanim.h"
+#include "track_motion.h"
 #include "water.h"
 
 #include <ctype.h>
@@ -66,14 +67,15 @@ static unsigned batch_hash(int cell, int mat) {
     return h;
 }
 
-/* A lot's key: its cell, its material, its set of omni lights (spec_eclairage 2; 0 none) and the scene's group that
-   draws it (Group=, spec_scene_reflets 6; 0 the ordinary list). */
-static unsigned batch_key(int cell, int mat, int oset, int scg) {
-    return batch_hash(cell, mat) ^ ((unsigned)oset * 2246822519u) ^ ((unsigned)scg * 3266489917u);
+/* A lot's key: its cell, its material, its set of omni lights (spec_eclairage 2; 0 none), the scene's group that
+   draws it (Group=, spec_scene_reflets 6; 0 the ordinary list) and the region a seen region may hide (0 none). */
+static unsigned batch_key(int cell, int mat, int oset, int scg, int region) {
+    return batch_hash(cell, mat) ^ ((unsigned)oset * 2246822519u) ^ ((unsigned)scg * 3266489917u) ^
+           ((unsigned)region * 668265263u);
 }
 
-static int batch_is(const Batch *b, int cell, int mat, int oset, int scg) {
-    return b->cell == cell && b->mat == mat && b->oset == oset && b->scg == scg;
+static int batch_is(const Batch *b, int cell, int mat, int oset, int scg, int region) {
+    return b->cell == cell && b->mat == mat && b->oset == oset && b->scg == scg && b->region == region;
 }
 
 /* Room for one more lot: the lots' table and its hash grow with the scene (the game has no bound). */
@@ -93,8 +95,10 @@ static int batch_room(void) {
         /* Each key's newest lot is the one its slot keeps (an older full lot of the same key is no longer found). */
         for (i = 0; i < g_batch_count; i++) {
             const Batch *x = &g_batches[i];
-            unsigned h = batch_key(x->cell, x->mat, x->oset, x->scg) & (unsigned)(cap - 1);
-            while (slots[h] >= 0 && !batch_is(&g_batches[slots[h]], x->cell, x->mat, x->oset, x->scg)) h = (h + 1) & (unsigned)(cap - 1);
+            unsigned h = batch_key(x->cell, x->mat, x->oset, x->scg, x->region) & (unsigned)(cap - 1);
+            while (slots[h] >= 0 && !batch_is(&g_batches[slots[h]], x->cell, x->mat, x->oset, x->scg, x->region)) {
+                h = (h + 1) & (unsigned)(cap - 1);
+            }
             slots[h] = i;
         }
         free(g_batch_slots);
@@ -104,9 +108,10 @@ static int batch_room(void) {
     return 1;
 }
 
-/* The batch of a cell, a material, a set of omni lights (0 none) and a group (0 the ordinary list). */
-static Batch *batch_for(int cell, int mat, int oset, int scg, int need) {
-    unsigned h = batch_key(cell, mat, oset, scg) & (unsigned)(g_slot_cap - 1);
+/* The batch of a cell, a material, a set of omni lights (0 none), a group (0 the ordinary list) and a region a seen
+   region may hide (0 none). */
+static Batch *batch_for(int cell, int mat, int oset, int scg, int region, int need) {
+    unsigned h = batch_key(cell, mat, oset, scg, region) & (unsigned)(g_slot_cap - 1);
     int probes;
     for (probes = 0; probes < g_slot_cap; probes++, h = (h + 1) & (unsigned)(g_slot_cap - 1)) {
         int index = g_batch_slots[h];
@@ -115,7 +120,7 @@ static Batch *batch_for(int cell, int mat, int oset, int scg, int need) {
             break;
         }
         b = &g_batches[index];
-        if (batch_is(b, cell, mat, oset, scg)) {
+        if (batch_is(b, cell, mat, oset, scg, region)) {
             if (b->vcount + need <= 65535) {
                 return b;
             }
@@ -123,8 +128,10 @@ static Batch *batch_for(int cell, int mat, int oset, int scg, int need) {
                 return 0;
             }
             /* The hash may have been made again: find the key's slot there. */
-            h = batch_key(cell, mat, oset, scg) & (unsigned)(g_slot_cap - 1);
-            while (g_batch_slots[h] >= 0 && !batch_is(&g_batches[g_batch_slots[h]], cell, mat, oset, scg)) h = (h + 1) & (unsigned)(g_slot_cap - 1);
+            h = batch_key(cell, mat, oset, scg, region) & (unsigned)(g_slot_cap - 1);
+            while (g_batch_slots[h] >= 0 && !batch_is(&g_batches[g_batch_slots[h]], cell, mat, oset, scg, region)) {
+                h = (h + 1) & (unsigned)(g_slot_cap - 1);
+            }
             g_batch_slots[h] = g_batch_count;
             goto fresh;
         }
@@ -132,7 +139,7 @@ static Batch *batch_for(int cell, int mat, int oset, int scg, int need) {
     if (!batch_room()) {
         return 0;
     }
-    h = batch_key(cell, mat, oset, scg) & (unsigned)(g_slot_cap - 1);
+    h = batch_key(cell, mat, oset, scg, region) & (unsigned)(g_slot_cap - 1);
     while (g_batch_slots[h] >= 0) h = (h + 1) & (unsigned)(g_slot_cap - 1);
     g_batch_slots[h] = g_batch_count;
 fresh:
@@ -144,6 +151,7 @@ fresh:
         b->sky_own = b->sky_under = -1;
         b->oset = oset;
         b->scg = scg;
+        b->region = region;
         b->lo[0] = b->lo[1] = b->lo[2] = 1e30f;
         b->hi[0] = b->hi[1] = b->hi[2] = -1e30f;
         return b;
@@ -370,7 +378,9 @@ int lots_give_up(size_t need) {
     return 1;
 }
 
-static void batch_append(Batch *b, const GmtPrim *prim, const float *off) {
+/* A primitive of mesh appended to its lot (off, or 0, subtracted from its positions), with a moving material's motion
+   pairs (track_motion.h). */
+static void batch_append(Batch *b, const GmtPrim *prim, const float *off, const GmtMesh *mesh) {
     const RMat *r = &g_mats[b->mat].r;
     size_t stride = (size_t)rvert_stride(r);
     int i;
@@ -406,6 +416,7 @@ static void batch_append(Batch *b, const GmtPrim *prim, const float *off) {
         b->icap = cap;
     }
     rvert_write(prim, r, off, b->data + (size_t)base * stride);
+    if (r->motion) motion_write(r, prim, mesh, b->data + (size_t)base * stride);
     for (i = 0; i < prim->vcount; i++) {
         const float *v = prim->verts + (size_t)i * 8;
         int k;
@@ -511,6 +522,15 @@ void grid_free(TriGrid *g) {
     memset(g, 0, sizeof(*g));
 }
 
+int face_steep(const float *a, const float *b, const float *c) {
+    float e1[3] = {b[0] - a[0], b[1] - a[1], b[2] - a[2]};
+    float e2[3] = {c[0] - a[0], c[1] - a[1], c[2] - a[2]};
+    float n[3] = {e1[1] * e2[2] - e1[2] * e2[1], e1[2] * e2[0] - e1[0] * e2[2], e1[0] * e2[1] - e1[1] * e2[0]};
+    float len = sqrtf(n[0] * n[0] + n[1] * n[1] + n[2] * n[2]);
+    if (len < 1e-9f) return -1;
+    return fabsf(n[1]) / len < GROUND_MIN_NY;
+}
+
 /* Ground faces go to the HAT grid; steep ones and plain collision meshes are walls; triggers keep their bit. Every
    triangle of a CollTarget mesh, the ground ones included, is marked for the player's collision pass (track_feelers). */
 static void tri_append_one(const GmtPrim *prim, int i0, int i1, int i2, int flags) {
@@ -518,17 +538,12 @@ static void tri_append_one(const GmtPrim *prim, int i0, int i1, int i2, int flag
     const float *a = prim->verts + (size_t)i0 * 8;
     const float *b = prim->verts + (size_t)i1 * 8;
     const float *c = prim->verts + (size_t)i2 * 8;
-    float e1[3] = {b[0] - a[0], b[1] - a[1], b[2] - a[2]};
-    float e2[3] = {c[0] - a[0], c[1] - a[1], c[2] - a[2]};
-    float n[3] = {e1[1] * e2[2] - e1[2] * e2[1], e1[2] * e2[0] - e1[0] * e2[2], e1[0] * e2[1] - e1[1] * e2[0]};
-    float len = sqrtf(n[0] * n[0] + n[1] * n[1] + n[2] * n[2]);
-    int steep;
-    if (len < 1e-9f) return;
+    int steep = face_steep(a, b, c);
+    if (steep < 0) return;
     if (g_cur_trigger) {
         grid_add(&g_trig, a, b, c, (uint8_t)g_cur_trigger, 0);
         return;
     }
-    steep = fabsf(n[1]) / len < GROUND_MIN_NY;
     if ((flags & MESH_HAT) && !steep) {
         /* The ground itself is g_hat; this grid keeps what the collision pass tests. */
         if (flags & MESH_COLL) grid_add(&g_ground, a, b, c, ter, 1);
@@ -595,17 +610,23 @@ void hat_dump(const HatCheck *chk, const float *dry, const float *sink) {
 }
 
 void grid_build(TriGrid *g) {
-    float x0 = 1e30f, z0 = 1e30f, x1 = -1e30f, z1 = -1e30f;
-    int *fill;
-    int i, pass;
-    if (!g->count) {
-        return;
-    }
     /* The tables are game geometry too (mem_must): without the cells the grid answers nothing (counted, the load
        fails); without the boxes it answers the same, slower. */
+    int r = grid_cells(g, mem_must);
+    if (r & GRID_SLOW) g_cc.grids_slow++;
+    if (r & GRID_FAILED) g_cc.grids_failed++;
+}
+
+int grid_cells(TriGrid *g, void *(*get)(size_t bytes, const char *what)) {
+    float x0 = 1e30f, z0 = 1e30f, x1 = -1e30f, z1 = -1e30f;
+    int *fill;
+    int i, pass, r = 0;
+    if (!g->count) {
+        return 0;
+    }
     free(g->box);
-    g->box = mem_must((size_t)g->count * 6 * sizeof(float), "the boxes of a collision grid");
-    if (!g->box) g_cc.grids_slow++;
+    g->box = get((size_t)g->count * 6 * sizeof(float), "the boxes of a collision grid");
+    if (!g->box) r |= GRID_SLOW;
     for (i = 0; g->box && i < g->count; i++) {
         const float *t = g->tri + (size_t)i * 9;
         float *b = g->box + (size_t)i * 6;
@@ -630,14 +651,13 @@ void grid_build(TriGrid *g) {
     g->h = (int)((z1 - z0) / HAT_CELL) + 1;
     if (g->w > 2048) g->w = 2048;
     if (g->h > 2048) g->h = 2048;
-    g->start = mem_must(((size_t)g->w * g->h + 1) * sizeof(int), "the cells of a collision grid");
-    fill = mem_must(((size_t)g->w * g->h + 1) * sizeof(int), "the cells of a collision grid");
+    g->start = get(((size_t)g->w * g->h + 1) * sizeof(int), "the cells of a collision grid");
+    fill = get(((size_t)g->w * g->h + 1) * sizeof(int), "the cells of a collision grid");
     if (!g->start || !fill) {
         free(fill);
         free(g->start);
         g->start = 0;
-        g_cc.grids_failed++;
-        return;
+        return r | GRID_FAILED;
     }
     memset(g->start, 0, ((size_t)g->w * g->h + 1) * sizeof(int));
     memset(fill, 0, ((size_t)g->w * g->h + 1) * sizeof(int));
@@ -667,13 +687,12 @@ void grid_build(TriGrid *g) {
             for (c = 0; c < g->w * g->h; c++) {
                 g->start[c + 1] += g->start[c];
             }
-            g->items = mem_must((size_t)(g->start[g->w * g->h] + 1) * sizeof(int), "the cells of a collision grid");
+            g->items = get((size_t)(g->start[g->w * g->h] + 1) * sizeof(int), "the cells of a collision grid");
             if (!g->items) {
                 free(fill);
                 free(g->start);
                 g->start = 0;
-                g_cc.grids_failed++;
-                return;
+                return r | GRID_FAILED;
             }
         }
     }
@@ -682,8 +701,8 @@ void grid_build(TriGrid *g) {
     g->kbox = 0;
     if (g->box) {
         int n = g->start[g->w * g->h], k;
-        g->kbox = mem_must((size_t)(n + 1) * 6 * sizeof(int32_t), "the boxes of a collision grid");
-        if (!g->kbox) g_cc.grids_slow++;
+        g->kbox = get((size_t)(n + 1) * 6 * sizeof(int32_t), "the boxes of a collision grid");
+        if (!g->kbox) r |= GRID_SLOW;
         for (k = 0; g->kbox && k < n; k++) {
             const float *bx = g->box + (size_t)g->items[k] * 6;
             int32_t *q = g->kbox + (size_t)k * 6;
@@ -691,6 +710,7 @@ void grid_build(TriGrid *g) {
             for (a = 0; a < 6; a++) q[a] = fkey(bx[a]);
         }
     }
+    return r;
 }
 
 /* The fixed blot of a shadow (the 5th value of its key): the file, clamped, read once. 0 without one. */
@@ -790,6 +810,10 @@ static void caster_add(const GmtMesh *mesh, const MeshReq *req, const int *mat_i
     spec.blot = blot_texture(req->blot);
     if (shadows_add_track(g_tcast_n, tc->moving, &spec, c, r) >= 0) {
         g_tcast_n++;
+        for (i = first; i < g_cdraw_n; i++) {
+            scene_cache_add(g_cdraw[i].vbo, GFX_VERTICES);
+            scene_cache_add(g_cdraw[i].ibo, GFX_INDICES);
+        }
     } else {
         for (i = first; i < g_cdraw_n; i++) {
             gfx_buf_free(&g_cdraw[i].vbo);
@@ -803,19 +827,56 @@ static void caster_add(const GmtMesh *mesh, const MeshReq *req, const int *mat_i
    goes to objects.c, recentred on its centre of gravity, and is drawn at the object's pose; a ROTATE instance's is drawn
    turning about its GMT's origin; any other moveable mesh is drawn where it is, with no collision. */
 /* The set of omni lights of a mesh of the fixed scene (spec_eclairage 2): 1 + its index, 0 when no light can reach it. */
+/* The sets of six candidates or fewer outside a group, by their candidates (open addressing; 0 empty, else 1 + the
+   set): the load's, freed with the sets. */
+static int *g_oset_slot, g_oset_slot_cap, g_oset_slot_n;
+/* oset_for's candidates, kept from mesh to mesh during the load */
+static int *g_oset_found, g_oset_found_cap;
+
+static unsigned cand_hash(const int *cand, int n) {
+    unsigned h = 2166136261u;
+    int i;
+    for (i = 0; i < n; i++) h = (h ^ (unsigned)cand[i]) * 16777619u;
+    return h ^ (unsigned)n;
+}
+
+/* The slot of a set with these candidates (six or fewer, outside a group): its own when found, else the empty slot
+   it would take; -1 when the table cannot grow. */
+static int oset_slot(const int *cand, int n) {
+    unsigned h;
+    if (g_oset_slot_n * 2 >= g_oset_slot_cap) {
+        int cap = g_oset_slot_cap ? g_oset_slot_cap * 2 : 1024, *grown = calloc((size_t)cap, sizeof(int)), k;
+        if (!grown) return -1;
+        for (k = 0; k < g_oset_slot_cap; k++) {
+            int s = g_oset_slot[k];
+            if (!s) continue;
+            h = cand_hash(g_oset_cand + g_oset[s - 1].cand, g_oset[s - 1].n) & (unsigned)(cap - 1);
+            while (grown[h]) h = (h + 1) & (unsigned)(cap - 1);
+            grown[h] = s;
+        }
+        free(g_oset_slot);
+        g_oset_slot = grown;
+        g_oset_slot_cap = cap;
+    }
+    for (h = cand_hash(cand, n) & (unsigned)(g_oset_slot_cap - 1);; h = (h + 1) & (unsigned)(g_oset_slot_cap - 1)) {
+        const OSet *x;
+        if (!g_oset_slot[h]) return (int)h;
+        x = &g_oset[g_oset_slot[h] - 1];
+        if (x->n == n && memcmp(g_oset_cand + x->cand, cand, (size_t)n * sizeof(int)) == 0) return (int)h;
+    }
+}
+
 static int oset_for(const GmtMesh *mesh, const MeshReq *req, int lod, const float lod_c[3]) {
-    short cand[512];
     float c[3] = {mesh->sphere[0], mesh->sphere[1], mesh->sphere[2]}, r = mesh->sphere[3];
-    int n = omni_candidates(c, r, cand, 512), i, group = req->inst_meshes > 1 && req->inst >= 0 && req->inst < g_group_n ? req->inst : -1;
+    int n = omni_candidates(c, r, &g_oset_found, &g_oset_found_cap), slot = -1;
+    int group = req->inst_meshes > 1 && req->inst >= 0 && req->inst < g_group_n ? req->inst : -1;
+    const int *cand = g_oset_found;
     OSet *o;
     if (n <= 0) return 0;
-    if (n > 512) n = 512;
     if (group < 0 && n <= OMNI_LIST) {
-        /* Six or fewer: the same candidates, the same list whatever the centre. */
-        for (i = 0; i < g_oset_n; i++) {
-            const OSet *x = &g_oset[i];
-            if (x->group < 0 && x->n == n && memcmp(g_oset_cand + x->cand, cand, (size_t)n * sizeof(short)) == 0) return i + 1;
-        }
+        /* Six or fewer: the same candidates, the same list whatever the centre (the first set made with them). */
+        slot = oset_slot(cand, n);
+        if (slot >= 0 && g_oset_slot[slot]) return g_oset_slot[slot];
     }
     if (g_oset_n >= g_oset_cap) {
         int cap = g_oset_cap ? g_oset_cap * 2 : 256;
@@ -826,7 +887,7 @@ static int oset_for(const GmtMesh *mesh, const MeshReq *req, int lod, const floa
     }
     if (g_oset_cand_n + n > g_oset_cand_cap) {
         int cap = (g_oset_cand_cap ? g_oset_cand_cap * 2 : 4096) + n;
-        short *grown = realloc(g_oset_cand, (size_t)cap * sizeof(short));
+        int *grown = realloc(g_oset_cand, (size_t)cap * sizeof(int));
         if (!grown) return 0;
         g_oset_cand = grown;
         g_oset_cand_cap = cap;
@@ -835,7 +896,7 @@ static int oset_for(const GmtMesh *mesh, const MeshReq *req, int lod, const floa
     memset(o, 0, sizeof(*o));
     o->cand = g_oset_cand_n;
     o->n = n;
-    memcpy(g_oset_cand + g_oset_cand_n, cand, (size_t)n * sizeof(short));
+    memcpy(g_oset_cand + g_oset_cand_n, cand, (size_t)n * sizeof(int));
     g_oset_cand_n += n;
     memcpy(o->c, c, sizeof(c));
     o->r = r;
@@ -856,6 +917,10 @@ static int oset_for(const GmtMesh *mesh, const MeshReq *req, int lod, const floa
         int *at = &g_group_first[group];
         while (*at >= 0) at = &g_oset[*at].next;
         *at = g_oset_n;
+    }
+    if (slot >= 0) {
+        g_oset_slot[slot] = g_oset_n + 1;
+        g_oset_slot_n++;
     }
     return ++g_oset_n;
 }
@@ -899,6 +964,10 @@ const OmniList *oset_lights(int s) {
 void oset_free(void) {
     free(g_oset);
     free(g_oset_cand);
+    free(g_oset_slot);
+    free(g_oset_found);
+    g_oset_slot = g_oset_found = 0;
+    g_oset_slot_cap = g_oset_slot_n = g_oset_found_cap = 0;
     free(g_group_first);
     free(g_group_pick);
     free(g_group_view);
@@ -1045,7 +1114,7 @@ static void adopt_dyn_mesh(const GmtMesh *mesh, const MeshReq *req, Dyn *d, int 
 }
 
 /* The centre of the box of a mesh with a LOD range. */
-static void lod_centre(const GmtMesh *mesh, float lod_c[3]) {
+void lod_centre(const GmtMesh *mesh, float lod_c[3]) {
     int i;
     float lo[3] = {1e30f, 1e30f, 1e30f}, hi[3] = {-1e30f, -1e30f, -1e30f};
     for (i = 0; i < mesh->prim_count; i++) {
@@ -1187,7 +1256,8 @@ static void adopt_prim(const Adoption *a, int i) {
     else if (score) cell = -(1 << 27) - a->req_index * 64 - prim->material;
     /* Once for each way the mesh is drawn: the ordinary list, each group that has its instance (spec_scene_reflets 6). */
     for (pi = 0; pi < a->npath; pi++) {
-        b = batch_for(a->path[pi] < 0 ? -(1 << 28) - a->req_index : cell, mat, a->dyn >= 0 ? 0 : a->oset, a->path[pi], prim->vcount);
+        b = batch_for(a->path[pi] < 0 ? -(1 << 28) - a->req_index : cell, mat, a->dyn >= 0 ? 0 : a->oset, a->path[pi],
+                      a->req->region, prim->vcount);
         if (!b) continue;
         if (a->path[pi] < 0) {
             int k;
@@ -1205,7 +1275,7 @@ static void adopt_prim(const Adoption *a, int i) {
             b->sky_own = a->req->sky_own;
             b->sky_under = a->req->sky_under;
             if (a->cloud) sky_adopt_batch(b, a->req, prim == &a->mesh->prims[0] ? v0 : -1, a->mesh->materials[prim->material].name);
-            batch_append(b, prim, a->off);
+            batch_append(b, prim, a->off, a->mesh);
             if (a->recv_mesh >= 0 && b->icount > before) {
                 /* The stretch of the lot this primitive is: what a beam draws again when the mesh receives it. */
                 if (g_recv_range_n >= g_recv_range_cap) {
@@ -1302,7 +1372,8 @@ void adopt(GmtMesh *mesh, const MeshReq *req, int req_index) {
     if (!mat_ids) return;
     g_cur_mats = mesh->material_count;
     for (i = 0; i < mesh->material_count; i++) {
-        mat_ids[i] = shadow_only && !req->shadow.texture && !g_cur_trigger ? -1 : mat_for(&mesh->materials[i]);
+        int unmade = shadow_only && !req->shadow.texture && !g_cur_trigger;
+        mat_ids[i] = unmade ? -1 : mat_for(&mesh->materials[i], req->depth_push);
         /* Every material of the scene gets its block (spec_circuits 3.3); triangles keep their material's. */
         g_cur_ter[i] = terrain_for(mesh->materials[i].name);
     }
@@ -1382,8 +1453,8 @@ static void merge_small(void) {
         unsigned h;
         int probes;
         /* A lot lit by its own set of omni lights stays apart (its list is its own, spec_eclairage 2). */
-        if (g_mats[b->mat].r.sky || b->lod || b->pit || b->tex || b->pitbox || b->oset || b->scg || b->cell < 0 || !opaque(b) || !b->icount ||
-            b->vcount >= MERGE_SMALL) {
+        if (g_mats[b->mat].r.sky || b->lod || b->pit || b->tex || b->pitbox || b->oset || b->scg || b->region ||
+            b->cell < 0 || !opaque(b) || !b->icount || b->vcount >= MERGE_SMALL) {
             continue;
         }
         block = merge_block(b->cell);
@@ -1457,6 +1528,265 @@ static void merge_small(void) {
     }
     free(recv_to);
     free(recv_add);
+}
+
+/* ~Merge LOD Lots (port.h; PORTING "Large scenes: regions, shared meshes, scaled instances and height grids"): a mesh
+   with a LOD range keeps lots of its own (its LOD is its own), so a scene of many small placed models has as many lots
+   a frame to test and join. Here the lots of such meshes that share a cell (their LOD centre's), a LOD range, a
+   material and VisGroups become one lot; each mesh's stretch of it stays a member with its own LOD centre, so that
+   what is drawn is the same: a lot whose members' centres all lie within (or all beyond) the range is drawn whole (or
+   not at all), one straddling it has each member tested as its mesh was (visible_sides, LOT_SPLIT). Only opaque and
+   alpha-tested lots (the depth test makes their order moot) of the ordinary list, with no lamp, map, group, omni set,
+   receiver or pit of their own. */
+LotMember *g_member;
+int g_member_count;
+
+static int lod_lot_mergeable(const Batch *b) {
+    int cls;
+    if (!b->lod || !b->icount || b->given_up || b->recv || b->dyn || b->pit || b->tex || b->pitbox || b->oset || b->scg)
+        return 0;
+    if (b->cloud || b->glow || b->anim || b->score || b->sig_n || b->gsign || b->livery || b->sky_follow || b->sky_dome)
+        return 0;
+    cls = order_class(b);
+    return cls == ORD_OPAQUE || cls == ORD_TESTED;
+}
+
+static unsigned float_bits(float f) {
+    unsigned u;
+    memcpy(&u, &f, sizeof(u));
+    return u;
+}
+
+static unsigned lod_lot_key(int cell, const Batch *b) {
+    return batch_hash(cell, b->mat) ^ float_bits(b->lod_in2) * 2246822519u ^ float_bits(b->lod_out2) * 3266489917u ^
+           b->vis * 668265263u ^ (unsigned)b->region * 374761393u;
+}
+
+/* merge_lod_lots' tables, one entry a lot (lod_lot_groups). */
+typedef struct LodGroups {
+    int *group, *next, *tail, *cell, *count, *verts, *idx;
+} LodGroups;
+
+static int lod_lot_same(const Batch *a, int cell_a, const Batch *b, int cell_b) {
+    return cell_a == cell_b && a->mat == b->mat && a->lod_in2 == b->lod_in2 && a->lod_out2 == b->lod_out2 &&
+           a->vis == b->vis && a->region == b->region;
+}
+
+/* The groups: group[i] the lot that lot i joins (itself for the first of a group), -1 for a lot that stays apart;
+   next[i] the group's following lot (-1 at its end); a group is closed at 65,535 vertices (16-bit indices) and the
+   next lot of its key opens another. count[g], verts[g] and idx[g]: a group's lots, vertices and indices. */
+static void lod_lot_groups(LodGroups *g) {
+    int i;
+    for (i = 0; i < g_slot_cap; i++) g_batch_slots[i] = -1;
+    for (i = 0; i < g_batch_count; i++) {
+        const Batch *b = &g_batches[i];
+        unsigned h;
+        g->group[i] = g->next[i] = -1;
+        g->count[i] = 0;
+        if (!lod_lot_mergeable(b)) continue;
+        g->cell[i] = cell_of(b->lod_c[0], b->lod_c[2]);
+        for (h = lod_lot_key(g->cell[i], b) & (unsigned)(g_slot_cap - 1);; h = (h + 1) & (unsigned)(g_slot_cap - 1)) {
+            int into = g_batch_slots[h];
+            if (into >= 0 && !lod_lot_same(&g_batches[into], g->cell[into], b, g->cell[i])) continue;
+            if (into < 0 || g->verts[into] + b->vcount > 65535) {
+                g_batch_slots[h] = into = i;
+                g->verts[i] = g->idx[i] = 0;
+            } else {
+                g->next[g->tail[into]] = i;
+            }
+            g->group[i] = into;
+            g->tail[into] = i;
+            g->count[into]++;
+            g->verts[into] += b->vcount;
+            g->idx[into] += b->icount;
+            break;
+        }
+    }
+}
+
+/* Lot b's vertices and indices after those of `into`, as one more member of it. */
+static void lod_lot_join(Batch *into, Batch *b) {
+    size_t stride = (size_t)rvert_stride(&g_mats[b->mat].r);
+    LotMember *m = &g_member[into->mem + into->mem_n++];
+    int k;
+    memcpy(m->c, b->lod_c, sizeof(m->c));
+    for (k = 0; k < 3; k++) {
+        m->box.c[k] = (b->lo[k] + b->hi[k]) * 0.5f;
+        m->box.e[k] = (b->hi[k] - b->lo[k]) * 0.5f;
+    }
+    m->first = into->icount;
+    m->count = b->icount;
+    if (b == into) return;
+    memcpy(into->data + (size_t)into->vcount * stride, b->data, (size_t)b->vcount * stride);
+    for (k = 0; k < b->icount; k++) into->idx[into->icount + k] = (uint16_t)(b->idx[k] + into->vcount);
+    for (k = 0; k < 3; k++) {
+        if (b->lo[k] < into->lo[k]) into->lo[k] = b->lo[k];
+        if (b->hi[k] > into->hi[k]) into->hi[k] = b->hi[k];
+    }
+    into->vcount += b->vcount;
+    into->icount += b->icount;
+    lot_free_sized(b->data, (size_t)b->vcap * stride);
+    lot_free_sized(b->idx, (size_t)b->icap * sizeof(uint16_t));
+    b->data = 0;
+    b->idx = 0;
+    b->vcount = b->icount = 0;
+}
+
+/* Room in the group's first lot for all its members' vertices and indices; 0 when the heap has none (the group's lots
+   then stay apart). */
+static int lod_lot_room(Batch *into, int verts, int idx) {
+    size_t stride = (size_t)rvert_stride(&g_mats[into->mat].r), two = sizeof(uint16_t);
+    if (verts > into->vcap) {
+        uint8_t *grown = lot_realloc(into->data, (size_t)into->vcap * stride, (size_t)into->vcount * stride,
+                                     (size_t)verts * stride);
+        if (!grown) return 0;
+        into->data = grown;
+        into->vcap = verts;
+    }
+    if (idx > into->icap) {
+        uint16_t *grown = lot_realloc(into->idx, (size_t)into->icap * two, (size_t)into->icount * two,
+                                      (size_t)idx * two);
+        if (!grown) return 0;
+        into->idx = grown;
+        into->icap = idx;
+    }
+    return 1;
+}
+
+/* A group's lots joined into its first, one group after the other (the heap holds one group's room at a time), and
+   the members' centres' box that visible_sides tests first; 0 when the heap had no room (the lots stay apart). */
+static int lod_group_join(Batch *into, const LodGroups *g, int first, int *member_at) {
+    float lo[3] = {1e30f, 1e30f, 1e30f}, hi[3] = {-1e30f, -1e30f, -1e30f};
+    int j, m, a;
+    if (!lod_lot_room(into, g->verts[first], g->idx[first])) return 0;
+    into->mem = *member_at;
+    into->mem_n = 0;
+    *member_at += g->count[first];
+    for (j = first; j >= 0; j = g->next[j]) lod_lot_join(into, &g_batches[j]);
+    for (m = 0; m < into->mem_n; m++) {
+        for (a = 0; a < 3; a++) {
+            if (g_member[into->mem + m].c[a] < lo[a]) lo[a] = g_member[into->mem + m].c[a];
+            if (g_member[into->mem + m].c[a] > hi[a]) hi[a] = g_member[into->mem + m].c[a];
+        }
+    }
+    for (a = 0; a < 3; a++) {
+        into->lod_c[a] = 0.5f * (lo[a] + hi[a]);
+        into->lod_e[a] = 0.5f * (hi[a] - lo[a]);
+    }
+    return 1;
+}
+
+/* Why a lot of the draw order stays a lot of its own after merge_lod_lots, the first reason of each (the log's "track
+   lots apart" line: what a scene's maker can change to have fewer lots a frame). */
+enum {
+    APART_NO_LOD, APART_ALONE, APART_ALONE_BY_RANGE, APART_BLENDED, APART_LIGHTS, APART_MAP, APART_GROUP,
+    APART_RECEIVER, APART_OTHER, APART_KINDS
+};
+
+static int lod_lot_apart_reason(const Batch *b) {
+    if (!b->lod) return APART_NO_LOD;
+    if (b->recv) return APART_RECEIVER;
+    if (b->oset || b->glow) return APART_LIGHTS;
+    if (b->tex || b->anim || b->score || b->sig_n || b->gsign || b->livery) return APART_MAP;
+    if (b->scg) return APART_GROUP;
+    if (lod_lot_mergeable(b)) return APART_ALONE;
+    if (!b->given_up && !b->pit && !b->pitbox && !b->cloud && !b->sky_dome) return APART_BLENDED;
+    return APART_OTHER;
+}
+
+/* The lots of the draw order that merge_lod_lots left apart, counted by reason; an alone lot whose cell, material and
+   VisGroups another alone lot shares (a partner but for the LOD range) counted apart. */
+static void lod_lots_apart_log(const LodGroups *g) {
+    int n[APART_KINDS] = {0}, i, cap = 16, total = 0;
+    unsigned *slot;
+    char line[400];
+    while (cap < 2 * g_batch_count) cap *= 2;
+    slot = calloc((size_t)cap, sizeof(unsigned));
+    for (i = 0; i < g_batch_count; i++) {
+        const Batch *b = &g_batches[i];
+        int why;
+        if (!b->icount || b->dyn || b->sky_follow || (g->group[i] == i && g->count[i] > 1 && b->mem_n)) continue;
+        why = lod_lot_apart_reason(b);
+        if (why == APART_ALONE && slot) {
+            unsigned key = (unsigned)g->cell[i] * 2654435761u ^ (unsigned)b->mat * 40503u ^ b->vis * 668265263u;
+            unsigned h = key & (unsigned)(cap - 1), mark = key | 1u;
+            while (slot[h] && slot[h] != mark) h = (h + 1) & (unsigned)(cap - 1);
+            if (slot[h]) why = APART_ALONE_BY_RANGE;
+            slot[h] = mark;
+        }
+        n[why]++;
+        total++;
+    }
+    free(slot);
+    snprintf(line, sizeof(line),
+             "track lots apart: %d (without a LOD range %d, alone in their cell and material %d, alone by their LOD "
+             "range %d, blended or sky %d, lit by lamps %d, with a map of their own %d, in a group %d, shadow "
+             "receivers %d, other %d)",
+             total, n[APART_NO_LOD], n[APART_ALONE], n[APART_ALONE_BY_RANGE], n[APART_BLENDED], n[APART_LIGHTS],
+             n[APART_MAP], n[APART_GROUP], n[APART_RECEIVER], n[APART_OTHER]);
+    glview_log(line);
+}
+
+static void merge_lod_lots(void) {
+    LodGroups g;
+    int *all = malloc((size_t)(g_batch_count + 1) * 7 * sizeof(int)), i, k = 0, lots = 0, made = 0;
+    char line[200];
+    if (!all) return;
+    g.group = all;
+    g.next = g.group + g_batch_count + 1;
+    g.tail = g.next + g_batch_count + 1;
+    g.cell = g.tail + g_batch_count + 1;
+    g.count = g.cell + g_batch_count + 1;
+    g.verts = g.count + g_batch_count + 1;
+    g.idx = g.verts + g_batch_count + 1;
+    lod_lot_groups(&g);
+    for (i = 0; i < g_batch_count; i++) {
+        if (g.group[i] == i && g.count[i] > 1) g_member_count += g.count[i];
+    }
+    g_member = g_member_count ? malloc((size_t)g_member_count * sizeof(LotMember)) : 0;
+    if (!g_member) g_member_count = 0;
+    for (i = 0; g_member && i < g_batch_count; i++) {
+        if (g.group[i] != i || g.count[i] < 2 || !lod_group_join(&g_batches[i], &g, i, &k)) continue;
+        lots += g.count[i];
+        made++;
+    }
+    lod_lots_apart_log(&g);
+    free(all);
+    snprintf(line, sizeof(line),
+             "track LOD lots: %d lots of meshes with a LOD range made %d (~Merge LOD Lots), %d members", lots, made, k);
+    glview_log(line);
+}
+
+int *g_sig_lot, g_sig_lot_n, *g_lamp_lot, g_lamp_lot_n;
+
+static int lamp_lot(const Batch *b) {
+    return b->anim && g_banim[b->anim - 1].lamp;
+}
+
+/* The lists of the lots each frame visits by themselves (track_internal.h). */
+void frame_lots_make(void) {
+    int i, sig = 0, lamp = 0;
+    for (i = 0; i < g_batch_count; i++) {
+        sig += g_batches[i].sig_n != 0;
+        lamp += lamp_lot(&g_batches[i]);
+    }
+    g_sig_lot = sig ? xmalloc((size_t)sig * sizeof(int)) : 0;
+    g_lamp_lot = lamp ? xmalloc((size_t)lamp * sizeof(int)) : 0;
+    g_sig_lot_n = g_lamp_lot_n = 0;
+    for (i = 0; i < g_batch_count; i++) {
+        if (g_batches[i].sig_n) g_sig_lot[g_sig_lot_n++] = i;
+        if (lamp_lot(&g_batches[i])) g_lamp_lot[g_lamp_lot_n++] = i;
+    }
+}
+
+/* What merge_lod_lots and frame_lots_make made, freed at the track's unload. */
+void merged_lots_free(void) {
+    free(g_member);
+    free(g_sig_lot);
+    free(g_lamp_lot);
+    g_member = 0;
+    g_sig_lot = g_lamp_lot = 0;
+    g_member_count = g_sig_lot_n = g_lamp_lot_n = 0;
 }
 
 int order_class(const Batch *b) {
@@ -1628,6 +1958,8 @@ static size_t pack_chunks(void) {
             if (n) n = gfx_buf_data(g_chunk_ibo[c], GFX_INDICES, (size_t)isum * sizeof(uint16_t), g_lot_idx + start, 0, "track chunk indices");
             if (n) {
                 glview_check_indices(g_lot_idx + start, isum, vsum);
+                scene_cache_add(g_chunk_vbo[c], GFX_VERTICES);
+                scene_cache_add(g_chunk_ibo[c], GFX_INDICES);
             } else {
                 /* No GPU memory left: the chunk's lots are not drawn (draw_range skips a chunk without buffers). */
                 gfx_buf_free(&g_chunk_vbo[c]);
@@ -1648,8 +1980,8 @@ static size_t pack_chunks(void) {
     }
     if (!g_run_ibo) g_run_ibo = gfx_buf_new();
     g_run_frame = ~0u;
-    /* A material's visible stretches: at most every batch whole or every piece of every batch. */
-    g_vis = xmalloc((size_t)(total + g_piece_count + 1) * sizeof(Range));
+    /* A material's visible stretches: at most every batch whole or every piece or member of every batch. */
+    g_vis = xmalloc((size_t)(total + g_piece_count + g_member_count + 1) * sizeof(Range));
     {
         char line[160];
         snprintf(line, sizeof(line), "track pieces: %d of %d indices each for the batches of %d indices and more (%u KiB)",
@@ -1678,10 +2010,12 @@ static void recv_ranges_by_lot(void) {
 }
 
 void upload_batches(void) {
-    int i, k;
+    int i, k, sky;
     size_t bytes = 0;
     int nomerge = (glview_compat_flags() & GLVIEW_TEST_NOMERGE) != 0;
     if (!nomerge) merge_small();
+    if (!nomerge && port_on(PORT_MERGE_LOD_LOTS)) merge_lod_lots();
+    frame_lots_make();
     for (i = 0; i < g_batch_count; i++) {
         Batch *b = &g_batches[i];
         b->chunk = -1;
@@ -1699,6 +2033,7 @@ void upload_batches(void) {
     }
     build_order();
     recv_ranges_by_lot();
+    draw_cells_make();
     /* "nomerge" (vita3k.txt, tests): every lot keeps buffers of its own and is drawn alone. */
     if (nomerge) memset(&g_ck, 0, sizeof(g_ck));
     else bytes = pack_chunks();
@@ -1710,11 +2045,15 @@ void upload_batches(void) {
         g_ck.own++;
         b->vbo = gfx_buf_new();
         /* A batch the sky writes again keeps its vertices (spec_ciel 3.1, 4). */
-        k = gfx_buf_data(b->vbo, GFX_VERTICES, (size_t)b->vcount * stride, b->data, sky_keep(b, stride), "track lot vertices");
+        sky = sky_keep(b, stride);
+        k = gfx_buf_data(b->vbo, GFX_VERTICES, (size_t)b->vcount * stride, b->data, sky, "track lot vertices");
         b->ibo = gfx_buf_new();
         if (k) k = gfx_buf_data(b->ibo, GFX_INDICES, (size_t)b->icount * sizeof(uint16_t), b->idx, 0, "track lot indices");
         if (k) {
             glview_check_indices(b->idx, b->icount, b->vcount);
+            /* the vertices the sky writes again are not the load's: their copy stays with the graphics */
+            if (!sky) scene_cache_add(b->vbo, GFX_VERTICES);
+            scene_cache_add(b->ibo, GFX_INDICES);
         } else {
             /* No GPU memory left: the lot is not drawn (draw_batch skips a lot without buffers). */
             gfx_buf_free(&b->vbo);

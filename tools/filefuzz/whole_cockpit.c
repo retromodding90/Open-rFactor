@@ -6,6 +6,7 @@
 #include "../../game/cockpit.c"
 #include "../../game/cockpit_displays.c"
 #include "../../game/cockpit_raster.c"
+#include "../../game/cockpit_full.c"
 
 int ff_cockpit(const char *text) {
     cockpit_reset();

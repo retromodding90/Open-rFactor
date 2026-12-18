@@ -5,173 +5,13 @@
    missing marks the message bad and nothing of it is used. */
 #include "netproto.h"
 #include "byteorder.h"
+#include "netbytes.h"
 
 #include <math.h>
 #include <stddef.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-
-typedef struct Rd {
-    const uint8_t *p;
-    int n, at, bad;
-} Rd;
-
-typedef struct Wr {
-    uint8_t *p;
-    int cap, at, bad;
-} Wr;
-
-static const uint8_t *rd_take(Rd *r, int k) {
-    const uint8_t *q;
-    if (r->bad || k < 0 || r->n - r->at < k) {
-        r->bad = 1;
-        return 0;
-    }
-    q = r->p + r->at;
-    r->at += k;
-    return q;
-}
-
-static unsigned rd_u8(Rd *r) {
-    const uint8_t *q = rd_take(r, 1);
-    return q ? q[0] : 0;
-}
-
-static unsigned rd_u16(Rd *r) {
-    const uint8_t *q = rd_take(r, 2);
-    return q ? (unsigned)q[0] | (unsigned)q[1] << 8 : 0;
-}
-
-static uint32_t rd_u32(Rd *r) {
-    const uint8_t *q = rd_take(r, 4);
-    return q ? (uint32_t)q[0] | (uint32_t)q[1] << 8 | (uint32_t)q[2] << 16 | (uint32_t)q[3] << 24 : 0;
-}
-
-static double rd_f64(Rd *r, double lo, double hi) {
-    const uint8_t *q = rd_take(r, 8);
-    uint64_t u = 0;
-    double v;
-    int i;
-    if (!q) return 0;
-    for (i = 7; i >= 0; i--) u = u << 8 | q[i];
-    memcpy(&v, &u, 8);
-    if (!isfinite(v) || v < lo || v > hi) {
-        r->bad = 1;
-        return 0;
-    }
-    return v;
-}
-
-static float rd_f32(Rd *r, float lo, float hi) {
-    uint32_t u = rd_u32(r);
-    float v;
-    memcpy(&v, &u, 4);
-    if (r->bad || !isfinite(v) || v < lo || v > hi) {
-        r->bad = 1;
-        return 0;
-    }
-    return v;
-}
-
-static unsigned rd_range(Rd *r, unsigned v, unsigned lo, unsigned hi) {
-    if (v < lo || v > hi) r->bad = 1;
-    return v;
-}
-
-static void rd_bytes(Rd *r, void *out, int k) {
-    const uint8_t *q = rd_take(r, k);
-    if (q) memcpy(out, q, (size_t)k);
-    else memset(out, 0, (size_t)k);
-}
-
-/* A text: its length on a byte, at most max, then its bytes; no control character. out holds max + 1. */
-static void rd_text(Rd *r, char *out, int max) {
-    int k = (int)rd_u8(r), i;
-    const uint8_t *q;
-    out[0] = 0;
-    if (k > max) {
-        r->bad = 1;
-        return;
-    }
-    q = rd_take(r, k);
-    if (!q) return;
-    for (i = 0; i < k; i++) {
-        if (q[i] < 32 || q[i] == 127) {
-            r->bad = 1;
-            return;
-        }
-        out[i] = (char)q[i];
-    }
-    out[k] = 0;
-}
-
-static int rd_end(Rd *r) {
-    return !r->bad && r->at == r->n;
-}
-
-static uint8_t *wr_take(Wr *w, int k) {
-    uint8_t *q;
-    if (w->bad || w->cap - w->at < k) {
-        w->bad = 1;
-        return 0;
-    }
-    q = w->p + w->at;
-    w->at += k;
-    return q;
-}
-
-static void wr_u8(Wr *w, unsigned v) {
-    uint8_t *q = wr_take(w, 1);
-    if (q) q[0] = (uint8_t)v;
-}
-
-static void wr_u16(Wr *w, unsigned v) {
-    uint8_t *q = wr_take(w, 2);
-    if (q) q[0] = (uint8_t)v, q[1] = (uint8_t)(v >> 8);
-}
-
-static void wr_u32(Wr *w, uint32_t v) {
-    uint8_t *q = wr_take(w, 4);
-    if (q) q[0] = (uint8_t)v, q[1] = (uint8_t)(v >> 8), q[2] = (uint8_t)(v >> 16), q[3] = (uint8_t)(v >> 24);
-}
-
-static void wr_f64(Wr *w, double v) {
-    uint64_t u;
-    uint8_t *q = wr_take(w, 8);
-    int i;
-    memcpy(&u, &v, 8);
-    for (i = 0; q && i < 8; i++) q[i] = (uint8_t)(u >> (8 * i));
-}
-
-static void wr_f32(Wr *w, float v) {
-    uint32_t u;
-    memcpy(&u, &v, 4);
-    wr_u32(w, u);
-}
-
-static void wr_bytes(Wr *w, const void *in, int k) {
-    uint8_t *q = wr_take(w, k);
-    if (q) memcpy(q, in, (size_t)k);
-}
-
-/* A text as rd_text reads it: cut at max bytes; a control character is written as a space (never refused here: the
-   writer's own text, a name of the profile). */
-static void wr_text(Wr *w, const char *s, int max) {
-    int k = 0, i;
-    uint8_t *q;
-    while (s && s[k] && k < max) k++;
-    wr_u8(w, (unsigned)k);
-    q = wr_take(w, k);
-    for (i = 0; q && i < k; i++) {
-        uint8_t c = (uint8_t)s[i];
-        q[i] = c < 32 || c == 127 ? ' ' : c;
-    }
-}
-
-static int wr_end(Wr *w) {
-    return w->bad ? 0 : w->at;
-}
 
 int net_text_ok(const char *s, int max) {
     int i;
@@ -276,6 +116,13 @@ static void rd_si(Rd *r, NetServerInfo *o) {
     rd_bytes(r, o->sid, 8);
     o->public_port6 = (uint16_t)rd_u16(r);
     rd_bytes(r, o->key, 32);
+    o->ai_physics = (uint8_t)rd_range(r, rd_u8(r), 0, 1);
+    o->crews_forced = (uint8_t)rd_range(r, rd_u8(r), 0, 1);
+    for (k = 0; k < NET_CREW_PACKS && !r->bad; k++) {
+        rd_text(r, o->crew[k].name, NET_CREW_NAME_MAX);
+        rd_text(r, o->crew[k].version, NET_CREW_VERSION_MAX);
+        rd_bytes(r, o->crew[k].print, 32);
+    }
 }
 
 static void wr_si(Wr *w, const NetServerInfo *s) {
@@ -326,6 +173,13 @@ static void wr_si(Wr *w, const NetServerInfo *s) {
     wr_bytes(w, s->sid, 8);
     wr_u16(w, s->public_port6);
     wr_bytes(w, s->key, 32);
+    wr_u8(w, s->ai_physics);
+    wr_u8(w, s->crews_forced);
+    for (k = 0; k < NET_CREW_PACKS; k++) {
+        wr_text(w, s->crew[k].name, NET_CREW_NAME_MAX);
+        wr_text(w, s->crew[k].version, NET_CREW_VERSION_MAX);
+        wr_bytes(w, s->crew[k].print, 32);
+    }
 }
 
 /* ---- the messages ---- */
@@ -343,42 +197,46 @@ static void wr_si(Wr *w, const NetServerInfo *s) {
         return wr_end(&w); \
     }
 
+/* An address: its family (0 IPv4, 1 IPv6), its 4 or 16 bytes, its port. */
+static void rd_addr(Rd *r, uint8_t *v6, uint8_t ip[16], uint16_t *port) {
+    const uint8_t *a;
+    *v6 = (uint8_t)rd_range(r, rd_u8(r), 0, 1);
+    a = rd_take(r, *v6 ? 16 : 4);
+    if (a) memcpy(ip, a, *v6 ? 16 : 4);
+    *port = (uint16_t)rd_u16(r);
+}
+
+static void wr_addr(Wr *w, int v6, const uint8_t ip[16], uint16_t port) {
+    wr_u8(w, v6 ? 1 : 0);
+    wr_bytes(w, ip, v6 ? 16 : 4);
+    wr_u16(w, port);
+}
+
 READER(nat, NetNat)
-    int k;
     o->kind = (uint8_t)rd_range(&r, rd_u8(&r), 1, NET_NAT_KINDS);
     o->which = (uint8_t)rd_range(&r, rd_u8(&r), 0, 1);
+    o->again = (uint8_t)rd_range(&r, rd_u8(&r), 0, NET_NAT_KINDS);
+    if ((o->kind == NET_NAT_COOKIE) != (o->again != 0)) r.bad = 1;
     o->nonce = rd_u32(&r);
-    o->id = rd_u32(&r);
-    {
-        /* each address: its family (0 IPv4, 1 IPv6), then its 4 or 16 bytes */
-        const uint8_t *a, *b;
-        o->a_v6 = (uint8_t)rd_range(&r, rd_u8(&r), 0, 1);
-        a = rd_take(&r, o->a_v6 ? 16 : 4);
-        if (a) memcpy(o->a_ip, a, o->a_v6 ? 16 : 4);
-        o->b_v6 = (uint8_t)rd_range(&r, rd_u8(&r), 0, 1);
-        b = rd_take(&r, o->b_v6 ? 16 : 4);
-        if (b) memcpy(o->b_ip, b, o->b_v6 ? 16 : 4);
-    }
-    o->a_port = (uint16_t)rd_u16(&r);
-    o->b_port = (uint16_t)rd_u16(&r);
-    for (k = 0; k < 2; k++) o->port[k] = (uint16_t)rd_u16(&r);
-    if (o->kind == NET_NAT_REACH_ASK && (o->port[0] < 1025 || o->port[1] < 1025)) r.bad = 1;
-    /* a rendezvous names one address and its port */
+    rd_bytes(&r, o->cookie, 8);
+    rd_bytes(&r, o->sid, 8);
+    rd_bytes(&r, o->secret, 8);
+    rd_addr(&r, &o->a_v6, o->a_ip, &o->a_port);
+    rd_addr(&r, &o->b_v6, o->b_ip, &o->b_port);
+    /* (what is needed for each kind: a registration's server, a join's port) */
+    if (o->kind == NET_NAT_REGISTER && bytes_all_zero(o->sid, 8)) r.bad = 1;
     if (o->kind == NET_NAT_RDV_JOIN && !o->a_port) r.bad = 1;
 READER_END
 WRITER(nat, NetNat)
-    int k;
     wr_u8(&w, m->kind);
     wr_u8(&w, m->which);
+    wr_u8(&w, m->again);
     wr_u32(&w, m->nonce);
-    wr_u32(&w, m->id);
-    wr_u8(&w, m->a_v6 ? 1 : 0);
-    wr_bytes(&w, m->a_ip, m->a_v6 ? 16 : 4);
-    wr_u8(&w, m->b_v6 ? 1 : 0);
-    wr_bytes(&w, m->b_ip, m->b_v6 ? 16 : 4);
-    wr_u16(&w, m->a_port);
-    wr_u16(&w, m->b_port);
-    for (k = 0; k < 2; k++) wr_u16(&w, m->port[k]);
+    wr_bytes(&w, m->cookie, 8);
+    wr_bytes(&w, m->sid, 8);
+    wr_bytes(&w, m->secret, 8);
+    wr_addr(&w, m->a_v6, m->a_ip, m->a_port);
+    wr_addr(&w, m->b_v6, m->b_ip, m->b_port);
 WRITER_END
 
 READER(svm, NetSvm)
@@ -586,6 +444,7 @@ WRITER(refuse, NetRefuse)
 WRITER_END
 
 READER(join, NetJoin)
+    int k;
     rd_bytes(&r, o->nonce, 16);
     rd_bytes(&r, o->cookie, 16);
     rd_bytes(&r, o->pub, 32);
@@ -605,10 +464,12 @@ READER(join, NetJoin)
     o->rslot = (uint8_t)rd_u8(&r);
     if (o->rslot >= NET_SC_SLOT && o->rslot != 255) r.bad = 1;
     rd_bytes(&r, o->rproof, 32);
+    for (k = 0; k < NET_CREW_PACKS; k++) rd_bytes(&r, o->crew[k], 32);
     /* A driver has a name (the game's profile has one). */
     if (!o->name[0]) r.bad = 1;
 READER_END
 WRITER(join, NetJoin)
+    int k;
     wr_bytes(&w, m->nonce, 16);
     wr_bytes(&w, m->cookie, 16);
     wr_bytes(&w, m->pub, 32);
@@ -627,6 +488,7 @@ WRITER(join, NetJoin)
     wr_bytes(&w, m->ksig, 64);
     wr_u8(&w, m->rslot);
     wr_bytes(&w, m->rproof, 32);
+    for (k = 0; k < NET_CREW_PACKS; k++) wr_bytes(&w, m->crew[k], 32);
 WRITER_END
 
 static uint64_t rd_u64(Rd *r, uint64_t hi) {
@@ -933,6 +795,8 @@ READER(session, NetSession)
     rd_bytes(&r, o->box_mac, 16);
     rd_bytes(&r, o->box, 32);
     o->hold = (uint16_t)rd_range(&r, rd_u16(&r), 0, 3600);
+    o->intro_n = (uint8_t)rd_range(&r, rd_u8(&r), 0, NET_INTRO_MAX);
+    for (int k = 0; k < o->intro_n && !r.bad; k++) rd_addr(&r, &o->intro[k].v6, o->intro[k].ip, &o->intro[k].port);
     if (o->token == 0) r.bad = 1;
 READER_END
 WRITER(session, NetSession)
@@ -945,6 +809,8 @@ WRITER(session, NetSession)
     wr_bytes(&w, m->box_mac, 16);
     wr_bytes(&w, m->box, 32);
     wr_u16(&w, m->hold);
+    wr_u8(&w, m->intro_n);
+    for (int k = 0; k < m->intro_n && k < NET_INTRO_MAX; k++) wr_addr(&w, m->intro[k].v6, m->intro[k].ip, m->intro[k].port);
 WRITER_END
 
 READER(ready, NetReady)

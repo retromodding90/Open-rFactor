@@ -198,8 +198,8 @@ void upgrades_code_pack(const UpgradeSet *set, const int *levels, unsigned char 
 int upgrades_net_levels(const UpgradeSet *set, const OwnedVehicle *owned, int fixed, int *levels, const char **package);
 
 /* <root>/UserData/<player>/<rfm stem>.cch; a new career gets the rFm starting money, experience and vehicles, and the
-   filters given (sp_filter: every class of the rFm's vehicles, as Select All writes them; mp_filter: the player file's
-   multiplayer filter). Returns 2 for a new career (written at once), 1 for one read. */
+   filters given (open_mod gives them empty, then sets both to every class of the rFm's vehicles when the career owns a
+   starting vehicle). Returns 2 for a new career (written at once), 1 for one read. */
 int career_open(Career *career, const char *root, const char *player, const Rfm *rfm, const VehicleDeal *deals, int deal_count,
                 const char *sp_filter, const char *mp_filter);
 /* Writes the whole file back in the game's form: [CAREER], [VEHICLE], [CAREERSEASON] (the current one with the settings'
@@ -224,6 +224,10 @@ void career_set_mults(Career *career, const char *(*key)(const char *name));
 void career_track_session(Career *career, const char *track, const char *track_file, const char *cls, int laps, float best, int kind);
 /* The current season's championship options into the settings (a new season's values without one). */
 void career_season_to_settings(const Career *career);
+/* At the loading of a career read from its file, the game puts its AIRealism (when >= 0) and its single and
+   multiplayer AI strengths (when > 0) into the player file's AI Realism, QUICK and MULTI AI Driver Strength, each kept
+   within its option's range (spec_carriere 3.3): the next save writes them back as read. */
+void career_ai_to_settings(const Career *career);
 /* One opponent of a new season: its driver (the VEH's Driver1, else Driver) and its VEH as the .cch writes it. */
 typedef struct SeasonDrawn {
     const char *driver;

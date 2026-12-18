@@ -1,9 +1,9 @@
 /* SPDX-License-Identifier: MPL-2.0 */
 /* Copyright (c) 2026 retromodding90 and the Open-rFactor contributors */
 /* The network's addresses in both families (plat.h's PlatAddr: IPv4 in its first 4 bytes, or IPv6 in its 16), for the
-   multiplayer's common code (net.c, netdht.c, netfind.c, netgate.c; docs/MULTIPLAYER.md, "Step 4: IPv6"): compared,
-   classed, written and read the same way everywhere. Header only: the tools that build a part of the network (netfuzz,
-   dhtlab) need no other file. */
+   multiplayer's common code (net.c, listclient.c, netgate.c; docs/MULTIPLAYER.md, "Step 4: IPv6"): compared,
+   classed, written and read the same way everywhere. Header only: the tools that build a part of the network (netfuzz)
+   need no other file. */
 #pragma once
 
 #include "plat.h"

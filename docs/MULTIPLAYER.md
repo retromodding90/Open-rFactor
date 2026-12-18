@@ -1,9 +1,11 @@
 # Multiplayer: the port's plan
 
-The port's multiplayer is being built: step 4 (the Internet list by BitTorrent's DHT alone, the routers' ports, hole
-punching through a port node: "Step 4: what is built", and its rest: "Step 4: the rest"; then the connection without
-setting anything: the rendezvous through the DHT, IPv6 and Windows' firewall: "Step 4: the rendezvous", "Step 4: IPv6",
-"Step 4: Windows' firewall") is done since 1 December 2026; step 3 (the passwords and the downloads, "Step 3: what is built"; the setups sent and fixed and the server's replay, "Step 3: the rest") is done since 1 December 2026; step 2 (a race weekend between PCs through the port's protocol, its pages on the
+The port's multiplayer is being built. **Since 13 December 2026 a list server of our own gives the Internet list and
+brings the machines together, in the place of BitTorrent's DHT, gone from the code** ("The list server", protocol 25).
+
+Step 4 (the Internet list, the routers' ports, hole punching: "Step 4: what is built", and its rest: "Step 4: the
+rest"; then the connection without setting anything: the rendezvous, IPv6 and Windows' firewall: "Step 4: the
+rendezvous", "Step 4: IPv6", "Step 4: Windows' firewall") is done since 1 December 2026; step 3 (the passwords and the downloads, "Step 3: what is built"; the setups sent and fixed and the server's replay, "Step 3: the rest") is done since 1 December 2026; step 2 (a race weekend between PCs through the port's protocol, its pages on the
 PC, the session and race control under the server, the garages, the contacts, the safety car and the weather of the
 server, the passengers and the driver swaps) is done since 1 December 2026, below ("Step 2: what is built", "Step 2:
 the session under the server", "Step 2: the end", "Step 2: the rest", "Step 2: the last points" and "Step 2: the
@@ -22,10 +24,10 @@ the security model, how it is tried, what the author needs to provide, and the q
 | 1 | The game's rule (`spec_multijoueur`) and this plan | done (1 December 2026) |
 | 2 | A race on the LAN and by direct IP: two `rfpc` on one PC, then two PCs; the cars as in the game (each driver's machine its car, the server the session); the game's menus; chat; the upgrade codes | done on 1 December 2026 in five parts (below, "Step 2: what is built", "Step 2: the session under the server", "Step 2: the end", "Step 2: the rest" and "Step 2: the last points"); its inventory, nothing of step 2 left: "Step 2: the inventory"; the trial on two PCs is the author's tester's |
 | 3 | Missing mods downloaded when joining; passwords | done on 1 December 2026 ("Step 3: what is built", "Step 3: the rest", "Step 3: the inventory"); the trial on two PCs is the author's tester's |
-| 4 | The Internet list by the BitTorrent DHT alone, and getting through home routers without any service | done on 1 December 2026 ("Step 4: what is built", "Step 4: the rest", "Step 4: the inventory"); the same day the connection without setting anything: the rendezvous through the DHT, IPv6 on the PC, Windows' firewall ("Step 4: the rendezvous", "Step 4: IPv6", "Step 4: Windows' firewall"); the trial between two Internet lines is the author's |
+| 4 | The Internet list, and getting through home routers without setting anything | done on 1 December 2026 ("Step 4: what is built", "Step 4: the rest", "Step 4: the inventory"); the same day the rendezvous, IPv6 on the PC, Windows' firewall ("Step 4: the rendezvous", "Step 4: IPv6", "Step 4: Windows' firewall"). Its DHT replaced by a list server of our own on 13 December 2026 ("The list server"); the trial on the real machine and between two Internet lines is the author's |
 | 5 | Host migration, reconnection, a dedicated server and remote administration | done on 3 December 2026 in parts: host migration, reconnection, the administrators by a key, the commands sealed and remote administration done on 3 December 2026 ("Step 5: what is built", "Step 5: how it was tried"); the dedicated server and its votes done the same day ("Step 5: the dedicated server and its votes"), with its own profile and its page in the launcher ("Step 5: the dedicated server's page"); the cars in sync (the AI in a race only, back at the first try, no jumps, the remote cars' effects and pit crews, protocol 15) the same day ("Step 5: in sync"); a server of the dedicated program never moves, and the dedicated server as a player's server's backup dropped (the author's rule of 3 December 2026, "Step 5: no migration on a dedicated server"); the two machines' return (protocol 16, "Step 5: the two machines' return") and the host's own car at a hot swap ("Step 5: the host's own car") the same day; its inventory, nothing of step 5 left: "Step 5: the inventory"; the trial on two or three PCs is the author's tester's |
 | 6 | The PS Vita and Android in the same races | open |
-| Later | Cheating: plausibility checks and re-simulation by sampling; incremental mod updates; mods distributed by BitTorrent | in part: the cheating step done on 3 December 2026 on the PC, its plausibility checks ("Cheating: the plausibility checks", "Cheating: how it was tried") and its re-simulation by sampling ("Cheating: the re-simulation", "Cheating: how the re-simulation was tried", "Cheating: the inventory"), a Vita's car with step 6 ("Cheating: what remains"); incremental mod updates done on 2 December 2026 ("The downloads' speed"); BitTorrent open |
+| Later | Cheating: plausibility checks and re-simulation by sampling; incremental mod updates | in part: the cheating step done on 3 December 2026 on the PC, its plausibility checks ("Cheating: the plausibility checks", "Cheating: how it was tried") and its re-simulation by sampling ("Cheating: the re-simulation", "Cheating: how the re-simulation was tried", "Cheating: the inventory"), a Vita's car with step 6 ("Cheating: what remains"); incremental mod updates done on 2 December 2026 ("The downloads' speed"); mods by BitTorrent dropped with its DHT |
 
 ---
 
@@ -39,17 +41,18 @@ the security model, how it is tried, what the author needs to provide, and the q
   `spec_multijoueur` §12, with the game's rates, extrapolation, springs and `Collision Fade Thresh`. No rewind of the
   client's car, no full physics of every human car on the host (this replaces the host-decides-from-the-inputs model
   of 25 November).
-- **Independent of any service** (1 December 2026: "the aim is to stay independent of any service"). Servers are found
-  by the BitTorrent DHT alone (the port's own node of BEP 5, `game/netdht.c`, in place of Juliusz Chroboczek's library
-  first named: "Libraries considered"; a key made of the port's name, its network identity and its protocol's
-  version), plus the LAN, the direct IP and the favourites as in the game. No master server and no list of masters
-  (this replaces the Cloudflare master and the list on GitHub of 25 November). The public bootstrap nodes of the
-  BitTorrent programs are asked at a first start only, when the port's cache of nodes is empty; from then on the port
-  starts from its cache (the author's answer of 1 December 2026). A server's router is asked to open its ports by a box
-  of the creation page, ticked by default and kept (the same day's answer).
+- **A list server of our own, never on the path of a race** (6 and 13 December 2026). Servers are found through a small
+  closed program on a machine the author rents, as the real game had its matchmaker, plus the LAN, the direct IP and
+  the favourites as in the game. It replaces "independent of any service" (1 December 2026: BitTorrent's DHT alone, which
+  had itself replaced the Cloudflare master and the list on GitHub of 25 November). The reason: an antivirus
+  (Malwarebytes) takes the DHT's nodes for Trojans and alerts even the player who races alone. What stays of the
+  earlier decision: no account, no relay, and a race that depends on no service: the list server stopped, nobody is
+  disconnected. The DHT is removed completely ("The list server"). A server's router is
+  asked to open its ports by a box of the creation page, ticked by default and kept (the author's answer of 1 December
+  2026).
 - **Missing mods are downloaded when joining** (25 November): opening a server means accepting that players download
   everything it runs (the creation page says so plainly; the download box shows the authors). Later, incremental
-  updates (only the changed members of an archive) and distribution by BitTorrent.
+  updates (only the changed members of an archive).
 - **Passwords** as in the game, never in clear (challenge-response or an encrypted channel), tries limited; a password
   server's mods download only after the password.
 - **Continuity**: a host/administrator always designated; host migration to a backup chosen in advance and reachable
@@ -62,16 +65,16 @@ the security model, how it is tried, what the author needs to provide, and the q
   The Vita comes after the PC.
 - **The official release's network identity** (compatibility, not anti-cheat): the version and a hash of the code that
   touches the simulation and of the simulation-changing port choices (the same on PC, Vita and Android), compiled in by
-  the official build only (a build from the sources says "unofficial build"); a server announces it (it is part of the
-  DHT key), the official client lists and joins only the same, a server refuses another at the handshake. This is
-  enough for compatibility; there is no signed "official" badge (it needed a master list).
+  the official build only (a build from the sources says "unofficial build"); a server announces it (to the
+  list server), the official client lists and joins only the same, a server refuses another at the handshake. This is
+  enough for compatibility; there is no signed "official" badge.
 - **Cheating** is a later step of its own: plausibility checks by the host and re-simulation of a car by sampling from
   its inputs (the simulation is deterministic), with the file hashes.
 - **Security first** ("no code can be injected"): only data comes from the network, never a DLL, a plugin, an
   executable or a script; file types on an allow-list; downloads only into the port's folder (no `..`, no absolute
   path); each file's SHA-256 checked against the manifest; size quotas; the player's consent for each download (name,
-  size, author, source); every reader of received or downloaded data bounded and fuzzed, with ASan/UBSan builds (the DHT,
-  the protocol, MAS, GMT, DDS, TGA, WAV, INI-type files, SCN, AIW, HLSL).
+  size, author, source); every reader of received or downloaded data bounded and fuzzed, with ASan/UBSan builds (the
+  protocol, the list server's messages, MAS, GMT, DDS, TGA, WAV, INI-type files, SCN, AIW, HLSL).
 - **The upgrade codes** travel in the messages (8 bytes per car, `spec_physique_inventaire` §3.6): the port carries
   them.
 
@@ -99,8 +102,8 @@ Kept as the game does it (the PC is faithful; the Vita and Android may take ligh
 Changed by the port (each a port choice, reasoned in its step):
 - **The protocol** (the game's transport and messages are not reproduced, `spec_multijoueur` §16): the port's own,
   versioned, every field bounded (step 2).
-- **Discovery**: the BitTorrent DHT, with the LAN, the direct IP and the favourites, replaces ISI's matchmaker, which is
-  closed (step 4).
+- **Discovery**: a list server of our own, with the LAN, the direct IP and the favourites, replaces ISI's matchmaker,
+  which is closed ("The list server").
 - **Checks**: SHA-256 of the files the game sums (§13.2) and the network identity replace the game's salted 16-bit
   sums and version string (step 2, step 3).
 - **Downloads**: the game's allow-list and folder rule (§14) are kept and hardened: manifest, SHA-256, quotas, consent,
@@ -142,13 +145,14 @@ Changed by the port (each a port choice, reasoned in its step):
 |---|---|
 | Code injection | only data crosses the network; no DLL, plugin, executable or script is ever downloaded or loaded; file types on an allow-list (step 3) |
 | Path tricks | a downloaded file's path is relative, without `..`, drive, root or alternate stream, written only under the port's folder (`plat_own_root`) |
-| Malformed data | every reader bounded and fuzzed (libFuzzer or AFL++, ASan/UBSan builds), in CI for the protocol, the DHT and the file readers |
+| Malformed data | every reader bounded and fuzzed (libFuzzer or AFL++, ASan/UBSan builds), in CI for the protocol, the list server's messages and the file readers |
 | Resource exhaustion | quotas: room, messages per second per node, bytes per second, pending reliable messages, download size per file and per server |
 | Spoofed address | a handshake with a nonce before any state is kept for a node; the session key binds the rest |
 | Password sniffing | challenge-response over an authenticated key exchange (step 3) |
 | Impersonation on return | a secret session token or a key pair (step 5), never the name |
 | A car's impossible state | the game trusts each driver for his car (§12); the port's server checks each received state's plausibility (done on 3 December 2026: `netcheat.c`, `~MP Cheat Checks`, "Cheating: the plausibility checks"), and replays samples of each client's driving on its own copy of the physics (done on 3 December 2026 on the PC: `netreplay.c`, protocol 17, "Cheating: the re-simulation"); the file hashes from step 2 |
-| Forks on the same network | the network identity, in the DHT key and at the handshake |
+| Forks on the same network | the network identity, in the list server's question and at the handshake |
+| The list server used against others, flooded or taken over | "The list server", its security: cookies, no address taken from a message, limits, no secret on it |
 
 ### How every step is tried
 
@@ -168,8 +172,6 @@ Changed by the port (each a port choice, reasoned in its step):
 
 | Library | Licence | Size (approx.) | For | Notes |
 |---|---|---|---|---|
-| Juliusz Chroboczek's `dht` | MIT | one C file of about 3,000 lines | step 4: the BitTorrent DHT | first named by the plan; used by Transmission; not taken (below): the port's own node, `game/netdht.c` |
-| The port's own DHT node (`game/netdht.c`) | MPL-2.0 (ours) | about 1,250 lines | step 4: the BitTorrent DHT | taken (1 December 2026): BEP 5's four queries, BEP 42's identifier made from the public address, the routing table, the lookups, the tokens, the stored addresses; its reader written to the protocol's rules (a fixed table of bencoded values, nothing allocated from a message) and fuzzed as a whole node; `plat.h`'s addresses only, no socket and no `struct sockaddr` in common code (jech's library takes the system's socket structures and calls the user's `sendto`; its parser is the hand-written `memmem` kind that had out-of-bounds faults); the same code for the Vita and Android; both families since 1 December 2026 (BEP 32: one node per family on one socket, siblings) |
 | ENet | MIT | about 6,000 lines of C | step 2: reliable and ordered messages over UDP | mature, small; but its own packet format and limits, and a second header to fuzz |
 | The port's own reliable layer over UDP | MPL-2.0 (ours) | a few hundred lines | step 2: the same | one header, one parser, the bounds we choose; proposed (below) |
 | Monocypher | CC0-1.0 or BSD-2-Clause | one C file of about 3,000 lines | steps 3 and 5: X25519 key exchange, XChaCha20-Poly1305, BLAKE2b, Argon2, Ed25519 signatures | small, portable C99, no allocation, audited (2020); proposed |
@@ -177,15 +179,13 @@ Changed by the port (each a port choice, reasoned in its step):
 | A portable SHA-256 | public domain or our own | about 200 lines | step 3: manifests | the PC already has one through Windows' BCrypt (`orf_sha256`), not available on the Vita and Android; checked against FIPS 180-4's vectors |
 | miniupnpc, libnatpmp | BSD-3-Clause | small C libraries | step 4: opening a port on the player's own router (UPnP IGD, NAT-PMP / PCP) | not taken: their sockets block and are the system's (no `plat.h`, no Vita), miniupnpc's discovery multicasts to the whole LAN; the port's own `game/netgate.c` (below) |
 | The port's own router client (`game/netgate.c`) | MPL-2.0 (ours) | about 900 lines | step 4: the same | taken: PCP's MAP (asked again with no preference for the public port), NAT-PMP's mapping, UPnP IGD's SSDP (sent to the gateway's own address), its description and SOAP over `plat.h`'s TCP (v2's AddAnyPortMapping, the table read back), never blocking, one step a frame; only the default gateway asked, every answer bounded and fuzzed |
-| libtorrent-rasterbar | BSD-3-Clause | large C++ | later: mods by BitTorrent | only if the simple transfer of step 3 is not enough; a big attack surface |
 | libFuzzer / AFL++ | Apache-2.0 (tools, not shipped) | — | every step: fuzzing | a Linux CI job with clang; zig cc for the shipped builds |
 
 All are compatible with the project's MPL-2.0; each one added gets its notice in `licenses/` and its row in
 `THIRD_PARTY_NOTICES.md` (`cmake/notices.cmake`), at a fixed version with its SHA-256, vendored like `game/third_party`.
 
 **Taken**: the port's own reliable layer over UDP (one format, one parser to fuzz, the game's rates kept exactly),
-Monocypher for the cryptography (step 3), the port's own DHT node and router client (step 4: no library added), no
-BitTorrent library before the "Later" step.
+Monocypher for the cryptography (step 3), the port's own router client and list server (step 4: no library added).
 
 ---
 
@@ -556,7 +556,7 @@ this plan it belongs to. Nothing of step 2 is left.
 | §13 | The checks at the join | done (SHA-256 for the game's sums, a port choice) |
 | §14 | File transfer, autodownloads, the server's replay | step 3 |
 | §15 | Timeouts | done |
-| §16 | The closed services | not ported (the port's DHT: step 4) |
+| §16 | The closed services | not ported (the port's own list server: step 4) |
 
 Step 2 is closed: what it leaves to the author is the trial on two or three PCs (`docs/ROADMAP.md`, "Done": the
 multiplayer, step 2's last points); the host's own car at a hot swap was done in step 5 ("Step 5: the host's own car").
@@ -758,10 +758,8 @@ and 1 h 10 min.
   token for the pair, sent to both through the session), both punch (the step-4 machinery: `NET_NAT`'s introduction,
   simultaneous datagrams), and the client that has the archive answers GET and FACK on that link from its own maps (its
   index); the downloader splits the plan's pieces between its sources by their measured speed, a piece late on one
-  source asked again of another, each source with its own flow (`netflow.c`). Then the DHT: a node that has an archive
-  announces itself under a key made of the archive's SHA-256 (BEP 5's `announce_peer`, the port's identity in the key as
-  for the servers), the downloader looks the key up and reaches those nodes the same way (rendezvous, punch); the
-  rules stay: only pieces whose SHA-256 the map gives, no relay, no service.
+  source asked again of another, each source with its own flow (`netflow.c`). The rules stay: only pieces whose SHA-256
+  the map gives, no relay.
 - **A download before joining**: the server's answer to the list's query naming its archives (name, size, SHA-256); the
   list's page a button that opens a connection for the files only (a join without a slot: the server's offer, the same
   box) and closes it when they are here. Today the join already downloads before the track loads, and a download that
@@ -1097,159 +1095,79 @@ sound at 2 %):
   days back, the second join found the copy again ("nothing to download"), and its last read became the session's date
   (the note above); the archive's date did not change.
 
-## Step 4 — The list on the Internet: the DHT alone, home routers without a service
+## Step 4 — The list on the Internet, home routers without a service
 
-**What is built.**
-- **The DHT** (jech's `dht`): every server and every player of the port is a DHT node (BitTorrent's mainline DHT, the
-  same network Transmission and the other BitTorrent programs use). A server announces its game port under a key made
-  of the port's name and its network identity, and announces it again before the DHT forgets it; a client looks the key
-  up, gets addresses, and queries each server directly for its information (as the game queries its list's servers,
-  `spec_multijoueur` §3.2), shown as they answer.
-- **Entering the DHT the first time**: a node with no contact must be given known nodes. The port carries a few public
-  BitTorrent bootstrap nodes (the ones BitTorrent clients and Transmission use; several, none indispensable: any one
-  that answers is enough) and also uses any port node it already knows: a server joined by its IP, a favourite, a LAN
-  server. From then on the port keeps a **cache of the DHT nodes** it met (in the port's own folder), and starts again from that cache, without the bootstrap nodes. Only a first start with an empty cache, no favourite,
-  no LAN server and none of the bootstrap nodes reachable cannot find Internet servers; the LAN, the direct IP and the
-  favourites still work.
-- **Filling the list**: a DHT lookup converges in several seconds, and a busy key's nodes each return a limited number
-  of addresses. Without any service, the port shortens it by:
-  - a **cache of the servers already seen** (their addresses and information, with the time seen): queried directly and
-    at once when the list opens, in parallel, as the game queries `Concurrent Server Updates` servers at a time (§10.5),
-    so the known servers show in about a round trip while the DHT search runs;
-  - **parallel lookups**: the key split into a fixed number of shards (a server announces under one shard chosen from
-    its address; a client looks all of them up at once), so no single key holds every server and the shards' searches
-    run together;
-  - the favourites and the LAN search, at the same time.
-- **Home routers, without a third-party service**:
-  - the server opens its port on the player's **own router** by UPnP IGD or NAT-PMP / PCP, when the player allows it;
-  - otherwise the page tells how to forward the port by hand, as in the game (its "Hosting Test", §3.3, done by the
-    port: another port node is asked to reach the server);
-  - **UDP hole punching** only through a peer of the port that both sides can reach: a server or a player of the port
-    whose port is open introduces the two (each tells the other's public address, both send at once). The server keeps
-    in touch with a few such reachable port nodes (found in the DHT under a separate key of the port); without any
-    reachable port node, or behind a NAT that changes the port for each destination (some mobile and carrier-grade
-    NATs), hole punching fails: such a player can still join servers that are reachable, but cannot host for the
-    Internet. No outside rendezvous or relay service is used. (Since 1 December 2026 the two meet in the DHT itself, no
-    third player needed: "Step 4: the rendezvous".)
-- The platforms a server accepts (ticked at creation) in its information and the list's filter.
+(Built on 1 December 2026 on BitTorrent's DHT, which a list server of our own replaced on 13 December 2026: "The list
+server". These sections keep what stays, and the DHT's part as a short history.)
 
 **The game's rule it follows.** The list's sorts, filters and refresh (§3.2), `Concurrent Server Updates` (§10.5), the
-server's information (§9.3).
+server's information (§9.3), the Hosting Test (§3.3).
 
-**The port's choices.** The DHT replaces ISI's matchmaker (§16), which is closed; the server cache, the shards and the
-port's introducers are the port's.
+**What it needed.** Find the Internet's servers without ISI's matchmaker (§16), which is closed, and join a server whose
+router lets nobody in, with no port to forward, no address to type and no relay.
 
-**Security.** The DHT's messages are data, bounded and fuzzed (the port's own reader, fuzzed as a whole node); what the
-list shows is only what a server answers when asked directly (the DHT gives addresses, never information); a flood of
-false addresses under the key costs only queries, limited in number and in rate; UPnP only on the default gateway, its
-XML fuzzed; an introducer only passes addresses, never traffic.
-
-**How to try it.** A local DHT of several nodes on loopback (no request to the real DHT in tests): announce, lookup,
-the caches, the shards, a restart from the cache with no bootstrap node; a hole punch between two machines behind two
-routers through a third, reachable `rfpc`; a server behind a router opened by UPnP.
-
-**What the author needs.** A tester on another Internet line (and, for hole punching, a third machine with an open
-port). Nothing else: no account, no server.
-
-**Questions for the author.** Answered on 1 December 2026: the public bootstrap nodes at a first start only (an empty
-cache), several, none indispensable, said in the manual and on the page; the router's ports opened by a box of the
-creation page, ticked by default and kept.
+**How it is tried.** On the loopback only: two home routers simulated (`tools/natsim.py`), a list server on this machine
+(a local DHT at the time). No request to a real network in a test.
 
 ### Step 4: what is built (1 December 2026)
 
-The code: `game/netdht.c` (the DHT, BEP 5), `game/netfind.c` (the port's node: its caches, its keys, its announces and
-lookups), `game/netgate.c` (the router: PCP, NAT-PMP, UPnP IGD), `game/net.c` ("the Internet list": the queries'
-queue, the sorts; "the Internet's ways in": the Hosting Test, the introducers, hole punching), `game/netproto.c`
-(protocol 8), `plat.h`'s gateway and TCP (`plat_pc_net.c`), the pages (`apps.c`, `main.c`: the list's sorts, Stop and
-status, the creation page's boxes, the network settings' Hosting Test and REFRESH LIST TYPE); the tools
-`tools/netdht/dhtlab.c` (a local DHT), `tools/natsim.py` (a NAT and a router on the loopback) and `tools/netfuzz`'s new
-targets. The manual's "The Internet list (step 4)" describes each piece and how it was tried.
+The manual's "The Internet list (step 4)" describes each piece and how it was tried.
 
-- **The protocol, version 8**: the server's information carries the platforms it takes (three bits) and its session's
-  port as the Internet sees it; a new refusal (another platform); a new message `NAT` outside any connection (the
-  Hosting Test's ask, answer and probe; an introducer's registration, introduction and the punches), each field bounded
-  and fuzzed.
-- **The DHT**: every server and every player of the port is a node, from the multiplayer's first page, on its query or
-  list socket; its caches of nodes and of servers seen in the port's folder; the public bootstrap nodes at a first start
-  only; a server announces under one of 4 shards of its version's key and under the key of every version, again every 15
-  minutes; the list looks every shard and that key up at once with the servers seen, the LAN and the favourites, asked
-  `Concurrent Server Updates` at a time (§10.5).
-- **The routers**: `~Router Port` (the creation page's box), the ports given back at the server's end; the Hosting Test
-  made by a port node; hole punching through introducers (reachable servers found under their own key); its failures said
-  in the list.
+- **The routers** (`game/netgate.c`: PCP, NAT-PMP, UPnP IGD; `plat.h`'s gateway and TCP): `~Router Port`, the creation
+  page's box, ticked by default and kept; the ports given back at the server's end.
+- **The Hosting Test** (§3.3): another machine is asked to reach this server's ports; made by a port node then, by the
+  list server now.
+- **Hole punching**: two machines behind two routers send to each other at once, each router then lets the other in. The
+  one who tells them of each other was an open server of the port, an introducer; it is the list server now, and the
+  introducers stay as a second way.
 - **The list** (§3.2): the sorts by the game's toggle, Stop, "Searching..." and "No Games Available", REFRESH LIST TYPE,
-  the platforms' filter, another version's servers shown with their version.
+  the platforms' filter; the servers asked `Concurrent Server Updates` at a time (§10.5); the servers already seen and
+  the favourites asked at once (`game/netmet.c` since 13 December 2026).
+- **The protocol, version 8**: the server's information carries the platforms it takes (three bits) and its session's
+  port as the Internet sees it; a new refusal (another platform); the message `NAT` outside any connection, each field
+  bounded and fuzzed.
 - **Mod downloads** on by default (`~Mod Downloads`, the author's addition of 1 December 2026; manual, "The downloads"),
   and a fault of step 3 corrected (the first join closed the music stream's file handle, which then closed a download's
   archive).
-
-**What remained of step 4** ("Step 4: the rest": built the same day but IPv6 and the trial): the trial between two Internet lines
-(the author and his tester); IPv6 (the DHT's BEP 32, the platform's sockets are IPv4); BEP 42's secure node
-identifiers; a UPnP router behind which the public port differs from the internal one was trusted at its word.
+- **The DHT** (removed): every server and every player was a node of BitTorrent's mainline DHT (BEP 5); a server
+  announced itself under keys made of the port's name and its network identity, a list looked them up in a few seconds.
 
 ### Step 4: the rest (1 December 2026)
 
-What step 4 had left, built the same day (the manual's "Multiplayer: the rest of steps 3 and 4"):
+The manual's "Multiplayer: the rest of steps 3 and 4":
 - **The router's public port**: PCP asked again with no preference after NO_RESOURCES or CANNOT_PROVIDE_EXTERNAL; UPnP IGD
   v2's `AddAnyPortMapping` when `AddPortMapping` is refused (a box whose public address is shared forwards a range of
   ports); an `AddPortMapping` that succeeded read back from the router's table (`GetSpecificPortMappingEntry`) and not
   used, with its text, when the table does not send that public port to this machine; the public ports given back at the
   end and probed by the Hosting Test before they are announced. `tools/natsim.py --igd 2 --range LO-HI` simulates such a
   router; a client joined a server behind it at the port the router chose.
-- **BEP 42**: the port's node makes its identifier from its public address once two answers agree on it (a local
-  address changes nothing); the others' identifiers are checked and counted, not refused.
-- **IPv6**: not built; `plat.h`'s addresses are IPv4 and the Vita's network library has none. What it takes is written
-  in step 6 below.
-
-**What remains of step 4** after its rest: the trial between two Internet lines (the author and his tester); a
-connection without any setting (built the same day: the next three sections).
 
 ### Step 4: the rendezvous (1 December 2026)
 
 The author's request of 1 December 2026: play with a friend, each at home, **without setting anything** (no port to
-forward, no address to type), his box refusing UPnP (during a trial: PCP "NO_RESOURCES", UPnP IGD v2 error 501); his
-decisions kept: the DHT alone, no central server, no rendezvous service, **no relay**, the port's servers only, security
-first. The introducers of "Step 4: what is built" need a third player whose port is open; two players behind two boxes
-had none. The code: `game/netfind.c` (the rendezvous keys, a client's announce, a server's reads), `game/netdht.c` (the
-reflection: `dht_reflect_query`, `dht_reflect_answer`; BEP 43's read-only node), `game/net.c` ("the rendezvous through
-the DHT"); port choices `~DHT Rendezvous` (PC and Vita 1) and `~NAT Keepalive` (15 s); protocol 10.
+forward, no address to type), his box refusing UPnP (during a trial: PCP "NO_RESOURCES", UPnP IGD v2 error 501); no
+relay, the port's servers only, security first. Two players behind two boxes had no third player to introduce them: the
+two met in the DHT itself; they meet through the list server since 13 December 2026 ("The list server"). What this
+part built and what stays (port choice `~NAT Keepalive`; protocol 10):
 
-- **The key**: a server's own, made of the port's name, the network identity and the server's identifier, its query
-  address as the DHT gives it to the clients (the address the DHT's nodes see its query socket under: its router's
-  mapping); a server reads the keys of its IPv4 address (and of its router's opened port, when it has one) and of its
-  IPv6 address.
-- **The list**: an address of the Internet list that does not answer directly (three tries, a second apart) is a server
-  behind a router that lets nobody in, or one that is gone. The client announces its list socket under that server's key
-  (BEP 5's announce with the implied port: the address its own router shows the others) and asks the server every half
-  second; the server reads its keys at a short interval (a lookup, then the next 2 s after it ends) and sends from its
-  query socket towards every address it finds, a datagram every quarter of a second for 10 s: each router lets in the
-  datagrams of an address it has sent to (UDP hole punching, both sides at once); the client's question passes, the
-  server's answer comes back. 30 s at most, then the introducers (the last way).
-- **The join**: the session's sockets are others, so are their routers' ways. The client's session socket learns its
-  address as the Internet sees it from the DHT's nodes (a read-only ping, BEP 43; their BEP 42 "ip": the reflection);
-  it tells it to the server through the list's way just opened (NAT `RDV_JOIN`, the asker's own address only); the
-  server sends towards it from its session socket and answers with its own session socket's address (`RDV_OK`, reflected
-  the same way and kept fresh); the client sends towards it and joins there (2 s and 6 s at most, then the join as it
-  is). The same begins when the session's port stays silent 3 s while the list's answered (a server that does not say
-  it is reachable).
+- **The join**: the session's sockets are others than the list's, so are their routers' ways. The client's session socket
+  learns its address as the Internet sees it, and tells it to the server through the list's way just opened (NAT
+  `RDV_JOIN`, the asker's own address only); the server sends towards it from its session socket and answers with its
+  own session socket's address (`RDV_OK`); the client sends towards it and joins there. The same begins when the
+  session's port stays silent while the list's answered.
 - **The order of the ways** (the list's and the log's words, "reached ..."): directly (a server whose box opened its
-  port is announced at that port: "directly, at the port its router opened"), then the rendezvous through the DHT, then
-  an introducer; when none worked the log says why: this machine's router keeps its port as the DHT's nodes see it or
-  not (a symmetric NAT is named), the server's then changes its ports or lets nothing in, or is gone. The list's last
-  line counts the servers reached by hole punching and those not reached.
+  port: "directly, at the port its router opened"), then by hole punching, then through an introducer; when none worked
+  the log says why: this machine's router keeps its port or not (a symmetric NAT is named), the server's then changes
+  its ports or lets nothing in, or is gone. The list's last line counts the servers reached by hole punching and those
+  not reached.
 - **Keeping the ways open** (`~NAT Keepalive`, 15 s: home routers forget a UDP way after 30 s to 2 minutes, RFC 4787's
   REQ-5 asks 2 minutes): a punched list entry is asked again at that rate while the list is shown; a server shows its
-  session socket to the DHT's nodes again at that rate; a session sends every second anyway.
-- **A list's DHT node is read-only** (BEP 43) until it hosts: a node that lives while a list is open, behind a router
-  that keeps it unreachable, has no place in the others' tables.
-- **Security**: only addresses pass, never traffic; a server sends only to addresses read under its own keys or to the
-  asker's own address (`RDV_JOIN` names its sender's address), a series a minute per address at most, none once that
-  address reached it, 8 new series every 10 s at most; the reflection's reader is the DHT's, bounded, fuzzed
-  (`tools/netfuzz`'s "dht reflection").
+  two sockets to the list server at that rate; a session sends every second anyway.
+- **Security**: only addresses pass, never traffic; a server sends only towards an address that the list server, an
+  introducer or itself has seen asking, a bounded series each.
 - **Its limit**: a router that gives another port to each address it sends to (a symmetric NAT: some mobile and
-  carrier-grade NATs) defeats every hole punching; its owner's server says so once (the DHT's nodes see its ports
-  change) and reads no IPv4 key; its clients say why they cannot reach it. IPv6 has no NAT: the same rendezvous gets
-  through its firewall.
+  carrier-grade NATs) facing another closed router defeats hole punching in IPv4; its owner's page and log say so. IPv6
+  has no NAT: the same rendezvous gets through its firewall.
 
 ### Step 4: IPv6 (1 December 2026)
 
@@ -1261,11 +1179,8 @@ library has no `AF_INET6`; its code still builds, IPv4 only). What step 6 listed
   test run binds 127.0.0.1 and ::1 side by side); `plat_udp_families`, `plat_net_resolve_family`, `plat_net_gateway6`
   (this machine's global address and its IPv6 gateway from the system's tables; nothing sent); `game/netaddr.h` compares,
   classes, writes (RFC 5952) and reads both families.
-- **The DHT**: BEP 32 in `netdht.c` (`nodes6`, 18-byte compact addresses for the nodes, the values and the "ip", `want`
-  asked and answered with the sibling node's nodes, BEP 42's IPv6 mask); `netfind.c` runs one node per family on the
-  DHT's socket (the IPv6 one only where the machine has a global IPv6 address), announces and looks up in both (IPv6 at
-  its own port: no NAT), keeps both in its caches (`node [x::y]:p`, `id6`) and resolves the public bootstrap names in
-  both families at a first start only, as in IPv4.
+- **The list server** is asked in both families where the machine has a global IPv6 address, and one record of a server
+  holds its address in each.
 - **The protocol (10)**: the `NAT` message's addresses carry their family; the server's information its identifier
   (`sid`, random at each opening), its IPv6 way and session port.
 - **The list and the join**: a server announced in both families and answering in both is one row (its identifier);
@@ -1295,109 +1210,24 @@ confirmation (`--firewall-apply` takes both programs and both names).
 
 ### Step 4: how the connection was tried (1 December 2026)
 
-On this PC, on 127.0.0.1 and ::1 only (no request to the real DHT, the public nodes or the real box), a local DHT of
-20 nodes (`tools/netdht/dhtlab.c`, `--family both` for IPv6), the boxes of `tools/natsim.py` (`--proto userbox`: the
-author's box as his trial saw it), two `rfpc`:
-- **Two cone NATs, no UPnP** (the server's box refusing it): the list reached by the rendezvous through the DHT 4.5 s
-  after the server was first asked, no introducer, no relay; the join accepted 1.0 s after JOIN, the client in the
-  session 2.9 s after JOIN. The first try found two defects (the list's way opened by the DHT's own traffic on a small
-  test DHT: the list's node made read-only; a join whose list answered directly timing out: the join's rendezvous over
-  the list's way), corrected before the run kept.
-- **A symmetric NAT** in front of the server: not reached; the client says that its own router keeps its port, so the
-  server's changes them, or lets nothing in, or is gone.
-- **IPv6 on ::1** beside IPv4, both boxes' firewalls, the server's refusing PCP and the pinholes: the server announced
-  in both families, listed once, IPv6 first; the join through IPv6's rendezvous accepted 1.0 s after JOIN, in the session
-  2.9 s after.
-- **Windows' firewall**: the dry run on a trial copy (its mark only): the commands written, none run.
-- **Fuzzing**: `tools/netfuzz` 180 s, 58 million inputs (the IPv6 node 2.6 million, the reflection 1.6 million, the NAT
-  message in both families 12.9 million, the IPv6 firewall's description 1.3 million), no fault.
-
-**What remains of step 4**: the trial between two Internet lines (the author and his friend: the LISEZMOI of the test
-package).
+On this PC, on 127.0.0.1 and ::1 only, a local DHT of 20 nodes, the boxes of `tools/natsim.py` (`--proto userbox`: the
+author's box as his trial saw it), two `rfpc`: two cone NATs joined in 1.0 s after JOIN, in the session 2.9 s after, in
+IPv4 and in IPv6 through both firewalls; a symmetric NAT in front of the server: not reached, and the client's log says
+why. Windows' firewall: the dry run on a trial copy, the commands written, none run. The same trials through the list
+server: "How it was tried".
 
 ### The DHT made reliable (2 December 2026)
 
-The author's trial of 2 December 2026 (he hosted, his friend joined from home, both on protocol 11): the client found the
-server's address in 1.3 to 2.8 s, but the stores failed: the server's announce under its shard was taken by one node,
-the client's rendezvous deposit under the server's key by none, and the server, reading its key every 2 s, always found
-it empty; the client also tried strangers the DHT gave (port 19300 and others). The author's request: "make it as
-reliable as possible, and make the list come faster", **the DHT alone** (no master server, no service, no relay). The
-code: `game/netdht.c`, `game/netfind.c`, `game/net.c` ("the Internet list", "the rendezvous through the DHT"),
-`game/netproto.c` (protocol 12); port choice `~DHT At Start`; the tools `tools/netdht/dhtlab.c` (the real DHT's faults),
-`tools/natsim.py` (`--mode pool`), `tools/netfuzz` (BEP 44). The manual's "Multiplayer: the DHT made reliable".
-
-- **Why the nodes did not keep them** (read against BEP 5, 42, 43 and the practice of libtorrent and jech's `dht`): a
-  lookup kept 16 candidates and a node that failed kept its place, so the unreachable nodes that fill a key's
-  neighbourhood pushed out those that had answered and the announces went to one node or none; a query was given up at 2 s
-  and its late answer (its token) refused; the announces' answers were waited for 2 s and none replaced; the friend's
-  BEP 42 identifier was made twice in a second (two nodes saw one public address, two others another; two answers were
-  enough, and one node could vote twice); nodes that had only queried this one started lookups; a node moving from the
-  list's socket to the server's kept tokens that belong to the old address (libtorrent's token is made of the asker's
-  address and the key, jech's of its address and port). And a node that answers an announce has not always kept it:
-  libtorrent drops it in silence when its tables are full, jech's `dht` says it took what it did not, on purpose.
-- **Lookups**: 48 candidates, the failed ones make room first, an answered one never; a node silent for 2 s is passed
-  over, its answer taken until 10 s; only nodes that answered start a lookup or fill an answer; 32 lookups at once.
-  BEP 42: one vote per node, three nodes and two thirds of those that told, one change at most in a run.
-- **Stores** (`dht_store`): the announces go to the 8 closest nodes that gave a token, then as many spares as did not
-  take it within 2 s; the key is then read back by a new lookup and the nodes holding this machine's address are counted
-  (the log says it: "8 node(s) took this server's address, 5 hold it read back"). A server's keys (its shard, the key of
-  every version, the introducers') are announced again in 90 s while fewer than 4 nodes hold them, then every 10 minutes
-  (the nodes keep 30). The client's rendezvous deposit is stored and read back again 10 s after the last ended, all
-  along the rendezvous, now 150 s (30). A refusal is named in the log with the node's error, the first six.
-- **Watches** (`dht_watch`): a server reads each of its rendezvous keys at their 12 closest nodes that answered every 2 s,
-  its lookup made again every 30 s or when fewer than 4 answer (it ran one lookup at a time, 2 s after the last ended).
-- **Strangers left out**: an address of the DHT that did not answer directly is used for a rendezvous only once proven a
-  server of the port: a server stores its own address under each of its rendezvous keys (a BEP 5 announce: a node takes
-  it only from that address, with the token it gave it), and the client stores its own there only once it finds the
-  server's, given by a node that does not give it for a random key too (a node that lies gives the same addresses for
-  every key); nothing is sent to that address meanwhile but its three direct queries, and it is left out after 40 s
-  without the proof. The servers already seen, the favourites, the addresses typed and the players met need none.
-- **BEP 44** (signed mutable items, ed25519, Monocypher's): the port's node keeps the items others put (64, two hours,
-  BEP 44's checks and error codes) and gets and puts its own. A signed item cannot vouch for a server found by its
-  address alone: its target is SHA-1 of its public key and salt, and a BEP 5 value is an address and nothing else, so a
-  client that never met a server has no key to look its record up with. It serves **the players who met**.
-- **The players who met** (protocol 12): each machine has a key (`player_key.txt`, made once) and puts a record signed
-  with it (its DHT socket as the IPv4 and IPv6 nodes see it, whether it hosts), again when that changes and every 20
-  minutes; the host's key is in its information, the client's in JOIN with its list socket's address (kept only on the
-  join's own host). After a game each side remembers the other (`players_met.txt`, 16): a list asks the hosts met within
-  30 days at their last addresses at once, and looks their records up; a server reads its players' records every minute
-  and sends a datagram towards each one's list socket every 15 s (its router then lets that player's queries in). A
-  record is believed only when its signature holds under the remembered key.
-- **Faster**: `~DHT At Start` (PC 1, Vita 0) starts the node at the main menu, its cache asked again at once (the dead
-  nodes not written again; 500 good nodes kept, written every 30 s); the list's socket keeps its port from one run to the
-  next (`list_port.txt`: a router that keeps a socket's port shows this machine at the same address again); the servers
-  seen and the players met asked at once, the lookups together; the rendezvous begun at once with the list, 8 at once; a
-  node that no node answered asks its start again every 5 s.
-- **The list in seconds** (the user's requirement of the same day: "the list within 10 seconds", the rendezvous before
-  the click): a server puts, under each of its query addresses A, a BEP 44 item whose key pair is made from the network
-  identity and A (a list that found A computes it; it vouches for nothing by itself), its value holding the server's
-  information, its own key K and K's signature over A and that information; it stores its address under the key of A
-  and K (taken only from A's address). A list looks the record up at once beside its direct queries, checks K's
-  signature and finds A under the key of A and K from an honest node (`dht_prove`): the server is shown then, with that
-  information, "rendezvous, connecting N s" (in the log only since 4 December 2026: "The server list: the name
-  alone"), answering or not; an address without such a record is never shown before it
-  answers; a record not put again for 10 minutes is a server gone (it is put every 2), and a row that does not answer
-  within 20 s is taken off (it comes back when it answers). The rendezvous begins at once with the list (it was after
-  three unanswered queries), the server reads its
-  keys every 1.5 s at their 16 closest nodes, the deposit also goes to the nodes that see a line of two addresses under
-  its other one; a join from a row still connecting waits 30 s for its way. The 150 s window stays, in the background.
-- **How it was tried** (on the loopback only): a local DHT of 60 nodes that behaves like the real one (`dhtlab`: 30 %
-  silent from 15 s, 25 % taking announces and keeping nothing, 15 % with short-lived tokens, 10 % adding two addresses
-  of nobody to every answer, 3 % of the datagrams lost, 20 to 150 ms each way), the host behind a box like the author's
-  (`natsim.py`: cone NAT, port-restricted filtering, `--proto userbox`), the client behind a line of two public
-  addresses (`--mode pool`), 10 trials each, the same conditions: `main` (protocol 11) joined 1 of 10 (the server shown
-  in 2 of 10, 7.6 and 7.7 s; the other eight lists empty after 90 s: a client whose one bootstrap answer was lost stayed
-  alone, a join through the two addresses timed out); this change joined 10 of 10, the server shown 0.4 to 6.1 s after
-  the list opened (median 2.4 s), in the session 2.4 to 2.5 s after JOIN (the click 3 s after the row showed). The liars'
-  addresses were never shown nor sent anything beyond three direct queries (24 proofs refused); the rows of the servers
-  closed in the minutes before were taken off after 20 s (7). On the DHT alone (150 nodes, harsher faults), an announce
-  was taken by 4 to 8 nodes before (mean 6.0), 7 to 8 now (mean 7.9), read back held by 2 to 7. Fuzzing: `netfuzz` 120 s,
-  23.8 million inputs, no fault (BEP 44's get and put through a node, a player's record's reader).
-- **What remains**: the trial between the two lines (the LISEZMOI of the test package); a server still sends
-  its series of punches towards an address a lying node put under its key (bounded: 10 s, once a minute, 8 new ones
-  every 10 s); a symmetric NAT in IPv4 is still out of reach; a server closed without the time to put a last record
-  shows as a ghost row for 20 s within 10 minutes; the lab's lookups from a node of a 150-node DHT with half its nodes
-  silent did not end within 30 s (a lab's limit, not measured further).
+(History: protocol 12, removed on 13 December 2026.) On the author's first trial with his friend, each at home, the
+DHT's nodes did not keep what was stored in them: the list took seconds, the rendezvous failed. The stores were then
+read back and made again, the keys watched, the strangers' addresses proved before use, the servers' records signed
+(BEP 44). On the loopback, against a local DHT as faulty as the real one, with a client behind a line of two public
+addresses, the joins went from 1 of 10 to 10 of 10: the server shown 2.4 s after the list opened (median, 6.1 s at
+most), in the session 2.4 to 2.5 s after JOIN. These are the figures the list server is compared with. What stays of
+it: **the players who met** and the player's key (`players_met.txt`, `player_key.txt`), the list's socket that keeps its
+port from one run to the next (`list_port.txt`: the player's router then shows him at the same address again), `tools/natsim.py --mode pool`,
+and the author's requirement, a join in less than 10 seconds. Why the DHT went: an antivirus takes its nodes for Trojans
+("The list server").
 
 ### The host who leaves, his own server, the boxes and the client's car (2 December 2026)
 
@@ -1429,7 +1259,7 @@ the host who leaves and his own server".
   listed at all: "The server list: the name alone") (`port_tr`, in the game's
   languages), is never remembered among the servers seen nor taken as an introducer, and LOAD GAME with a multiplayer
   session loaded goes back to its monitor (the game's JOIN tab), never closing a server behind its players' backs.
-  Another server under this machine's host key (an old one, its record still in the DHT) is never listed. Joining
+  Another server under this machine's host key (an old one, its record not gone yet) is never listed. Joining
   another game while hosting: as the game, leave the session first (which closes the server).
 - **The failure page** (`JOIN FAILURE PAGE`: "Join timed out." and the refusals): its one button, Back
   (`GENERIC_BUTTON_NORMAL`, Do_Page `MPLOBBY_MINI_CHAT`), opens the list page that holds the IRC lobby's small chat; the
@@ -1461,18 +1291,302 @@ the host who leaves and his own server".
 | `spec_multijoueur` | What the game does | The port |
 |---|---|---|
 | §2 | `Multiplayer Enum Type`, `Gamelist AutoRefresh (LAN)`, `Concurrent Server Updates`, `Game List Sort Method` | done: the Internet list's type, the refresh at the page's activation (and the Internet list's by itself, `~Internet List`), the queries' limit (`sub_538AC0`), the sorts kept |
-| §3.2 | The Internet list from the matchmaker; the LAN search; Add server; the favourites | done: the DHT's list with the LAN, the favourites and the servers seen at once |
+| §3.2 | The Internet list from the matchmaker; the LAN search; Add server; the favourites | done: the list server's list with the LAN, the favourites and the servers seen at once |
 | §3.2 | The sorts, Refresh, Stop, the status texts | done (`sub_535BD0`, `sub_535950`, `sub_4DE470`, `sub_4DDBE0`); the order a click gives first: the port's (not in the executable) |
-| §3.2 | A server of another version | done (step 3 on the LAN; now the Internet's, by the key of every version) |
-| §3.3 | The Hosting Test (`sub_529A30`) | done by the port: a port node probes the ports; the game's three texts |
+| §3.2 | A server of another version | done (step 3 on the LAN); the Internet's are counted on the list's last line |
+| §3.3 | The Hosting Test (`sub_529A30`) | done: the list server probes the ports, as ISI's did; the game's three texts |
 | §3.4 | The creation page | done: the port's boxes (the router, the platforms) and their line |
 | §10.5 | `Concurrent Server Updates` | done |
-| §16 | The matchmaker, its firewall test, `Announce Host` | replaced by the DHT and the Hosting Test made by the port (no service) |
-| — | (the port's) the router's public port, BEP 42 | done ("Step 4: the rest") |
-| — | (the port's) the rendezvous through the DHT (no third player), the ways' order and their keepalive | done ("Step 4: the rendezvous") |
-| — | (the port's) IPv6: BEP 32, the sockets in both families, the pinholes, the Hosting Test per family | done on the PC ("Step 4: IPv6"); the Vita stays IPv4, Android with step 6 |
+| §16 | The matchmaker, its firewall test, `Announce Host` | replaced by the port's own list server ("The list server") |
+| — | (the port's) the router's public port | done ("Step 4: the rest") |
+| — | (the port's) the rendezvous through the list server (no third player), the ways' order and their keepalive | done ("Step 4: the rendezvous", "The list server") |
+| — | (the port's) IPv6: the sockets in both families, the pinholes, the Hosting Test per family | done on the PC ("Step 4: IPv6"); the Vita stays IPv4, Android with step 6 |
 | — | (the port's) Windows' firewall: the copy's rule given by the launcher | done ("Step 4: Windows' firewall") |
-| — | (the port's) the DHT made reliable: stores read back, keys watched, strangers left out, BEP 44, the players who met, the list faster | done ("The DHT made reliable", protocol 12) |
+| — | (the port's) the players who met, the list's kept port | done ("The DHT made reliable", protocol 12) |
+
+---
+
+## The list server (13 December 2026)
+
+**State: built on 13 December 2026** (protocol 25: a game of protocol 24 or before and this one do not see each other),
+tried on the loopback ("How it was tried"); the real machine, its signed file's keys and the trial between two Internet
+lines are the author's. The manual's "Multiplayer: the list server" says what each file does.
+
+**Why.** An antivirus (Malwarebytes) takes the nodes of BitTorrent's DHT for Trojans: it blocked `rfpc.exe`'s
+datagrams towards unknown addresses, even on the PC of a player who races alone, since `~DHT At Start` started the node
+at the main menu. The author's decisions (6 and 13 December 2026): a list server of our own, a matchmaker as the real
+game had (`match.rfactor.net`, `spec_multijoueur` §16), on a machine he rents; the DHT removed from the code
+completely; the list's program closed, as the dedicated server, what is in the game public.
+
+**The principle.** Servers tell the list server that they are open; players ask it for the list; it brings two machines
+behind two home routers together. Then they talk to each other directly. **The list server is never on the path of a
+race**: no session, no download, no password and no car ever goes through it.
+
+### What the DHT did, and what replaced it
+
+| By the DHT | With the list server |
+|---|---|
+| A server's announce (4 shards, the key of every version, read back, again every 10 min) | one signed record sent to the list server from the query socket, then a sign of life every 15 s (`~NAT Keepalive`), which also keeps the router's way open; a change of players or session goes at once |
+| The list (lookups, a few seconds) | one question (two above some 170 servers), the whole list in a burst, then its changes only, every 15 s while the page is open |
+| The server's signed record shown at once (BEP 44, proofs under two keys) | the record's fields are in the list itself: name, series, circuit, players, session, password, platforms. The signature is checked by the list server, which shows nobody it has not called back. The row is completed by the server's own answer, asked directly as before; the ping is still measured from the player to the server |
+| This machine's address seen from outside (the reflection by three nodes) | the list server's first answer says from which address it was asked, for the list, query and session sockets alike |
+| A router that changes its port for each address (symmetric NAT: the nodes disagree) | the same socket asks the list server's two ports: two different ports seen outside name it (a second list server or an introducer also catches the router that changes only with the address). The page and the log say it as before; IPv6 is not concerned |
+| A line of two public addresses (a friend's) | each observer names the address it saw: the list server, the introducers, the server itself. With one list server and no open server around, a closed server may be missed in IPv4 (one time in two): see the limits below |
+| The rendezvous for the list (stores and watches, seconds) | the player names the servers to the list server, which tells each one the player's address; both send at once. One round trip and a half instead of seconds |
+| The rendezvous for the join | the same from the session socket, at the click, beside the direct way and beside the way the list already opened (`RDV_JOIN`, kept): the first that answers wins |
+| The introducers (open servers found under a key) | the list server is the first introducer. The open servers stay as a second way: the list server names three of them to a closed server, which registers there as before, and the session tells them to its players |
+| The servers seen, the players met, the player's key | kept, in the same files (`servers_seen.txt`, `players_met.txt`, `player_key.txt`): asked at once when the page opens. Their BEP 44 records go: a friend's server at a new address is in the list |
+| The Hosting Test by another player's node | by the list server, as ISI's did, from a port that never spoke to this machine, before the server announces itself. Its outcome only chooses which way is tried first: a server that does not answer directly within a second is asked through the list server whatever it said. No list server: the game's "Could not determine the status of your connection" |
+| Host migration announced in the DHT | the players follow by the session, unchanged. The new server announces itself to the list server; the old one says it closes, or its record falls after 45 s of silence |
+| The driver who comes back | directly first (below, "When the list server is down"), through the list server otherwise |
+| The dedicated server | the same code and the same messages; its "Shown on the Internet list" is unchanged |
+| A join in less than 10 s | the list in two or three round trips (plus, the very first time, the reading of the signed file), a join through two routers in about 1 s; each lost datagram costs 0.5 s |
+| IPv6 beside IPv4 (two nodes, BEP 32) | the same sockets ask in both families; one record holds the two addresses, IPv6 first |
+| Servers of another version, listed by name | the Internet list shows only the servers of this version and the line "N server(s) of another version"; on the LAN they are still listed by name, as the game does |
+
+What goes because it has no more sense: the cache of 500 nodes, the shards, the stores read back, the liars and the
+proofs against them, the answers given to strangers' lookups, `~DHT At Start`.
+
+What is really lost:
+- while the list server is down, a newcomer cannot discover a server he has never met. The DHT had no such single point;
+  the signed file may name a second list server;
+- the line of two public addresses had many observers in the DHT and may have one only here. An open server, a permanent
+  one of the file or a second list server gives the other address.
+
+### The protocol between the game and the list server
+
+- **UDP only.** The game needs UDP to race, so TCP would save no one; the list server must see the very sockets that the
+  routers must let through; one kind of datagram is one reader to fuzz; without connections there is nothing to
+  exhaust. The big answer (the list) is made safe by the cookie, not by TCP.
+- **Ports 39002 and 39001**, ISI's numbers, both in UDP. 39002 does everything; 39001 only answers the first question,
+  to reveal a router that changes its port. A third port, different at each start and never announced, sends the probes
+  of the Hosting Test.
+- **A format of its own, and its own version** (magic `ORFL`, version 1), apart from the game's protocol: the list
+  server does not need to be updated at each version of the game. It knows a server's version by the 32 bytes of its
+  network identity, which it compares and never interprets. A new version of this format is first deployed on the list
+  server, which keeps the old one until the players have moved.
+- Little-endian, fixed widths, 1200 bytes at most, every field bounded, as "The protocol's shape (every message)".
+
+| Message | From, to | Carries | Bytes |
+|---|---|---|---|
+| `HELLO` | any socket, to the list server's two ports | a nonce, padding | 64 |
+| `WELCOME` | back | the nonce, the cookie (16), the address it was asked from, the list server's start number | 53 |
+| `TEST`, `PROBE` | a host; the third port to the host's two ports, and to the asking socket (the test was taken) | the cookie, a nonce and the two ports; the nonce and which port | 34; 15 |
+| `ANNOUNCE` | a server's query socket | the cookie, the record (opening's identifier, host's key, identity, texts, players, how it is reached), the address `WELCOME` told, its Ed25519 signature, a nonce | 283 at most |
+| `CHECK`, `CHECKED` | the list server calls the server back | a random number, returned | 22 |
+| `LISTED` | back | the announce's nonce, the registration's secret (16), three open servers as introducers | 96 at most |
+| `ALIVE`, `ALIVE_OK` | a server, every 15 s or at a change | identifier, secret, number, players, session, how it is reached | 39; 16 |
+| `HERE` | a server's session socket, every 15 s; its query socket when the list server answers through another address of its line | the cookie, identifier, secret | 47 |
+| `CLOSED` | a server that closes | identifier, secret | 30 |
+| `LIST` | a player | the cookie, his identity, the last change he knows | 66 |
+| `PAGE` | back, 16 at most for one `LIST` | the rows changed since, the rows gone, the count of the other versions | 1200 at most |
+| `MEET` | a player's list or session socket | the cookie, a number, 32 servers at most (identifier and 8 bytes of the host's key) | 42 for one, 538 at most |
+| `PEER` | the list server, to the server's query socket | the registration's secret, the player's address as seen | 50 |
+| `MET` | back to the player | each server told or gone; for a join, the server's session address | 61 at most |
+| `REFUSED` | back | the reason (no good cookie, unknown, too many, full, blocked, a record that does not hold, another format) | 15 |
+
+- **The list and its changes.** The list server numbers every change. `LIST` says the last number known (0: none) and
+  gets the rows changed since, a short form (12 bytes) when only the players or the session moved, and the servers
+  gone. A lost page is asked again by its number. A new start number means that the list server started again:
+  everything is asked once more. A cookie too old is refused with that reason: `HELLO` again, then the question.
+- **The pace.** `HELLO` again after 0.5, 1.5 and 3 s, then every 5 s while the page is open (a server: every 15 s, for
+  ever). `LIST` every 15 s while the page is open; when it closes, the player's machine says nothing more.
+- **Two list servers** (when the file names two): a server announces itself to both, a player asks both and the rows are
+  merged by the opening's identifier and the host's key. They do not talk to each other.
+
+### The signed file on the site
+
+One small text at the site's root, `servers.txt`, read over HTTPS. It is the only place where the list server's address
+is written: no repository, no document, no program holds it, and the tests use 127.0.0.1.
+
+```
+Open-rFactor servers 1
+number 7
+date 2026-12-20
+list 192.0.2.10 39002 39001
+list 2001:db8::10 39002 39001
+server 192.0.2.20 34297 A permanent server
+key <64 hexadecimal digits>
+signature <128 hexadecimal digits>
+```
+
+- **Strict reading**, as the updates' manifest (`orf_manifest.h`): 8 KiB at most, LF only, this order, nothing unknown;
+  addresses in figures, never names (no DNS); 4 `list` lines (two machines, two families), 32 `server` lines. Anything
+  else refuses the whole file.
+- **The signature** (Ed25519, Monocypher, already in the game) covers the words that say what it is for ("Open-rFactor:
+  the addresses of its list servers, 1"), then every byte before its line: a signature made for anything else, a
+  release's manifest first, never passes for this one, nor this one for another. One file, not two: the site's cache
+  could otherwise serve a new text with an old signature.
+- **Keys of their own: a main one and a backup one**, whose public halves are in the game, in one file of nothing else
+  (`game/listkeys.h`). The updates' keys can put a program on every player's PC and must stay rare; this one only moves
+  an address. Same tool, same gesture: `tools/orf_sign` makes them, sealed by a passphrase, and the author signs with a
+  `.cmd`, typing it himself; a key of one kind refuses the other's work. **They are not made yet**: without them the
+  game builds, accepts no file, says so in its log and on its page, and no release can be prepared.
+- **Its number only goes up.** The game keeps the last good file in the port's folder (`servers_signed.txt`, its
+  signature checked again at each reading) and refuses a lower number, or the same number with other bytes. The date
+  is for humans: no expiry, so that an old game still finds the list.
+- **Reading it** (`game/net_listfile.c`). `plat.h`'s `plat_https_start` and `plat_https_take`: an HTTPS address, so many
+  bytes at most, without waiting; the PC's by WinHTTP on a thread of its own (5 s at most, no redirection, no cookie,
+  nothing about the player sent); the Vita's in step 6, its own TLS or the copy brought with the VPK, the signature
+  making either safe. The kept copy is used at once and the site asked meanwhile, once an hour at most, every minute
+  while no list server answers.
+- **The site's publication keeps it**: `servers.txt` lives on the site's branch alone; each publication of the site
+  carries it over, and one command replaces it alone, after the same check as the game's and only with a higher number.
+
+### When the game goes on the Internet
+
+| The player | What is contacted |
+|---|---|
+| races alone, at the menus, in a replay | nothing |
+| opens JOIN with the list's type on Internet | the site's file, the list server, the servers of the list, his favourites and the servers seen |
+| opens JOIN with the type on LAN | his network, and his favourites as before |
+| creates a server (or starts the dedicated one) | the file, his own router, the list server |
+| presses Hosting Test | the file, his own router, the list server |
+| joins | that server, and the list server for the rendezvous |
+
+`~Internet List` stays (0: no file, no list server, no announce); `~DHT At Start` and `~DHT Rendezvous` are gone. The
+last line of the PC's log counts what a run used of the network: "rfpc: network: not used in this run (no socket opened,
+no datagram sent, no name or address asked)" for a player alone.
+`Alternate Matchmaker Address` of `Multiplayer.ini` is the matchmaker's address again, with `Matchmaker UDP Port` and
+`Matchmaker TCP Port` (the second port, in UDP): empty or `match.rfactor.net` (the game's default, ISI's, closed) is
+never asked, not even its name. Any other address is asked **beside** the signed file's list servers, never instead of
+them: many profiles come from an rFactor 1 installation and name a community's matchmaker, which does not speak this
+protocol; alone, it would leave its player with an empty list and a server nobody sees. A place that never answers holds
+nobody back: the list is shown, the server announced and the Hosting Test made by those that do. Its name is looked up
+once in a run, found or not, when the Internet is first needed. `Announce Host`, 0 in every player's file, stays ignored:
+`~Internet List` decides.
+
+### When the list server is down
+
+| | |
+|---|---|
+| The races in progress | nothing happens: no player is disconnected, the clients and the server never noticed |
+| Host migration | works: it lives in the session (its backup, its signatures, its announcement) |
+| A driver who lost his line | comes back directly. His machine opens its session socket again on the port it had; the server keeps its router's way open towards his last addresses (a datagram every 15 s) as long as it holds his car |
+| The old host who comes back to the server he passed on | the same: he knows its session address, and comes from the port he served on |
+| The same, both behind routers, when his public address or port changed meanwhile | an introducer told by the session; none open: he waits for the list server. The one case that does not work |
+| The list | favourites, servers seen, hosts met, the file's permanent servers, LAN, an address typed. The page says the game's own "Matchmaker Did Not Respond" |
+| A new server | is joined by its address; its router's word stands for the Hosting Test |
+
+The list server keeps nothing on its disk. When it starts again, the next sign of life of each server gets "unknown",
+the server announces itself anew, and the list is whole in about 20 s, under a minute with losses.
+
+### Security
+
+- **No amplification.** Before the cookie, an answer is never larger than its question (64 bytes asked, 53 answered).
+  The cookie is a keyed BLAKE2b of the address, the port and the minute, good for two minutes: the list server remembers
+  nothing about someone who has not proved his address. Pages go only to a proved address.
+- **Nobody can be aimed at.** The list server tells a server only the address it saw a player ask from, proved by his
+  cookie; no message carries an address to be passed on. Probes go only to the asker's own address. A server obeys a
+  `PEER` only with the secret of its own registration, so a forged sender achieves nothing. The introducers ask for the
+  same cookie and give the same secret, and `RDV_JOIN` names a port of the asker's own host alone: a server sends only
+  towards a machine that it, the list server or an introducer has itself seen asking.
+- **A server is shown only after it was called back**, and a record is replaced only with the same key: it is filed
+  under the opening's identifier **and** the host's key, so a copied identifier makes another row. The signature covers
+  the address, so a record copied from elsewhere is refused.
+- **Limits**, by IPv4 address or IPv6 /64 (and eight times as much by /48): 16 servers, 2 announces a second, 4 lists a
+  second, 128 rendezvous in 10 s (bursts of 512), a test every 5 s. Enough for dozens of players behind one shared
+  address. In all: 4096 servers, 200 signatures a second, 4 MB/s sent; beyond, the new questions are dropped first,
+  the signs of life and the rendezvous last.
+- **Memory**: every table is reserved at the start, 5.6 MB in all; no message makes it allocate anything.
+- **Readers**: written once for the game and the list server, strict, fuzzed with ASan and UBSan, and so are the whole
+  list server fed with random datagrams and the signed file's reader.
+- **No secret on the machine**: no key, no password. Whoever took it over could show false servers, hide true ones and
+  see who asks; he could install nothing on a PC and enter no race. The author then signs a file with another address.
+- **Addresses.** The list server sees the address of whoever opens the list, as any site does; the servers then see it
+  too, as today. It never writes one on its disk: in memory, a player's is forgotten 10 minutes after his last message,
+  a server's when it leaves the list. Its journal holds its starts, its stops and one line of totals an hour.
+- **Abuse**: a small text file on the machine blocks an address, a range or a host's key. Names are shown as plain text.
+
+### The load
+
+300 servers and 10,000 visits a day (3 minutes each, half of the servers behind closed routers), rows of about 110
+bytes, both families:
+
+| A month | Sent | Received |
+|---|---|---|
+| The servers' signs of life | 6.2 GB | 8.2 GB |
+| The visits (35 KB for the whole list, 16 KB for its changes and the rendezvous) | 15.4 GB | 0.9 GB |
+| **Together** | **21.6 GB** | **9.1 GB** |
+
+31 GB in all, under the 40 GB aimed at; 1 GB for 20 servers and 200 visits a day. No compression needed. The processor
+does little: some 40 signs of life and 4 pages a second, a signature only when a server opens or changes its circuit.
+Measured on this PC with the load trial (300 servers opened at once, then 2000 visits in 25 s, each asking the list 12
+times and 32 servers' rendezvous 5 times): every visit saw the whole list, after 47 ms on average and 49 ms at most;
+37 KB sent for a visit, its rendezvous included, against the 51 KB computed above; 2.7 s of processor in 51 s; 5.6 MB of
+memory. The same under a flood of 1.46 million datagrams in 30 s (random bytes, first questions, old cookies, from
+addresses that change): every visit still saw the whole list, after 0.4 s on average and 7 s at most, the 4 MB/s being
+reached; 10 s of processor.
+
+
+### What goes, what stays, where the new code lives
+
+| | |
+|---|---|
+| Removed | `netdht.c`, `netdht.h`, `netfind.c`, `netfind.h` of `game/` (4100 lines, some 500 of them moved below), SHA-1 in `nethash.c`, `tools/netdht/`, their fuzz targets, `mpdhtboot=`, `mpreflmute=`; `~DHT At Start`, `~DHT Rendezvous` (`port.h`, `choices.txt`); the five DHT texts of `porttext.c`; the game peers' Hosting Test messages. The port deletes its own old `dht_nodes.txt` |
+| Kept, moved | the player's key, the servers seen, the players met: `game/netmet.c` (from `netfind.c`), the files unchanged |
+| Kept | `netgate.c` (the router), the punches, `RDV_JOIN`, the introducers (hardened), `~Router Port`, `~IPv6`, `~NAT Keepalive`, `~Internet List`, `tools/natsim.py`. The list's rows (64 at most before) and its queue (256) grow with the list |
+| New, public | `game/listproto.c` (every message, written once for both programs), `game/listclient.c` (the game's side of the conversation, without a socket of its own), `game/net_listserver.c` (which list servers, the sockets lent, the Hosting Test, this server's record), `game/net_list.c` (the list), `game/listfile.c` (the signed file), `game/listkeys.h` (its public keys), `game/net_listfile.c` (its kept copy, the site), `plat.h`'s HTTPS reading, `tools/netfuzz/listfuzz.c` |
+| New, closed | `listserver/`: the program (its table, its limits, its sockets, its self-test), its build, its installation, its load test, its fuzz targets; the signature in `tools/orf_sign`. Out of the public repository (`tools/public_release.txt`), as the dedicated server's |
+| Docs | this document, the manuals' sections of step 4, `spec_multijoueur` §16's last part, `ARCHITECTURE.md`, `ROADMAP.md`, `AGENTS.md`, `RELEASING.md` (the keys, the file), a line of the site about the old alerts |
+
+Mods distributed by BitTorrent ("Later") used the same DHT: dropped with it. Several sources for one download stay
+possible among the session's own players.
+
+### How it was tried
+
+On this PC, on 127.0.0.1 and ::1 only, the list server being the same code built for Windows.
+
+**Two players at home** (two `rfpc`, `tools/natsim.py` in front of each; the server's box refuses UPnP and PCP, as the
+author's). "Shown": the server's own answer, after the list opened; the list server names it within 3 ms.
+
+| The server's box, the player's | Joined | Shown | Accepted after JOIN | In the session after JOIN |
+|---|---|---|---|---|
+| both keep their port | 10 of 10 | 0.5 s | 1.0 s | 2.9 s (3.0 at most) |
+| the same, the player's line has two public addresses | 10 of 10 | 0.5 s | 1.0 s | 3.0 s |
+| the same, 2 % lost each way | 10 of 10 | 0.5 s | 1.0 s | 3.1 s (3.3) |
+| the same, IPv6 beside IPv4 (IPv6 taken) | 10 of 10 | 0.5 s | 1.0 s | 3.0 s |
+| the server's router opens its ports; the player's changes them | 5 of 5 | at once | 0.5 s | 2.4 s |
+| no router at all | 3 of 3 | at once | 0.5 s | 2.4 s |
+| the server's keeps its port, the player's changes it | 0 of 3 | no | | |
+| the server's changes its port | 0 of 3 | not listed | | |
+
+The DHT's last figures, on a local DHT as faulty as the real one: shown after 2.4 s (median, 6.1 at most), accepted 1.1 s
+after JOIN, in the session after 2.5 s. The two last rows are IPv4's limit, as before ("Step 4: the rendezvous"): each
+side's log says why, and such a server is not announced rather than shown for nothing.
+
+**A race and its list server**:
+- stopped during a session: nobody disconnected; a player whose line was cut 27 s, both behind their boxes, back in the
+  session without any list server (through the servers he had seen); the list server started again: the server listed
+  again 5 s later;
+- the host gone without a word: a player's machine took the server over 1.0 s later and was listed in the same second,
+  the other player following; the old host back through the list, in the session 2.2 s after JOIN;
+- a player's line cut 40 s, alone with the host: each went on, then one server again;
+- the dedicated server listed and joined; stopped, it left the others' lists at their next question (17 s);
+- two list servers, the first stopped: the list and the join through the second; started again, the server back on it;
+- both players' `Alternate Matchmaker Address` naming a place that never answers, beside the list server: the list, the
+  announce, the Hosting Test and the join as without it (two boxes, 10 joins of 10, half of them with the signed file
+  read from the site at that moment); one that is not found: its name looked up once;
+- 7 servers of another version: counted on the list's last line, none shown;
+- without any list server: joined by the address typed, by the LAN's search, from a favourite;
+- the list's type on LAN: the list server counted not one datagram;
+- **a player alone**: from the menu, a race to its finish and back to the menu: "network: not used in this run (no socket
+  opened, no datagram sent, no name or address asked)".
+
+**The signed file** (a site of this PC's own): the good one taken; an altered one, an older one, another text under the
+same number, another key's, one too long, all refused and the kept one used; the site silent, slow or sending elsewhere:
+the same. The site published three times in a trial repository, once from a fresh clone as the workflow does:
+`servers.txt` unchanged to the byte.
+
+**The readers**: `tools/netfuzz` with UBSan, then the list server's messages, the game's client, the signed file and the
+whole list server with ASan (8.8 million inputs): no fault.
+
+
+### The author's answers (13 December 2026)
+
+1. The signed file has keys of its own, a main and a backup one, which he makes himself.
+2. No permanent server in the file at first; it can carry some.
+3. The site says what the list server sees (the address of whoever opens the list, not kept), with the next version.
 
 ---
 
@@ -1492,7 +1606,7 @@ the host who leaves and his own server".
 - **Host migration**: the server names a backup in advance (reachable, a PC preferably); the backup keeps a copy of what
   the server owns (the session, the clock, race control, the standings, the weather, and the AI cars it simulates)
   refreshed by the host; the human cars stay on their drivers' machines, which send their states to the backup instead.
-  When the host is gone, the backup announces itself to the clients and in the DHT within one or two seconds and goes on.
+  When the host is gone, the backup announces itself to the clients and to the list server within one or two seconds and goes on.
 
 **The game's rule it follows.** The dedicated server's options and the votes (§5, §7), the leaving driver's laps
 (§8.8: the game gives them back on the same name, `Unique ID`, VEH and upgrade code; the port keeps the car meanwhile).
@@ -1535,8 +1649,9 @@ held car), `game/physics.c` (an AI that takes a moving car), the port choices `~
   server's AI drives (inner state, gear, scoring), the held cars, the drivers who left, the options, the passwords' keys,
   the administrators' keys. The server silent for a second, the backup asks the clients; when they do not hear it
   either (or the host passed it on purpose) it takes the server over: the same session, clock, race control, standings
-  and weather, the old server's AI cars driven on from where they are shown, its query port open, the DHT announced,
-  the router asked. It announces itself signed with its key of the epoch; a client refuses an announcement not signed by
+  and weather, the old server's AI cars driven on from where they are shown (a car hidden there, from its latest state:
+  "The field cars of a server taken over"), its query port open, the list server told, the router asked. It announces
+  itself signed with its key of the epoch; a client refuses an announcement not signed by
   the key the session key named, keeps a server it still hears, and follows with one line ("<name> takes the server
   over: the session goes on."), no menu, no load. Only a server a player opened from the game moves: a server of the
   dedicated program never does ("Step 5: no migration on a dedicated server"). Measured on the loopback: the host killed in the race, the backup the
@@ -1549,7 +1664,8 @@ held car), `game/physics.c` (an AI that takes a moving car), the port choices `~
   unloaded at once, §8.8). **In a race only** (the author's rule of 3 December 2026, after his trial: the AI took a car
   over in practice): in practice, qualifying, the warm-up and a test day the lost connection is closed and the car goes
   as the game's (§8.8). In a race, a driver who leaves or whose line goes silent keeps his place: the server's AI drives
-  his car from where it is shown. His machine kept the random 128-bit secret the server sealed to it at his join (under the
+  his car from where it is shown (a line silent for 25 s: from its latest state, the car hidden by then). His machine
+  kept the random 128-bit secret the server sealed to it at his join (under the
   join's channel key); his next join proves it (a keyed BLAKE2b of that join's cookie, nonce, key and slot), or proves
   his player key (Ed25519, proved at his first join); never by his name. His machine takes the car's state and laps where
   the AI left it (a hot swap's way, `sub_52D580`), the results marking the AI's laps `AIControl` and those of the changes
@@ -1774,18 +1890,15 @@ cars jumped on the client, and the remote cars had neither their smoke and spark
 
 - **The AI in a race only** (`~MP Car Hold`): in practice, qualifying, the warm-up and a test day the game's rule at once
   (`spec_multijoueur` §8.8, `sub_52A480`, `sub_530820`).
-- **Back at the first try.** The cause, in the author's log: the join's rendezvous waited for the DHT's nodes to tell
-  the new session socket's address, asked three nodes once for 2 s, and none answered (the DHT had just moved its
-  socket); the join went on without its rendezvous towards a box that lets nothing in. Now the server is asked over the
-  list's way from the start and during the whole join wait (the address the nodes told, else a guess: the list's host
-  at the session socket's port), the reflection asks three other nodes every 0.7 s while none answers, a server reached
+- **Back at the first try.** The cause, in the author's log: the join's rendezvous waited for the DHT's nodes of that
+  time to tell the new session socket's address, and none answered; the join went on without its rendezvous towards a
+  box that lets nothing in. Now the server is asked over the list's way from the start and during the whole join wait
+  (the address the list server told, else a guess: the list's host at the session socket's port), a server reached
   directly whose session port is not known open gets the rendezvous at once (it waited 3 s), and the server closes a
   returning driver's old connection as soon as his join proves his slot's secret or his player key.
-- **Tried** (127.0.0.1 only: `tools/netdht` 40 nodes, 20 to 120 ms of delay, 3 % lost; `tools/natsim.py` two cone NATs,
-  2 % lost each way (`--loss`), the server's box refusing everything unasked and its router no mapping; the client's
-  test words `mpreturns=10,12 mpreflmute=3`: ten returns, the three nodes asked first silent as on the author's trial):
-  before, the first return never came back (27 joins in 6.5 minutes, each "Join timed out.": the join asked the same
-  three silent nodes each time); after, **10 returns of 10 at the first try**, joined 1.2 to 1.8 s after JOIN (in the
+- **Tried** (127.0.0.1 only; `tools/natsim.py` two cone NATs, 2 % lost each way (`--loss`), the server's box refusing
+  everything unasked and its router no mapping; the client's test word `mpreturns=10,12`: ten returns): before, the first
+  return never came back (27 joins in 6.5 minutes, each "Join timed out."); after, **10 returns of 10 at the first try**, joined 1.2 to 1.8 s after JOIN (in the
   session 1.9 to 2.5 s after it), no "Join timed out.".
 - **The remote cars without jumps** (manual, "The remote cars without jumps"; measured first on the loopback through
   `tools/netsim.py`, 50 ms of round trip, 20 ms of jitter, 1.5 % lost; `mpgap` now writes every remote car as each frame
@@ -1992,7 +2105,7 @@ it is given as a program, not as sources. The launcher (`Open-rFactor.exe`) and 
   sound nor controller before (`plat_pc.c` `pc_dedicated`), so a launcher that still starts `rfpc +dedicated` gets the
   message, not the game. No `#ifdef`: the engine calls the interface, the piece linked decides.
 - **The split**, the author's rule: the game's multiplayer stays whole in the public engine (hosting from the game,
-  joining, the session, the protocol, host migration, the cheating checks, the downloads, the DHT); everything a server
+  joining, the session, the protocol, host migration, the cheating checks, the downloads, the list); everything a server
   hosted from the game uses stays public; only what exists for the dedicated server alone is closed.
 
   | Piece | Where | Why |
@@ -2404,6 +2517,252 @@ safety car, `Formation Lap` 2, a caution forced 120 s after the green (`yellow`)
   tail, the passes' penalties) still judge its car against its own queue, which holds its car alone behind the safety
   car (`docs/ROADMAP.md`, "Online: a client's own rules of the queue"). Not tried: a Vita (the same code).
 
+### The AI the server chooses (17 December 2026)
+
+The author's words of 17 December 2026, reading the 0.8.2 changelog: the player turns Martino's AI (`~AI Player
+Physics`, docs/AI_PLAYER_PHYSICS.md) on or off in the launcher, but online the server decides whether it uses it; the
+same choice will include the plugin he is making; this AI must drive any car, a mod's or not.
+
+**What the game does** (`spec_multijoueur` §8, §11, §12): the server drives the AI cars of its session and sends their
+states; a client shows them and never simulates them. The game has one AI: there is nothing to choose.
+
+**What the port did online**: `~AI Player Physics` was off in every network session on every machine (`race.c`
+`start_field`): the server's AI ran on the AI's model whatever its choice, and no plugin was loaded online
+(`ai_plugin.c` `library_allowed`).
+
+**What the port does** (protocol 26; `docs/PORTING.md`, "Multiplayer: the AI the server chooses", has each function):
+- **The server's choice for its session.** The server (the host who plays, or the dedicated server) takes its own `~AI
+  Player Physics` when it opens (`net.c` `net_host_start`) and drives its AI cars with it; its information says it
+  (`NetServerInfo.ai_physics`, one byte at the end, 0 or 1: the reader refuses any other value; `tools/netfuzz` fills
+  and checks it). A client takes it at its join and plans its field with it (`net_client.c`, `race.c` `start_field`);
+  its own choice changes nothing in a session it joins. A server of protocol 25 stays listed by its name; a join between
+  25 and 26 gives the game's "Incompatible game versions.". By default a server runs the original game's AI: the choice
+  is 0 on a machine without a line (`game/port.c`, the author's decision of 18 December 2026).
+- **A car a machine shows is never on the player's model** (it is posed by the states it receives and never stepped): a
+  client plants every car of its field on the AI's object, a server its clients' cars. A car that becomes shown leaves
+  its model for the AI's object at its pose (`plant_shown`: a held car given back to its driver); a car this machine's
+  AI takes over in motion (a departed driver's car, `~MP Car Hold`; the field of a server taken over) is made again on
+  the player's model at the pose and speed it was shown with, its inner state put back (`plant_taken`,
+  `phys_full_take_moving`).
+- **A migration keeps it**: the machine that takes the server over goes on with the session's choice, not its own; a
+  machine that cannot run the player's model (the Vita) drives what it takes on the AI's model.
+- **Seen by the drivers**: the server list's foot line says the picked server's AI at its right end ("AI: on the
+  player's physics", "AI: original"), and the chat box says it at the join; the log says it on both sides (`net: the
+  session's AI: ... (this server's ~AI Player Physics)`, `(the server's ~AI Player Physics)`).
+- **The dedicated server** reads it like its other port choices: its profile's `rfvita_options.ini` (the launcher's
+  Dedicated page, card "AI drivers", switch "AI on the player's physics") and its command line; without either, the
+  machine's value (the copy's `rfpc.ini`, else 0), which the page's switch shows until it writes a line.
+- **The plugin** (docs/AI_PLUGIN.md, "Where a plugin comes from"): the machine that drives the AI (the host, the
+  dedicated server) loads the one its own profile names, by the same rules of the path; a client loads none, and a
+  server never makes it load one. The cars told to it are those its AI drives.
+- **The launcher**: the choice's short sentence ends "Online, the server decides." (it said "Offline races only."), in
+  its 26 languages.
+
+**A fault found on the way, corrected**: a car made again on the player's model from its vehicle's template (taken over,
+or given back) was posed in motion straight from the template, which has no pose (at the origin, no orientation): its
+bodies' numbers became NaN, and the tyres' wear table was read out of its bounds (`physics_tyres.c`): both machines
+crashed at the first take-over (rfpc.exe+0x12499d, the host holding the client's car, the client taking the server
+over). Each such car is now placed at its pose as a car placed on the track first (`phys_place`), then posed in motion
+there.
+
+**How it was tried** (17 December 2026, the loopback only, two `rfpc` in windows on this machine, Brianza_JR, the series
+`OWChallenge06` unless said, 3 AI, practice, qualifying and warm-up, then a 10-lap race with a standing start; the test
+words `aiphysics=0|1` set each machine's own choice; the logs outside the repository; the positions by `tools/netgap.py`
+over the race until the host left):
+- **The server on, the client off** (the host leaves at 100 s, `mpleavetrack`): the server's log "the session's AI: on
+  the player's physics", the client's "(the server's ~AI Player Physics)" and its chat "AI: on the player's physics";
+  the server's 3 AI cars on the player's model in every session, the client's none (its own 0 changes nothing, and it
+  steps none of the cars it shows). Positions over the race: the 3 AI cars as the client showed them, mean gap 0.012 to
+  0.013 m, 95 % under 0.032 m, at most 0.049 to 0.200 m (the states 13 ms old on average); the drivers' cars 0.000. At
+  the host's leaving the client took the server over at once: its 4 cars (the 3 AI and the host's, held) made on the
+  player's model where it showed them (moved 0.00 m, the AI at 63 to 64 m/s; models made 4, freed 0), driving on (5 s
+  later 300 m further, round the lap after, no relocation).
+- **The server off, the client on**: "the original game's" on both sides, the client's chat "AI: original"; no car on
+  the player's model on either machine, before or after the take-over (the client's own 1 changes nothing). Positions:
+  mean gap 0.005 m, 95 % under 0.015 m, at most 0.054 to 0.134 m.
+- **The client's line cut** (`mpcut=60,27`, then the host gone at 170 s, `mpvanish`), the server on, the client off: the
+  server's AI held the client's car on the player's model and gave it back at his return (its model made, then freed:
+  `plant_shown`); the client, alone 10 s after the cut, took the server over on the player's model (4 cars), went back
+  to the first server (its 4 models freed), and took the server over again when the host vanished (models made 8, freed
+  4). The same with the server off: no model anywhere. No crash (the first try, before the correction above, crashed
+  both machines here).
+- **The plugin** (`tools/aiplugin`'s example named in both machines' player files): the host loaded it in each session;
+  in the race its 3 AI cars on the player's model gave 101,322 snapshots (33,336 to 33,993 a car, 0 breaks); the client
+  refused it at each session ("not loaded: a client of a network session loads no plugin (the server drives the AI)")
+  and loaded none after taking the server over, in that session.
+- **The dedicated server** (`dedicated.exe +dedicated` without a window, its profile's circuit Brianza_JR, 3 AI, a
+  practice; the client in a window): its profile at 1, the client at 0: its 3 AI cars on the player's model (models made
+  3), the client's chat "AI: on the player's physics"; the cars that drove (slots 1 and 3) as the client showed them,
+  mean gap 0.010 and 0.004 m, 95 % under 0.048 m, at most 0.098 and 0.726 m. Its profile at 0, the client at 1: "the
+  original game's", no model on either machine; the car that drove, mean gap 0.004 m, 95 % under 0.008 m, at most 1.187
+  m. No line in its profile and `--"~AI Player Physics" 0` on its command line, the client at 1: its port choices' line
+  "AI Player Physics=0", the client's chat "AI: original"; the example plugin named in its own `rfvita_options.ini`
+  loaded ("session 1 begun"), told it had no steps.
+- **A mod's cars**: offline, GTPC (a folder of `Mods\Series`, `VLM_PTC.rfm`, the player's car handed to the AI, 9 AI):
+  the 9 AI cars on the player's model, no PM refused, no relocation, the field past its first lap at 34 to 70 m/s.
+  Online a folder is not hosted ("This mod is a folder: Repack it on the Mods page to play online."): the Sports Car
+  Challenge (American Le Mans) v1.3 archive (`SCC.rfm`) instead, the server on, the client off: the server's 3 AI cars
+  (the mod's) on the player's model in every session, the client's none; positions over the race, mean gap 0.013 to
+  0.015 m, 95 % under 0.036 m, at most 0.078 to 0.422 m.
+- **Seen**: the client's server list (`mpjointest page`, the LAN search on the loopback), its picture zoomed: "AI: on
+  the player's physics" at the right end of the foot line, the list's note at its left.
+- **Smoke** (`tools/smoke.py`): the same log as main's at 0 and 2 workers (3320 `sim` lines, 5b41c3defaf9).
+  `tools/netfuzz`: the self-test passed (418 seeds), then 120 s: 18,853,051 inputs, no fault (the servers' information
+  202,304, 5,624 accepted).
+
+**What was left**, found on the way and seen the same with main's build of the day (`da4c02f5`), so not of this change,
+corrected on 18 December 2026 ("The field cars of a server taken over"): a field car taken over by a machine on the
+AI's model could be thrown (a clean take-over, the server off: one AI car moved in 0.2 s from the straight to the other
+side of the track at 125 to 315 m/s, then put back); a backup that took the server over alone after 10 s of silence
+posed the field cars where it last showed them, under the road, where the recovery put them back each 0.12 s without
+end (with either AI here: 773 and 1401 relocations; 631 with main's build). Not tried: a Vita (the server's information
+says 0 there; the same code).
+
+### The field cars of a server taken over (18 December 2026)
+
+Two defects of the take-over (step 5, the port's), found on 17 December 2026 ("The AI the server chooses") and in main
+since before 0.8.2.
+
+**What a player saw**:
+- **A clean take-over on the AI's model** (the host leaves, the session's AI the original game's): now and then one
+  field car of three, at 55 to 65 m/s on the back straight, moved in a few passes 259 to 316 m across the track to the
+  start's straight beside the grid, at 125 to 315 m/s, then driven on from there, or put back by the recovery from 44 to
+  56 m above the road.
+- **A backup alone** (its line cut 27 s: it takes the server over 10 s after the server's last word, either AI): the
+  cars it took (the old host's among them) under the road, put back by the recovery every 0.12 s without end, at a pose
+  as far under.
+
+**Why**:
+- The take-over on the AI's model (`ai_take_remote` → `phys_ai_resume_moving`) kept the car's collision segments'
+  start (`Car.coll_s`: the CG of its last pass, spec_collisions_joueur §4.2). A car shown is moved by its states
+  (`remote_tick`, `phys_set_motion`) and runs no pass: that start was still where the car last drove on this machine,
+  its place on the grid at the session's start. The first pass after the take-over swept the feelers from there across
+  the track (its reach |S - p| + 3.2 m: hundreds of metres), met the walls, the cars and the lines between, and the
+  depth moves threw the car back towards the grid. Whether it meets something depends on where the car is in that first
+  pass (the AI's track filter, the cars near the segments): one take-over in three with main's build of 18 December,
+  both with the builds of 17 December. A diagnostic build (not kept) logged each start at the take-over: on the grid,
+  192 to 234 m from the three field cars' CG. The game's rule: a placement (the grid, the
+  garage, CrashRecovery's) starts the segments at the CG where the car now is, no ghost segment (§4.2); the take-over
+  on the player's model already did so (`pose_moving` → `coll_place`).
+- A car shown is hidden once its latest state is older than Extrapolation Time (2 s, spec_multijoueur §11.4), at its
+  last shown pose: its latest state carried on by its velocity (a straight line in a bend) and by the gravity's share
+  of the vertical (-9.81 h/2 dt, h 0.2 beyond 0.4 s: about 2 m lower at 2 s), unless it is within Remote Vehicle
+  Collision of this machine's car (then kept at its latest state's height over the ground, `remote_pose`). A lone
+  backup takes the server 10 s after its last word: every field car hidden, 1.6 to 1.9 m under the road and up to 7 m
+  beside its line. The take-over posed each there; CrashRecovery, with no pose recorded yet, recorded that one whatever
+  the ground (spec_replacements §2.2) and put the car back to it at every check where its wheels found no ground.
+
+**The correction** (`game/physics_ai_control.c`, `game/ai_tick.c`, `game/net_migrate.c`):
+- `phys_ai_resume_moving` starts the collision segments where the car is (`coll_place`), as every placement does: no
+  segment from where the car last drove here, the impulses still owed dropped, the lines' triggers afresh.
+- A car hidden at the take-over (`ai_remote_hidden`) has no shown pose: it is taken from its latest state
+  (`mg_take_ai`: `netcar_extrapolate` at the state's own time, its position, orientation, velocity and spin as its
+  machine sent them), where its machine last had it, on the road, and the log says it ("net: <name>'s car (slot N)
+  hidden here: taken from its latest state, 10.0 s old"). A car shown is taken from where it is shown, as before. The
+  same for a car held for its driver (`car_hold`; a line silent for 25 s: the car hidden by then).
+- Its CrashRecovery starts afresh at the take-over (`ai_take_remote`: no pose recorded, no run of checks): a car this
+  machine drives from now never goes back to a pose of an earlier time it drove it.
+- Protocol 27 unchanged: no message changes.
+
+**How it was tried** (18 December 2026, the loopback, two `rfpc` in windows, the trials of "The AI the server chooses":
+Brianza_JR, `OWChallenge06`, 3 AI and both players' cars driven by the AI, a 10-lap race; main's build of the day
+(`240f886c`) against the branch's, the same words; a car's height against the road: its height less that of the
+server's own car where it passed nearest, on the ground's plane):
+- **The server on, the client off, the client's line cut** at 60 s for 27 s, then the host gone at 170 s
+  (`mpcut=60,27`, `mpvanish=170`): two take-overs alone, at 70.0 and 133.3 s. Main: 429 and 656 relocations, each with
+  every wheel without ground; the field cars 1.6 to 1.8 m under the road (and 6 to 7 m beside their line at the first),
+  at 1 to 3 km/h. The branch: each time the 4 cars taken from their latest states, 10.0 s old; 0 relocations; at the
+  road's height within 0.01 m (the lowest 0.05 m under it in the next 10 s), driving on at 49 to 67 m/s.
+- **The same, the server off and the client on**: main 286 and 492 relocations, the cars 1.6 to 1.9 m under the road;
+  the branch 0 and 0, at the road's height within 0.01 m (the lowest 0.07 m under it), at 64 to 67 m/s.
+- **The server off, the client on, the host leaving** at 100 s (`mpleavetrack=100`): a clean take-over at 100.0 s.
+  Main, three runs: in one (the words of 17 December, no picture), the second field car moved 259 m in one sample, from
+  the back straight to the start's straight, and drove 0.25 s at 127 to 187 m/s; in the two others the cars at 64 to
+  67 m/s. The branch, two runs (the same words, and with the pictures): no car above 67 m/s, nor between two samples,
+  0 relocations, at the road's height within 0.01 m.
+- **Seen** (`watchcar=1`, the cockpit of a car taken over, 1.5 s and 0.7 s after the two take-overs alone; the
+  pictures outside the repository): main's under the road at 1 to 3 km/h, the ground's underside at the driver's eyes;
+  the branch's on the road at 155 to 214 km/h behind the field. At the clean take-over (`watchcar=2`, 0.5 s after it)
+  both builds' cars on the road at 217 km/h: no car was thrown in those two runs.
+
+### The server's list: plain paths (18 December 2026)
+
+**What a player saw**: the dedicated server on its default series, `SRGrandPrix05` (no series in its profile), took
+no player: each join ended on the failure page "Rhez.mas of Greene_17.veh cannot be sent by the server." In main since
+before 0.8.2.
+
+**Why**: the server's list of an item's files (`netdl_host.c`) adds the MAS files its GEN files name, found from their
+`SearchPath` lines (`masfiles_add`: `<root>/GameData/Vehicles/<SearchPath>/<MASFile>`, `<VEHDIR>` dropped). The game's
+Rhez (`2005Rhez`: `rhez_spinner.gen`, `Rhez_upgrades.gen`) says `SearchPath=<VEHDIR>\Rhez\2005Rhez\`: the candidate
+`GameData/Vehicles//Rhez/2005Rhez//Rhez.mas`, found on the disk, was made relative as it was (`rel_of`). The check of
+every path offered (`netdl_path_check`: no empty, `.` or `..` part) refused it ("not offered (an empty segment)"), the
+item held a file it could not send (protocol 21), and the client refused the join. The game reads such a path part by
+part and skips the empty parts (`fsutil.c` `resolve_from`).
+
+**The correction**: the server names each of its files by its plain path before the check (`rel_of` with `fsutil.c`
+`path_tidy`: `/` between the parts, no empty or `.` part, a `..` taking back the part before it, as the game resolves
+one). The Rhez's MAS is then `GameData/Vehicles/Rhez/2005Rhez/Rhez.mas`, the item's own `Rhez.MAS` (the list compares
+the paths without case): offered once. The check is unchanged: a received path with an empty part is still refused.
+Protocol 27 unchanged.
+
+**How it was tried** (18 December 2026, the loopback, `dedicated.exe +dedicated` without a window on `SRGrandPrix05`,
+a client in a window): with main's build (`240f886c`) the server's log said "netdl:
+GameData/Vehicles//Rhez/2005Rhez//Rhez.mas: not offered (an empty segment)" four times and the client's "netdl: this
+machine cannot join: Rhez.mas of Greene_17.veh cannot be sent by the server.", then its failure page. With the branch's,
+no path refused; the client's "netdl: every file of the items asked is here already: nothing to download", "net:
+Setting self as slot 4", in its Hammer on Brianza_Oval; the server's "net: Client(4) (remote car) has joined as a
+participant".
+
+### The pit crews online (17 December 2026)
+
+The author's words of 17 December 2026, reading the 0.8.2 changelog: the stops are not left to the players' choice;
+the next update brings the new crew pack; switching the animated crew off only takes it away completely; the pack will
+be on every player's machine, and the server may force the animated crews.
+
+**What the game does**: its crew is one still `STARTBOX.GMT` per player's car; the stops' times are the game's on every
+machine. The animated crew and its stops' length are the port's (`docs/PORTING.md`, "Animated pit crew (a port
+feature)").
+
+**What the port did online**: each machine made its own cars' stops from its own sets and sent their times
+(`NET_EV_STOP`, protocol 15); a set of `Mods/PitCrew` that makes its stops (`StopLength=Gestures`) had a floor, the
+port's pack (`docs/PORTING.md`, "Pit crews from the Mods folder"), so two players with different sets stopped for
+different times; `~Animated Pit Crew` at 0 (no sets loaded) or 1 (the light crew counted) shortened a player's stops.
+
+**What the port does** (protocol 27; `docs/PORTING.md`, "The crew switched off, a server's forcing and the same pack
+online", has each function):
+- **The picture only.** `~Animated Pit Crew` (the launcher's "Animated pit crew") changes what is drawn, never a
+  stop's length: the sets are loaded and the stops made from the whole crew whatever its value.
+- **The server's forcing.** `~MP Force Pit Crews` (0 by default; the host's box "Animated pit crews for every driver"
+  on the creation page, the dedicated server's switch on the launcher's Dedicated page): every machine of the
+  session draws the whole animated crew whatever its player's choice. The server's information says it
+  (`NetServerInfo.crews_forced`, 0 or 1: the reader refuses any other value); a client takes it at its join (its log
+  `net: the session's pit crews: shown on every machine (the server's ~MP Force Pit Crews)`, its chat box `Pit crews:
+  shown by the server`); a machine that takes the server over keeps the session's.
+- **The same crew packs.** The server's information names its pack of each kind of `Mods/PitCrew` (`NetServerInfo.crew`,
+  three in the order GT, F1, NASCAR: its name, at most 31 bytes, its set's `Version=`, at most 15, and its print, 32
+  bytes; all zero without one); the client's `JOIN` gives its own three prints (`NetJoin.crew`, 96 bytes). The server
+  compares them print by print and refuses another pack with `REFUSE` `NET_REFUSE_CREW` (8): "The server has another
+  pit crew pack: update Open-rFactor.", shown on the client's failure page in its language; its log names the kind and
+  both prints. No pack on both sides is the same. The print is SHA-256 of a pack's archive (the file the launcher
+  fetches), or of a folder's files by a fixed rule (`docs/PORTING.md`, the section above). Each machine reads its own at
+  its server's opening or its join's start (its log: `net: this machine's crew packs: GT <name> version <v> (<print's
+  first 8 bytes>), F1 none, NASCAR none`), a client the server's at its join (`net: the server's crew packs: ...`).
+- **Not compared**: the port's own pack (`packs/pitcrew`), the version's (every copy of a release has it).
+- **On every machine** (18 December 2026): the pack of a kind the project gives is downloaded by `Open-rFactor.exe`
+  into each copy's `Mods/PitCrew/<kind>`, from the address of a small signed file of the site, `packs.txt`, at each
+  opening of the launcher and at the end of each installation or update (`docs/PORTING_PC.md`, "The launcher's content
+  packs"): every player holds the same file, so the same print, without doing anything.
+- A server of protocol 26 stays listed by its name; a join between 26 and 27 gives the game's "Incompatible game
+  versions.".
+
+**How it was tried** (17 December 2026, the loopback only, two `rfpc` in windows or `dedicated.exe` and a client,
+Brianza_JR, `OWChallenge06`, 3 AI, practice, both players' cars sent to their stall; the details in `docs/PORTING.md`,
+"The crew switched off, a server's forcing and the same pack online"): the host's or the dedicated server's forcing
+said on the client whose own choice was 0, the client drawing the animated crews (with the host: its pictures show the men at work on the
+host's car), and without the forcing the game's still crew; the stops 25.80 s either way; a client without the
+server's crew pack refused with "The server has another pit crew pack: update Open-rFactor.", the server's log naming
+the kind and both prints.
+
 ### Step 5: the inventory
 
 | `spec_multijoueur` | What the game does | The port |
@@ -2454,11 +2813,10 @@ this step: Android's sockets in both families (Bionic has IPv6 as the PC); the V
   as the PC.
 - **The protocol** (a new version): the server information's public address and the `NAT` message's addresses (the
   Hosting Test's probe, the introducers' registrations and introductions) carry a family and 16 bytes.
-- **The DHT**: BEP 32 in `netdht.c` (the `nodes6` and `values6` compact formats, the `want` key, a second routing table
-  and node identifier on the IPv6 socket, BEP 42's IPv6 mask); `netfind.c` announces and looks up on both.
+- **The list server**: asked in both families; a Vita asks it in IPv4 alone.
 - **The router**: IPv6 has no NAT in front of a home PC but a firewall: PCP's MAP for IPv6 opens a pinhole, UPnP's
   `WANIPv6FirewallControl` `AddPinhole`; the Hosting Test made per family.
-- **The fuzz targets** for the new formats (KRPC's `nodes6`, the `NAT` message's addresses).
+- **The fuzz targets** for the new formats (the `NAT` message's addresses).
 
 **The re-simulation of a Vita's car** (left by the cheating step: "Cheating: what remains"): a PC server judges a
 Vita's windows on a copy of the physics in float, the Vita's precision; until then it leaves them unjudged ("another
@@ -2469,7 +2827,7 @@ physics").
 
 ---
 
-## Later — Cheating; incremental mod updates; BitTorrent
+## Later — Cheating; incremental mod updates
 
 - **Cheating** (a step of its own): the host checks each received state for plausibility (speed, acceleration, a jump
   of position, the car on the track, the laps against the track's length); the client also sends its inputs, and the
@@ -2480,8 +2838,8 @@ physics").
   each piece of its map with its SHA-256, the pieces the client has in any of its archives kept, the archive checked by
   the port's reader before it replaces the old one, kept until then). A solid 7z cannot give its members one by one:
   such a mod is distributed as a zip, or the player's 7z is converted to zip once (the launcher's conversion).
-- Distribution by **BitTorrent**, by hash, beside the server's own transfer: the pieces asked of several sources (the
-  session's players, then nodes of the DHT under the archive's SHA-256), "The downloads' speed", "What remains".
+- Distribution by **BitTorrent**: dropped (13 December 2026: the antivirus alerts of its DHT). The pieces of an archive
+  may still be asked of the session's players ("The downloads' speed", "What remains").
 - The same security rules as step 3.
 
 ### Cheating: the plausibility checks (3 December 2026)
@@ -2646,10 +3004,9 @@ work's captures, outside the repository (`SW` the self-test, `RH` honest, `RC` t
 - **Each platform drives its own car in its own precision**: a Vita's car runs in float, a PC's in the PC's precision;
   the two may not behave identically to the last digit (the remote cars are shown, not simulated, so nothing
   desynchronises). Whether the difference is felt in a race is to be measured in step 6.
-- **The DHT alone**: a first start needs one known node (the public bootstrap nodes or an address the player gives);
-  the list fills over seconds, the cache of servers making the known ones immediate; a player behind a router that
-  changes the port for each address (a symmetric NAT, some carrier-grade NATs) can join reachable servers but not host
-  in IPv4; IPv6 has no NAT, and its firewall lets the rendezvous through.
+- **One list server**: while it is down, a newcomer finds only the favourites, the servers seen, the permanent servers
+  and the LAN; the races in progress do not depend on it. A player behind a router that changes the port for each
+  address (a symmetric NAT, some carrier-grade NATs) can join reachable servers but not host in IPv4; IPv6 has no NAT, and its firewall lets the rendezvous through.
 - **The game drops a leaving driver's car** (§8.8); keeping it under the AI (step 5) changes the race's field during the
   delay: the results must say it (mixed control).
 - **The game's checks are weak by design** (salted 16-bit sums, a version string, §13): they show what to compare, not

@@ -106,10 +106,14 @@ void apps_material_survey_from(int n);
    0 once the survey is done. */
 int apps_part_survey(void (*log)(const char *line), const char *only);
 /* Port tool "carsurvey" (autotest.txt): every accepted VEH loaded as for a session, without texels or samples, under its
-   series (its archive chosen): the files missing and where they were looked for, its lamps and mirrors, its sounds,
-   cameras and log lines, a block a car in <port folder>/carsurvey.txt with the totals by cause. only: a part of the
-   VEH path ("" all). */
+   series (its archive chosen): the files missing and where they were looked for, what became of its race model's
+   meshes (spin.h SpinPartSurvey), its lamps and mirrors, its sounds, cameras and log lines, a block a car in
+   <port folder>/carsurvey.txt with the totals by cause (tools/carsurvey_parts.py compares two runs' meshes). only: a
+   part of the VEH path ("" all). */
 void apps_car_survey(void (*log)(const char *line), const char *only);
+/* "partlist" with "carsurvey" or "partsurvey": every instance and every MeshFile request of each model loaded, and what
+   became of it, in its block. */
+void apps_survey_part_list(int on);
 /* Port tool "soundsurvey": every accepted car's sounds as its load reads them, <port folder>/soundsurvey.txt; all: every car
    the current series accepts, under it. */
 void apps_sound_survey(void (*log)(const char *line), const char *only, int all);
@@ -246,8 +250,10 @@ int apps_mp_join_pending(int clear);
 /* Step 5: a join started by main.c (a client joining its dedicated server again after the next circuit): the pages then
    follow it as LOAD GAME's. */
 void apps_mp_join_begin(void);
-/* Test scripts: the server list's row picked (as a press on it); 0 none there. */
+/* Test scripts: the server list's row picked (as a press on it); 0 none there. apps_mp_picked: the row picked, -1
+   none. */
 int apps_mp_pick(int row);
+int apps_mp_picked(void);
 /* The game folder (ux0:data/rfvita). */
 const char *apps_root(void);
 /* Car Tool's list of the cars (carlist.c): the catalogue of every installed VEH and the installed series. */

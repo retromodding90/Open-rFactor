@@ -31,16 +31,18 @@ starts with a comment that says what it holds.
 | `race.c`, `race_*.c` | the session as the game runs it: its steps, the start, the pits, the flags and the stewards, the cameras, the results, the weather given to the cars, the race's part of the multiplayer, the race's drawing | `race.h`, `race_internal.h` |
 | `physics.c`, `physics_*.c`, `mbody*.c` | the cars' physics: the vehicle's files, the tyres, the drivetrain, the aerodynamics, the collisions, the damage, the AI's own physics, the multibody of the player's car | `physics.h`, `physics_internal.h`, `mbody.h` |
 | `ai.c`, `ai_*.c` | the other drivers: their lines and traffic, their braking walks, their pit stops, the formation lap, the yellow flags, the learning of `Autocalibrate AI Mode` | `ai.h`, `ai_internal.h` |
-| `track.c`, `track_*.c`, `hat.c` | the track: its scene (SCN), its GDB and its AI's waypoints (AIW), its meshes and materials, its ground and the cars' queries of it, its pits, its time of day, its wet surface | `track.h`, `track_internal.h`, `hat.h` |
+| `ai_plugin.c`, `ai_plugin_abi.h` | the AI's plugin point: what the engine hands to a plugin the player names in his profile (its AI cars, the track and each car's merged data, and the state of each after each step of its physics while it runs on the player's full model, `~AI Player Physics`); the plugin may give a car's controls back before each step | `ai_plugin.h`, [AI_PLUGIN.md](AI_PLUGIN.md) |
+| `track.c`, `track_*.c`, `hat.c` | the track: its scene (SCN), its GDB and its AI's waypoints (AIW), its meshes and materials, its ground and the cars' queries of it, its pits, its time of day, its wet surface, the port's track animations (`track_motion.c` the wind and the flags, `track_fx.c` the placed effects) | `track.h`, `track_internal.h`, `hat.h` |
 | `spin.c`, `spin_*.c` | the cars as drawn: their GEN meshes fitted by the upgrades, their liveries, their wheels, their dents, their wipers, the showroom | `spin.h`, `spin_internal.h` |
 | `cockpit*.c`, `hud.c`, `rearview.c` | the cockpit's instruments, the driving HUD from `rFHUD.mas`, the mirrors | `cockpit.h`, `hud.h` |
+| `hudwidgets*.c`, `luabox.c` | the HUD's parts as widgets the mouse moves, resizes and turns off, their panel, the widgets written in Lua (`~HUD Widgets`); the Lua sandbox shared with the menu themes | `hudwidgets.h`, `luabox.h`, [MODDING_WIDGETS.md](MODDING_WIDGETS.md) |
 | `weather.c`, `weather_fx.c`, `weather_physics.h` | the session's weather: the hour, the air, the clouds, the rain, the track's wetness; its effects outside the physics; the weather handed to the physics | `weather.h` |
 | `sky.c`, `sky_*.c` | the port's dynamic sky: the atmosphere, the clouds, the lightning, the scene's light (`~Dynamic Sky`) | `sky.h` |
 | `rainfx.c`, `rainfx_*.c` | the port's rain on the cars: their wetness, the drops on the glass and the body, the wipers' clearing | `rainfx.h` |
 | `garage.c`, `garage_*.c` | the garage: the setups, their `.svm` files, the monitor's pages | `garage.h` |
 | `replay.c`, `replay_*.c` | the replays: the recorder, the `.Vcr` file, the playback | `replay.h` |
 | `crew.c`, `crew_*.c` | the port's animated pit crew (`packs/pitcrew`) | `crew.h` |
-| `net.c`, `net_*.c`, `net*.c` | the multiplayer: the session (`net_*.c`), the protocol (`netproto.c`), its reliable layer (`netrel.c`), the remote cars (`netcar.c`), the downloads (`netdl*.c`), the Internet list (`netdht.c`, `netfind.c`), the router (`netgate.c`), the passwords (`netauth.c`), the cheating checks (`netcheat.c`, `netreplay.c`) | `net.h`, [MULTIPLAYER.md](MULTIPLAYER.md) |
+| `net.c`, `net_*.c`, `net*.c` | the multiplayer: the session (`net_*.c`), the protocol (`netproto.c`), its reliable layer (`netrel.c`), the remote cars (`netcar.c`), the downloads (`netdl*.c`), the Internet list (`listproto.c`, `listclient.c`, `listfile.c`, `netmet.c`; the signed texts' shared rules `signedtext.c`, also those of the launcher's own signed texts), the router (`netgate.c`), the passwords (`netauth.c`), the cheating checks (`netcheat.c`, `netreplay.c`) | `net.h`, [MULTIPLAYER.md](MULTIPLAYER.md) |
 | `modfs.c`, `modfs_*.c`, `modarc.c` | the mods as archives of the game's `Mods` folder and of its categories `Mods/Series` and `Mods/Locations`, seen as files under the game's folder (`~Mod Archives`) | `modfs.h`, `modplace.h` |
 | `sound.c`, `audio.c`, `sndfmt.c` | the game's sounds from its own files, over the machine's sound output | `sound.h` |
 | `gmt.c`, `mas.c`, `image.c`, `rfm.c`, `profile.c`, `settings.c`, `content.c`... | the readers of the game's files: models, archives, pictures, series, the player's profile, the options, the catalogue of cars and tracks | each one's header |
@@ -53,7 +55,7 @@ starts with a comment that says what it holds.
 ## The machines
 
 The game's code is standard C and reaches the machine through three interfaces only: `game/plat.h` (files, folders,
-clock, threads, input, sound output, network sockets, the log), `game/gfx.h` (everything drawn) and `game/jobs.h` (work
+clock, threads, input, sound output, network sockets, the libraries it loads, the log), `game/gfx.h` (everything drawn) and `game/jobs.h` (work
 spread over the cores, built on `plat.h`). A function the game needs from the machine goes into one of them and into
 every machine's implementation, never behind an `#ifdef` in `game/`.
 
@@ -95,6 +97,14 @@ cameras and the effects read the state the steps left.
   worker threads (`phys_ai_ahead`, through `jobs.c`); they read only their own car and write only it, so the result is
   the same byte for byte whatever the number of workers (PORTING "Simulation spread over several threads";
   `tools/simscan.py` checks it).
+- **A plugin of the AI.** A library the player names in his profile (`ai_plugin.c`, [AI_PLUGIN.md](AI_PLUGIN.md))
+  is told each AI car of the field and, while the AI cars run on the player's full model (`~AI Player Physics`,
+  [AI_PLAYER_PHYSICS.md](AI_PLAYER_PHYSICS.md)), a car's state after each of its steps of 1/360 s, numbered by the
+  car's steps and stamped with its physics time: the plugin point sets the physics' step hook (`phys_set_step_hook`)
+  for the session, called on the thread that runs the steps, one car at a time. A plugin that receives only changes
+  nothing, so a step's result is the same with or without it; one that asks for the controls may give a car's controls
+  before each step (a car it shifts has the automatic aids step aside). Without a plugin named, or when one cannot be
+  used, nothing of it runs.
 - **The same numbers everywhere.** The simulation's mathematics go through `simmath.h` (PORTING "Mathematical
   functions of the simulation"), its random draws through `gamerand.h` (PORTING "The game's random generator"), and
   the common code is built with `-ffp-contract=off`, so that every machine computes the same race.
@@ -117,7 +127,8 @@ The multiplayer's session (`net.c`) runs on the main thread between the frames' 
 receives the port's own protocol (`netproto.c`: every message bounded and checked) over a reliable layer (`netrel.c`)
 on the machine's UDP sockets (`plat.h`). Each machine simulates the cars it drives and sends their states; the others
 are remote cars (`netcar.c`), which the steps read through the AI's remote source at their own clock. Joining a server
-may download its mods (`netdl.c`); the Internet list is found through BitTorrent's DHT (`netdht.c`, `netfind.c`).
+may download its mods (`netdl.c`); the Internet list comes from the project's list server (`listclient.c`; the
+server's own program is closed), whose address is in a signed file of the site (`listfile.c`).
 The plan, the protocol's rules and the security model: [MULTIPLAYER.md](MULTIPLAYER.md).
 
 ### The game's files
@@ -136,8 +147,9 @@ goes into its own folders (`plat_own_root`, `plat_port_dir`, `plat_cache_dir`).
   every difference must be explained by the change.
 - **A screen.** The game's pages are the player's `UI.OSC`, read as they are (`menu.c`, `osc.c`); what a page's
   widgets do is in `apps_*.c` (the `APP_` widgets), `garage*.c` (the garage's pages) or `settings.c` (the options); the
-  pages' input and drawing are `main_menu.c` and `main_draw.c`, the navigation `nav.c`. The driving's HUD is `hud.c`;
-  a menu theme is `theme*.c` and its Lua scripts (`docs/MODDING_THEMES.md`).
+  pages' input and drawing are `main_menu.c` and `main_draw.c`, the navigation `nav.c`. The driving's HUD is `hud.c`,
+  its parts' places and the Lua widgets `hudwidgets*.c` (`docs/MODDING_WIDGETS.md`); a menu theme is `theme*.c` and its
+  Lua scripts (`docs/MODDING_THEMES.md`).
 - **A port option.** A new line of `game/port.h`'s `enum PortChoice` with its comment (the long description), and its
   row in `game/port.c` (its `~Key`, its Vita value, its PC value: the PC's is the game's behaviour). The code reads it
   with `port_value`, `port_on` or `port_fixed`, never with a constant of its own. The manual gets its section. A choice
@@ -162,6 +174,7 @@ The rules every change follows (the clean room, the game's exact behaviour, the 
 | Tools | What |
 |---|---|
 | `simtest/` | the physics bench: the cars' physics without the rest of the game, 32 reference outputs (needs an rFactor 1 installation) |
+| `aiplugin/` | the example plugin of the AI's plugin point (`game/ai_plugin_abi.h`, [AI_PLUGIN.md](AI_PLUGIN.md)) and its build |
 | `smoke.py`, `simlog_diff.py` | the PC's smoke run (a headless race of `rfpc.exe`) and the comparison of its simulation lines |
 | `check_all.py` | every check in one command (below) |
 | `check_build.py` | the common code and the bench compiled with zig cc, without any file of the game (the CI's) |
@@ -169,7 +182,7 @@ The rules every change follows (the clean room, the game's exact behaviour, the 
 | `doc_refs.py` | the references of the code and the docs to the manuals' headings |
 | `simscan.py` | what a simulation function reads and writes (the threads' rule) |
 | `gen_mbody_unrolled.py`, `gen_physrp.py` | the files written by a script: the multibody's written-out solver, the names of the re-simulation's copy of the physics |
-| `netfuzz/`, `filefuzz/`, `fuzz_driver.h`, `netdht/`, `netsim.py`, `natsim.py`, `netgap.py` | the multiplayer's fuzzers and simulators (the protocol's readers, the downloaded files' readers, the DHT, a lossy network, a router) |
+| `netfuzz/`, `filefuzz/`, `fuzz_driver.h`, `netsim.py`, `natsim.py`, `netgap.py` | the multiplayer's fuzzers and simulators (the protocol's readers, the downloaded files' readers, the list server's messages, a lossy network, a router) |
 | `ci_pc.py` | the CI's PC build on Windows |
 | `helpers.py` | the helpers the Python tools share (a percentile, a file's SHA-256) |
 | `telemetry/` | the plugin that records the real game's telemetry |

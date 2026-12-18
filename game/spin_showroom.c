@@ -159,12 +159,13 @@ void vehicles_dir(char *out, size_t cap) {
     }
 }
 
-/* <TEAMDIR>: the VEH's folder relative to the game folder, backslashed, with a trailing backslash. */
-void team_dir(char *out, size_t cap) {
+/* A folder as a GEN's token gives it, relative to the game folder, backslashed, with a trailing backslash (<TEAMDIR>:
+   the VEH's folder). */
+void dir_token(const char *dir, char *out, size_t cap) {
     size_t root = strlen(g_root);
-    const char *rel = g_veh_dir;
+    const char *rel = dir;
     size_t n = 0;
-    if (root && strncasecmp(g_veh_dir, g_root, root) == 0) {
+    if (root && strncasecmp(dir, g_root, root) == 0) {
         rel += root;
     }
     while (*rel == '/' || *rel == '\\') {

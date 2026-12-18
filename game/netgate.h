@@ -13,7 +13,7 @@
    machine sent out to. Its pinholes are asked beside the IPv4 ports: PCP's MAP over IPv6 to the IPv6 default gateway
    (RFC 6887: a firewall's mapping is a pinhole), and UPnP IGD v2's WANIPv6FirewallControl (AddPinhole, DeletePinhole at
    the end) when the router's description has it; state6 says the outcome (a router that refuses both still lets the
-   rendezvous through the DHT in: its firewall opens for what this machine sends). */
+   rendezvous in: its firewall opens for what this machine sends). */
 #pragma once
 
 #include "plat.h"

@@ -11,8 +11,8 @@
                                                   them is above the reference (the figures may only go down)
 
 The code it reads: game/ (without game/third_party), platforms/pc/src, platforms/pc/shared, platforms/pc/launcher (C,
-Rust, Slint), platforms/vita/src and tools/ (C, Python, PowerShell, shell). A folder or file that is not there (the
-public repository has no launcher) is simply not read.
+Rust, Slint), platforms/vita/src, listserver/ and tools/ (C, Python, PowerShell, shell). A folder or file that is not
+there (the public repository has no launcher and no list server) is simply not read.
 
 The figures (docs/CONTRIBUTING.md and the code clean-up's rules):
   big_files          files over 3000 lines (C, Rust and Slint of the program; tools/ has no size limit), except the
@@ -81,7 +81,8 @@ PRIVATE_PART_START = "# public-" + "release: private"
 PRIVATE_PART_END = "# public-" + "release: end"
 
 # The folders read, and those inside them that are not the project's own code.
-PROGRAM_DIRS = ["game", "platforms/pc/src", "platforms/pc/shared", "platforms/pc/launcher", "platforms/vita/src"]
+PROGRAM_DIRS = ["game", "platforms/pc/src", "platforms/pc/shared", "platforms/pc/launcher", "platforms/vita/src",
+                "listserver"]
 TOOL_DIRS = ["tools"]
 SKIPPED_DIRS = {"third_party", "__pycache__", "target", "node_modules"}
 

@@ -188,6 +188,7 @@ static void crew_view_jobs(CrewView *v, int body, const float Pp[3], const float
     float w[4][3], r, lo[3], hi[3], fz, rz, wb, dents[2][4];
     int c, bit, k, side;
     v->body = body;
+    v->dent_car = car;
     v->npiece = 0;
     v->back_ok = v->scr_ok = 0;
     v->dent_ends = 0;
@@ -433,6 +434,8 @@ static void crew_box_ends(CrewView *v, const float spos[3], float syaw) {
     v->box_behind = behind < CREW_BOX_REACH_M ? 0.5f * behind : 0.0f;
 }
 
+static void crew_view_others(CrewView *v, int self_ai);
+
 /* The garage's side: its spot across the stall's x axis (the car's left); the stall's garage front, and the car's
    distance from its garage spot (crew_view_fill). */
 static void crew_view_garage(CrewView *v, const float spos[3], float syaw) {
@@ -515,6 +518,7 @@ static void crew_view_fill(CrewView *v, int st, int shown, int drawn, int served
     v->stall[8] = sim_cosf(syaw);
     memcpy(v->stall + 9, spos, sizeof(spos));
     crew_box_ends(v, spos, syaw);
+    crew_view_others(v, -1);
     memcpy(v->car, served ? car : v->stall, 12 * sizeof(float));
     {
         /* the wheels' centres from R, car axes */
@@ -672,9 +676,9 @@ static void crew_wheels(int slot, int body, SpinWheels *wh, int shown) {
     if (!shown && slot == 0) rest_said = 0;
     for (c = 0; c < 4; c++) {
         float places[2][16], ground[2][2], g[3], rad, hw, nut;
-        int n = crew_active() && shown ? crew_wheel_carry(slot, c, places, ground, &wh->carry_hide[c]) : 0;
+        int n = crew_drawn() && shown ? crew_wheel_carry(slot, c, places, ground, &wh->carry_hide[c]) : 0;
         /* in an instant replay the car drawn is the replay's, with its own wheels; the men's stand as they were */
-        if (!crew_active() || !shown || g_rp_instant) wh->carry_hide[c] = 0;
+        if (!crew_drawn() || !shown || g_rp_instant) wh->carry_hide[c] = 0;
         wh->carry_n[c] = 0;
         if (!n || !(slot == 0 ? spin_wheel_geom(c, g, &rad) : spin_body_wheel_geom(body, c, g, &rad))) continue;
         if (!(slot == 0 ? spin_wheel_shape(c, &hw, &nut) : spin_body_wheel_shape(body, c, &hw, &nut))) hw = 0;
@@ -738,6 +742,76 @@ typedef struct AiCrewSlot {
 static AiCrewSlot *g_aic;
 static int g_aic_n;
 
+/* How near a car's model's box (placed at pos, rot) comes to a crew's stall: its nearest along the stall's centre line
+   from its mark (0 over it), or < 0 when it is not within CREW_OTHERS_REACH_M of the mark along it and
+   CREW_OTHERS_ACROSS_M across it. */
+static float other_near_stall(const CrewView *v, const float pos[3], const float rot[9], const float lo[3],
+                              const float hi[3]) {
+    float along[2] = {1e9f, -1e9f}, across[2] = {1e9f, -1e9f};
+    int c, k;
+    for (c = 0; c < 8; c++) {
+        float p[3], d[3];
+        float b[3] = {(c & 1) ? hi[0] : lo[0], (c & 2) ? hi[1] : lo[1], (c & 4) ? hi[2] : lo[2]};
+        for (k = 0; k < 3; k++) p[k] = pos[k] + rot[k] * b[0] + rot[3 + k] * b[1] + rot[6 + k] * b[2];
+        v3_sub(d, p, v->stall + 9);
+        /* (the stall's rows: x towards its left, z backwards) */
+        along[0] = minf(along[0], -v3_dot(d, v->stall + 6));
+        along[1] = maxf(along[1], -v3_dot(d, v->stall + 6));
+        across[0] = minf(across[0], v3_dot(d, v->stall));
+        across[1] = maxf(across[1], v3_dot(d, v->stall));
+    }
+    if (across[0] > CREW_OTHERS_ACROSS_M || across[1] < -CREW_OTHERS_ACROSS_M) return -1.0f;
+    if (along[0] > CREW_OTHERS_REACH_M || along[1] < -CREW_OTHERS_REACH_M) return -1.0f;
+    return along[0] > 0.0f ? along[0] : along[1] < 0.0f ? -along[1] : 0.0f;
+}
+
+/* The animated crew (a port feature, crew.h CrewView.other): the other cars by a crew's stall without a crew at work
+   round them, the nearest CREW_OTHERS: the safety car shown, each AI car whose crew is not out, and for an AI car's
+   crew the player's car while its crew is not out. self_ai: the AI car whose crew it is, -1 the player's. */
+static void crew_view_others(CrewView *v, int self_ai) {
+    float dist[CREW_OTHERS] = {0};
+    int i, k, n = ai_count();
+    v->nother = 0;
+    for (i = -2; i < n; i++) {
+        float pos[3], rot[9], lo[3], hi[3], d, *M;
+        int body, at;
+        if (i == self_ai) continue;
+        if (i == -2) {
+            if (!ai_sc_pose_shown(pos, rot)) continue;
+            body = ai_sc_body();
+        } else if (i == -1) {
+            if (self_ai < 0 || g_crew.shown || !g_dp.player_vis) continue;
+            memcpy(pos, g_dp.player_pos, sizeof(pos));
+            memcpy(rot, g_dp.player_rot, sizeof(rot));
+            body = 0;
+        } else {
+            if (i < g_aic_n && g_aic[i].on) continue;
+            car_ai_pose(i, pos, rot);
+            body = ai_own_body(i);
+        }
+        if (!spin_body_car_box(body, lo, hi) || (d = other_near_stall(v, pos, rot, lo, hi)) < 0.0f) continue;
+        /* (kept by nearness: the farthest dropped) */
+        at = v->nother;
+        while (at > 0 && dist[at - 1] > d) at--;
+        if (at >= CREW_OTHERS) continue;
+        for (k = v->nother < CREW_OTHERS ? v->nother : CREW_OTHERS - 1; k > at; k--) {
+            dist[k] = dist[k - 1];
+            memcpy(v->other_m[k], v->other_m[k - 1], sizeof(v->other_m[k]));
+            v3_copy(v->other_lo[k], v->other_lo[k - 1]);
+            v3_copy(v->other_hi[k], v->other_hi[k - 1]);
+        }
+        if (v->nother < CREW_OTHERS) v->nother++;
+        dist[at] = d;
+        M = v->other_m[at];
+        M[0] = rot[0], M[1] = rot[1], M[2] = rot[2], M[3] = 0;
+        M[4] = rot[3], M[5] = rot[4], M[6] = rot[5], M[7] = 0;
+        M[8] = rot[6], M[9] = rot[7], M[10] = rot[8], M[11] = 0;
+        M[12] = pos[0], M[13] = pos[1], M[14] = pos[2], M[15] = 1;
+        v3_copy(v->other_lo[at], lo);
+        v3_copy(v->other_hi[at], hi);
+    }
+}
+
 /* A sphere in a view's cone (its eye, its target, its vertical field in degrees, its width over its height): the
    diagonal's half angle and the sphere's own. */
 static int cone_sees(const float eye[3], const float target[3], float vfov, float aspect, const float c[3], float r) {
@@ -797,6 +871,7 @@ static void ai_crew_wheels(int i, int slot, int drawn, const float pos[3], const
     } else if (drawn) {
         SpinWheels tmp;
         memset(&tmp, 0, sizeof(tmp));
+        ai_wheel_compounds(i, tmp.compound);
         crew_wheels(slot, ai_body(i), &tmp, 1);
         if (tmp.carry_n[0] || tmp.carry_n[1] || tmp.carry_n[2] || tmp.carry_n[3]) {
             DrawCar *d;
@@ -820,7 +895,7 @@ static void ai_crew_wheels(int i, int slot, int drawn, const float pos[3], const
 static void capture_ai_crews(void) {
     static VehCams vc; /* the cockpit file's eye of a car: read once per car and vehicle (static: large) */
     /* drawn as the player's crew is (capture_crew): in every view, never in a file played back */
-    int i, n = ai_count(), on = port_on(PORT_AI_PIT_CREWS) && crew_active(), drawn = !(g_rp_replay_mode && !g_rp_instant);
+    int i, n = ai_count(), on = port_on(PORT_AI_PIT_CREWS) && crew_drawn(), drawn = !(g_rp_replay_mode && !g_rp_instant);
     if (n > g_aic_n) {
         g_aic = xrealloc(g_aic, (size_t)n * sizeof(AiCrewSlot));
         memset(g_aic + g_aic_n, 0, (size_t)(n - g_aic_n) * sizeof(AiCrewSlot));
@@ -909,6 +984,7 @@ static void capture_ai_crews(void) {
         v.stall[8] = sim_cosf(s.stall_yaw);
         memcpy(v.stall + 9, s.stall, sizeof(s.stall));
         crew_box_ends(&v, s.stall, s.stall_yaw);
+        crew_view_others(&v, i);
         if (started && !c->served) {
             c->served = 1;
             memcpy(c->car, rot, sizeof(rot));
@@ -985,7 +1061,7 @@ static void crew_kinds_journal(void) {
         if (strrchr(veh, '/')) veh = strrchr(veh, '/') + 1;
         if (who >= 0) snprintf(name, sizeof(name), "ai%d", who);
         else str_copy(name, sizeof(name), who == -1 ? "player" : "safety car");
-        if (port_value(PORT_PIT_CREW_TEAM_COLOURS) > 0 && (who == -1 || (who >= 0 && port_on(PORT_AI_PIT_CREWS)))) {
+        if (crew_drawn() && port_value(PORT_PIT_CREW_TEAM_COLOURS) > 0 && (who == -1 || (who >= 0 && port_on(PORT_AI_PIT_CREWS)))) {
             /* ~Pit Crew Team Colours: the car's colours from its livery's body map (the generic slot wccarbody), once a
                race load, as the car comes (crew.h crew_team_livery) */
             uint8_t *data = 0;
@@ -1035,9 +1111,10 @@ static void capture_crew(void) {
         }
         for (k = 0; k < 3; k++) pos[k] += 0.4f * rot[3 + k] + 2.1f * rot[6 + k];
     }
-    /* With the port's animated crew (crew.h) its men are drawn in place of the game's instance, by the same rule. */
-    track_actor_pose(TRACK_ACTOR_CREW, shown && !crew_active(), pos, rot);
-    if (crew_active()) {
+    /* With the port's animated crew drawn (crew.h crew_drawn) its men are drawn in place of the game's instance, by the
+       same rule. */
+    track_actor_pose(TRACK_ACTOR_CREW, shown && !crew_drawn(), pos, rot);
+    if (crew_drawn()) {
         CrewView v;
         if (g_rp_instant) {
             /* An instant replay: the crew as it stood when the replay began (its last view, the session's clock still);
@@ -1430,7 +1507,7 @@ static void capture_crew_pieces(void) {
     CrewPiece cp[48];
     int n, k, na = ai_count();
     capture_crew_mended();
-    if (!crew_active()) return;
+    if (!crew_drawn()) return;
     n = crew_pieces(cp, (int)(sizeof(cp) / sizeof(cp[0])));
     for (k = 0; k < n; k++) {
         int ai = cp[k].slot - CREW_SLOT_AI(0);
@@ -1455,6 +1532,15 @@ static void capture_crew_pieces(void) {
     }
     g_dp.player_gone |= crew_hidden_parts(0);
     for (k = 0; k < g_dp.ncars; k++) g_dp.car[k].gone |= crew_hidden_parts(CREW_SLOT_AI(g_dp.car[k].ai));
+}
+
+/* The player's wheels' TREAD images (~Tread Per Wheel, port.h: each wheel its own compound's; the game's: the car's, on
+   the four) and their compounds, whose tyres ~Compound Tyre Meshes draws. */
+static void player_tyres(SpinWheels *wheels) {
+    int i;
+    if (port_on(PORT_TREAD_PER_WHEEL)) phys_tread_wheels(wheels->tread);
+    else for (i = 0; i < 4; i++) wheels->tread[i] = phys_tread_image();
+    phys_wheel_compounds(wheels->compound);
 }
 
 void capture_cars(void) {
@@ -1502,7 +1588,7 @@ void capture_cars(void) {
     }
     {
         /* The mod's safety car, from its rFm; during a replay, as recorded at its slot (spec_replay 8.3). Its wheels are
-           an AI car's (spec_safetycar 3.3.2): each one's steer, turn and hub offset from its own suspension. */
+           an AI car's (spec_safetycar 3.3.2), each by its own suspension, and its steering wheel by its command. */
         float spin[4] = {0, 0, 0, 0};
         unsigned sc_rp_gone = 0;
         int spin_gate = 1, tread[4] = {0, 0, 0, 0};
@@ -1516,6 +1602,7 @@ void capture_cars(void) {
                 memcpy(g_dp.sc_pos, v.pos, sizeof(g_dp.sc_pos));
                 memcpy(g_dp.sc_rot, v.rot, sizeof(g_dp.sc_rot));
                 rp_wheels(&v, g_dp.sc_wheels.steer, g_dp.sc_wheels.roll, g_dp.sc_wheels.offset);
+                g_dp.sc_steer = v.steer;
                 memcpy(spin, v.wheel, sizeof(spin));
                 spin_gate = 0;
                 sc_rp_gone = 0x3FFFFu & ~v.parts;
@@ -1527,7 +1614,9 @@ void capture_cars(void) {
             if (g_dp.sc_on) ai_sc_pose_shown(g_dp.sc_pos, g_dp.sc_rot);
             /* It is an AI car (type 1) for its blurred images (spec_objets_etat 2.2). */
             if (g_dp.sc_on) ai_wheel_spin(-1, spin, tread);
+            if (g_dp.sc_on) ai_wheel_compounds(-1, g_dp.sc_wheels.compound);
             if (g_dp.sc_on) ai_wheels(-1, g_dp.sc_wheels.steer, g_dp.sc_wheels.roll, g_dp.sc_wheels.offset);
+            g_dp.sc_steer = ai_steer_input(-1);
         }
         if (g_dp.sc_on) {
             memcpy(g_dp.sc_wheels.spin, spin, sizeof(spin));
@@ -1558,9 +1647,7 @@ void capture_cars(void) {
         /* Its blurred images (spec_objets_etat 2.2): its wheels' spins, ungated on the full physics (type 0); driven by
            the AI (type 1), within the 400 m gate. */
         phys_wheel_spin(wheels->spin);
-        /* ~Tread Per Wheel (port.h): each wheel its own compound's image; the game's: the car's, on the four. */
-        if (port_on(PORT_TREAD_PER_WHEEL)) phys_tread_wheels(wheels->tread);
-        else for (i = 0; i < 4; i++) wheels->tread[i] = phys_tread_image();
+        player_tyres(wheels);
         wheels->spin_set = 1;
         wheels->spin_gate = pl_ai();
         phys_probe(&probe);
@@ -1688,22 +1775,19 @@ void draw_ai_exec(int main_view) {
         spin_use_body(0);
     }
     if (g_dp.sc_on && car_near_eye(g_dp.sc_pos)) {
-        float pos[3];
-        memcpy(pos, g_dp.sc_pos, sizeof(pos));
         spin_use_body(g_dp.sc_body);
-        pos[1] += spin_ground_lift();
         spin_set_ghost_slot(-1);
         spin_set_ghost_livery(g_dp.sc_dir, g_dp.sc_paint);
         spin_set_ghost_brake(0);
         spin_set_ghost_discs(g_dp.sc_disc);
-        spin_set_ghost_steer(0);
+        spin_set_ghost_steer(g_dp.sc_steer);
         /* Its headlights: the AI's rule (spec_phares 3). Its warning lights: its byte +0x17AF, "leading" (spec_circuits
            11.3). */
         spin_set_ghost_lights(wfx_sc_headlights(), 0);
         spin_set_ghost_warning(g_dp.sc_warn);
         spin_set_draw_id(-2);
         spin_set_parts_gone(g_dp.sc_gone);
-        draw_posed(pos, g_dp.sc_rot, &g_dp.sc_wheels, 1);
+        draw_posed(g_dp.sc_pos, g_dp.sc_rot, &g_dp.sc_wheels, 1);
         spin_set_parts_gone(0);
         spin_set_ghost_warning(0);
         spin_set_ghost_lights(0, 0);
@@ -1775,13 +1859,10 @@ static void shadow_car_draw(int index, void *ctx) {
         spin_set_parts_gone(0);
         spin_set_watched(0);
     } else if (index >= g_dp.ncars) {
-        float pos[3];
-        memcpy(pos, g_dp.sc_pos, sizeof(pos));
         spin_use_body(g_dp.sc_body);
-        pos[1] += spin_ground_lift();
         spin_set_parts_gone(g_dp.sc_gone);
         spin_set_draw_id(-2);
-        spin_shadow_draw_car(pos, g_dp.sc_rot, &g_dp.sc_wheels, 1);
+        spin_shadow_draw_car(g_dp.sc_pos, g_dp.sc_rot, &g_dp.sc_wheels, 1);
         spin_set_draw_id(0);
         spin_set_parts_gone(0);
         spin_use_body(0);
@@ -1881,14 +1962,7 @@ void shadow_maps_exec(void) {
             if (c->ai == g_dp.mon_watch && g_dp.mon_cockpit && level < 3) continue;
             shadow_car_add(k, 1 + c->ai, c->body, c->pos, c->rot);
         }
-        if (g_dp.sc_on) {
-            float pos[3];
-            memcpy(pos, g_dp.sc_pos, sizeof(pos));
-            spin_use_body(g_dp.sc_body);
-            pos[1] += spin_ground_lift();
-            spin_use_body(0);
-            shadow_car_add(g_dp.ncars, -2, g_dp.sc_body, pos, g_dp.sc_rot);
-        }
+        if (g_dp.sc_on) shadow_car_add(g_dp.ncars, -2, g_dp.sc_body, g_dp.sc_pos, g_dp.sc_rot);
         if (g_dp.player_vis && (!g_dp.cockpit_view || level >= 3)) shadow_car_add(-1, 0, 0, g_dp.player_pos, g_dp.player_rot);
         {
             /* The knocked-off pieces that have a shadow of their own (spec_ombres 1.4). */

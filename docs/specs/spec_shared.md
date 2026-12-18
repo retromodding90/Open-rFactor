@@ -260,6 +260,12 @@ Reading of the value (14 November 2026, `sub_5E0AF0` → `sub_5DDD60`, `sub_5DD9
   (`unknown_token_<name>`, `sub_58C300`) makes it another key: `unknown_token_IF_AR2MASFile=...` opens no archive.
   `MeshFile=` and an instance's other keys are read the same way (`sub_5DFD30` asks `sub_5DDD60` for them). Virtua_LM's
   GTPC writes each car's archives and meshes so, in a single GEN.
+- **No value, no key** (16 December 2026, `sub_5DD9F0`): a line of a single `=` that ends at it has no value, and a key
+  without a value is not taken: `MeshFile=` with nothing after loads nothing and the line sets nothing. Such lines come
+  from a GEN token whose value is `//` (`spec_modeles_voiture.md` §3.1), which the car's copy of the GEN cuts as a
+  comment (`spec_petits_systemes.md` §7.2): a `MeshFile=<TOKEN>` whose level writes `//` (RallyWorld's Impreza S12,
+  Shift Street's BMW M4 F82). On a line of several keys the value is the next word, the blanks before it passed over.
+  A key with anything before it is another key, a tab or a slash as well: `/<TAB>MeshFile=...` loads nothing.
 - These rules are the scene reader's: they hold for a track's SCN as for a car's GEN (folders with blanks:
   `SearchPath=Era Del Cardon\LasVallas` of RallyWorld, `World Circuits - Endurance 24H\LagunaSeca`).
 - `SearchPath=` is the line's first key, whatever its number of `=`, and always takes the rest of the line up to a

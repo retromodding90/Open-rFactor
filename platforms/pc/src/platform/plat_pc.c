@@ -207,8 +207,18 @@ void pc_log_attach(void (*fn)(const char *line)) {
     g_log_early_len = 0;
 }
 
+/* The program's exit code (plat_exit): 1 once an error was said without a window (pc_fatal under Headless). */
+static int g_exit_code;
+
 void pc_fatal(const char *title, const char *text) {
     pc_log("rfpc: %s: %s", title, text);
+    /* Without a window (Headless: a test, a script) no box that would wait for a click: the error on the standard
+       error, and the program ends with the exit code 1. */
+    if (pc_setting_int("Headless", 0)) {
+        fprintf(stderr, "%s: %s\n", title, text);
+        g_exit_code = 1;
+        return;
+    }
     SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, title, text, pc_window());
 }
 
@@ -359,6 +369,20 @@ const char *plat_themes_dir(void) {
     if (!d[0]) return "";
     if (d[0] == '/' || d[0] == '\\' || (d[0] && d[1] == ':')) snprintf(dir, sizeof(dir), "%s", d);
     else snprintf(dir, sizeof(dir), "%s/%s", pc_exe_dir(), d);
+    return dir;
+}
+
+/* The HUD widgets (game/hudwidgets.h): none beside rfpc.exe. Those the program ships are in the game's Mods\Widgets
+   with the player's, where Open-rFactor's installer puts them (docs/MODDING_WIDGETS.md, "A widget's folder"). */
+const char *plat_widgets_dir(void) {
+    return "";
+}
+
+/* The port's own fonts (the widgets' panel's): fonts beside rfpc.exe (cmake/widgets.cmake's RFV_FONT_FILES, copied
+   there by the build). */
+const char *plat_fonts_dir(void) {
+    static char dir[1024];
+    snprintf(dir, sizeof(dir), "%s/fonts", pc_exe_dir());
     return dir;
 }
 
@@ -550,6 +574,7 @@ void plat_at_exit(void (*fn)(void)) {
 void plat_exit(void) {
     void (*fn)(void) = g_exit_fn;
     pc_sample_report();
+    pc_net_report();
     exit_list_run(g_at_exit);
     g_exit_fn = 0;
     /* The mixer's thread out of the sound output before SDL_Quit frees it (it would read a freed stream: the end of
@@ -562,7 +587,7 @@ void plat_exit(void) {
     timeEndPeriod(1);
     /* OSMan::Exit: the single instance's mutex given back. */
     if (g_instance) CloseHandle(g_instance);
-    ExitProcess(0);
+    ExitProcess((UINT)g_exit_code);
 }
 
 void plat_exit_now(void) {
@@ -636,6 +661,26 @@ void *plat_mspace_realloc(void *ms, void *p, size_t size) {
 void plat_mspace_free(void *ms, void *p) {
     (void)ms;
     (void)p;
+}
+
+/* ---- libraries (the AI's plugin, ai_plugin.c; docs/AI_PLUGIN.md) ---- */
+
+void *plat_lib_open(const char *path) {
+    /* What the library needs is taken from its own folder and from the system's, never from the current folder nor
+       from the PATH. */
+    wchar_t *w = pc_wide(path);
+    HMODULE lib = w ? LoadLibraryExW(w, 0, LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | LOAD_LIBRARY_SEARCH_DEFAULT_DIRS) : 0;
+    free(w);
+    return (void *)lib;
+}
+
+void *plat_lib_symbol(void *lib, const char *name) {
+    FARPROC fn = lib ? GetProcAddress((HMODULE)lib, name) : 0;
+    return (void *)(void (*)(void))fn;
+}
+
+void plat_lib_close(void *lib) {
+    if (lib) FreeLibrary((HMODULE)lib);
 }
 
 /* ---- clock and dates ---- */

@@ -512,12 +512,11 @@ static void shown_from_own(int s, const AiNetScore *score) {
     NetCar c;
     NetCarState st;
     e = apps_net_entry_add(sl->veh, g_swap_name, sl->upgrade);
-    ai = e >= 0 && race_active() ? race_add_ai() : -1;
+    ai = e >= 0 && race_active() ? race_add_remote() : -1;
     if (ai < 0) {
         net_say("net: hot swap: slot %d's car cannot be shown here (%s)", s, sl->veh);
         return;
     }
-    ai_set_remote(ai, 1);
     sl->ai = ai;
     sl->vslot = ai_slot(ai);
     /* The same vehicle's scoring and results (the game's car stays and keeps them): the player's laps, lap open, sectors,
@@ -724,6 +723,7 @@ void drop_peer(Peer *pe, const char *why, int announce) {
     if (s >= 0 && s < NET_SC_SLOT && g_slot[s].used && announce && car_hold(s, 0)) {
         /* step 5 (~MP Car Hold, the port's): a driver who left or whose line went silent (not one booted) keeps his car;
            the server's AI drives it until he comes back or the hold ends (hold_frame) */
+        g_slot[s].driver_at = pe->addr;
         send_vehicle_all(s, pe);
         snprintf(line, sizeof(line), port_tr("%s left: the AI holds his car for %d s."), pe->name, (int)(g_hold_s + 0.5f));
         system_message(line);

@@ -549,7 +549,8 @@ int plat_mouse_warp(int x, int y) {
      joysim ...     game controllers of the tests in an order of their choice (plat_pc_dinput.c)
    Without a window (Headless) only xpad, joysim, command, presets, presetload, key, log and wait act.
    Looked for every 30 frames while no list runs. The mouse these commands move is read without the focus (a test
-   started from a console may not get it). Nothing of this exists without the file. */
+   started from a console may not get it); while a list runs, the system's pointer is left out (test_mouse_runs).
+   Nothing of this exists without the file. */
 
 enum { CMDS_MAX = 512 };
 static char g_cmds[CMDS_MAX][112];
@@ -665,6 +666,12 @@ static void test_command(const char *c) {
     }
 }
 
+/* 1 while a list of window.txt drives the mouse: the system's pointer is left out until it ends (a test's moves, drags
+   and captures are not undone by the real mouse passing over the window, nor by the focus coming or going). */
+static int test_mouse_runs(void) {
+    return g_mouse_test && (g_icmd < g_ncmd || g_cmd_wait > 0);
+}
+
 static void test_commands(void) {
     static unsigned reads;
     reads++;
@@ -721,16 +728,16 @@ static void pump(void) {
             break;
         case SDL_EVENT_WINDOW_FOCUS_LOST:
             g_focus = 0;
-            g_mouse_live.buttons = 0;
+            if (!test_mouse_runs()) g_mouse_live.buttons = 0;
             break;
         case SDL_EVENT_WINDOW_MOUSE_ENTER:
-            g_mouse_live.inside = 1;
+            if (!test_mouse_runs()) g_mouse_live.inside = 1;
             break;
         case SDL_EVENT_WINDOW_MOUSE_LEAVE:
-            g_mouse_live.inside = 0;
+            if (!test_mouse_runs()) g_mouse_live.inside = 0;
             break;
         case SDL_EVENT_MOUSE_MOTION:
-            if (ev.motion.windowID == id) {
+            if (ev.motion.windowID == id && !test_mouse_runs()) {
                 float d = surface_density();
                 /* the moves, held or not (plat_mouse_capture); the pointer stays where it is while held */
                 g_mouse_live.dx += ev.motion.xrel * d;
@@ -741,7 +748,7 @@ static void pump(void) {
             break;
         case SDL_EVENT_MOUSE_BUTTON_DOWN:
         case SDL_EVENT_MOUSE_BUTTON_UP:
-            if (ev.button.windowID == id) {
+            if (ev.button.windowID == id && !test_mouse_runs()) {
                 if (!g_mouse_held) mouse_at(ev.button.x, ev.button.y);
                 if (ev.type == SDL_EVENT_MOUSE_BUTTON_DOWN) g_mouse_live.buttons |= mouse_bit(ev.button.button);
                 else g_mouse_live.buttons &= ~mouse_bit(ev.button.button);

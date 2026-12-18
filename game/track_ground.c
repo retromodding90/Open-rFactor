@@ -129,7 +129,7 @@ static void sg_sphere(const GmtMesh *m, float c[3], float *r) {
 void sg_mesh(const GmtMesh *mesh, const MeshReq *req) {
     ScnInst *s;
     float lodin;
-    int level, p, v, k, count = 0;
+    int level, p, v, k;
     if (req->inst < 0 || req->inst >= g_sinst_n) return;
     s = &g_sinst[req->inst];
     lodin = req->lod_in > 0.0f ? req->lod_in : mesh->lod_in;
@@ -143,7 +143,6 @@ void sg_mesh(const GmtMesh *mesh, const MeshReq *req) {
     }
     for (p = 0; p < mesh->prim_count; p++) {
         const GmtPrim *pr = &mesh->prims[p];
-        count += pr->vcount;
         if (level != s->ext_level) continue;
         for (v = 0; v < pr->vcount; v++) {
             const float *q = pr->verts + (size_t)v * 8;
@@ -156,7 +155,6 @@ void sg_mesh(const GmtMesh *mesh, const MeshReq *req) {
     /* A fixed collision instance: not moveable, its first mesh CollTarget, not a timing trigger. Its entry is made with
        its first mesh. */
     if (req->mesh_index == 0 && (req->flags & MESH_COLL) && !req->moveable && !s->trigger && s->ci < 0) {
-        CollInst *ci;
         if (g_ci_n >= g_ci_cap) {
             int cap = g_ci_cap ? g_ci_cap * 2 : 1024;
             CollInst *grown = mem_must_realloc(g_ci, (size_t)cap * sizeof(CollInst), "the fixed collision instances");
@@ -164,30 +162,35 @@ void sg_mesh(const GmtMesh *mesh, const MeshReq *req) {
             g_ci = grown;
             g_ci_cap = cap;
         }
-        ci = &g_ci[g_ci_n];
-        memset(ci, 0, sizeof(*ci));
-        ci->rank = req->inst;
-        sg_sphere(mesh, ci->c, &ci->r);
-        if (count > 75) {
-            int d;
-            ci->has_slab = 1;
-            for (d = 0; d < 6; d++) {
-                ci->slab[2 * d] = 3.4028235e38f;
-                ci->slab[2 * d + 1] = -3.4028235e38f;
-            }
-            for (p = 0; p < mesh->prim_count; p++) {
-                const GmtPrim *pr = &mesh->prims[p];
-                for (v = 0; v < pr->vcount; v++) {
-                    const float *q = pr->verts + (size_t)v * 8;
-                    for (d = 0; d < 6; d++) {
-                        float x = (float)((double)q[0] * k_slab_f[d][0] + (double)q[1] * k_slab_f[d][1] + (double)q[2] * k_slab_f[d][2]);
-                        if (x < ci->slab[2 * d]) ci->slab[2 * d] = x;
-                        if (x > ci->slab[2 * d + 1]) ci->slab[2 * d + 1] = x;
-                    }
+        sg_inst_make(mesh, req->inst, &g_ci[g_ci_n]);
+        s->ci = g_ci_n++;
+    }
+}
+
+void sg_inst_make(const GmtMesh *mesh, int rank, CollInst *ci) {
+    int p, v, count = 0;
+    memset(ci, 0, sizeof(*ci));
+    ci->rank = rank;
+    sg_sphere(mesh, ci->c, &ci->r);
+    for (p = 0; p < mesh->prim_count; p++) count += mesh->prims[p].vcount;
+    if (count > 75) {
+        int d;
+        ci->has_slab = 1;
+        for (d = 0; d < 6; d++) {
+            ci->slab[2 * d] = 3.4028235e38f;
+            ci->slab[2 * d + 1] = -3.4028235e38f;
+        }
+        for (p = 0; p < mesh->prim_count; p++) {
+            const GmtPrim *pr = &mesh->prims[p];
+            for (v = 0; v < pr->vcount; v++) {
+                const float *q = pr->verts + (size_t)v * 8;
+                for (d = 0; d < 6; d++) {
+                    float x = (float)((double)q[0] * k_slab_f[d][0] + (double)q[1] * k_slab_f[d][1] + (double)q[2] * k_slab_f[d][2]);
+                    if (x < ci->slab[2 * d]) ci->slab[2 * d] = x;
+                    if (x > ci->slab[2 * d + 1]) ci->slab[2 * d + 1] = x;
                 }
             }
         }
-        s->ci = g_ci_n++;
     }
 }
 
@@ -220,13 +223,14 @@ void sg_finish(void) {
         g_sg_z0 = lo[2];
         g_sg_sz = (float)(8.0 / ((double)hi[2] - (double)lo[2]));
     }
-    for (i = 0; i < g_ci_n; i++) {
-        CollInst *ci = &g_ci[i];
-        ci->ix0 = sg_cell((double)ci->c[0] - ci->r, g_sg_x0, g_sg_sx);
-        ci->ix1 = sg_cell((double)ci->c[0] + ci->r, g_sg_x0, g_sg_sx);
-        ci->iz0 = sg_cell((double)ci->c[2] - ci->r, g_sg_z0, g_sg_sz);
-        ci->iz1 = sg_cell((double)ci->c[2] + ci->r, g_sg_z0, g_sg_sz);
-    }
+    for (i = 0; i < g_ci_n; i++) sg_inst_cells(&g_ci[i]);
+}
+
+void sg_inst_cells(CollInst *ci) {
+    ci->ix0 = sg_cell((double)ci->c[0] - ci->r, g_sg_x0, g_sg_sx);
+    ci->ix1 = sg_cell((double)ci->c[0] + ci->r, g_sg_x0, g_sg_sx);
+    ci->iz0 = sg_cell((double)ci->c[2] - ci->r, g_sg_z0, g_sg_sz);
+    ci->iz1 = sg_cell((double)ci->c[2] + ci->r, g_sg_z0, g_sg_sz);
 }
 
 void track_search_grid(double *x0, double *sx, double *z0, double *sz) {
@@ -319,19 +323,54 @@ static unsigned g_tq_calls[TQ_N], g_tq_tests[TQ_N];
 static uint64_t g_tq_us[TQ_N];
 static unsigned g_trig_hits; /* track_triggers answered from its cache */
 
+/* The game's ground query (hat_query) over the scene's ground and the regions loaded while driving (track_drive.c,
+   their set at this step): the triangle hint first, in whichever ground holds it, kept as hat_query keeps it; else each
+   ground in turn, the scene's first, each search going on from the nearest surface found so far (a tie keeps the
+   first). Without a region, hat_query on the scene's ground alone. The triangle found (0: none), its number in *id. */
+static const HatTri *ground_find(double x, double y, double z, double up, int hint, int keep_flagged, double *h,
+                                 unsigned *tests, int *id) {
+    const DriveSet *s = drive_set();
+    double best = (double)1e37f;
+    const HatTri *tri = 0;
+    const Hat *held;
+    int k, t, local = 0;
+    if (!s || !s->n) {
+        t = hat_query(&g_hat, x, y, z, up, hint, keep_flagged, g_pit_on, h, tests);
+        *id = t;
+        return t ? &g_hat.tri[t - 1] : 0;
+    }
+    held = drive_tri_hat(s, hint, &local);
+    if (held && hat_hint_kept(held, x, y, z, up, local, keep_flagged, held == &g_hat ? g_pit_on : 0, h)) {
+        *id = hint;
+        return &held->tri[local - 1];
+    }
+    t = hat_query_cells(&g_hat, x, y, z, up, g_pit_on, &best, h, tests);
+    *id = t;
+    if (t) tri = &g_hat.tri[t - 1];
+    for (k = 0; k < s->n; k++) {
+        const DriveGround *g = s->g[k];
+        t = hat_query_cells(&g->hat, x, y, z, up, 0, &best, h, tests);
+        if (!t) continue;
+        *id = g->tri_base + t;
+        tri = &g->hat.tri[t - 1];
+    }
+    return tri;
+}
+
 /* The highest surface of the game's ground at or under y_hint (hat.h: the game's query from y_hint with no reach
    upwards; the nearest under it is the highest). The height is the surface's (second degree, lowered by its
    material's Sink), without the material's relief; the normal is the surface's there. Reads the ground and the pit
    objects' switches only. */
 int hat_surface(float x, float z, float y_hint, float *y, float normal[3], const TrackTerrain **terrain, unsigned *tests) {
     double h = 0;
-    int t;
+    int id;
+    const HatTri *t;
     if (terrain) *terrain = &k_default_terrain;
-    t = hat_query(&g_hat, (double)x, (double)y_hint, (double)z, 0.0, 0, 1, g_pit_on, &h, tests);
+    t = ground_find((double)x, (double)y_hint, (double)z, 0.0, 0, 1, &h, tests, &id);
     if (!t) return 0;
     *y = (float)h;
-    if (terrain) *terrain = terrain_of(g_hat.tri[t - 1].ter);
-    if (normal) hat_normal(&g_hat.tri[t - 1], (double)x, (double)z, normal);
+    if (terrain) *terrain = terrain_of(t->ter);
+    if (normal) hat_normal(t, (double)x, (double)z, normal);
     return 1;
 }
 
@@ -362,15 +401,16 @@ int track_surface_mt(float x, float z, float y_hint, float *y, float normal[3], 
 int ground_probe(float x, float y, float z, float up, int any, int *tri, float *gy, float normal[3], const TrackTerrain **terrain,
                  unsigned *tests) {
     double h = 0;
-    int t, last = tri ? *tri : 0;
+    int id, last = tri ? *tri : 0;
+    const HatTri *t;
     if (terrain) *terrain = 0;
     if (tri) *tri = 0;
-    t = hat_query(&g_hat, (double)x, (double)y, (double)z, (double)up, last, any, g_pit_on, &h, tests);
+    t = ground_find((double)x, (double)y, (double)z, (double)up, last, any, &h, tests, &id);
     if (!t) return 0;
-    if (tri) *tri = t;
+    if (tri) *tri = id;
     *gy = (float)h;
-    if (terrain) *terrain = terrain_of(g_hat.tri[t - 1].ter);
-    if (normal) hat_normal(&g_hat.tri[t - 1], (double)x, (double)z, normal);
+    if (terrain) *terrain = terrain_of(t->ter);
+    if (normal) hat_normal(t, (double)x, (double)z, normal);
     return 1;
 }
 
@@ -405,7 +445,9 @@ int track_ground_any_mt(float x, float y, float z, float up, int *tri, float *gy
 }
 
 int track_ground_flagged(int tri) {
-    return tri > 0 && tri <= g_hat.count && g_hat.tri[tri - 1].flag;
+    int local = 0;
+    const Hat *held = drive_tri_hat(drive_set(), tri, &local);
+    return held && held->tri[local - 1].flag;
 }
 
 int track_terrain_number(const TrackTerrain *t) {
@@ -552,12 +594,13 @@ static int seg_misses(const float *bx, const float lo[3], const float hi[3]) {
     return bx && (hi[0] < bx[0] || lo[0] > bx[1] || hi[1] < bx[2] || lo[1] > bx[3] || hi[2] < bx[4] || lo[2] > bx[5]);
 }
 
-static int grid_segment(const TriGrid *g, const float a[3], const float b[3], float *t_out, float normal[3]) {
+/* The nearest cut of the segment a b with a triangle of the grid nearer than *best (a fraction of the segment, which
+   it lowers): the triangle (-1 none) and its face normal. */
+static int grid_segment(const TriGrid *g, const float a[3], const float b[3], float *best, float normal[3]) {
     float d[3] = {b[0] - a[0], b[1] - a[1], b[2] - a[2]};
     float lo[3] = {fminf(a[0], b[0]), fminf(a[1], b[1]), fminf(a[2], b[2])};
     float hi[3] = {fmaxf(a[0], b[0]), fmaxf(a[1], b[1]), fmaxf(a[2], b[2])};
     int cx0, cx1, cz0, cz1, cx, cz, k, hit = -1;
-    float best = 2.0f;
     if (!g->start || !g->items) {
         return -1;
     }
@@ -580,24 +623,32 @@ static int grid_segment(const TriGrid *g, const float a[3], const float b[3], fl
                 float f;
                 if (seg_misses(g->box ? g->box + (size_t)g->items[k] * 6 : 0, lo, hi)) continue;
                 f = pit_off(g, g->items[k]) ? -1.0f : seg_tri(a, d, g->tri + (size_t)g->items[k] * 9, n);
-                if (f >= 0 && f < best) {
-                    best = f;
+                if (f >= 0 && f < *best) {
+                    *best = f;
                     hit = g->items[k];
                     if (normal) memcpy(normal, n, sizeof(n));
                 }
             }
         }
     }
-    if (hit >= 0 && t_out) *t_out = best;
     return hit;
 }
 
+/* The walls of the scene, then those of the regions loaded while driving (their set at this step). */
 int track_collide(const float a[3], const float b[3], float *t, float normal[3], const TrackTerrain **terrain) {
-    int hit = grid_segment(&g_walls, a, b, t, normal);
+    const DriveSet *s = drive_set();
+    const TriGrid *held = &g_walls;
+    float best = 2.0f;
+    int hit = grid_segment(&g_walls, a, b, &best, normal), k;
+    for (k = 0; s && k < s->n; k++) {
+        int h = grid_segment(&s->g[k]->walls, a, b, &best, normal);
+        if (h >= 0) hit = h, held = &s->g[k]->walls;
+    }
     if (hit < 0) {
         return 0;
     }
-    if (terrain) *terrain = terrain_of(g_walls.tag[hit]);
+    if (t) *t = best;
+    if (terrain) *terrain = terrain_of(held->tag[hit]);
     return 1;
 }
 
@@ -682,6 +733,7 @@ static void feeler_grid(const TriGrid *g, const float s[3], const float (*ends)[
 }
 
 static int feelers_query(const float s[3], const float (*ends)[3], int n, PhysFeelerHit *hits) {
+    const DriveSet *set = drive_set();
     float lo[3], hi[3];
     int mask = 0, j, a;
     if (n <= 0 || n > 31) return 0;
@@ -694,6 +746,10 @@ static int feelers_query(const float s[3], const float (*ends)[3], int n, PhysFe
     }
     feeler_grid(&g_walls, s, ends, n, lo, hi, hits, &mask);
     feeler_grid(&g_ground, s, ends, n, lo, hi, hits, &mask);
+    for (j = 0; set && j < set->n; j++) {
+        feeler_grid(&set->g[j]->walls, s, ends, n, lo, hi, hits, &mask);
+        feeler_grid(&set->g[j]->ground, s, ends, n, lo, hi, hits, &mask);
+    }
     return mask;
 }
 
@@ -729,9 +785,16 @@ static int sg_meets(const CollInst *ci, const float p[3], float rq) {
     return 1;
 }
 
+/* The fixed collision instances a grid's triangles name (TriGrid.ci): the scene's, or a driving region's. */
+typedef struct InstList {
+    const CollInst *ci;
+    int n;
+} InstList;
+
 /* One grid's part of track_feelers_game: every cut of the cells under the segments' box, the game's last kept. */
-static void feeler_grid_game(const TriGrid *g, const float p[3], float rq, const int q0[2], const float s[3], const float (*ends)[3], int n,
-                             const float lo[3], const float hi[3], PhysFeelerHit *hits, uint64_t *key, float *tmin, int *mask) {
+static void feeler_grid_game(const TriGrid *g, InstList insts, const float p[3], float rq, const int q0[2],
+                             const float s[3], const float (*ends)[3], int n, const float lo[3], const float hi[3],
+                             PhysFeelerHit *hits, uint64_t *key, float *tmin, int *mask) {
     int cx0, cx1, cz0, cz1, cx, cz, k, j;
     int32_t klo[3], khi[3];
     if (!g->start || !g->items) return;
@@ -772,11 +835,11 @@ static void feeler_grid_game(const TriGrid *g, const float p[3], float rq, const
                 ds = nn[0] * (s[0] - t[0]) + nn[1] * (s[1] - t[1]) + nn[2] * (s[2] - t[2]);
                 if (!(ds > 0)) continue;
                 inst = g->ci ? g->ci[id] : -1;
-                if (inst >= 0 && inst < g_ci_n) {
+                if (inst >= 0 && inst < insts.n) {
                     /* The order the game meets it in: the first cell of the query's square it shares (x, then z), its
                        instance's place in the scene, the mesh's place, the triangle's in the mesh's list. */
                     int ix, iz;
-                    ci = &g_ci[inst];
+                    ci = &insts.ci[inst];
                     ix = ci->ix0 > q0[0] ? ci->ix0 : q0[0];
                     iz = ci->iz0 > q0[1] ? ci->iz0 : q0[1];
                     tk = (uint64_t)ix << 61 | (uint64_t)iz << 58 | (uint64_t)((uint32_t)ci->rank & 0x3FFFFFFu) << 32 | (uint64_t)g->mt[id];
@@ -812,6 +875,8 @@ static void feeler_grid_game(const TriGrid *g, const float p[3], float rq, const
 }
 
 int track_feelers_game(const float p[3], float rq, const float s[3], const float (*ends)[3], int n, PhysFeelerHit *hits) {
+    const DriveSet *set = drive_set();
+    InstList scene = {g_ci, g_ci_n};
     float lo[3], hi[3], tmin[32];
     uint64_t key[32];
     int q0[2], mask = 0, j, a;
@@ -827,8 +892,13 @@ int track_feelers_game(const float p[3], float rq, const float s[3], const float
     /* The query's first cell: the square of side 2 rq about p. */
     q0[0] = sg_cell((double)p[0] - rq, g_sg_x0, g_sg_sx);
     q0[1] = sg_cell((double)p[2] - rq, g_sg_z0, g_sg_sz);
-    feeler_grid_game(&g_walls, p, rq, q0, s, ends, n, lo, hi, hits, key, tmin, &mask);
-    feeler_grid_game(&g_ground, p, rq, q0, s, ends, n, lo, hi, hits, key, tmin, &mask);
+    feeler_grid_game(&g_walls, scene, p, rq, q0, s, ends, n, lo, hi, hits, key, tmin, &mask);
+    feeler_grid_game(&g_ground, scene, p, rq, q0, s, ends, n, lo, hi, hits, key, tmin, &mask);
+    for (j = 0; set && j < set->n; j++) {
+        InstList own = {set->g[j]->ci, set->g[j]->ci_n};
+        feeler_grid_game(&set->g[j]->walls, own, p, rq, q0, s, ends, n, lo, hi, hits, key, tmin, &mask);
+        feeler_grid_game(&set->g[j]->ground, own, p, rq, q0, s, ends, n, lo, hi, hits, key, tmin, &mask);
+    }
     for (j = 0; j < n; j++) {
         if (!(mask >> j & 1)) continue;
         g_sg_cut++;

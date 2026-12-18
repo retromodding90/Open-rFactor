@@ -135,7 +135,7 @@ uint64_t modfs_keep_key(const char *rel, uint64_t size, uint32_t crc) {
 static int arc_view(const Arc *a) {
     char p[PATH_CAP];
     int v;
-    if (a->kind == ARC_DIR || a->rel[0] || a->showroom) return -1;
+    if (a->kind == ARC_DIR || a->rel[0] || a->pack) return -1;
     for (v = 0; v < g_modfs.view_n; v++) {
         snprintf(p, sizeof(p), "%s/%s", g_modfs.mods, g_modfs.views[v].rel);
         if (name_fs_cmp(a->path, p) == 0) return v;
@@ -295,7 +295,8 @@ static int sess_arc_at(int k) {
     int i;
     snprintf(p, sizeof(p), "%s/%s", g_modfs.mods, g_modfs.sess[k]);
     for (i = 0; i < g_modfs.arc_n; i++)
-        if (!g_modfs.arcs[i].showroom && g_modfs.arcs[i].kind != ARC_DIR && name_fs_cmp(g_modfs.arcs[i].path, p) == 0) return i;
+        if (!g_modfs.arcs[i].pack && g_modfs.arcs[i].kind != ARC_DIR && name_fs_cmp(g_modfs.arcs[i].path, p) == 0)
+            return i;
     return -1;
 }
 

@@ -199,6 +199,10 @@ int race_test_hub_line(int car, char *out, size_t cap);
 int race_test_hub_watch(int ai, char *out, size_t cap);
 /* Test word "camlog": a line a frame of the main view on where the watched car falls in it (tools/camlog.py). */
 void race_test_camlog(int on);
+/* The places of the TV camera the followed car calls now and of the one it calls next on its way (its place 1 to 8 s
+   ahead at its speed), for the regions seen while driving read ahead (track.h track_view_warm): 0 to 2. Reads the
+   cameras' state only. */
+int tcam_ahead_places(float out[2][3]);
 /* "steps=N" (a test): the cameras' real frame time is the frames' own N/60 s (0: measured). */
 void race_test_camera_frame(float real);
 /* Pause and Time Acceleration (spec_commandes 11.2, 11.3), read by the main loop (main.c) in the car and at the monitor,
@@ -328,8 +332,10 @@ int race_can_drive(void);
 int race_can_finish(void);
 int race_can_next(void);
 int race_test_day(void);
-/* Add AI: a car more in its pit's garage (its index, -1 none). Boot: the AI car leaves the session. */
+/* Add AI: a car more in its pit's garage (its index, -1 none). Boot: the AI car leaves the session. race_add_remote:
+   the same for a car another machine drives (online), added as a remote car (ai_add_remote). */
 int race_add_ai(void);
+int race_add_remote(void);
 /* Add AI is offered: outside the race, fewer cars than the field holds. */
 int race_can_add_ai(void);
 void race_boot(int ai);
@@ -378,6 +384,11 @@ int race_net_hubs(int car, struct NetDamage *d);
    (a restart is a new session) and how the current one began (0 the next, 1 the race again, 2 the weekend again). */
 struct NetControl;
 void race_net_mode(int mode);
+/* The session's ~AI Player Physics (docs/MULTIPLAYER.md, "The AI the server chooses"): its server's choice, set when
+   the server opens (its own) and when a client joins (its information's); kept when the server moves (~Host
+   Migration). Read at each field's start (start_field); 0 offline is not read. */
+void race_net_ai_set(int on);
+int race_net_ai(void);
 unsigned race_session_serial(int *how);
 /* A client's session numbered as the server's (step 5). */
 void race_net_serial(unsigned serial);
@@ -597,6 +608,9 @@ void race_test_look(float pitch, float heading);
 void race_test_view(const float v[6]);
 /* Test word "viewworld=EX,EY,EZ,TX,TY,TZ" (port tool): the view's eye and target in the world, held. */
 void race_test_view_world(const float v[6]);
+/* Port tool (the crew's close pictures of a hand, crewpics_frame): the held view's near plane at most m metres from its
+   eye (0: the camera's own); a trackside camera's 0.3 to 0.5 m cut through the man's own arm or leg by the eye. */
+void race_test_view_near(float m);
 /* Test word "campath=FILE" (port tool, the trailer's moving cameras): the keys of FILE (race.c); returns their count. */
 int race_test_campath(const char *path);
 /* Test word "carsolo" (port tool, the site's pictures of a car): the main view draws the cars alone, over black and
@@ -672,6 +686,14 @@ int race_flag_debug(char *out, size_t cap);
 int race_instant_replay(void);
 void race_instant_replay_stop(void);
 int race_instant_active(void);
+/* The mouse is the camera's: the free view (Toggle Free Move) or the drone camera flying (the HUD widgets take nothing
+   then: hudwidgets.h). */
+int race_free_view(void);
+/* The HUD widgets' panel (hudwidgets.c): the virtual mirrors' option on (Rearview of the player file, not 0), and
+   switched as Toggle Mirror writes it (race_control.c): off, or back to the kind of mirrors it had (Center+Side the
+   first time). */
+int race_mirror_on(void);
+void race_mirror_switch(void);
 /* At the monitor during an instant replay (Auto Monitor Replay): its delay behind the session, s; 0 live. */
 int race_tape_delay(void);
 /* A .Vcr played back: set before race_load (no recording, the session stays frozen), then the slots of the file for

@@ -242,6 +242,7 @@ typedef struct DrawnPieces {
     int sc_warn;       /* its warning lights: it leads (spec_circuits 11.3) */
     float sc_pos[3], sc_rot[9], sc_disc[4];
     SpinWheels sc_wheels;
+    float sc_steer;    /* its steering command, what turns its steering wheel (spec_cameras 5.1.2) */
     char sc_dir[PATH_CAP], sc_paint[64];
     /* The pieces knocked off (piece_room of them, grown), the AI cars' liveries for them (lv_room). */
     int npieces, piece_room, lv_room;
@@ -313,7 +314,7 @@ extern int g_drone;
 extern float g_dv_eye[3], g_dv_target[3], g_dv_up[3], g_dv_vel[3], g_dv_fov, g_drone_vel[3];
 extern uint64_t g_dv_us;
 extern int g_dv_ok;
-extern int g_net_mode, g_net_must_stop, g_net_forced_view;
+extern int g_net_mode, g_net_must_stop, g_net_forced_view, g_net_ai;
 int pl_ai(void);
 extern float g_swing_pitch;
 extern int g_camera;
@@ -495,6 +496,7 @@ extern float g_test_look[2];
 extern int g_test_look_on;
 extern float g_test_view[6];
 extern int g_test_view_on;
+extern float g_test_view_near;
 extern int g_campath_n;
 float campath_view(double t, float eye[3], float target[3]);
 void view_planes_said(void);
@@ -689,6 +691,7 @@ void steward_reset(void);
 int laps_total(void);
 int pits_closed_now(void);
 int leader_laps(void);
+int cautions_on(void);
 void caution_start(void);
 int caution_laps(int laps);
 void headlights_command(void);

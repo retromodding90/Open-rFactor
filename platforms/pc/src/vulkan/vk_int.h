@@ -465,6 +465,12 @@ int vk_prog_reads_rain(const GfxProgDesc *k);
 #define VK_SUN_DEPTH_FORMAT VK_FORMAT_D32_SFLOAT
 
 /* The game's and the mods' programs. */
+/* A moving material's block (game/gfx.h GfxProgFeat.motion): its rows start after MatP's la with omni lights (its 304
+   bytes; floats), and the block ends after them. */
+#define VK_MOTION_AT 76
+#define VK_MOTION_BYTES (VK_MOTION_AT * 4 + GFX_MOTION_ROWS * 16)
+_Static_assert(VK_MOTION_AT + GFX_MOTION_ROWS * 4 <= GFX_SKY_ROWS * 4, "a program's block (GfxProg.mp) holds the motion");
+
 struct GfxProg {
     int id;          /* 1.. (pipeline keys) */
     int mod;         /* a mod's HLSL shader */
@@ -614,6 +620,9 @@ int vk_post_wants(unsigned frame, int mode);
 VkDeviceAddress vk_post_begin(int wants, int w, int h, const VkRect2D *r, unsigned hdr_tex, unsigned depth_tex);
 void vk_post_air(VkCommandBuffer cb);
 void vk_post_measure(VkCommandBuffer cb);
+/* The exposure's journal (the test word expolog=S): the copy of the measure the frame of `slot` took, said in log.txt
+   when that frame is done (its fence reached), then let go of (done 0: a frame never submitted, nothing said). */
+void vk_post_journal_read(int slot, int done);
 /* ~Bloom, ~Glare (after the measure: the exposure of this frame): the pyramid of the light past the threshold and the
    glare's streaks, read by the pass of the effects. */
 void vk_post_bloom(VkCommandBuffer cb);

@@ -11,7 +11,9 @@
    a downloaded file's bytes as they travel (netwire.c: stored, or deflated and inflated on the way within its announced
    size: a trapped archive must be refused before it makes a byte too many), an archive sent whole (netzip.c: its layout
    read from its last bytes and its local headers, its rules, its pieces covering it), a server's copy's note (srvnote.c:
-   the copy.ini beside an archive of Mods/Servers, read, written again and read again to the same note),
+   the copy.ini beside an archive of Mods/Servers, read, written again and read again to the same note), the wiper file
+   a mod brings beside its GEN (wiperfile.c, and its two-arm blades' motion, wiperarm.c: wipers.c here), a HUD widget's
+   widget.ini and a line of the player's widget layout (hudwidgets_text.c),
    and, built from the whole files that hold them (whole_*.c, build.py's stubs answering the rest), the scene
    file and the AIW as track.c reads them, the AIW as the AI reads it (ai.c), the cockpit information (cockpit.c) and a
    mod's HLSL shaders (hlsl.c). The seeds are small valid files written here (no file of the game). A run ends with the inputs per target and how many each
@@ -27,6 +29,7 @@
 #include "sndfmt.h"
 #include "netwire.h"
 #include "netzip.h"
+#include "hudwidgets_text.h"
 #include "srvnote.h"
 #include "themestore.h"
 
@@ -45,12 +48,16 @@
 #endif
 
 enum { F_MAS, F_GMT, F_DDS, F_TGA, F_BMP, F_JPG, F_PNG, F_WAV, F_SFX, F_SCRIPT, F_ASM, F_SCN, F_AIW, F_COCKPIT, F_HLSL, F_STORE, F_WIRE,
-       F_ZIP, F_NOTE,
+       F_ZIP, F_NOTE, F_WIPERS, F_HGT, F_CREW, F_WIDGET,
        F_COUNT };
 static const char *const k_names[F_COUNT] = {"MAS", "GMT", "DDS", "TGA", "BMP", "JPEG", "PNG", "WAV", "SFX (INI-type)", "sound script",
                                              "shader assembly", "SCN (track.c)", "AIW (track.c, ai.c)", "cockpit info", "HLSL (hlsl.c)", "theme store",
                                              "a downloaded file on the way (netwire.c)", "an archive sent whole (netzip.c)",
                                              "a server's copy's note (srvnote.c)",
+                                             "a car's wiper file (wiperfile.c, wiperarm.c)",
+                                             "a height grid (track_hgt.c)",
+                                             "a crew set's crew.ini (crew_load.c, crew_mods.c)",
+                                             "a HUD widget's widget.ini and layout line (hudwidgets_text.c)",
 };
 
 /* The whole files' targets (whole_*.c) and the input a reader opens by name (stubs.c's read_file). */
@@ -59,6 +66,10 @@ int ff_aiw(const char *text);
 int ff_aiw_ai(void);
 int ff_cockpit(const char *text);
 int ff_hlsl(void);
+int ff_wipers(const char *text);
+int ff_hgt(const uint8_t *data, size_t size);
+int ff_crew(void);
+const char *ff_wipers_seed(int k);
 extern const uint8_t *g_ff_in;
 extern size_t g_ff_in_n;
 static unsigned long g_runs[F_COUNT], g_ok[F_COUNT];
@@ -74,6 +85,7 @@ static int zip_mem_pread(void *ctx, void *buf, size_t k, uint64_t at) {
     memcpy(buf, m->p + at, k);
     return 1;
 }
+
 
 /* A text input, ended by a zero, as the game's loaders give a text to its readers. In the standalone run it is placed at
    the end of the guard page, its zero the last byte that can be read, so that a reader going past the zero stops the run
@@ -160,6 +172,9 @@ static int one(int t, const uint8_t *p, size_t n) {
         if (ok) free(im.rgba);
         break;
     }
+    case F_HGT:
+        ok = ff_hgt(p, n);
+        break;
     case F_WAV: {
         Pcm pcm;
         memset(&pcm, 0, sizeof(pcm));
@@ -170,6 +185,8 @@ static int one(int t, const uint8_t *p, size_t n) {
     case F_SCN:
     case F_AIW:
     case F_COCKPIT:
+    case F_WIPERS:
+    case F_CREW:
     case F_HLSL: {
         char *text = malloc(n + 1);
         memcpy(text, p, n);
@@ -179,6 +196,8 @@ static int one(int t, const uint8_t *p, size_t n) {
         if (t == F_SCN) ok = ff_scn(text);
         else if (t == F_AIW) ok = ff_aiw(text) && ff_aiw_ai();
         else if (t == F_COCKPIT) ok = ff_cockpit(text);
+        else if (t == F_WIPERS) ok = ff_wipers(text);
+        else if (t == F_CREW) ok = ff_crew();
         else ok = ff_hlsl();
         g_ff_in = 0;
         g_ff_in_n = 0;
@@ -309,6 +328,45 @@ static int one(int t, const uint8_t *p, size_t n) {
             }
         }
         netzip_free(&z);
+        break;
+    }
+    case F_WIDGET: {
+        /* widget.ini: whatever comes, its values within their bounds, its texts ended; the layout's line: a value
+           read is within its fractions (each line of the input, and the input whole) */
+        char *text = text_in(p, n);
+        static const char *const langs[] = {"en", "pt-BR", "cs"};
+        const char *line = text;
+        int k;
+        for (k = 0; k < 3; k++) {
+            HudwDesc d;
+            int api = hudw_desc_read(text, langs[k], &d);
+            if (api != (d.api >= 1 && d.api <= HUDW_API)) abort();
+            if (!(d.unit_w >= 16.0f && d.unit_w <= 3840.0f && d.unit_h >= 16.0f && d.unit_h <= 1080.0f)) abort();
+            if (!(d.place_x >= 0.0f && d.place_x <= 1.0f && d.place_y >= 0.0f && d.place_y <= 1.0f)) abort();
+            if (!d.main[0] || strnlen(d.main, sizeof(d.main)) == sizeof(d.main)) abort();
+            if (strnlen(d.title, sizeof(d.title)) == sizeof(d.title) || strnlen(d.icon, sizeof(d.icon)) == sizeof(d.icon))
+                abort();
+            if (strnlen(d.fault, sizeof(d.fault)) == sizeof(d.fault)) abort();
+            ok |= api;
+        }
+        while (line) {
+            const char *e = strchr(line, '\n');
+            size_t len = e ? (size_t)(e - line) : strlen(line);
+            int placed = 0, on = 0;
+            float x = 0, y = 0, h = 0;
+            if (hudw_layout_value(line, len, &placed, &x, &y, &h, &on)) {
+                if (on != 0 && on != 1) abort();
+                if (placed && !(x >= 0.0f && x <= 1.0f && y >= 0.0f && y <= 1.0f && h > 0.0f && h <= 1.0f)) abort();
+            }
+            line = e ? e + 1 : 0;
+        }
+        {
+            int placed = 0, on = 0;
+            float x = 0, y = 0, h = 0;
+            if (hudw_layout_value((const char *)p, n, &placed, &x, &y, &h, &on) && placed && !(h > 0.0f && h <= 1.0f))
+                abort();
+        }
+        text_out(text);
         break;
     }
     case F_NOTE: {
@@ -601,7 +659,10 @@ static void seeds(void) {
             "Light=Sun\n{\n  Type=Directional\n  Dir=(0.5, -0.8, 0.2)\n  Color=(255, 255, 255)\n}\nFog=(Linear, 100, 1000, 0, 0, 0)\n"
             "SearchPath=.\nMASFile=fuzz.mas\nInstance=track\n{\n  Moveable=False\n  MeshFile=track.gmt CollTarget=True HATTarget=True "
             "LODIn=(0.0) LODOut=(500.0)\n  VisGroups=(1)\n}\nInstance=ROTATE1\n{\n  Moveable=True\n  MeshFile=fan.gmt\n}\n"
-            "IncludeFile=other.scn\n";
+            "IncludeFile=other.scn\nInstance=ground\n{\n  HeightFile=ground.hgt CollTarget=True HATTarget=True\n"
+            "  Pos=(1.0, 2.0, 3.0) Orient=(0.0, 1.5, 0.0) Scale=(2.0, 1.0, 0.5)\n}\n"
+            "StreamRegion=r1.scn Box=(-10.0, -10.0, 10.0, 10.0) Within=(100.0) Beyond=(1.0)\n"
+            "DriveRegion=r2.scn Box=(10.0, -10.0, 30.0, 10.0) Beyond=(1.0) Reach=(300.0)\n";
         static const char aiw[] =
             "[Waypoint]\ntrackstate=0\nlap_length=1000.0\nsector1=300.0\nsector2=600.0\npitlanes=1\nwaypointspan=5.0\n"
             "wp_pos=(0.0,0.0,0.0)\nwp_perp=(1.0,0.0,0.0)\nwp_normal=(0.0,1.0,0.0)\nwp_vect=(0.0,0.0,5.0)\nwp_width=(5.0,5.0,7.0,7.0)\n"
@@ -611,13 +672,58 @@ static void seeds(void) {
         static const char ck[] =
             "Eyepoint=(0.0, 0.8, -0.2)\nMirrorPos=(0.0, 1.0, 0.4)\nRPMLED=RPM_LED\nRelativeTachometer=1\nSpeedometerFont=gauge_font\n"
             "SpeedometerScale=(1.0, 1.0)\nSpeedometerAlphaColor=(255, 255, 255, 255)\nTachometer=(0.0, 0.0, 270.0)\n";
+        /* a crew set of the Mods folder (docs/MODS.md, "Pit crews"): [Set] with Complete=, LentPlace= and RepairPlace=,
+           its roles (one with RepairOutAtTurn=) */
+        static const char crew[] =
+            "[Set]\nName=Fuzz\nFormat=1\nModel=crew.glb\nModelLow=crew_low.glb\nKind=Closed\nGarage=Left\n"
+            "HubFL=0.8,0.3,1.4\nFiller=-0.9,0.9,-0.5\nTyre=0.33,0.15\nHips=pelvis\n"
+            "Complete=Missing, fuel ,Gun,Bogus,None\nLentPlace=Screen,-0.65,0.2\nLentPlace=Bogus,1,2\nLentPlace=Fuel\n"
+            "RepairPlace=pop,0.9,0\nRepairPlace=nFL,0.45,-0.3\nRepairPlace=oRR,1,1\nRepairPlace=Bogus,1\nRepairPlace=fl,99,0\n"
+            "TeamSuit=suit,body\n"
+            "[Role]\nName=fl\nKind=Wheel\nWheel=FL\nAnchor=FL\nMeshes=man_fl\nTool=gun,tip\nWork=fl_work,fl_work2\n"
+            "HoldL=hand_l@0.5\nRepairOutAtTurn=1\n"
+            "[Role]\nName=fuel\nKind=Fuel\nAnchor=Filler\nHose=nozzle,base\nTrolleyAt=1,0,2\nPlug=f_plug\nFill=f_fill\n"
+            "[Role]\nName=pop\nKind=Lollipop\nAnchor=Front\nGuide=g\nSteady=s\nRelease=r\n";
         static const char hl[] =
             "float4x4 WorldViewProj : register(c0);\nsampler2D Diffuse : register(s0);\nstruct VS_OUT { float4 pos : POSITION; float2 uv : "
             "TEXCOORD0; };\n#if FUZZ\nVS_OUT vs_main(float4 pos : POSITION, float2 uv : TEXCOORD0) { VS_OUT o; o.pos = mul(pos, "
             "WorldViewProj); o.uv = uv; return o; }\n#endif\nfloat4 ps_main(float2 uv : TEXCOORD0) : COLOR { return tex2D(Diffuse, uv); }\n";
         seed(F_SCN, scn, sizeof(scn) - 1);
+        {
+            /* a height grid of 3 x 3 heights with its alpha bytes (track_hgt.c's header) */
+            uint8_t hg[120 + 9 * 3];
+            float head[10] = {0.0f, 0.0f, 3.0f, 3.0f, -10.0f, 0.01f, 0.0f, 0.0f, 0.5f, 0.5f};
+            int k;
+            memset(hg, 0, sizeof(hg));
+            memcpy(hg, "HGT1", 4);
+            le32(hg + 4, 3), le32(hg + 8, 3);
+            for (k = 0; k < 10; k++) memcpy(hg + 12 + k * 4, &head[k], 4);
+            le32(hg + 52, 1);
+            memcpy(hg + 56, "ground_mat.gmt", 14);
+            for (k = 0; k < 9; k++) le16(hg + 120 + k * 2, (unsigned)(k * 700)), hg[120 + 18 + k] = (uint8_t)(k * 30);
+            seed(F_HGT, hg, sizeof(hg));
+        }
+        {
+            /* the same grid with its uv sets 1 to 3 of its own after the alpha bytes (flag bit 1) */
+            uint8_t hu[120 + 9 * 3 + 48];
+            float sets[12] = {0.0f, 0.0f, 0.375f, 0.375f, 0.25f, 0.5f, 0.375f, 0.375f, 1.0f, 2.0f, 0.375f, 0.375f};
+            int k;
+            memset(hu, 0, sizeof(hu));
+            memcpy(hu, "HGT1", 4);
+            le32(hu + 4, 3), le32(hu + 8, 3);
+            {
+                float head[10] = {0.0f, 0.0f, 3.0f, 3.0f, -10.0f, 0.01f, 0.0f, 0.0f, 0.5f, 0.5f};
+                for (k = 0; k < 10; k++) memcpy(hu + 12 + k * 4, &head[k], 4);
+            }
+            le32(hu + 52, 3);
+            memcpy(hu + 56, "ground_mat.gmt", 14);
+            for (k = 0; k < 9; k++) le16(hu + 120 + k * 2, (unsigned)(k * 700)), hu[120 + 18 + k] = (uint8_t)(k * 30);
+            for (k = 0; k < 12; k++) memcpy(hu + 120 + 27 + k * 4, &sets[k], 4);
+            seed(F_HGT, hu, sizeof(hu));
+        }
         seed(F_AIW, aiw, sizeof(aiw) - 1);
         seed(F_COCKPIT, ck, sizeof(ck) - 1);
+        seed(F_CREW, crew, sizeof(crew) - 1);
         seed(F_HLSL, hl, sizeof(hl) - 1);
         /* found by the CI's libFuzzer: an #if whose arithmetic overflows a long (game/hlsl.c pp_add), and the smallest
            long divided by -1 */
@@ -644,6 +750,13 @@ static void seeds(void) {
         {
             static const char st[] = "OpenRFactorThemeData 1\nwindows 9\nx=10;y=20\nnote 5\n\xc3\xa9t\xc3\xa9\nhelp-closed 1\n1\n";
             seed(F_STORE, st, sizeof(st) - 1);
+        }
+        {
+            static const char wi[] = "[Widget]\nName=Pedals\nName.fr=P\xc3\xa9""dales\nApi=1\nMain=main.lua\n"
+                                     "Icon=icon.png\nSize=220,160\nPlace=0.8,0.62\n";
+            static const char lay[] = "0.25 0.5 0.125 1\n- - - 0\n1 1 1 1\n";
+            seed(F_WIDGET, wi, sizeof(wi) - 1);
+            seed(F_WIDGET, lay, sizeof(lay) - 1);
         }
         {
             /* A deflated file: "Open-rFactor " 40 times (520 bytes) in 20; a trapped one: 100000 zeros in 114 bytes
@@ -691,6 +804,7 @@ static void seeds(void) {
                 seed(F_NOTE, note, sizeof(note) - 1);
                 seed(F_NOTE, item, sizeof(item) - 1);
             }
+            for (int w = 0; ff_wipers_seed(w); w++) seed(F_WIPERS, ff_wipers_seed(w), strlen(ff_wipers_seed(w)));
             seed(F_WIRE, st0, sizeof(st0));
             seed(F_WIRE, bomb, sizeof(bomb));
         }
@@ -769,8 +883,10 @@ int main(int argc, char **argv) {
         else if (!_stricmp_port(e, ".sfx")) t = F_SFX;
         else if (!_stricmp_port(e, ".scn")) t = F_SCN;
         else if (!_stricmp_port(e, ".aiw")) t = F_AIW;
+        else if (!_stricmp_port(e, ".hgt")) t = F_HGT;
         else if (!_stricmp_port(e, ".vsh") || !_stricmp_port(e, ".psh") || !_stricmp_port(e, ".fx") || !_stricmp_port(e, ".hlsl")) t = F_HLSL;
         else if (!_stricmp_port(e, ".ini") && (strstr(argv[k], "ockpit") || strstr(argv[k], "OCKPIT"))) t = F_COCKPIT;
+        else if (!_stricmp_port(e, ".ini") && (strstr(argv[k], "crew") || strstr(argv[k], "CREW"))) t = F_CREW;
         if (t == F_MAS && sz >= 0x120) {
             uint32_t cnt = (uint32_t)d[20] | ((uint32_t)d[21] << 8) | ((uint32_t)d[22] << 16) | ((uint32_t)d[23] << 24), i;
             int got_gmt = 0, got_dds = 0, got_tga = 0;

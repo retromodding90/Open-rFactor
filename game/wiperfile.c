@@ -5,6 +5,7 @@
 #include "carfile.h"
 #include "common.h"
 #include "mat4.h"
+#include "vec3.h"
 
 #include <ctype.h>
 #include <math.h>
@@ -71,11 +72,56 @@ void wiper_blade_default(WiperBlade *b) {
     b->width = 0.012f;
 }
 
+int wiper_file_room(WiperFile *f, int n) {
+    int k = f->cap;
+    if (n > WIPER_BLADES_MAX || !LIST_ROOM(f->blade, f->cap, n)) return 0;
+    for (; k < f->cap; k++) wiper_blade_default(&f->blade[k]);
+    return 1;
+}
+
+void wiper_file_free(WiperFile *f) {
+    free(f->blade);
+    memset(f, 0, sizeof(*f));
+}
+
+int wiper_file_copy(WiperFile *to, const WiperFile *from) {
+    WiperBlade *blade = to->blade;
+    int cap = to->cap;
+    if (to == from) return 1;
+    if (!wiper_file_room(to, from->count)) {
+        wiper_file_free(to);
+        return 0;
+    }
+    blade = to->blade;
+    cap = to->cap;
+    *to = *from;
+    to->blade = blade;
+    to->cap = cap;
+    if (from->count > 0) memcpy(blade, from->blade, sizeof(*blade) * (size_t)from->count);
+    return 1;
+}
+
+int wiper_file_same(const WiperFile *a, const WiperFile *b) {
+    return a->mode == b->mode && a->count == b->count && a->exported == b->exported && a->nglass == b->nglass &&
+           strcmp(a->gen, b->gen) == 0 && strcmp(a->vehicle, b->vehicle) == 0 && strcmp(a->name, b->name) == 0 &&
+           strcmp(a->date, b->date) == 0 && memcmp(a->glass, b->glass, sizeof(a->glass)) == 0 &&
+           (a->count <= 0 || memcmp(a->blade, b->blade, sizeof(*a->blade) * (size_t)a->count) == 0);
+}
+
 int wiper_game_rank(const WiperFile *f, int k) {
     int j, r = 0;
-    if (k < 0 || k >= f->count || k >= WIPER_BLADES || !f->blade[k].game) return -1;
+    if (k < 0 || k >= f->count || !f->blade[k].game) return -1;
     for (j = 0; j < k; j++) r += f->blade[j].game != 0;
     return r < WIPER_GAME_BLADES ? r : -1;
+}
+
+int wiper_blade_turn(const WiperBlade *b, float axis[3], float angle[2]) {
+    int over = b->angle[1] < b->angle[0];
+    float way = over ? -1.0f : 1.0f;
+    v3_scale(axis, b->axis, way);
+    angle[0] = b->angle[0] * way;
+    angle[1] = b->angle[1] * way;
+    return over;
 }
 
 int wiper_blade_moved(const WiperBlade *b) {
@@ -170,137 +216,437 @@ size_t wiper_faces_text(const uint32_t *face, int n, char *out, size_t cap) {
     return o;
 }
 
-int wiper_has_face(const WiperBlade *b, uint32_t face) {
-    int lo = 0, hi = b->nfaces - 1;
+int wiper_mesh_eq(const char *a, const char *b) {
+    const char *x = a, *y = b, *s;
+    for (s = a; *s; s++) {
+        if (*s == '/' || *s == '\\') x = s + 1;
+    }
+    for (s = b; *s; s++) {
+        if (*s == '/' || *s == '\\') y = s + 1;
+    }
+    return str_eq_n_ci(x, strlen(x), y);
+}
+
+/* ---- a blade's faces: each of its meshes' a sorted run of one list, in the meshes' order ---- */
+
+int wiper_mesh_find(const WiperBlade *b, const char *file) {
+    int m;
+    for (m = 0; m < b->nmesh; m++) {
+        if (wiper_mesh_eq(b->mesh[m].file, file)) return m;
+    }
+    return -1;
+}
+
+/* Where mesh m's run starts in the blade's list. */
+static int mesh_run(const WiperBlade *b, int m) {
+    int i, at = 0;
+    for (i = 0; i < m; i++) at += b->mesh[i].n;
+    return at;
+}
+
+const uint32_t *wiper_mesh_faces(const WiperBlade *b, int m) {
+    return b->face + mesh_run(b, m);
+}
+
+/* The face's rank in a sorted list of n, else -1 - the rank it would take there. */
+static int face_rank(const uint32_t *list, int n, uint32_t face) {
+    int lo = 0, hi = n - 1;
     while (lo <= hi) {
-        int m = (lo + hi) / 2;
-        if (b->face[m] == face) return 1;
-        if (b->face[m] < face) lo = m + 1;
-        else hi = m - 1;
+        int mid = (lo + hi) / 2;
+        if (list[mid] == face) return mid;
+        if (list[mid] < face) lo = mid + 1;
+        else hi = mid - 1;
+    }
+    return -1 - lo;
+}
+
+int wiper_has_face(const WiperBlade *b, int m, uint32_t face) {
+    return m >= 0 && face_rank(wiper_mesh_faces(b, m), b->mesh[m].n, face) >= 0;
+}
+
+/* The rank of mesh m's face in the blade's whole list, -1 not one of its. */
+static int face_at(const WiperBlade *b, int m, uint32_t face) {
+    int r = m >= 0 ? face_rank(wiper_mesh_faces(b, m), b->mesh[m].n, face) : -1;
+    return r < 0 ? -1 : mesh_run(b, m) + r;
+}
+
+int wiper_face_role(const WiperBlade *b, int m, uint32_t face) {
+    int at = b->jointed ? face_at(b, m, face) : -1;
+    return at < 0 ? WIPER_ROLE_CARRIED : b->role[at];
+}
+
+void wiper_face_set_role(WiperBlade *b, int m, uint32_t face, int role) {
+    int at = face_at(b, m, face);
+    if (at >= 0) b->role[at] = (uint8_t)role;
+}
+
+int wiper_face_add(WiperBlade *b, const char *file, uint32_t face) {
+    int m = wiper_mesh_find(b, file), at;
+    if (wiper_has_face(b, m, face)) return 1;
+    if (b->nfaces >= WIPER_FACES_MAX || (m < 0 && b->nmesh >= WIPER_MESHES)) return 0;
+    if (m < 0) {
+        m = b->nmesh++;
+        str_copy_n(b->mesh[m].file, sizeof(b->mesh[m].file), file, strlen(file));
+    }
+    at = mesh_run(b, m) - 1 - face_rank(wiper_mesh_faces(b, m), b->mesh[m].n, face);
+    memmove(b->face + at + 1, b->face + at, sizeof(uint32_t) * (size_t)(b->nfaces - at));
+    memmove(b->role + at + 1, b->role + at, (size_t)(b->nfaces - at));
+    b->face[at] = face;
+    b->role[at] = WIPER_ROLE_CARRIED;
+    b->mesh[m].n++;
+    b->nfaces++;
+    return 1;
+}
+
+/* (what is left free is cleared: a file compares whole, wipertool.c dirty) */
+void wiper_face_remove(WiperBlade *b, const char *file, uint32_t face) {
+    int m = wiper_mesh_find(b, file), at;
+    if (!wiper_has_face(b, m, face)) return;
+    at = mesh_run(b, m) + face_rank(wiper_mesh_faces(b, m), b->mesh[m].n, face);
+    b->nfaces--;
+    memmove(b->face + at, b->face + at + 1, sizeof(uint32_t) * (size_t)(b->nfaces - at));
+    b->face[b->nfaces] = 0;
+    memmove(b->role + at, b->role + at + 1, (size_t)(b->nfaces - at));
+    b->role[b->nfaces] = 0;
+    if (--b->mesh[m].n) return;
+    b->nmesh--;
+    memmove(&b->mesh[m], &b->mesh[m + 1], sizeof(WiperMesh) * (size_t)(b->nmesh - m));
+    memset(&b->mesh[b->nmesh], 0, sizeof(WiperMesh));
+}
+
+void wiper_faces_clear(WiperBlade *b) {
+    b->nmesh = b->nfaces = 0;
+    memset(b->mesh, 0, sizeof(b->mesh));
+    memset(b->face, 0, sizeof(b->face));
+    memset(b->role, 0, sizeof(b->role));
+}
+
+uint32_t *wiper_file_faces(const WiperFile *f, const char *file, int *n) {
+    uint32_t *all = 0;
+    int k, pass;
+    /* counted, then copied */
+    for (pass = 0; pass < 2; pass++) {
+        *n = 0;
+        for (k = 0; k < f->count; k++) {
+            const WiperBlade *b = &f->blade[k];
+            int m = b->kind == WIPER_MODE_MESH ? wiper_mesh_find(b, file) : -1;
+            if (m < 0) continue;
+            if (all) memcpy(all + *n, wiper_mesh_faces(b, m), sizeof(uint32_t) * (size_t)b->mesh[m].n);
+            *n += b->mesh[m].n;
+        }
+        if (!pass && *n > 0) all = malloc(sizeof(uint32_t) * (size_t)*n);
+        if (!all) return 0;
+    }
+    qsort(all, (size_t)*n, sizeof(uint32_t), cmp_u32);
+    return all;
+}
+
+/* The rank of a blade's numbered key ("Mesh" 0, "Mesh2" 1, up to WIPER_MESHES), -1 another key. */
+static int numbered_key(const char *key, size_t n, const char *name) {
+    size_t i, l = strlen(name);
+    int number = 0;
+    if (n < l || !str_eq_n_ci(key, l, name)) return -1;
+    if (n == l) return 0;
+    for (i = l; i < n; i++) {
+        if (!isdigit((unsigned char)key[i]) || number > WIPER_MESHES) return -1;
+        number = number * 10 + (key[i] - '0');
+    }
+    return number >= 2 && number <= WIPER_MESHES ? number - 1 : -1;
+}
+
+/* The longest value a key may have: a blade's whole list of faces, each alone. */
+#define VALUE_MAX (WIPER_FACES_MAX * 12)
+
+/* An arm's faces as a key names them (FirstArm=, SecondArm=): told once the blade's own faces are all read. */
+typedef struct ArmKey {
+    const char *from, *to; /* its value in the text */
+    int blade, mesh, role;
+} ArmKey;
+
+/* The parse under way. */
+typedef struct WiperParse {
+    WiperFile *f;
+    int sect;      /* SECT_* */
+    int blade;     /* SECT_BLADE: its rank */
+    int any;       /* a [Wipers] section met */
+    int game_keys; /* a Game= key met (none: a file of the first tool) */
+    int top;       /* the last blade with a section, from 1 */
+    ArmKey *arm;
+    int narm, arm_cap;
+} WiperParse;
+enum { SECT_NONE, SECT_WIPERS, SECT_BLADE, SECT_GLASS };
+
+/* A blade's Faces<m + 1>= as read: its faces put in mesh m's run, in place of those a same key before gave. */
+static void faces_key(WiperBlade *b, int m, const char *text) {
+    static uint32_t face[WIPER_FACES_MAX];
+    int at = mesh_run(b, m), after = b->nfaces - at - b->mesh[m].n;
+    int n = wiper_faces_parse(text, face, WIPER_FACES_MAX - at - after);
+    memmove(b->face + at + n, b->face + at + b->mesh[m].n, sizeof(uint32_t) * (size_t)after);
+    memcpy(b->face + at, face, sizeof(uint32_t) * (size_t)n);
+    b->nfaces = at + n + after;
+    b->mesh[m].n = n;
+}
+
+/* A value's text (from up to to) in v. */
+static void value_text(char v[VALUE_MAX], const char *from, const char *to) {
+    while (to > from && (to[-1] == ' ' || to[-1] == '\t' || to[-1] == '"')) to--;
+    str_copy_n(v, VALUE_MAX, from, (size_t)(to - from));
+}
+
+/* The faces of the arms told: each key's, among those its blade takes from that mesh. */
+static void arms_told(WiperParse *w) {
+    static uint32_t face[WIPER_FACES_MAX];
+    static char v[VALUE_MAX];
+    int i, k, n;
+    for (i = 0; i < w->narm; i++) {
+        const ArmKey *a = &w->arm[i];
+        value_text(v, a->from, a->to);
+        n = wiper_faces_parse(v, face, WIPER_FACES_MAX);
+        for (k = 0; k < n; k++) wiper_face_set_role(&w->f->blade[a->blade], a->mesh, face[k], a->role);
+    }
+}
+
+/* A blade read: its meshes in their keys' order, those without a name or a face left out, two of one name made one. */
+static void meshes_tidy(WiperBlade *b) {
+    static WiperBlade read;
+    const uint32_t *face = read.face;
+    const uint8_t *role = read.role;
+    int m, i;
+    read = *b;
+    wiper_faces_clear(b);
+    for (m = 0; m < WIPER_MESHES; face += read.mesh[m].n, role += read.mesh[m].n, m++) {
+        for (i = 0; read.mesh[m].file[0] && i < read.mesh[m].n; i++) {
+            wiper_face_add(b, read.mesh[m].file, face[i]);
+            if (role[i]) wiper_face_set_role(b, wiper_mesh_find(b, read.mesh[m].file), face[i], role[i]);
+        }
+    }
+}
+
+/* A "[...]" line: the section whose keys follow. */
+static void section_line(WiperParse *w, const char *s, const char *end) {
+    char *after;
+    long n;
+    w->sect = SECT_NONE;
+    if (ieq_n(s, "[Wipers]", 8)) {
+        w->sect = SECT_WIPERS;
+        w->any = 1;
+    } else if (ieq_n(s, "[Glass]", 7)) {
+        w->sect = SECT_GLASS;
+    } else if (ieq_n(s, "[Blade", 6) && isdigit((unsigned char)s[6])) {
+        n = strtol(s + 6, &after, 10);
+        if (after >= end || *after != ']' || n < 1 || !wiper_file_room(w->f, (int)(n < 1000 ? n : 1000))) return;
+        w->sect = SECT_BLADE;
+        w->blade = (int)n - 1;
+        if (n > w->top) w->top = (int)n;
+    }
+}
+
+/* A Mode= value: Mesh, Shader, else none. */
+static int mode_of(const char *v) {
+    int c = tolower((unsigned char)v[0]);
+    return c == 's' ? WIPER_MODE_SHADER : c == 'm' ? WIPER_MODE_MESH : WIPER_MODE_NONE;
+}
+
+/* A key of [Wipers]. */
+static void wipers_key(WiperFile *f, const char *key, size_t n, const char *v) {
+    if (str_eq_n_ci(key, n, "Mode")) f->mode = mode_of(v);
+    else if (str_eq_n_ci(key, n, "Count")) f->count = atoi(v);
+    else if (str_eq_n_ci(key, n, "Exported")) f->exported = atoi(v) != 0;
+    else if (str_eq_n_ci(key, n, "GEN")) str_copy(f->gen, sizeof(f->gen), v);
+    else if (str_eq_n_ci(key, n, "Vehicle")) str_copy(f->vehicle, sizeof(f->vehicle), v);
+    else if (str_eq_n_ci(key, n, "Name")) str_copy(f->name, sizeof(f->name), v);
+    else if (str_eq_n_ci(key, n, "Date")) str_copy(f->date, sizeof(f->date), v);
+}
+
+/* A key of [Glass]: On= or Off=, a part each (MESH:PRIMITIVE). */
+static void glass_entry(WiperFile *f, const char *key, size_t n, const char *v) {
+    const char *colon = strrchr(v, ':');
+    char mesh[64];
+    int on = str_eq_n_ci(key, n, "On");
+    if ((!on && !str_eq_n_ci(key, n, "Off")) || !colon || colon == v || !isdigit((unsigned char)colon[1])) return;
+    str_copy_n(mesh, sizeof(mesh), v, (size_t)(colon - v));
+    wiper_glass_set(f, mesh, atoi(colon + 1), on);
+}
+
+/* A blade's key of numbers, all of them given: 1 it is one (read, or left as it is when the value is not its). */
+static int blade_numbers(WiperBlade *b, const char *key, size_t n, const char *v) {
+    const struct {
+        const char *name;
+        float *to;
+        int count;
+    } known[] = {{"Pivot", b->pivot, 3}, {"Axis", b->axis, 3}, {"Rest", b->rest, 3}, {"Angles", b->angle, 2},
+                 {"Rate", &b->rate, 1}, {"Reach", b->reach, 2}, {"Width", &b->width, 1}, {"Delay", &b->delay, 1},
+                 {"Move", b->move, 3}, {"Turn", b->turn, 3}, {"Centre", b->centre, 3}, {"Pivot2", b->pivot2, 3},
+                 {"End", b->end, 3}, {"End2", b->end2, 3}};
+    float t[3];
+    size_t i;
+    for (i = 0; i < sizeof(known) / sizeof(known[0]); i++) {
+        if (!str_eq_n_ci(key, n, known[i].name)) continue;
+        if (floats_of(v, t, known[i].count) == known[i].count)
+            memcpy(known[i].to, t, sizeof(float) * (size_t)known[i].count);
+        return 1;
     }
     return 0;
 }
 
-#define GLASS_SECT 100 /* the parse's [Glass] */
+/* A key of a blade's section (from, to: its value in the text, v its copy). */
+static void blade_key(WiperParse *w, const char *key, size_t n, const char *from, const char *to, const char *v) {
+    static const char *const k_arm[2] = {"FirstArm", "SecondArm"};
+    WiperBlade *b = &w->f->blade[w->blade];
+    int m, a;
+    if (blade_numbers(b, key, n, v)) return;
+    for (a = 0; a < 2; a++) {
+        m = numbered_key(key, n, k_arm[a]);
+        if (m < 0 || !LIST_ROOM(w->arm, w->arm_cap, w->narm + 1)) continue;
+        w->arm[w->narm++] = (ArmKey){from, to, w->blade, m, WIPER_ROLE_ARM + a};
+        return;
+    }
+    if ((m = numbered_key(key, n, "Mesh")) >= 0) str_copy(b->mesh[m].file, sizeof(b->mesh[m].file), v);
+    else if ((m = numbered_key(key, n, "Faces")) >= 0) faces_key(b, m, v);
+    else if (str_eq_n_ci(key, n, "Instance")) str_copy(b->instance, sizeof(b->instance), v);
+    else if (str_eq_n_ci(key, n, "Mode")) b->kind = mode_of(v);
+    else if (str_eq_n_ci(key, n, "Game")) b->game = atoi(v) != 0, w->game_keys = 1;
+    else if (str_eq_n_ci(key, n, "Glass")) str_copy(b->glass, sizeof(b->glass), v);
+    else if (str_eq_n_ci(key, n, "View")) b->view = view_of(v);
+    else if (str_eq_n_ci(key, n, "DoubleArm")) b->jointed = atoi(v) != 0;
+    else if (str_eq_n_ci(key, n, "Linkage")) b->link = atoi(v) != 0 ? WIPER_LINK_TURNS : WIPER_LINK_KEPT;
+    else if (str_eq_n_ci(key, n, "OutsideBlade"))
+        b->outside = atoi(v) > 0 && atoi(v) <= WIPER_BLADES_MAX ? atoi(v) : 0;
+}
+
+/* x within lo and hi, lo when it is no number. */
+static float in_bounds(float x, float lo, float hi) {
+    return fminf(fmaxf(x, lo), hi);
+}
+
+/* Blade k's values once the text is read: its units, its bounds, what an older file leaves out. */
+static void blade_check(WiperParse *w, int k) {
+    WiperBlade *b = &w->f->blade[k];
+    float d;
+    meshes_tidy(b);
+    unit3(b->axis);
+    /* the rest's way across the axis */
+    d = b->rest[0] * b->axis[0] + b->rest[1] * b->axis[1] + b->rest[2] * b->axis[2];
+    b->rest[0] -= d * b->axis[0];
+    b->rest[1] -= d * b->axis[1];
+    b->rest[2] -= d * b->axis[2];
+    unit3(b->rest);
+    if (b->angle[1] - b->angle[0] > 359.0f) b->angle[1] = b->angle[0] + 359.0f;
+    if (b->angle[0] - b->angle[1] > 359.0f) b->angle[1] = b->angle[0] - 359.0f;
+    b->rate = in_bounds(b->rate, 0.0f, 3600.0f);
+    if (!(b->reach[0] >= 0.0f)) b->reach[0] = 0.0f;
+    if (!(b->reach[1] > b->reach[0])) b->reach[1] = b->reach[0] + 0.05f;
+    if (b->reach[1] > 3.0f) b->reach[1] = 3.0f;
+    b->width = in_bounds(b->width, 0.001f, 0.2f);
+    if (!b->kind) b->kind = w->f->mode;
+    b->delay = in_bounds(b->delay, 0.0f, 30.0f);
+    /* a blade turned in one block has no arm of its own (nor one of an instance: its faces are not told) */
+    if (b->kind != WIPER_MODE_MESH || b->nfaces <= 0) b->jointed = 0;
+    if (!b->jointed) {
+        memset(b->role, 0, sizeof(b->role));
+        b->link = WIPER_LINK_AUTO;
+    }
+    /* a file of the first tool (no Game= key): its blades 1 and 2 the game's two */
+    if (!w->game_keys) b->game = k < WIPER_GAME_BLADES;
+    /* the game draws its two from outside only: a blade of the cockpit's is the port's */
+    if (b->view == WIPER_VIEW_COCKPIT) b->game = 0;
+}
 
 int wiper_file_parse(const char *text, WiperFile *f) {
+    static char v[VALUE_MAX];
+    WiperParse w;
     const char *p = text;
-    int sect = -1, any = 0, k, game_keys = 0, top = 0;
-    memset(f, 0, sizeof(*f));
-    for (k = 0; k < WIPER_BLADES; k++) wiper_blade_default(&f->blade[k]);
-    f->count = 1;
+    int k;
+    wiper_file_free(f);
+    memset(&w, 0, sizeof(w));
+    w.f = f;
     while (p && *p) {
-        const char *e = p, *eq, *ke, *vs, *ve, *ks = p;
-        while (*e && *e != '\n' && *e != '\r') e++;
-        while (ks < e && (*ks == ' ' || *ks == '\t')) ks++;
-        if (ks < e && *ks == '[') {
-            if (ieq_n(ks, "[Wipers]", 8)) sect = 0, any = 1;
-            else if (ieq_n(ks, "[Blade", 6) && ks + 7 < e && ks[6] >= '1' && ks[6] <= '0' + WIPER_BLADES && ks[7] == ']') {
-                sect = ks[6] - '0';
-                if (sect > top) top = sect;
-            } else if (ieq_n(ks, "[Glass]", 7)) sect = GLASS_SECT;
-            else sect = -1;
-        } else if (sect >= 0 && (eq = memchr(ks, '=', (size_t)(e - ks))) != 0 && *ks != ';' && *ks != '/') {
-            static char v[WIPER_FACES_MAX * 12];
-            size_t n;
-            ke = eq;
-            while (ke > ks && (ke[-1] == ' ' || ke[-1] == '\t')) ke--;
-            vs = eq + 1;
-            while (vs < e && (*vs == ' ' || *vs == '\t' || *vs == '"')) vs++;
-            ve = vs;
-            while (ve < e && *ve != ';' && !(ve[0] == '/' && ve + 1 < e && ve[1] == '/')) ve++;
-            while (ve > vs && (ve[-1] == ' ' || ve[-1] == '\t' || ve[-1] == '"')) ve--;
-            str_copy_n(v, sizeof(v), vs, (size_t)(ve - vs));
-            n = (size_t)(ke - ks);
-            if (sect == 0) {
-                if (str_eq_n_ci(ks, n, "Mode")) f->mode = tolower((unsigned char)v[0]) == 's' ? WIPER_MODE_SHADER
-                    : tolower((unsigned char)v[0]) == 'm' ? WIPER_MODE_MESH : 0;
-                else if (str_eq_n_ci(ks, n, "Count")) f->count = atoi(v) < 1 ? 1 : atoi(v) > WIPER_BLADES ? WIPER_BLADES : atoi(v);
-                else if (str_eq_n_ci(ks, n, "Exported")) f->exported = atoi(v) != 0;
-                else if (str_eq_n_ci(ks, n, "GEN")) str_copy_n(f->gen, sizeof(f->gen), v, strlen(v));
-                else if (str_eq_n_ci(ks, n, "Vehicle")) str_copy_n(f->vehicle, sizeof(f->vehicle), v, strlen(v));
-                else if (str_eq_n_ci(ks, n, "Name")) str_copy_n(f->name, sizeof(f->name), v, strlen(v));
-                else if (str_eq_n_ci(ks, n, "Date")) str_copy_n(f->date, sizeof(f->date), v, strlen(v));
-            } else if (sect == GLASS_SECT) {
-                /* On= or Off=, a part each: MESH:PRIMITIVE */
-                const char *colon = strrchr(v, ':');
-                char mesh[64];
-                if ((str_eq_n_ci(ks, n, "On") || str_eq_n_ci(ks, n, "Off")) && colon && colon > v &&
-                    isdigit((unsigned char)colon[1])) {
-                    str_copy_n(mesh, sizeof(mesh), v, (size_t)(colon - v));
-                    wiper_glass_set(f, mesh, atoi(colon + 1), str_eq_n_ci(ks, n, "On"));
-                }
-            } else {
-                WiperBlade *b = &f->blade[sect - 1];
-                float t[3];
-                if (str_eq_n_ci(ks, n, "Instance")) str_copy_n(b->instance, sizeof(b->instance), v, strlen(v));
-                else if (str_eq_n_ci(ks, n, "Mesh")) str_copy_n(b->mesh, sizeof(b->mesh), v, strlen(v));
-                else if (str_eq_n_ci(ks, n, "Faces")) b->nfaces = wiper_faces_parse(v, b->face, WIPER_FACES_MAX);
-                else if (str_eq_n_ci(ks, n, "Pivot") && floats_of(v, t, 3) == 3) memcpy(b->pivot, t, sizeof(b->pivot));
-                else if (str_eq_n_ci(ks, n, "Axis") && floats_of(v, t, 3) == 3) memcpy(b->axis, t, sizeof(b->axis));
-                else if (str_eq_n_ci(ks, n, "Rest") && floats_of(v, t, 3) == 3) memcpy(b->rest, t, sizeof(b->rest));
-                else if (str_eq_n_ci(ks, n, "Angles") && floats_of(v, t, 2) == 2) memcpy(b->angle, t, sizeof(b->angle));
-                else if (str_eq_n_ci(ks, n, "Rate") && floats_of(v, t, 1) == 1) b->rate = t[0];
-                else if (str_eq_n_ci(ks, n, "Reach") && floats_of(v, t, 2) == 2) memcpy(b->reach, t, sizeof(b->reach));
-                else if (str_eq_n_ci(ks, n, "Width") && floats_of(v, t, 1) == 1) b->width = t[0];
-                else if (str_eq_n_ci(ks, n, "Mode")) b->kind = tolower((unsigned char)v[0]) == 's' ? WIPER_MODE_SHADER
-                    : tolower((unsigned char)v[0]) == 'm' ? WIPER_MODE_MESH : 0;
-                else if (str_eq_n_ci(ks, n, "Game")) b->game = atoi(v) != 0, game_keys = 1;
-                else if (str_eq_n_ci(ks, n, "Glass")) str_copy_n(b->glass, sizeof(b->glass), v, strlen(v));
-                else if (str_eq_n_ci(ks, n, "Delay") && floats_of(v, t, 1) == 1) b->delay = t[0];
-                else if (str_eq_n_ci(ks, n, "View")) b->view = view_of(v);
-                else if (str_eq_n_ci(ks, n, "OutsideBlade"))
-                    b->outside = atoi(v) > 0 && atoi(v) <= WIPER_BLADES ? atoi(v) : 0;
-                else if (str_eq_n_ci(ks, n, "Move") && floats_of(v, t, 3) == 3) memcpy(b->move, t, sizeof(b->move));
-                else if (str_eq_n_ci(ks, n, "Turn") && floats_of(v, t, 3) == 3) memcpy(b->turn, t, sizeof(b->turn));
-                else if (str_eq_n_ci(ks, n, "Centre") &&
-                         floats_of(v, t, 3) == 3) memcpy(b->centre, t, sizeof(b->centre));
-            }
+        const char *e = p + strcspn(p, "\r\n"), *key = p + strspn(p, " \t"), *eq, *from, *to;
+        p = e + strspn(e, "\r\n");
+        if (key >= e) continue;
+        if (*key == '[') {
+            section_line(&w, key, e);
+            continue;
         }
-        p = e;
-        while (*p == '\n' || *p == '\r') p++;
-    }
-    for (k = 0; k < WIPER_BLADES; k++) {
-        WiperBlade *b = &f->blade[k];
-        float d;
-        unit3(b->axis);
-        /* the rest's way across the axis */
-        d = b->rest[0] * b->axis[0] + b->rest[1] * b->axis[1] + b->rest[2] * b->axis[2];
-        b->rest[0] -= d * b->axis[0];
-        b->rest[1] -= d * b->axis[1];
-        b->rest[2] -= d * b->axis[2];
-        unit3(b->rest);
-        if (b->angle[1] < b->angle[0]) {
-            float s = b->angle[0];
-            b->angle[0] = b->angle[1];
-            b->angle[1] = s;
+        eq = memchr(key, '=', (size_t)(e - key));
+        if (w.sect == SECT_NONE || !eq || *key == ';' || *key == '/') continue;
+        from = eq + 1;
+        while (from < e && (*from == ' ' || *from == '\t' || *from == '"')) from++;
+        for (to = from; to < e && *to != ';' && !(to[0] == '/' && to + 1 < e && to[1] == '/'); to++) {
         }
-        if (b->angle[1] - b->angle[0] > 359.0f) b->angle[1] = b->angle[0] + 359.0f;
-        if (!(b->rate >= 0.0f)) b->rate = 0.0f;
-        if (b->rate > 3600.0f) b->rate = 3600.0f;
-        if (!(b->reach[0] >= 0.0f)) b->reach[0] = 0.0f;
-        if (!(b->reach[1] > b->reach[0])) b->reach[1] = b->reach[0] + 0.05f;
-        if (b->reach[1] > 3.0f) b->reach[1] = 3.0f;
-        if (!(b->width > 0.001f)) b->width = 0.001f;
-        if (b->width > 0.2f) b->width = 0.2f;
-        if (!b->kind) b->kind = f->mode;
-        if (!(b->delay >= 0.0f)) b->delay = 0.0f;
-        if (b->delay > 30.0f) b->delay = 30.0f;
-        /* a file of the first tool (no Game= key): its blades 1 and 2 the game's two */
-        if (!game_keys) b->game = k < WIPER_GAME_BLADES;
-        /* the game draws its two from outside only: a blade of the cockpit's is the port's */
-        if (b->view == WIPER_VIEW_COCKPIT) b->game = 0;
+        value_text(v, from, to);
+        while (eq > key && (eq[-1] == ' ' || eq[-1] == '\t')) eq--;
+        if (w.sect == SECT_WIPERS) wipers_key(f, key, (size_t)(eq - key), v);
+        else if (w.sect == SECT_GLASS) glass_entry(f, key, (size_t)(eq - key), v);
+        else blade_key(&w, key, (size_t)(eq - key), from, to, v);
     }
+    f->count = f->count < 1 ? 1 : f->count > WIPER_BLADES_MAX ? WIPER_BLADES_MAX : f->count;
     /* a section past Count= (a file written by hand): its blades counted */
-    if (top > f->count) f->count = top;
+    if (w.top > f->count) f->count = w.top;
+    if (!wiper_file_room(f, f->count)) {
+        free(w.arm);
+        wiper_file_free(f);
+        return 0;
+    }
+    arms_told(&w);
+    free(w.arm);
+    for (k = 0; k < f->count; k++) blade_check(&w, k);
     if (!f->mode) f->mode = f->blade[0].kind;
-    return any && f->mode != WIPER_MODE_NONE;
+    return w.any && f->mode != WIPER_MODE_NONE;
+}
+
+/* The faces of mesh m a jointed blade gives that role, sorted, in out (their count). */
+static int arm_faces(const WiperBlade *b, int m, int role, uint32_t *out) {
+    int i, n = 0, at = mesh_run(b, m);
+    for (i = 0; i < b->mesh[m].n; i++) {
+        if (b->role[at + i] == role) out[n++] = b->face[at + i];
+    }
+    return n;
+}
+
+/* A blade's meshes and the faces it takes from each: "Mesh=" and "Faces=", then "Mesh2=" and "Faces2="... (a jointed
+   blade's: those of its arms told again, "FirstArm=", "SecondArm=") */
+static size_t meshes_text(const WiperBlade *b, char *out, size_t cap, size_t o) {
+    static const char *const k_arm[2][2] = {{"FirstArm", "first"}, {"SecondArm", "second"}};
+    static char faces[VALUE_MAX];
+    static uint32_t arm[WIPER_FACES_MAX];
+    int m, a, n;
+    for (m = 0; m < b->nmesh; m++) {
+        char number[12] = "";
+        if (m) snprintf(number, sizeof(number), "%d", m + 1);
+        wiper_faces_text(wiper_mesh_faces(b, m), b->mesh[m].n, faces, sizeof(faces));
+        o = text_appendf(out, cap, o, "Mesh%s=%s ; %s its faces are detached from\r\n", number, b->mesh[m].file,
+                         m ? "another mesh" : "the mesh");
+        o = text_appendf(out, cap, o, "Faces%s=%s ; primitive:triangle of that mesh\r\n", number, faces);
+        for (a = 0; b->jointed && a < 2; a++) {
+            n = arm_faces(b, m, WIPER_ROLE_ARM + a, arm);
+            if (!n) continue;
+            wiper_faces_text(arm, n, faces, sizeof(faces));
+            o = text_appendf(out, cap, o, "%s%s=%s ; of them, the %s arm's\r\n", k_arm[a][0], number, faces,
+                             k_arm[a][1]);
+        }
+    }
+    return o;
+}
+
+/* A jointed blade's arms: its holds and its second pivot. */
+static size_t joint_text(const WiperBlade *b, char *out, size_t cap, size_t o) {
+    o = text_appendf(out, cap, o, "DoubleArm=1 ; the arms turn about their pivots, the rest goes with their ends\r\n");
+    o = text_appendf(out, cap, o, "Pivot2=(%.4f, %.4f, %.4f) ; the second arm's pivot\r\n", b->pivot2[0], b->pivot2[1],
+                     b->pivot2[2]);
+    o = text_appendf(out, cap, o, "End=(%.4f, %.4f, %.4f) ; where the first arm holds the blade, in the model's "
+                     "pose\r\n", b->end[0], b->end[1], b->end[2]);
+    o = text_appendf(out, cap, o, "End2=(%.4f, %.4f, %.4f) ; where the second arm does\r\n", b->end2[0], b->end2[1],
+                     b->end2[2]);
+    if (b->link)
+        o = text_appendf(out, cap, o, "Linkage=%d ; 1: the blade turns as its two arms make it; 0: it keeps its "
+                         "way\r\n", b->link == WIPER_LINK_TURNS);
+    return o;
 }
 
 size_t wiper_file_text(const WiperFile *f, char *out, size_t cap) {
     size_t o = 0;
     int k;
-    static char faces[WIPER_FACES_MAX * 12];
     o = text_appendf(out, cap, o,
             "; Open-rFactor: the wipers of one car model (docs/MODDING_WIPERS.md). Written by the wiper tool; the port reads\r\n"
             "; it for the GEN below only; for a car whose own files turn the game's wipers, only its port-only blades and [Glass].\r\n"
@@ -309,12 +655,12 @@ size_t wiper_file_text(const WiperFile *f, char *out, size_t cap) {
             "Vehicle=%s\r\n"
             "Name=%s\r\n"
             "Mode=%s ; Mesh: the car's own blades turned as the game turns them; Shader: the port's drawn blades\r\n"
-            "Count=%d ; blades, 1 to 8\r\n"
+            "Count=%d ; blades\r\n"
             "Exported=%d ; 1: exported into the mod's files by the launcher\r\n"
             "Date=%s\r\n",
-            f->gen, f->vehicle, f->name, f->mode == WIPER_MODE_SHADER ? "Shader" : "Mesh", f->count < 1 ? 1 : f->count > WIPER_BLADES ? WIPER_BLADES : f->count,
+            f->gen, f->vehicle, f->name, f->mode == WIPER_MODE_SHADER ? "Shader" : "Mesh", f->count,
             f->exported ? 1 : 0, f->date);
-    for (k = 0; k < (f->count < 1 ? 1 : f->count > WIPER_BLADES ? WIPER_BLADES : f->count); k++) {
+    for (k = 0; k < f->count; k++) {
         const WiperBlade *b = &f->blade[k];
         int kind = b->kind ? b->kind : f->mode;
         o = text_appendf(out, cap, o, "[Blade%d]\r\n", k + 1);
@@ -335,11 +681,7 @@ size_t wiper_file_text(const WiperFile *f, char *out, size_t cap) {
             if (b->instance[0]) o = text_appendf(out, cap, o,
                                                  "Instance=%s ; the model's instance turned as this blade\r\n",
                                                  b->instance);
-            if (b->mesh[0] && b->nfaces > 0) {
-                wiper_faces_text(b->face, b->nfaces, faces, sizeof(faces));
-                o = text_appendf(out, cap, o, "Mesh=%s ; the mesh its faces are detached from\r\n", b->mesh);
-                o = text_appendf(out, cap, o, "Faces=%s ; primitive:triangle of that mesh\r\n", faces);
-            }
+            o = meshes_text(b, out, cap, o);
             if (wiper_blade_moved(b)) {
                 o = text_appendf(out, cap, o, "Move=(%.4f, %.4f, %.4f) ; the piece moved (m, car space)\r\n",
                                  b->move[0], b->move[1], b->move[2]);
@@ -352,6 +694,7 @@ size_t wiper_file_text(const WiperFile *f, char *out, size_t cap) {
         o = text_appendf(out, cap, o,
                          "Pivot=(%.4f, %.4f, %.4f) ; the turn's centre, car space (m: x left, y up, z back)\r\n",
                          b->pivot[0], b->pivot[1], b->pivot[2]);
+        if (b->jointed && kind == WIPER_MODE_MESH) o = joint_text(b, out, cap, o);
         o = text_appendf(out, cap, o, "Axis=(%.4f, %.4f, %.4f) ; the turn's axis\r\n", b->axis[0], b->axis[1],
                          b->axis[2]);
         if (kind == WIPER_MODE_SHADER)
@@ -381,24 +724,11 @@ size_t wiper_file_text(const WiperFile *f, char *out, size_t cap) {
     return o < cap ? o : 0;
 }
 
-/* (wf_mesh_eq's rule: no case; a folder written before one of them left out) */
-static int glass_mesh_eq(const char *a, const char *b) {
-    const char *x = a, *y = b, *s;
-    for (s = a; *s; s++) {
-        if (*s == '/' || *s == '\\') x = s + 1;
-    }
-    for (s = b; *s; s++) {
-        if (*s == '/' || *s == '\\') y = s + 1;
-    }
-    if (strlen(x) != strlen(y)) return 0;
-    return ieq_n(x, y, strlen(x));
-}
-
 int wiper_glass_find(const WiperFile *f, const char *mesh, int prim) {
     int k;
     if (!f || !mesh || !mesh[0]) return -1;
     for (k = 0; k < f->nglass && k < WIPER_GLASS_MAX; k++) {
-        if (f->glass[k].prim == prim && glass_mesh_eq(f->glass[k].mesh, mesh)) return k;
+        if (f->glass[k].prim == prim && wiper_mesh_eq(f->glass[k].mesh, mesh)) return k;
     }
     return -1;
 }
@@ -684,11 +1014,29 @@ char *wiper_gen_wrap(const char *text, size_t n, const char *inst, const char *a
     return tb_end(&b, len);
 }
 
-char *wiper_gen_add(const char *text, size_t n, const char *anchor, const char *name, const char *mesh, float lod_in, float lod_out,
-                    const char *axis_name, const float orient[3], size_t *len) {
+/* The instance `name` of a blade (Moveable) and its meshes, a line each, after `indent`. */
+static void blade_block(TBuf *b, const char *indent, const char *name, const WiperGenMesh *mesh, int nmesh,
+                        const char *eol) {
+    char line[300];
+    int m;
+    snprintf(line, sizeof(line), "%sInstance=%s%s%s{%s%s  Moveable=True%s", indent, name, eol, indent, eol, indent,
+             eol);
+    tb_str(b, line);
+    for (m = 0; m < nmesh; m++) {
+        snprintf(line, sizeof(line),
+                 "%s  MeshFile=%s CollTarget=False HATTarget=False LODIn=(%.1f) LODOut=(%.1f) ShadowReceiver=True%s",
+                 indent, mesh[m].file, mesh[m].lod_in, mesh[m].lod_out, eol);
+        tb_str(b, line);
+    }
+    snprintf(line, sizeof(line), "%s}%s", indent, eol);
+    tb_str(b, line);
+}
+
+char *wiper_gen_add(const char *text, size_t n, const char *anchor, const char *name, const WiperGenMesh *mesh,
+                    int nmesh, const char *axis_name, const float orient[3], size_t *len) {
     TBuf b = {0, 0, 0, 0};
     const char *p = text, *end = text + n, *eol = eol_of(text, n), *at = 0;
-    char blk[1200];
+    char head[500];
     int depth = 0, found = 0;
     /* the anchor's MeshFile line; the blade goes into the car's root (SLOT<ID>, where the game looks for its wipers),
        after the block below the root that holds the anchor (after the anchor's line when the root holds it) */
@@ -707,25 +1055,52 @@ char *wiper_gen_add(const char *text, size_t n, const char *anchor, const char *
         p = next;
     }
     if (!at) return 0;
-    if (axis_name && axis_name[0])
-        snprintf(blk, sizeof(blk),
-                 "%s  // Open-rFactor's wiper tool: the blade %s, turned by the game about the y axis of %s%s"
-                 "  Instance=%s%s  {%s    Moveable=True%s    Orient=(%.5f, %.5f, %.5f)%s"
-                 "    Instance=%s%s    {%s      Moveable=True%s"
-                 "      MeshFile=%s CollTarget=False HATTarget=False LODIn=(%.1f) LODOut=(%.1f) ShadowReceiver=True%s"
-                 "    }%s  }%s",
-                 (at > text && at[-1] == '\n') ? "" : eol, name, axis_name, eol, axis_name, eol, eol, eol, orient[0], orient[1], orient[2], eol,
-                 name, eol, eol, eol, mesh, lod_in, lod_out, eol, eol, eol);
-    else
-        snprintf(blk, sizeof(blk),
-                 "%s  // Open-rFactor's wiper tool: the blade %s%s"
-                 "  Instance=%s%s  {%s    Moveable=True%s"
-                 "    MeshFile=%s CollTarget=False HATTarget=False LODIn=(%.1f) LODOut=(%.1f) ShadowReceiver=True%s"
-                 "  }%s",
-                 (at > text && at[-1] == '\n') ? "" : eol, name, eol, name, eol, eol, eol, mesh, lod_in, lod_out, eol, eol);
     tb_put(&b, text, (size_t)(at - text));
-    tb_str(&b, blk);
+    if (at > text && at[-1] != '\n') tb_str(&b, eol);
+    if (axis_name && axis_name[0]) {
+        snprintf(head, sizeof(head),
+                 "  // Open-rFactor's wiper tool: the blade %s, turned by the game about the y axis of %s%s"
+                 "  Instance=%s%s  {%s    Moveable=True%s    Orient=(%.5f, %.5f, %.5f)%s",
+                 name, axis_name, eol, axis_name, eol, eol, eol, orient[0], orient[1], orient[2], eol);
+        tb_str(&b, head);
+        blade_block(&b, "    ", name, mesh, nmesh, eol);
+        snprintf(head, sizeof(head), "  }%s", eol);
+    } else {
+        snprintf(head, sizeof(head), "  // Open-rFactor's wiper tool: the blade %s%s", name, eol);
+        tb_str(&b, head);
+        blade_block(&b, "  ", name, mesh, nmesh, eol);
+        head[0] = 0;
+    }
+    tb_str(&b, head);
     tb_put(&b, at, (size_t)(end - at));
+    return tb_end(&b, len);
+}
+
+/* Where a GEN's search begins: its first SearchPath or MASFile line, whatever tokens (<MAX>...) stand before the key;
+   the text's start when it has none. */
+static const char *search_start(const char *text, size_t n) {
+    const char *p = text, *end = text + n;
+    while (p < end) {
+        const char *le = memchr(p, '\n', (size_t)(end - p)), *key = p, *close;
+        if (!le) le = end;
+        while (key < le && (*key == ' ' || *key == '\t')) key++;
+        while (key < le && *key == '<' && (close = memchr(key, '>', (size_t)(le - key))) != 0) key = close + 1;
+        if (line_key_is(key, le, "SearchPath") || line_key_is(key, le, "MASFile")) return p;
+        p = le < end ? le + 1 : end;
+    }
+    return text;
+}
+
+char *wiper_gen_search(const char *text, size_t n, const char *folder, size_t *len) {
+    TBuf b = {0, 0, 0, 0};
+    const char *at = search_start(text, n), *eol = eol_of(text, n), *p;
+    tb_put(&b, text, (size_t)(at - text));
+    tb_str(&b, "// Open-rFactor's wiper tool: the folder of the car's new meshes");
+    tb_str(&b, eol);
+    tb_str(&b, "SearchPath=");
+    for (p = folder; *p; p++) tb_put(&b, *p == '/' ? "\\" : p, 1);
+    tb_str(&b, eol);
+    tb_put(&b, at, (size_t)(text + n - at));
     return tb_end(&b, len);
 }
 

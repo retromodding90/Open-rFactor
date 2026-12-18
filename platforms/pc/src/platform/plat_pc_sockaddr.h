@@ -3,7 +3,7 @@
 #pragma once
 
 /* A network address of the port (PlatAddr, plat.h) as Winsock's struct sockaddr_storage, and back: written once for the
-   PC's network (plat_pc_net.c) and the local DHT of the Internet list's tests (tools/netdht/dhtlab.c). */
+   PC's network (plat_pc_net.c). */
 
 #include "plat.h"
 

@@ -106,26 +106,24 @@ int sc_is_on(void) {
 }
 
 
-/* Its place in the pits: the lane point nearest [AUX] 1, on the lane from the entry (not a stall stub); without
-   [AUX] 1 the last lane point before the lane rejoins the track. */
-static int lead_park_wp(void) {
-    float bd = 1.0e12f;
+/* A point of the pit lane, on the lane from its entry (not a stall stub): the nearest to at, or the last before the
+   lane rejoins the track without at; -1 without a lane. */
+static int lane_point(const float at[3]) {
+    float bd = 1.0e30f;
     int n = track_line_count(), w = -1, best = -1, last = -1, guard = 0, in = lane_entry();
     TrackPoint p, q;
     if (in >= 0 && wp_line(in, &p)) w = p.pit_to;
     while (w >= 0 && guard++ < n && wp_line(w, &p) && p.branch != 0) {
-        if (g_lead.park_ok) {
-            float d = (p.x - g_lead.park[0]) * (p.x - g_lead.park[0]) + (p.z - g_lead.park[2]) * (p.z - g_lead.park[2]);
-            if (d < bd) {
-                bd = d;
-                best = w;
-            }
+        float d = at ? (p.x - at[0]) * (p.x - at[0]) + (p.z - at[2]) * (p.z - at[2]) : 0;
+        if (d < bd) {
+            bd = d;
+            best = w;
         }
         if (p.next >= 0 && wp_line(p.next, &q) && q.branch != 0) last = w;
         if (p.next == w) break;
         w = p.next;
     }
-    return best >= 0 ? best : last;
+    return at ? best : last;
 }
 
 /* The nearest point of one branch to pos, by the 3D distance to its line point; when pos is already past it along the
@@ -247,15 +245,35 @@ void sc_preload(void) {
         g_sc_preloaded = spin_load_body(path);
 }
 
+/* Its places: [AUX] 1, and where it stops when it goes in. That is [AUX] 1 itself; without it in the AIW its place is
+   the world's origin, out of the lane, and it stops at the second pit's stall (the first of a track with one), where
+   the game stops it on every track before it puts it on its place (spec_safetycar 3.3.3). */
+static void lead_places(void) {
+    if (track_aux(1, g_lead.park, &g_lead.park_yaw) ||
+        (!track_pit(1, g_lead.stop, &g_lead.stop_yaw) && !track_pit(0, g_lead.stop, &g_lead.stop_yaw))) {
+        memcpy(g_lead.stop, g_lead.park, sizeof(g_lead.stop));
+        g_lead.stop_yaw = g_lead.park_yaw;
+    }
+}
+
+/* Whether it can reach the road when it is called out: with ~Safety Car Starts In The Lane, a track whose AIW gives
+   neither its place nor a pit lane has no safety car (sc_start_place would leave it at the world's origin). */
+static int sc_has_start(void) {
+    float pos[3], yaw;
+    return track_aux(1, pos, &yaw) || !port_on(PORT_SAFETY_CAR_FROM_LANE) || lane_point(0) >= 0;
+}
+
 /* Once per session: the car of the rFm's SafetyCar (its vehicle, body and paint). 0 without one. */
 static int sc_setup(void) {
     char path[PATH_CAP];
     Bot *b = sc_bot();
     if (g_lead.loaded) return 1;
+    if (!sc_has_start()) return 0;
     if (!apps_safety_car(path, sizeof(path), g_sc_dir, sizeof(g_sc_dir), g_sc_livery, sizeof(g_sc_livery))) return 0;
     if (g_sc_body < 0) g_sc_body = g_sc_preloaded >= 0 ? g_sc_preloaded : spin_load_body(path);
     g_sc_preloaded = -1;
     if (!g_bytes || !g_scratch) return 0;
+    phys_full_free(b->car);
     free(b->car);
     bot_wipe(b);
     str_copy(b->veh_file, sizeof(b->veh_file), path);
@@ -276,7 +294,7 @@ static int sc_setup(void) {
     b->stall_turn = 0;
     b->wp = -1;
     b->line = 12;
-    g_lead.park_ok = track_aux(1, g_lead.park, &g_lead.park_yaw);
+    lead_places();
     g_lead.loaded = 1;
     return 1;
 }
@@ -317,14 +335,9 @@ static void sc_place(const float pos[3], float yaw, int parked, int branch) {
     b->flaps = 0;
     b->retired = 0;
     b->check_next = 0;
-    if (g_lead.park_ok) {
-        memcpy(b->stall, g_lead.park, sizeof(b->stall));
-        b->stall_yaw = g_lead.park_yaw;
-    } else {
-        memcpy(b->stall, pos, sizeof(b->stall));
-        b->stall_yaw = yaw;
-    }
-    b->stop_wp = lead_park_wp();
+    memcpy(b->stall, g_lead.stop, sizeof(b->stall));
+    b->stall_yaw = g_lead.stop_yaw;
+    b->stop_wp = lane_point(g_lead.stop);
     /* Its place of [AUX] 1 is its stop point, slowed for as a stall's link (the port's reading of its parking). */
     b->stall_g = -1;
     b->stall_lk = b->stop_wp;
@@ -342,26 +355,39 @@ static void sc_place(const float pos[3], float yaw, int parked, int branch) {
     PT = was_pt;
 }
 
-/* Parked on [AUX] 1 for the session (any but a test day), before anything calls it out. */
+/* Parked on [AUX] 1 for the session (any but a test day), before anything calls it out: at the world's origin on a
+   track whose AIW has no [AUX] 1, as the game (spec_safetycar 3.3.3). */
 void sc_park_home(void) {
-    float pos[3], yaw;
     if (!sc_setup()) return;
-    if (g_lead.park_ok) {
-        sc_place(g_lead.park, g_lead.park_yaw, 1, -1);
-    } else {
-        /* No [AUX] 1: at the end of the lane. */
-        int w = lead_park_wp();
-        TrackPoint p;
-        if (w < 0 || !wp_line(w, &p)) return;
-        pos[0] = p.x;
-        pos[1] = p.y;
-        pos[2] = p.z;
-        yaw = track_heading(&p);
-        sc_place(pos, yaw, 1, p.branch);
-    }
+    sc_place(g_lead.park, g_lead.park_yaw, 1, -1);
     if (g_lead.on) g_sc_off = 1;
     g_lead.on = 0;
     g_lead.want_pit = 0;
+}
+
+/* Where it starts from when it is called out: [AUX] aux of the AIW (0 on the track, 1 its place in the pits). Without
+   it in the AIW, the world's origin as the game, or with ~Safety Car Starts In The Lane the end of the pit lane.
+   Returns the branch it starts on, -1 the nearest. */
+static int sc_start_place(int aux, float pos[3], float *yaw) {
+    TrackPoint p;
+    int w;
+    if (track_aux(aux, pos, yaw) || !port_on(PORT_SAFETY_CAR_FROM_LANE)) return aux == 0 ? 0 : -1;
+    w = lane_point(0);
+    if (w < 0 || !wp_line(w, &p)) return -1;
+    pos[0] = p.x;
+    pos[1] = p.y;
+    pos[2] = p.z;
+    *yaw = track_heading(&p);
+    return p.branch;
+}
+
+/* Called out from its place under a caution: to its start when that is elsewhere, its timing sector kept. */
+static void sc_to_start(void) {
+    float pos[3], yaw;
+    int br = sc_start_place(1, pos, &yaw), sec = sc_bot()->tsec;
+    if (memcmp(pos, g_lead.park, sizeof(pos)) == 0) return;
+    sc_place(pos, yaw, 1, br);
+    sc_bot()->tsec = sec;
 }
 
 /* Activated (spec_safetycar 3.3.4, 3.3.5): leading, its caution laps from 0, its sector 0, its lap distance s0.
@@ -371,6 +397,7 @@ void sc_activate(int formation, int pole_side) {
     Bot *b = sc_bot();
     int sec, br, w;
     if (!g_lead.shown) return;
+    if (g_lead.parked) sc_to_start();
     /* Its waypoints are dropped and found again from where it stands (spec_safetycar 3.3.4): the release starts it out
        of the pits, on the nearest point of the pit lane, branch 1; in the formation the phase's AI reset that follows
        keeps the lane only if the car is in the pits, else the nearest point of the main line. */
@@ -416,24 +443,20 @@ void sc_activate(int formation, int pole_side) {
 
 /* At its place: posed exactly on [AUX] 1, stopped, parked for the rest of the session (until called out again). */
 void sc_arrive(Bot *b) {
+    float from[3];
     b->state = ST_GARAGE;
     b->speed = 0;
     b->to_box = 0;
     b->want_pit = 0;
     b->stall_brake = 0;
     b->force_on = 0;
-    if (g_lead.park_ok) {
-        float from[3];
-        memcpy(from, b->pos, sizeof(from));
-        b->yaw = g_lead.park_yaw;
-        yaw_rot(b->yaw, b->rot);
-        phys_place_aiw(g_lead.park, b->yaw, b->front_z);
-        phys_halt();
-        phys_pose(b->pos, b->rot);
-        ai_reloc_note(-2, "sc-park", from, b->pos, 0);
-    } else {
-        phys_halt();
-    }
+    memcpy(from, b->pos, sizeof(from));
+    b->yaw = g_lead.park_yaw;
+    yaw_rot(b->yaw, b->rot);
+    phys_place_aiw(g_lead.park, b->yaw, b->front_z);
+    phys_halt();
+    phys_pose(b->pos, b->rot);
+    ai_reloc_note(-2, "sc-park", from, b->pos, 0);
     g_lead.parked = 1;
     if (g_lead.on) g_sc_off = 2;
     g_lead.on = 0;
@@ -716,6 +739,7 @@ void form_reset(void) {
     memset(&g_fpl, 0, sizeof(g_fpl));
     g_sc_body = g_sc_preloaded = -1;
     memset(&g_lead, 0, sizeof(g_lead));
+    phys_full_free(g_bot[SC_I].car);
     free(g_bot[SC_I].car);
     bot_wipe(&g_bot[SC_I]);
     memset(&g_ai_yel, 0, sizeof(g_ai_yel));
@@ -748,8 +772,7 @@ int ai_safety_car_place(float ref[3], float place[3]) {
     const Bot *b = sc_bot();
     if (!g_lead.shown || !b->car) return 0;
     memcpy(ref, b->ref, 3 * sizeof(float));
-    if (g_lead.park_ok) memcpy(place, g_lead.park, 3 * sizeof(float));
-    else memset(place, 0, 3 * sizeof(float));
+    memcpy(place, g_lead.park, 3 * sizeof(float));
     return 1;
 }
 
@@ -795,7 +818,7 @@ void ai_set_sc_cross_hook(void (*hook)(int line, double crossing)) {
 void sc_remote_tick(Bot *b, float dt, double clock) {
     static const int bit[3] = {TRIGGER_FINISH, TRIGGER_SECTOR1, TRIGGER_SECTOR2};
     AiRemote r;
-    int k, line, crossed = 0;
+    int line, crossed = 0;
     double cross_t;
     float into, fx_was;
     memset(&r, 0, sizeof(r));
@@ -810,13 +833,7 @@ void sc_remote_tick(Bot *b, float dt, double clock) {
     memcpy(b->show_w, r.cw, sizeof(b->show_w));
     b->yaw = sim_atan2f(b->rot[6], b->rot[8]);
     b->speed = sqrtf(r.vel[0] * r.vel[0] + r.vel[1] * r.vel[1] + r.vel[2] * r.vel[2]);
-    for (k = 0; k < 4; k++) {
-        if (dt > 0) b->wroll[k] += r.wheel[k] * dt;
-        b->wspin[k] = r.wheel[k];
-        b->woff[k][0] = b->woff[k][2] = 0;
-        b->woff[k][1] = r.susp[k];
-    }
-    b->roll = b->wroll[0];
+    remote_driving(b, &r, dt);
     b->state = g_lead.parked ? ST_GARAGE : r.in_pits ? ST_PIT : ST_TRACK;
     if (b->car) {
         phys_state_use(b->car);
@@ -1067,9 +1084,8 @@ void ai_form_begin(int type, float vf, float vp, int rolling_loc, int player_gri
         /* The safety car leads from [AUX] 0 (RollingStartLoc 0), else from its place [AUX] 1 (on a multiplayer client
            the server's, ai_net_sc). */
         float pos[3], yaw;
-        if (rolling_loc == 0 && track_aux(0, pos, &yaw)) sc_place(pos, yaw, 0, 0);
-        else if (g_lead.park_ok) sc_place(g_lead.park, g_lead.park_yaw, 0, -1);
-        else sc_park_home();
+        int br = sc_start_place(rolling_loc == 0 ? 0 : 1, pos, &yaw);
+        sc_place(pos, yaw, 0, br);
         sc_activate(1, pole_side);
     }
 }

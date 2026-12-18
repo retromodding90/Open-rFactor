@@ -19,6 +19,11 @@
 
 const char *port_tr(const char *english);
 const char *port_ui_tr(const char *text);
+/* port_tr in UTF-8 (the dictionary's own text), for a text drawn in a TrueType font (the HUD widgets' panel). */
+const char *port_tr_utf8(const char *english);
+/* The game's language as the launcher's code (lang/README.md): "en", "fr", "de", "it", "es", "pt-BR", "cs" (a HUD
+   widget's Name.<code> in its widget.ini). */
+const char *port_lang_code(void);
 
 /* Test word "porttexts" (main.c, at the menus): each text of the port's dictionary in each of the eight languages,
    measured in the font and the room of the place it is drawn in (its printf conversions given long values), logged; the

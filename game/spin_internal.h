@@ -14,6 +14,15 @@
 #define SPIN_DEFORM 128
 /* Draw calls of the other view before the loaded variant is swapped (both drawn together never swaps). */
 #define SPIN_SWAP_TICKS 30
+/* Whether a part's LOD range holds any distance (it is drawn where LODIn < distance <= LODOut): a mesh kept for another
+   use, as a car's collision hull (LODOut=(0.0)), never is. */
+#define part_drawn(part) ((part)->lod_out > (part)->lod_in)
+/* Whether the near LOD draws a part, where no distance is measured (the driver's own cockpit, a detached piece's
+   shadow): its range starts at 0 and holds a distance (spec_modeles_voiture 3.5, 3.8.6). */
+#define part_near(part) ((part)->lod_in <= 0.0f && part_drawn(part))
+/* What a third-party plugin's compound tyres add to their LODIn so that the game never draws them (spec_modeles_voiture
+   3.10). */
+#define CMP_LOD_RAISE 10000.0f
 #define LIST_FIT(p, cap, n) ((p) = list_fit((p), &(cap), (n), sizeof(*(p))))
 
 enum { LIGHT_NONE, LIGHT_HEAD, LIGHT_BRAKE, LIGHT_REVERSE, LIGHT_RAIN, LIGHT_WARN };
@@ -36,7 +45,7 @@ typedef struct SpinPart {
     /* Its texture images by file number, frame_count of them from entry frame_at of the model's frame_tex (part_frame). */
     int frame_at;
     int frame_count;
-    uint8_t seq[16];
+    const uint16_t *seq; /* its material's playback order (a kept order, gmt.h GmtStage.seq), seq_count entries */
     int seq_count;
     /* BACKFIRE (spec_effets 7.2): the images <base>NN of its animated material, in the model's table from bf_at. */
     short bf_at, bf_n;
@@ -56,6 +65,12 @@ typedef struct SpinPart {
     uint8_t lit;
     int generic; /* index in k_generic, or -1. Ghosts rebind this slot to their own livery. */
     float lod_in, lod_out; /* metres, from the GEN MeshFile or its GMT. The part is drawn only inside that range. */
+    /* ~Compound Tyre Meshes (port.h; spec_modeles_voiture 3.10): in a tyre instance whose GEN writes one tyre per
+       compound (compound_tyres), 1 + the compound whose tyre it is, 0 none; cmp_n the tyres of its instance; cmp_in,
+       cmp_out its range while its compound is mounted (the line's with 10000 taken off its LODIn, chained as the
+       game chains the levels of an instance). */
+    uint8_t cmp, cmp_n;
+    float cmp_in, cmp_out;
     float lod_c[3]; /* centre of the LOD distance: its mesh's, or the mesh it continues (spec_modeles_voiture 3.5) */
     float mesh_c[3], mesh_r; /* its mesh's bounding sphere, car space: the per-mesh frustum test (spec_perf 3.2) */
     /* The scene's omni lights (spec_eclairage 2): its mesh asks for them (GMT flag 0x4000000), and the mesh's own
@@ -94,10 +109,13 @@ typedef struct SpinPart {
        blade its wiper file took it out for (wiper_split), 0 none. */
     int prim_rank;
     int8_t wt_blade;
+    /* A jointed blade's piece: what it is (wiperfile.h WIPER_ROLE_*), 0 carried, or a blade in one block. */
+    uint8_t wt_role;
     /* The wiper file's [Glass] (wiperfile.h WiperGlass, wf_glass_mark): 1 given the rain's glass, 2 left dry, 0 as
        rain_glass_prepare finds it. */
     uint8_t wf_glass;
-    /* a part cut by wiper_split: each of its triangles' number in its primitive as loaded (0: the part's own order) */
+    /* a part cut by wiper_split, or by the soft pieces while the wiper tool is on (soft_clip_part): each of its
+       triangles' number in its primitive as loaded (0: the part's own order) */
     uint32_t *wt_tri;
     int16_t susp;
     /* The port's soft pieces (port.h ~Soft Pieces): 1 + its group in the model's sg[], 0 none; each vertex's panels
@@ -112,6 +130,10 @@ typedef struct SpinPart {
        (its wheel: corner); 2 when its material is TREAD, TREADMED or TREADLOW (then the compound's image); 0 none. Its
        animation (ta) holds the counter the images set. */
     uint8_t spin_img;
+    /* ~Lit Cockpit Pictures (port choice, head_image_part): a part of the cockpit or the steering wheel whose base
+       stage has images that no animation plays: image 1 while its car's headlights are on, 0 otherwise, as the head
+       lamps' glows. Its animation (ta) holds the counter. */
+    uint8_t head_image;
     /* The port's rain on the cars (~Rain Car Wetness, rainfx.h): 1 + its first vertex in its model's exposure texture
        (SpinModel.rx_tex), 0 none (it stays as the game draws it); its surface's class (GFX_RAIN_*). */
     int rx_at;
@@ -178,6 +200,15 @@ typedef struct SpinMat {
     unsigned img[RS_COUNT][STAGE_IMAGES];
 } SpinMat;
 
+/* Why a MeshFile line's mesh is read without being drawn (MeshReq.hide; partsurvey's causes). */
+typedef enum MeshHide {
+    MESH_DRAWN,    /* drawn */
+    MESH_OFF_LINE, /* Render= or Visible= other than TRUE on its own line (spec_modeles_voiture 3.4) */
+    MESH_OFF_INST, /* its instance's Render= other than TRUE (the game's instance flag 0x40000, 3.3) */
+    MESH_SHADOW,   /* a ShadowObject or a shadow caster read for its shadow alone */
+    MESH_SWITCHED  /* under the showroom's COCKPIT or MIRROR, which it switches off */
+} MeshHide;
+
 typedef struct MeshReq {
     char file[64];
     char token[24];
@@ -199,6 +230,7 @@ typedef struct MeshReq {
     char blot[64];
     unsigned char reflect; /* Reflect=True on its line: drawn again through the scene's plane (spec_scene_reflets 5) */
     unsigned char ps_lost; /* partsurvey: not found in the window, or not read as a GMT */
+    unsigned char hide;    /* why it is read without being drawn (MESH_DRAWN: drawn), MeshHide */
     int blk;               /* the instance block that holds it (GenBlock), -1 none */
     /* Filled while loading: the parts it became and the centre of its LOD distance. */
     int first_part, part_end;
@@ -444,16 +476,27 @@ enum {
     DR_WHEEL,
     DR_INTACT,
     DR_DAMAGED,
-    DR_WIPER0,
-    /* the wipers' slots (WSLOTS, below): WIPERLEFT, WIPERFIGHT, WIPERREAR, then the wiper file's blades of the port's
-       only */
-    DISP_ROLES = DR_WIPER0 + 3 + WIPER_BLADES
+    DISP_ROLES
 };
 
-/* The model's wipers' slots (SpinModel.wiper): 0 WIPERLEFT and 1 WIPERFIGHT (the game's two, turned every frame), 2
-   WIPERREAR (the game never turns it), 3 + k the wiper file's blade k of the port's only (its instance ORWBLADE<k+1>,
-   wiperfile.h wiper_port_name; PORTING "The wiper tool (the port's own)"). */
-#define WSLOTS (3 + WIPER_BLADES)
+/* One of the model's wipers (SpinModel.ws): 0 WIPERLEFT and 1 WIPERFIGHT (the game's two, turned every frame), 2
+   WIPERREAR (the game never turns it), then, as many as the model's wiper file holds, 3 + k its blade k of the port's
+   only (its instance ORWBLADE<k+1>, wiperfile.h wiper_port_name; PORTING "The wiper tool (the port's own)"). */
+#define WSLOTS_GAME 3
+typedef struct WiperSlot {
+    RvWiper turn;        /* its angles and speed from the cockpit info or the file, where it stands now */
+    float pivot[3];      /* the turn's centre: its first mesh's, or the file's */
+    int pivot_ok;
+    float axis[3];       /* the axis it turns about, car space (the game's: its instance's y, the car's unless the
+                            blade sits in a posed instance, gen_poses) */
+    unsigned char over;  /* 1: the file's blade goes down from its first angle, so the axis above is the opposite of
+                            the file's and the angles are counted about it (wiperfile.h wiper_blade_turn) */
+    short inst;          /* the instance turned, -1 none (dv_roles) */
+    float delay, wait;   /* the file's wait at the start (Delay=, s), the time left of it */
+    float pm[16];        /* its piece's placement first (Move=, Turn=; column-major), pm_on 1 when it is one */
+    unsigned char pm_on;
+    WiperArms *arms;     /* a jointed blade's arms (wiperarm.h), 0 a blade turned in one block */
+} WiperSlot;
 
 typedef struct SpinModel {
     /* Its parts: one for each primitive of the meshes it loads (part_room). */
@@ -592,8 +635,7 @@ typedef struct SpinModel {
     OcclPiece *occ_store;
     int occ_used, occ_cap;
     /* g7: the instances of the display modes (DR_*, -1 when absent), found at the first draw that needs them; the
-       damage file's suspension instances (FL, FR, RL, RR); the wipers (spec_retros_cockpit 5): their rates and angles
-       from the cockpit info, their angle now, and the pivot of their first mesh. */
+       damage file's suspension instances (FL, FR, RL, RR). */
     short disp_role[DISP_ROLES];
     int disp_roles_ok;
     char susp_ins[4][24];
@@ -606,19 +648,11 @@ typedef struct SpinModel {
     struct SuspCar *susp_car;
     int susp_cars;
     int mesh_serial;
-    RvWiper wiper[WSLOTS];
-    float wiper_pivot[WSLOTS][3];
-    int wiper_pivot_ok[WSLOTS];
-    /* The wiper file's: each slot's wait at the start (Delay=, s; wiper_wait the time left), its piece's placement
-       (Move=, Turn=: wiper_pm, column-major, wiper_pm_on 1 when it is not the identity). */
-    float wiper_delay[WSLOTS], wiper_wait[WSLOTS];
-    float wiper_pm[WSLOTS][16];
-    unsigned char wiper_pm_on[WSLOTS];
-    /* The axis each turns about, car space (the game's: its instance's y, the car's unless the blade sits in a posed
-       instance, gen_poses), and the model's wiper file (wiperfile.h; PORTING "The wiper tool (the port's own)"): wf the
-       file as the load read it, 0 none; wf_on 1 applied (mesh or shader), 0 left out (the car's own files declare the
-       game's wipers); wf_src 1 the player's (plat_wipers_dir), 2 the modder's beside the GEN, 3 the wiper tool's own. */
-    float wiper_axis[WSLOTS][3];
+    WiperSlot *ws; /* its wipers' slots: the game's three, then the file's */
+    int ws_n, ws_cap;
+    /* The model's wiper file (wiperfile.h; PORTING "The wiper tool (the port's own)"): wf the file as the load read
+       it, 0 none; wf_on 1 applied (mesh or shader), 0 left out (the car's own files declare the game's wipers);
+       wf_src 1 the player's (plat_wipers_dir), 2 the modder's beside the GEN, 3 the wiper tool's own. */
     WiperFile *wf;
     int wf_on, wf_src;
     /* the car's own files turn the game's wipers: only the file's blades of the port's only are applied */
@@ -636,7 +670,7 @@ typedef struct SpinModel {
     unsigned rx_tex;
     float rx_lo[3], rx_hi[3], rx_wheel[4][3];
     /* ~Rain Windscreen: its glass's unwrap (rainfx.h rainfx_glass_model), 0 none. ~Rain Wipers: its own wipers given to
-       it (rg_own_done), rg_own_n of them, each one's index in wiper[] (rain_own_wipers). */
+       it (rg_own_done), rg_own_n of them, each one's slot in ws[], -1 a drawn one (rain_own_wipers). */
     RainGlassModel *rg;
     int rg_own_done, rg_own_n;
     signed char rg_own_k[RAIN_WIPERS];
@@ -1040,11 +1074,21 @@ typedef struct RainSurvey {
     int n, cap;
 } RainSurvey;
 
-/* ---- partsurvey (port tool, spin.h SpinPartSurvey; apps_surveys.c apps_part_survey) ----
-   While on (spin_parts_begin), a showroom load notes what became of each mesh its GEN draws: where the window gave it,
-   whether it was found and read (ps_mesh, ps_refused); after the LOD (ps_census) each car part keeps its mesh's name,
-   and spin_parts_end, once the textures are bound, tells which parts the showroom does not draw and why. */
-enum { PS_TAKEN, PS_MISSING, PS_REFUSED, PS_ABSENT, PS_EMPTY, PS_OFF, PS_VIS, PS_COCKPIT, PS_BARE, PS_LOD_NONE, PS_LOD_OTHER, PS_TEX_KEPT, PS_CAUSES };
+/* ---- partsurvey (port tool, spin.h SpinPartSurvey; apps_surveys.c apps_part_survey and apps_car_survey) ----
+   While on (spin_parts_begin), a load (the showroom's, or carsurvey's race model) notes what became of each mesh its
+   GEN asks: the lines that load none, the meshes read without being drawn and why (MeshReq.hide), where the window gave
+   the others, whether they were found and read (ps_mesh, ps_refused); after the LOD (ps_census) each car part keeps its
+   mesh's name, and spin_parts_end, once the textures are bound, tells which parts are not drawn at 5 m and why. */
+enum {
+    PS_TAKEN, PS_MISSING, PS_REFUSED, PS_ABSENT, PS_EMPTY, PS_OFF, PS_VIS, PS_COCKPIT, PS_BARE, PS_LOD_NONE,
+    PS_LOD_OTHER, PS_TEX_KEPT,
+    PS_OFF_LINE, /* meshes not drawn by the Render= or Visible= of their own line (MESH_OFF_LINE) */
+    PS_OFF_INST, /* meshes not drawn by their instance's Render= (MESH_OFF_INST) */
+    PS_NO_MESH,  /* lines holding "MeshFile=" that load no mesh by the game's key rule (spin_gen.c gen_key) */
+    PS_LOD_NEVER, /* parts whose LODOut is not past their LODIn: the game's LOD draws them at no distance */
+    PS_CMP_OTHER, /* ~Compound Tyre Meshes (port.h): a compound tyre of another compound than the one mounted */
+    PS_CAUSES
+};
 
 /* GL state as last set by the part loop; -1 = unknown. */
 typedef struct DrawCache {
@@ -1296,6 +1340,9 @@ const char *next_line(const char *cursor, char *line, size_t cap);
 int comment_line(const char *line);
 size_t normalize_line(const char *in, char *out, size_t cap);
 void gen_dir_line(const char *line, GenDirs *list);
+/* The SearchPath and MASFile lines of a scene's text, in order: a GEN's with its tokens replaced (ctx), or a scene
+   without tokens (0). */
+void gen_dirs(const char *text, const GenCtx *ctx, GenDirs *dirs);
 int feel_role(int inst);
 int shadow_made(int inst);
 void parse_gen(const char *text, const GenCtx *ctx, MeshReqs *list, GenDirs *dirs);
@@ -1328,7 +1375,7 @@ int parse_floats(const char *line, const char *key, float *out, int n);
 void default_view(void);
 void find_root(void);
 void vehicles_dir(char *out, size_t cap);
-void team_dir(char *out, size_t cap);
+void dir_token(const char *dir, char *out, size_t cap);
 int has_text_ci(const char *text, const char *needle);
 int pack_scene(char *vdir, size_t cap, uint8_t **text, size_t *size);
 int series_scene(char *vdir, size_t cap, uint8_t **text, size_t *size);
@@ -1435,11 +1482,19 @@ void wheel_offsets(const char *p);
 void wiper_pivot(const GmtMesh *mesh, int first, int inst, int blk);
 void apply_activation(void);
 void wslot_name(int w, char *out, size_t cap);
-extern int g_ps_on;
+/* partsurvey's note of a MeshFile request of the last load (ps_census): its mesh, its instance, why it is not drawn. */
+typedef struct PsReq {
+    char name[64];
+    char inst[24];
+    int inst_i;               /* its instance, -1 none */
+    unsigned char hide, lost; /* MeshHide; not found or not read as a GMT */
+} PsReq;
+extern int g_ps_on, g_ps_every, g_ps_loads;
 extern int g_ps_n[PS_CAUSES];
 extern int g_ps_meshes, g_ps_parts;
 extern char g_ps_list[PS_CAUSES][1600];
-extern char (*g_ps_name)[64];
+extern PsReq *g_ps_req;
+extern int g_ps_req_n;
 extern int *g_ps_part, g_ps_part_n;
 void ps_add(int cause, const char *name, const char *more);
 void switch_variant(int variant);
@@ -1476,12 +1531,19 @@ int part_opaque(const SpinPart *part);
 extern int g_dv_mode, g_dv_rear;
 void dv_roles(void);
 void dv_compute(int mode, int rear);
+/* Whether the view drawn now has the car's own windscreen, what the port draws on it with it: not the mirror of the
+   watched car, whose body the game leaves out (after dv_compute of this draw). */
+int dv_screen_seen(void);
 extern int g_chunk_half;
 int inst_carrier_half(int i, int *half);
 int inst_in_piece(int i, int piece);
 int inst_off(int i);
 extern int g_caster;
 int part_hidden(const SpinPart *part);
+/* The LOD range a part is drawn in on a car whose wheel holds the compound given (its rank in the car's TBC): the GEN's;
+   with ~Compound Tyre Meshes (port.h) a compound tyre's the range written for it while its compound is mounted. 0 when
+   it is another compound's tyre, not drawn. */
+int part_lod_range(const SpinPart *part, int compound, float *in, float *out);
 void cache_reset(DrawCache *dc);
 void cache_blend(DrawCache *dc, int src, int dst);
 void cache_lighting(DrawCache *dc, int on);
@@ -1512,9 +1574,33 @@ int physics_body(int body);
 void receiver_add(SpinPart *part, unsigned tex, const PartRuns *runs);
 void wheel_centre_of(const SpinModel *m, int c, float out[3]);
 int part_wiper(const SpinPart *part);
-void wiper_matrix(int w, float m[16]);
+/* Wiper w's placement now (car space, column-major): its turn about its axis through its pivot, after its piece's own
+   move (the wiper file's Move=, Turn=); of a jointed blade, the piece of that role (wiperfile.h WIPER_ROLE_*). */
+void wiper_matrix(int w, int role, float m[16]);
+
+/* spin_wiperarm.c: the model's wipers' list, the jointed blades. */
+/* The slots grown to n, the new ones at rest (0 without room); every slot gone (wslots_free: the list too). */
+int wslots_room(int n);
+void wslots_none(void);
+void wslots_free(SpinModel *m);
+/* 1 when the model's own files turn the game's wipers: an instance of its two, a speed in the cockpit info. */
+int wipers_turned_by_game(void);
+/* The file's jointed blades' arms (WiperSlot.arms) measured on the parts and their blades laid on the glass: once the
+   views are set (wf_views), again after each change of the tool's; log: told in log.txt. */
+void wf_arms(int log);
+/* The surfaces slot w's jointed blade wipes, half wide either side (rainfx.h RainWiper): their count, 0 of a blade in
+   one block. */
+int wslot_wiped(int w, float half, RainWiper *out, int cap);
+/* Both sides of the pieces the file moves given to the parts whose material draws one (PORT_WIPER_BOTH_SIDES). */
+void wf_both_sides(void);
 
 /* spin_wipers.c: the wipers. */
+/* A part's triangle t: its number in its primitive as loaded (wt_tri, the faces' numbers of wiperfile.h). */
+#define WT_TRI(part, t) (WT_NUMBER(part, t) & ~WT_BACK)
+/* That number as wt_tri holds it: WT_BACK set on a face the port added as another's second side (wf_both_sides), which
+   the faces are counted, measured and drawn by the tool without. */
+#define WT_NUMBER(part, t) ((part)->wt_tri ? (part)->wt_tri[t] : (uint32_t)(t))
+#define WT_BACK 0x80000000u
 void rain_own_wipers(void);
 void wf_gen_key(const char *gen, char *out, size_t cap);
 int wf_slot(int k);
@@ -1522,12 +1608,19 @@ int wf_blade_of(int w);
 void wf_begin(void);
 void wf_split(const MeshReq *r, int first);
 void wf_glass_mark(const char *file, int first);
+/* The model's wiper file let go of. */
+void wf_drop(void);
 void wf_keep_mesh(const MeshReq *r, const uint8_t *data, size_t size);
 void wf_name_mesh(const char *file);
 void wf_place(int k, const WiperBlade *b);
 void wf_end(void);
 /* Once the instances are classified: a blade seen from the cockpit only shown as the COCKPIT instance is (its show). */
 void wf_views(void);
+/* A part's point in the car (its layout's move, lay_mv). */
+void wt_lay_point(const SpinPart *part, const float *v, float out[3]);
+/* An instance of the cockpit's own model: it or one above it shown in the cockpit's view alone (the COCKPIT instance, a
+   blade seen from the cockpit only). */
+int wt_inst_inside(int inst);
 /* Whether the watched car's display mode draws the wiper file's blade of slot w (dv_compute): 1, 0, or -1 the game's
    rule; cockpit_drawn: the mode draws the COCKPIT instance's meshes. */
 int wf_view_on(int w, int mode, int rear, int cockpit_drawn);

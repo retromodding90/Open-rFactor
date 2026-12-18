@@ -16,6 +16,7 @@
 #include "ffb.h"
 #include "glview.h"
 #include "hud.h"
+#include "hudwidgets.h"
 #include "inputtest.h"
 #include "lights.h"
 #include "main_internal.h"
@@ -516,6 +517,7 @@ static float drive_hud_input(const ControlState *cs, RaceInput *in, HudInput *hi
     fxdrive_step(in);
     limitdrive_step(in);
     walldrive_step(in);
+    roam_step(in);
     cartool_input(in);
     geardrive_step(in);
     if (g_mppilot > 0 && !g_mppitswap_on) race_test_pilot(g_mppilot, g_mppilot_slot, in);
@@ -579,6 +581,14 @@ static uint64_t drive_pause_frame(RaceInput *in, float hud_dt, float scale, int 
     return thread_now_us() - t0;
 }
 
+/* Between frames: the regions seen while driving, read ahead around the TV cameras the followed car calls now and
+   next too (track.h). */
+static void view_regions_frame(void) {
+    float at[2][3];
+    if (track_view_on()) track_view_warm((const float (*)[3])at, tcam_ahead_places(at));
+    track_view_frame();
+}
+
 /* A frame whose steps run beside its drawing: the views prepared and the HUD noted from the state the last frame left,
    the steps started on core 1, the views and the HUD drawn and the frame swapped, then the wait for the steps. */
 static void drive_frame_parallel(DriveFrameTimes *ft, RaceInput *in, HudInput *hi, float hud_dt, float acc_left) {
@@ -624,6 +634,8 @@ static void drive_frame_parallel(DriveFrameTimes *ft, RaceInput *in, HudInput *h
         t5 += ft->wait_early;
     }
     glview_replay_2d();
+    /* the HUD widgets' frame and panel over the HUD (drawn here: their font's pages are sent as they fill) */
+    if (!cartool_on()) hudw_draw();
     prof_add(PROF_HUD, thread_now_us() - t5);
     drone_draw();
     cartool_frame();
@@ -648,6 +660,10 @@ static void drive_frame_parallel(DriveFrameTimes *ft, RaceInput *in, HudInput *h
     }
     ft->t1 = t0;
     race_simlog_take(log_line);
+    /* The steps are over: the regions loaded while driving that no longer serve are freed, those seen while driving
+       go on (track.h). */
+    track_drive_frame();
+    view_regions_frame();
     sound_test_take(log_line);
     if (audio_test_record_done()) log_line("soundrec: the recording is written (soundrec.wav)");
 }
@@ -674,12 +690,17 @@ static void drive_frame_serial(DriveFrameTimes *ft, RaceInput *in, HudInput *hi,
     race_test_wheelgap_frame();
     /* The steps' test lines ("simlog"), the sounds' ("soundlog"); the recording of "soundrec" once full. */
     race_simlog_take(log_line);
+    track_drive_frame();
+    view_regions_frame();
     sound_test_take(log_line);
     if (audio_test_record_done()) log_line("soundrec: the recording is written (soundrec.wav)");
     /* The game's HUD from rFHUD.mas (hud.c). */
     {
         uint64_t t0 = thread_now_us();
-        if (!cartool_on()) hud_frame(hi, hud_dt, hud_camera_ok() && !(track_gpu_test() & 16), SCREEN_W, SCREEN_H);
+        if (!cartool_on()) {
+            hud_frame(hi, hud_dt, hud_camera_ok() && !(track_gpu_test() & 16), SCREEN_W, SCREEN_H);
+            hudw_draw();
+        }
         prof_add(PROF_HUD, thread_now_us() - t0);
     }
     if (net_active()) exit_box_over();
@@ -958,6 +979,8 @@ void drive_frame(const PlatPad *pad) {
     scale = race_frame_scale();
     car_input(pad, &cs, &in);
     hud_dt = drive_hud_input(&cs, &in, &hi);
+    /* the HUD widgets: the mouse over them, the panel (hudwidgets.h) */
+    hudw_input(hud_dt, SCREEN_W, SCREEN_H);
     /* Instant Replay (spec_replay 5.1): the command starts it, again ends it; meanwhile the replay keys drive it. */
     if (cs.pressed[CTL_INSTANT_REPLAY]) race_instant_replay();
     replaytest_step();

@@ -104,7 +104,9 @@ static int season_takes(const RfmSeason *s, const CatalogItem *car) {
     return car && rfm_filter_match(s->vehicle_filter[0] ? s->vehicle_filter : "*", car->classes);
 }
 
-unsigned char g_season_state[RFM_SEASONS];
+/* One state per season of the current rFm: a list as long as its seasons (grown, never shrunk). */
+static unsigned char *g_season_state;
+static int g_season_state_count, g_season_state_cap;
 static unsigned g_season_state_gen;
 static int g_season_state_rfm = -2;
 
@@ -115,7 +117,10 @@ void season_states_update(void) {
     g_season_state_gen = g_career_gen;
     g_season_state_rfm = g_rfm;
     owned_items_update();
-    for (i = 0; rfm && i < rfm->season_count; i++) {
+    g_season_state_count = 0;
+    if (!rfm || !LIST_ROOM(g_season_state, g_season_state_cap, rfm->season_count)) return;
+    g_season_state_count = rfm->season_count;
+    for (i = 0; i < rfm->season_count; i++) {
         const RfmSeason *s = &rfm->seasons[i];
         int fits = 0;
         for (v = 0; v < g_career.vehicle_count && !fits; v++) fits = season_takes(s, g_owned_item[v]);
@@ -127,11 +132,15 @@ void season_states_update(void) {
     }
 }
 
+int season_state(int i) {
+    return i >= 0 && i < g_season_state_count ? g_season_state[i] : SEASON_LOCKED;
+}
+
 int season_pickable(int i) {
     const Rfm *rfm = current_rfm();
     if (!rfm || i < 0 || i >= rfm->season_count) return 0;
     season_states_update();
-    return g_season_state[i] == SEASON_IN_PROGRESS || g_season_state[i] == SEASON_AVAILABLE;
+    return season_state(i) == SEASON_IN_PROGRESS || season_state(i) == SEASON_AVAILABLE;
 }
 
 /* CAREER_VEHICLE_SELECT: the owned vehicles the picked season takes. */

@@ -12,10 +12,11 @@ next page is unreadable (a read past it stops the run). On Linux, --libfuzzer bu
 (the PC build's _deps/zlib-src). Exit code 0: no input faulted.
 
 The readers of whole files of the port (the scene file and the AIW in track.c, the AI's AIW in ai.c, the cockpit
-information in cockpit.c, a mod's HLSL in hlsl.c) are built from those files themselves (tools/filefuzz/whole_*.c include
-them); what they reach beyond the readers (the drawing, the sounds, the simulation) is answered by stubs this script
-writes from the headers of game/ at each build: the link names what is missing, each missing function gets a body that
-returns zero (an empty text for a text), nothing of it is kept in the repository.
+information in cockpit.c, a mod's HLSL in hlsl.c, a crew set's crew.ini in crew_load.c) are built from those files
+themselves (tools/filefuzz/whole_*.c include them); what they reach beyond the readers (the drawing, the sounds, the
+simulation) is answered by stubs this script writes from the headers of game/ at each build: the link names what is
+missing, each missing function gets a body that returns zero (an empty text for a text), nothing of it is kept in the
+repository.
 """
 import argparse
 import os
@@ -28,8 +29,9 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(os.path.dirname(HERE))
 GAME = os.path.join(REPO, "game")
 READERS = ["mas.c", "gmt.c", "gmtcrypt.c", "image.c", "jpeg.c", "png.c", "sndfmt.c", "asm.c", "d3dxdxt.c", "common.c", "simmath.c",
-           "simmath_trig.c", "themestore.c", "netwire.c", "nethash.c", "netproto.c", "netzip.c", "srvnote.c"]
-WHOLE = ["whole_track.c", "whole_ai.c", "whole_cockpit.c", "whole_hlsl.c"]
+           "simmath_trig.c", "themestore.c", "netwire.c", "nethash.c", "netproto.c", "netzip.c", "srvnote.c",
+           "wiperfile.c", "wiperarm.c", "hudwidgets_text.c"]
+WHOLE = ["whole_track.c", "whole_ai.c", "whole_cockpit.c", "whole_hlsl.c", "whole_crew.c"]
 ZLIB = ["adler32.c", "crc32.c", "inffast.c", "inflate.c", "inftrees.c", "zutil.c"]
 UPDATE, UPDATE_FLAGS = [], []
 
@@ -68,12 +70,33 @@ def declarations():
     return found
 
 
+def prerequisites(internal):
+    """The includes a family's internal header (ai_internal.h...) stands after in the first file of game/ that includes
+    it: such a header does not include what it needs, its family's files do."""
+    for f in sorted(os.listdir(GAME)):
+        if not f.endswith(".c"):
+            continue
+        incs = re.findall(r'^\s*#include\s+([<"][^>"]+[>"])', open(os.path.join(GAME, f), encoding="utf-8",
+                                                                     errors="replace").read(), re.M)
+        if '"%s"' % internal in incs:
+            return incs[:incs.index('"%s"' % internal)]
+    return []
+
+
 def write_stubs(path, names):
     decl = declarations()
-    # (only the headers that declare them: each includes what it needs)
+    # (only the headers that declare them: each includes what it needs, but an internal header, after its family's
+    # includes)
     heads = sorted(set(decl[n][3] for n in names if n in decl))
+    public = [h for h in heads if not h.endswith("_internal.h")]
     lines = ["/* Written by tools/filefuzz/build.py: what the whole files under test reach beyond their readers. */"]
-    lines += ['#include "%s"' % h for h in heads]
+    lines += ['#include "%s"' % h for h in public]
+    for h in heads:
+        if h in public:
+            continue
+        # (simmath.h left out: it poisons the C library's names, which the stubs' parameters may be called)
+        lines += ["#include %s" % inc for inc in prerequisites(h) if inc.strip('"') not in public + ["simmath.h"]]
+        lines.append('#include "%s"' % h)
     lines += ["#include <string.h>", ""]
     missing = []
     for n in names:
@@ -107,8 +130,9 @@ def main(argv):
     p.add_argument("files", nargs="*", help="the player's own files given as seeds (standalone only; never kept)")
     a = p.parse_args(argv[1:])
     os.makedirs(a.out, exist_ok=True)
-    src = [os.path.join(HERE, "filefuzz.c"), os.path.join(HERE, "stubs.c")] + [os.path.join(HERE, f) for f in WHOLE] + \
+    src = [os.path.join(HERE, f) for f in ["filefuzz.c", "wipers.c", "stubs.c"] + WHOLE] + \
           [os.path.join(GAME, f) for f in READERS] + [os.path.join(a.zlib, f) for f in ZLIB] + UPDATE
+    src = list(dict.fromkeys(os.path.normpath(f) for f in src))  # (Monocypher is both a reader's and the updates')
     flags = ["-std=gnu11", "-Wall", "-Wno-unused-function", "-O1", "-g", "-I" + GAME, "-I" + a.zlib] + UPDATE_FLAGS
     if a.libfuzzer:
         cc = shutil.which("clang")

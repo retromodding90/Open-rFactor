@@ -30,8 +30,11 @@ PASSES = 3               # the clip's wrong frames taken again (a joint's turn c
 BONES = (('spine', 'spine_01'), ('neck', 'head'), ('clavicle', 'clavicle_'), ('shoulder', 'upperarm_'),
          ('elbow', 'lowerarm_'), ('forearm', 'hand_'), ('wrist', 'hand_'), ('hip', 'thigh_'), ('knee', 'calf_'),
          ('ankle', 'foot_'), ('toes', 'ball_'))
-# the limb parts (anatomy.capsules' names, the side's suffix added) a joint's turn moves out of the others
-MOVES = {'shoulder': ('upper arm ', 'forearm ', 'hand '), 'elbow': ('upper arm ', 'forearm ', 'hand '),
+# the limb parts (anatomy.capsules' names, the side's suffix added) a joint's turn moves out of the others (the whole
+# hand, fingers and all, out of his own trunk, neck and helmet too: before (14 December 2026) only the hand's palm was,
+# and a free hand's fingers stayed in his helmet or his belly, 16 to 66 mm, over 51 frames of the set)
+MOVES = {'shoulder': ('upper arm ', 'forearm ', 'hand ', 'whole hand '),
+         'elbow': ('upper arm ', 'forearm ', 'hand ', 'whole hand '),
          'hip': ('thigh ', 'shin '), 'knee': ('thigh ', 'shin ')}
 # the joints first put right by their limb's swing (the hand or foot kept): an arm's, a leg's (a hip's by that alone)
 SWINGS = {'shoulder': 'arm', 'elbow': 'arm', 'hip': 'leg', 'knee': 'leg'}
@@ -74,6 +77,17 @@ def depths(anat, R, P, parts=None):
     if not groups:
         return np.zeros(len(R))
     return np.max([d for d, _ in groups.values()], axis=0)
+
+
+# the groups of a hand into its own man's head or body (smooth_steps.py never takes a smoothing deeper in one)
+HAND_GROUPS = ('hand into the head', 'hand into his own body or head')
+
+
+def hand_depths(anat, R, P):
+    """Each of HAND_GROUPS' deepest penetration frame by frame: an array (groups, frames)."""
+    groups = an.group_depths(anat, anat.capsules(R, P), anat.trunk_poses(R, P), anat.head_sphere(R, P))
+    rows = [groups[g][0] for g in HAND_GROUPS if g in groups]
+    return np.array(rows) if rows else np.zeros((1, len(R)))
 
 
 class Ranges:

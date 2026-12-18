@@ -61,6 +61,8 @@ Opp *g_opp = g_opp0;
 int g_count;
 /* A session without the local player's car (the kiosk; ai_set_no_player) and Autocalibrate AI Mode's tables (below). */
 int g_ai_no_player;
+/* ~AI Player Physics (ai_set_full_physics): the field's cars planted on the player's physics. */
+int g_ai_full;
 /* The running order's ring (order_step): its head, -1 to make it again, and its count of cars. */
 int g_ro_head = -1, g_ro_n;
 
@@ -354,9 +356,9 @@ void ai_pose_carry(const float pos[3], const float rot[9], const float v[3], con
     }
 }
 
-/* Pose between ticks for the steps' own readers (the player's rivals, the pit lane's checks, the replay's record, the
-   player's car under the AI): carried on from the last tick by the step of that tick (no carry after a jump). A port's
-   rule, kept as it was: the simulation reads it. The drawing reads pose_shown. */
+/* Pose between ticks for the steps' own readers (the player's rivals, the pit lane's checks, the player's car under the
+   AI): carried on from the last tick by the step of that tick (no carry after a jump). A port's rule, kept as it was:
+   the simulation reads it. The drawing reads pose_shown, the samples ai_motion. */
 /* The model's place from the object's pose (the drawn poses: pose_shown, ai_player_pose): the player's car under the AI
    draws its model pl_shift behind its object's frame (phys_player_shift: the full model's frame, as the game's object
    offset of the model). The place, the rivals and the controller keep the object's frame. */
@@ -374,15 +376,23 @@ void pose_now(const Bot *b, float pos[3], float rot[9]) {
     for (k = 0; k < 9; k++) rot[k] = b->rot[k] + (b->rot[k] - b->trot[k]) * a;
 }
 
+/* A car's velocity (its origin's) and spin since its last tick, world. A car standing in its garage, on the grid or at
+   its stall is not stepped: it stands (its velocity of before it was put there is not its own any more). */
+static void motion_of(const Bot *b, float v[3], float w[3]) {
+    int still = b->state == ST_GARAGE || b->state == ST_GRID || b->state == ST_STOP, k;
+    for (k = 0; k < 3; k++) {
+        v[k] = still ? 0 : b->show_v[k];
+        w[k] = still ? 0 : b->show_w[k];
+    }
+}
+
 /* The pose drawn (the game's frame update of every vehicle's graphics): the state of its last tick carried to the
    frame's game clock by its velocity and spin, dt = the time since that tick (g_tick_acc, to the end of the steps) +
    the time not yet stepped (g_disp_lead). The drawing, its cameras and the effects read it. */
 static void pose_shown(const Bot *b, float pos[3], float rot[9]) {
-    static const float rest[3] = {0, 0, 0};
-    /* A car standing in its garage, on the grid or at its stall is not stepped: it stands (its velocity of before it was
-       put there is not its own any more). */
-    int still = b->state == ST_GARAGE || b->state == ST_GRID || b->state == ST_STOP;
-    ai_pose_carry(b->pos, b->rot, still ? rest : b->show_v, still ? rest : b->show_w, g_tick_acc + g_disp_lead, pos, rot);
+    float v[3], w[3];
+    motion_of(b, v, w);
+    ai_pose_carry(b->pos, b->rot, v, w, g_tick_acc + g_disp_lead, pos, rot);
     pose_model(b, pos, rot);
 }
 
@@ -400,6 +410,17 @@ int ai_sc_pose_shown(float pos[3], float rot[9]) {
 
 void ai_player_pose_shown(float pos[3], float rot[9]) {
     pose_shown(&g_bot[PL_ID], pos, rot);
+}
+
+int ai_motion(int index, float pos[3], float rot[9], float vel[3], float spin[3]) {
+    const Bot *b = index < 0 ? sc_bot() : &g_bot[index];
+    float w[3];
+    int k;
+    if (index < 0 ? !ai_sc_pose_shown(pos, rot) : index >= g_count) return 0;
+    motion_of(b, vel, w);
+    for (k = 0; k < 3; k++) spin[k] = sim_dot3(b->rot + 3 * k, w);
+    ai_pose_carry(b->pos, b->rot, vel, w, g_tick_acc, pos, rot);
+    return 1;
 }
 
 int ai_tick_state(int index, float rot[9], float w[3], float *since) {
@@ -1027,6 +1048,15 @@ void ai_pose(int index, float pos[3], float rot[9]) {
     pose_now(&g_bot[index], pos, rot);
 }
 
+int ai_places(float (*out)[3], int cap) {
+    float rot[9];
+    int i, n = 0;
+    for (i = 0; i < g_count && n < cap; i++) pose_now(&g_bot[i], out[n++], rot);
+    if (ai_player_driven() && g_bot[PL_ID].car && n < cap) pose_now(&g_bot[PL_ID], out[n++], rot);
+    if (g_lead.shown && g_sc_body >= 0 && sc_bot()->car && n < cap) pose_now(sc_bot(), out[n++], rot);
+    return n;
+}
+
 void ai_point(int index, float out[3]) {
     const Bot *b = index == -1 ? &g_bot[PL_ID] : (index >= 0 && index < g_count ? &g_bot[index] : 0);
     float pos[3], rot[9];
@@ -1111,8 +1141,8 @@ float ai_steer(int index) {
 
 float ai_steer_input(int index) {
     const Bot *b;
-    if (index < 0 || index >= g_count) return 0;
-    b = &g_bot[index];
+    if (index < -1 || index >= g_count) return 0;
+    b = index < 0 ? sc_bot() : &g_bot[index];
     return sim_fmaxf(-1.0f, sim_fminf(1.0f, b->cmd.steer));
 }
 
@@ -1148,6 +1178,13 @@ void ai_wheel_spin(int index, float spin[4], int tread[4]) {
     memcpy(spin, b->wspin, sizeof(b->wspin));
     /* ~Tread Per Wheel (port.h): each wheel its own compound's image; the game's: the car's, on the four. */
     for (k = 0; tread && k < 4; k++) tread[k] = port_on(PORT_TREAD_PER_WHEEL) ? b->tread_w[k] : b->tread_img;
+}
+
+void ai_wheel_compounds(int index, int compound[4]) {
+    const Bot *b;
+    if (index < -1 || index >= g_count) return;
+    b = index < 0 ? sc_bot() : &g_bot[index];
+    memcpy(compound, b->compound_w, sizeof(b->compound_w));
 }
 
 int ai_body(int index) {

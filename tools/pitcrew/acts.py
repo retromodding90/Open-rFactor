@@ -96,4 +96,6 @@ def raised_hand(b, s, shoulder_pt, kind, u, yaw_fwd, left_dir):
         lim = blend_limb(cur, lim, u)
     b.hand[s] = lim
     b.grip[s] = b.grip[s] * (1 - u) + grip * u
+    # (a hand raised to a signal, on its way up or down: his eyes stay on his work, never on it: gaze.py)
+    b.signal = s if u > 0.0 else None
     return b

@@ -149,6 +149,9 @@ int gfx_buf_data(unsigned buf, int kind, size_t bytes, const void *data, int dyn
 }
 void gfx_buf_free(unsigned *buf) { G->buf_free(buf); }
 const void *gfx_buf_peek(int kind, unsigned buf) { return G->buf_peek(kind, buf); }
+const void *gfx_buf_copy(unsigned buf) { return G->buf_copy(buf); }
+size_t gfx_buf_copy_bytes(unsigned buf) { return G->buf_copy_bytes(buf); }
+void gfx_buf_drop_copy(unsigned buf) { G->buf_drop_copy(buf); }
 void gfx_buf_block(int kind, unsigned buf, const void *block) { G->buf_block(kind, buf, block); }
 void gfx_bind_vertices(unsigned buf) { G->bind_vertices(buf); }
 void gfx_bind_indices(unsigned buf) { G->bind_indices(buf); }

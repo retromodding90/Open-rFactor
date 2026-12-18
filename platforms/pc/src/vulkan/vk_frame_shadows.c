@@ -780,7 +780,7 @@ int sun_draw_prepare(int vcount) {
                 pc.p1 = sp.addr;
             } else {
                 if (p->mp_epoch != vk_arena_epoch) {
-                    size_t mbytes = p->key.f.omni ? 304 : 96;
+                    size_t mbytes = p->key.f.motion ? VK_MOTION_BYTES : p->key.f.omni ? 304 : 96;
                     VkSpan sp = vk_arena(mbytes, 16);
                     if (!sp.map) return 0;
                     memcpy(sp.map, p->mp, mbytes);

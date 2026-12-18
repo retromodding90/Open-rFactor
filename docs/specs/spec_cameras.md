@@ -242,7 +242,7 @@ The target is the reference position P of the watched car, of speed V (m/s), smo
 - **ClipPlanes=(near, far)**: clip planes of the view. The far one is multiplied by a global factor (`flt_9D5C34`: Auto Detail Framerate's f, 1 with the key at 0, `spec_reglages` §4.2). A track camera keeps its own planes (`spec_reglages` §4.1).
 - **LODMultiplier**: level-of-detail multiplier of the main view, multiplied by the same factor. Barcelona uses 5.
 - **Size, Center, Clear, Color, MipmapLODBias**: read, copied and written back, but **never used** for the rendering (their only readers are the saving and the copy). They have no effect: the view stays full screen and the background is not cleared to this colour.
-- **ListenerPos / ListenerVol** (extra keys): position of the audio listener (default: position of the camera) and volume (default 1).
+- **ListenerPos / ListenerVol** (extra keys): position of the audio listener (default: position of the camera; written negated as `Position`, `spec_son` §20.1) and volume (default 1). `SoundName`, `SoundParams` and `RainVol` (rFactor 2's camera lines) are not keys of the game: never read (`spec_son` §20.1).
 - **Groups**: see §1.8.
 
 ### 3.8 Free view and "Cam" commands
@@ -338,7 +338,9 @@ Each car keeps a steering value for the display, `s`. It is bounded to [−1; 1]
 - **0, local player**: the steering of the player's full physics, that is the first field of the player's global physics object (`dbl_B1AF30`). It is the steering input, as a fraction of the travel (±1 at the stop; direction of the sign: see §5.4), read as it is. The physics and the copy to the network multiply it by a factor (`dbl_B1AFAC`) that the display does not use.
 - **1, AI** (including the player's car put under AI control): the AI's steering wheel command. It is the output of the AI tick, bounded to ±1 and copied without smoothing into the car's command field (`+0x293C`); see `spec_steer.md` and `spec_tick.md` §2.4. It therefore changes at the rate of the AI tick (25 ms). The display takes it as it is at each frame, without interpolation or filter.
 - **2, remote car**: the steering received in the network packet (`sub_480F30`), bounded to ±1.
-- **3, replay**: the recorded steering, bounded to ±1. Point not read in full, see §5.4.
+- **3, replay**: the recorded steering, bounded to ±1. The replay's sample is applied to the car at each frame (`sub_44CFF0` → `sub_480F30`), which writes the recorded command straight into `s` (read on 13 December 2026).
+
+The choice never looks at the car's slot: the safety car (slot 104) is type 1, 2 on a client, 3 in a replay, and goes through the same update at each frame (`sub_4420A0`, whose two branches, in a replay and out of one, both reach it). See `spec_safetycar.md` §3.3.2.
 
 It is **never** the angle of the front wheels: neither the steering lock of the HDV (`SteerLock…`) nor the angle of the wheels takes part.
 
@@ -471,7 +473,7 @@ The only (re)loadings of cars take place on entering a session or at the arrival
 ### 5.4 Uncertainties
 
 1. **Direction of rotation of the steering wheel.** The magnitude is certain: |θ| = |s|·R/2 around the axis `A`. The visible direction depends on the engine's matrix conventions (rotation around −A, matrix applied by rows). Assumption: s > 0 (steering to the right) turns the top of the steering wheel to the right, seen from the driver. Medium confidence: **to be checked by eye** on a car in a right-hand corner.
-2. **Source of `s` in a replay** (type 3). Probably the recorded steering, decoded by the same function as the network (`sub_480F30`), which writes directly the shown value bounded to ±1. Medium confidence. The types 0, 1 and 2 are certain.
+2. ~~**Source of `s` in a replay** (type 3)~~: read on 13 December 2026, the recorded steering (§5.1.2).
 3. **Names of the modes 1 and 2.** Mode 1 shows `COCKPIT` and only the front wheels; mode 2 depends on "Shadows In TV Cockpit". These two facts give mode 1 = cockpit and mode 2 = TV cockpit, with a strong confidence. The exact link between each camera and its mode is a matter for the sections 1 to 4.
 4. **The 400 m gate.** It is also skipped when the current camera context is not the main one (`dword_74EF54` ≠ `dword_74EF64`). The exact meaning of this context was not identified; a mirror or another view is probable.
 5. **Exact rendering with "Load Opponent Cockpits" = 0.** It is known that the needles and the displays are neither updated nor drawn. The rendering shown is that of the model's default textures, the faces without a needle (`spec_aiguilles.md` §1.3, Corrected on 22 November 2026). Fairly strong confidence.

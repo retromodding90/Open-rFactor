@@ -92,6 +92,7 @@ never into the code.
 |  | `sub_42D560` | The reset (`sub_42D560`(-1)) |
 | `AiPlayerStop` | `sub_4277C0` | … asked (the AI's request, `sub_4277C0`, up until the stall) |
 | `ai_pose_shown` | `sub_5A6500` | The pose drawn (the game's frame update of the vehicles, `sub_5A6500`) |
+| `ai_motion` | `sub_480530`, `sub_59C8E0` | A car's motion as a sample takes it (spec_replay 3.1, `sub_480530`): its state carried to the sample's clock (`sub_59C8E0`), its own velocity and angular velocity |
 | `ai_timing` | `sub_595A30` | … the lap distance cut on the timing line (spec_classement 1.2, `sub_595A30` as a landmark) |
 | `AiScore.hold` | `sub_4840F0` | … or 0 where the timing and AIW sectors differ (`sub_4840F0`) |
 | `ai_driver_out` | `sub_5A0DA0`, `sub_5A6500` | … finished a race and has stood still 15 s (`sub_5A0DA0` and `sub_5A6500` as landmarks: the game then hides the car's driver) |
@@ -224,6 +225,8 @@ never into the code.
 | `sc_activate` | `sub_427C50` | … the nearest point of the pit lane, branch 1 (`sub_427C50`) |
 | `sc_in_session` | `sub_4612F0`, `dword_756A74` | The safety car in every session but a test day: the game's count of safety cars, set at the track's load from the game mode (`sub_4612F0`, `dword_756A74`; spec_safetycar 3.3.10) |
 | `sc_park_home` | `sub_461680`, `sub_486A50` | … parked at each session's start, on `[AUX]` 1 outside a race (`sub_461680`, `sub_486A50`; spec_safetycar 3.3.10) |
+| `lead_places`, `track_aux` | `sub_41B740` | An `[AUX]` place the AIW does not give is the world's origin: the array is set to zero before the AIW's reading and `sub_41B740` hands it out as it stands (spec_safetycar 3.3.3) |
+| `lead_places` | `sub_430000`, `sub_429D50` | … the safety car stops at the second pit's stall before it is put on its place (`sub_430000` gives the stall, `sub_429D50` brakes and poses; spec_safetycar 3.3.3) |
 | `sc_wants_ticks` | `sub_4612F0`, `sub_461680` | The AI's ticks for the safety car alone, with no AI car: the load and the restart walk the special cars by their own count, never the field's (`sub_4612F0`, `sub_461680`; spec_safetycar 3.3.10, spec_contact 16.1) |
 | `ai_safety_car_place` | `sub_41B740`, `sub_59C540`, `sub_595200` | Its reference point R beside `[AUX]` 1: the game poses R exactly on `[AUX]` 1's position (`sub_41B740`, `sub_59C540`, `sub_595200`; spec_safetycar 3.3.10) |
 |  | `sub_42D560` | … pits, else the nearest point of the main line (`sub_42D560`) |
@@ -550,6 +553,8 @@ never into the code.
 |  | `sub_420DE0` | … a car in a corner the gap keeping's root (`sub_420DE0`) |
 |  | `sub_42B5B0`, `sub_4278F0`, `sub_5A0DA0` | … for the monitor, until Vehicle Removal records its retirement (bot_removal; `sub_42B5B0`, `sub_4278F0` and `sub_5A0DA0` as landmarks) |
 |  | `sub_441ED0` | After every car's pass, the objects' own (`sub_441ED0`) |
+| `remote_driving` | `sub_480F30`, `sub_5A6500` | A remote car's steering as its machine sent it, in its command (`sub_480F30`, control type 2), which its steering wheel follows (`sub_5A6500`); the safety car's too |
+| `control_parked` | `sub_4318C0`, `sub_430FC0` | The safety car waiting at its place: in its controller's states 0 to 4 each tick calls `sub_430FC0`, whose steering is 0 (`sub_4318C0`) |
 | `ai_net_temp_body` | `sub_480B90`, `sub_47FB20`, `sub_590CB0`, `sub_481640` | Delay Vehicle Graphics (spec_multijoueur 2, `sub_480B90`, `sub_47FB20`, `sub_590CB0`, `sub_481640`) |
 
 ## `game/ai_traffic.c`
@@ -714,7 +719,8 @@ never into the code.
 |  | `sub_4654D0`, `sub_4636A0` | … its LanguagesDir / LanguagesFile from the rFm's ConfigOverrides first (`sub_4654D0` then `sub_4636A0`; spec_langue 1.2) |
 |  | `sub_4738D0` | The multipliers (`sub_4738D0`) |
 |  | `sub_474BE0` | … the player file's Vehicle File, then Auto-change Opponent List (`sub_474BE0`) |
-|  | `sub_4654D0` | … single player modes' at each loading of the mod (`sub_4654D0`) |
+|  | `sub_4654D0` | … into the player file's at each loading of the mod (`sub_4654D0`) |
+|  | `sub_474BE0` | A new career given a starting vehicle has every class of the rFm's vehicles as both its filters (`sub_474BE0`, from 0x474E93) |
 |  | `sub_4E4420` | … the rFm's Max Opponents, 19 when it has none (`sub_4E4420`, spec_menus_seance_options 6.2, C13; spec_nombre_adversaires 2.2) |
 | `apps_career_seat` | `sub_4E86D0` | Entering the menus (`sub_4E86D0` as a landmark; at start and when a session is left) |
 | `known_rfms` | `sub_45BD50` | … ini (`sub_45BD50` as a landmark) |
@@ -738,11 +744,11 @@ never into the code.
 |  | `sub_4BD200` | … line of the session's chat for the chat boxes (APP_SELBOX_MULTIPLAYERCHAT, `sub_4BD200`) |
 | `chat_wrap` | `sub_508DE0` | … line wrapped as `sub_508DE0` does: while what is left is wider than the box, a piece of it (255 ch … |
 | `up_prev_sync` | `sub_4E86D0` | … showroom's levels set again from the car's installed ones (`sub_4E86D0`: the owned car's list, else every type at 0) |
-| `g_season_state` | `sub_4EC820` | The season list (`sub_4EC820`) |
+| `season_state` | `sub_4EC820` | The season list (`sub_4EC820`) |
 | `veh_description` | `sub_47D9D0` | A vehicle record's description (the record's +504, `sub_47D9D0`; spec_carriere 4.3) |
 | `OPP_CLASSES` | `dword_9D4344` | … the flags AI_ONLY and NO_AI are not classes (M: the content of the game's table, `dword_9D4344`, is not established) |
 | `classes_ticks` | `sub_4654D0`, `sub_4E17C0`, `sub_473FF0` | … the mode in use's), apart from the career's SinglePlayerFilter (`sub_4654D0`, `sub_4E17C0`, `sub_473FF0`) |
-|  | `sub_474BE0` | … game writes the career's only when it creates it (every class, `sub_474BE0`) |
+|  | `sub_4599B0` | … and GPRIX's back into the career at each save of it (`sub_4599B0`) |
 | `classes_to_filter` | `sub_4E17C0` | The ticks became the opponents' filter (CURNT, then PRACT, QUICK and GPRIX when the page is left, `sub_4E17C0`) |
 | `auto_opponents` | `sub_473FF0` | Auto-change Opponent List (player file, 1 by default; `sub_473FF0`) |
 | `season_vehicle_filter` | `sub_4727F0` | The Vehicle Filter of a championship's season (`sub_4727F0`, spec_championnat 1.3, 13 No. 10) |
@@ -943,6 +949,9 @@ never into the code.
 | Port | Game | Note |
 |---|---|---|
 | `filter_count` | `sub_47C580` | The vehicles of the rFm a filter takes (`sub_47C580`, mode 4: no unlock test, AI_ONLY and NO_AI cars kept) |
+| `career_filters_loaded` | `sub_4654D0` | After a career's loading, as the game (`sub_4654D0`, from 0x465F4E: the career's filters into the player file's, then each mode's taking no vehicle replaced by `dword_9D4348`) |
+|  | `sub_47C090`, `sub_47C580` | … every class (`sub_47C090`'s list), a filter taking no vehicle (`sub_47C580` mode 4) |
+|  | `sub_4599B0` | The game's next save of the career copies GPRIX's and MULTI's into its two filters (`sub_4599B0`) |
 | `car_in_pool` | `sub_47C580` | The possible opponents (`sub_47C580`, mode 1) |
 | `g_field` | `sub_471B20` | … the draw (`sub_471B20`, spec_carriere 4) |
 |  | `sub_46D930` | … .A-1 with their drivers (`sub_46D930`, spec_championnat 2.2) |
@@ -1068,6 +1077,9 @@ never into the code.
 | `entry_reset` | `sub_46D8D0` | An entry reset (`sub_46D8D0`) |
 | `new_season` | `sub_470D60` | A new season (the game's constructor `sub_470D60`) |
 | `season_remove` | `sub_470350` | … season at rank i taken out of the list (`sub_470350`) |
+| `CCH_LINE_MAX` | `sub_475150`, `sub_60AC00`, `sub_609CB0` | The career file read a line of 767 bytes at most, CR and LF counted (spec_petits_systemes 5.4) |
+|  | `sub_60A1E0`, `sub_60A000`, `sub_60FD90` | … opened in binary, its plain path (header key 0), a reader of bytes that stops after the LF |
+| `parse_career` | `sub_60AE60`, `sub_475150`, `sub_46DB00` | A cut's empty line: among the career's keys the reading ends; a season's block closes |
 | `entry_norm` | `sub_60AE60` | … an entry block as the game's reader sees it (`sub_60AE60`, spec_championnat 13 No. 2) |
 | `entry_line` | `sub_46D490` | One line of a [PLAYER] / [OPPONENTnn] block (`sub_46D490`) |
 | `career_number` | `sub_5BD740` | … ub_5BD740 (and `sub_5BD6C0` with the thousands): rounded to one decimal, ".0" tak … |
@@ -1086,6 +1098,8 @@ never into the code.
 |  | `sub_46D730` | … always, then each active opponent by its entry's number (`sub_46D730`) |
 |  | `sub_474F20` | [PLAYERTRACKSTAT] blocks, no empty line between them (`sub_474F20`) |
 | `career_open` | `sub_4738D0` | A new career (`sub_4738D0`) |
+|  | `sub_4738D0` | The game's reset before the reading: AIRealism and the AI strengths −1 (`sub_4738D0`) |
+| `career_ai_to_settings` | `sub_4654D0`, `sub_436110`, `sub_457C50` | At the loading of a career, its AIRealism (≥ 0) and AI strengths (> 0) into the player file, each within its option's range (`sub_4654D0`; `sub_436110`, `sub_457C50`) |
 | `money_add` | `sub_46EDE0` | … with an amount added as the game adds it (`sub_46EDE0`) |
 | `own_and_install` | `sub_586570` | A level owned and installed (`sub_586570`) |
 | `career_upgrade_test` | `sub_46FA70` | Buy (`sub_46FA70`) |
@@ -1490,6 +1504,9 @@ never into the code.
 |  | `sub_5D2F00` | … v Rz(z) Rx(x) Ry(y), the angles reduced modulo 2 pi) and the place: an instance's pose as `sub_5D2F00` sets it (spec_scene_reflets 2). |
 |  | `sub_5D2F00`, `sub_5C7EC0` | P) from a place and the game's three angles (`sub_5D2F00` -> `sub_5C7EC0`: yaw-pitch-roll, reduced modulo 2 pi; spec_scene_reflets 2) |
 | `GMT_MAX_STAGES` | `sub_5D92A0` | … reads its material library one material at a time (`sub_5D92A0`) |
+|  | `sub_5D7AA0` | The game's only bound on a material: 16 stages ("Too many textures stages specified for material", `sub_5D7AA0`) |
+| `GMT_ANIM_GUARD` | `sub_5D92A0` | Nor on an animated stage's images or the entries of its playback order (`sub_5D92A0` reads both counts unbounded and allocates the order's words; spec_circuits 11.0) |
+| `order_keep` | `sub_5D92A0` | The playback orders of the animated stages (the file's 32-bit words, `sub_5D92A0`) |
 |  | `sub_5D4A10` | … and keeps the primitives in the file's own block (`sub_5D4A10`) |
 | `gmt_head_pose` | `sub_5D4A10` | … pose a GMT gives the instance that loads it (`sub_5D4A10`: its header's place at 0x13C and angles at 0x148, the last MeshFile of an instance's block wins) |
 
@@ -1974,7 +1991,6 @@ never into the code.
 |  | `sub_480B90` | Delay Vehicle Graphics (`sub_480B90`) |
 | `client_clock` | `sub_52A1C0` | The clock (spec_multijoueur 11.1, `sub_52A1C0`) |
 | `lq_take` | `sub_537590` | A server of another protocol's version answered the list (spec_multijoueur 3.2: the game lists every server whose game is rFactor, whatever its version, `sub_537590`, by its name alone, and refuses the join, "Incompatible game versions.") |
-| `list_queue_frame` | `sub_538AC0` | … at most Concurrent Server Updates in flight (the game's larger of it and three times the declared download, `sub_538AC0`: no declared connection, ~MP Net Rate) |
 | `BOOK_MAX` | `sub_535950` | … .2): the game starts its Internet update (Multiplayer Enum Type 1) or its LAN update (0), `sub_535950`. |
 | `g_rsock` | `sub_529A30` | The hosting test (the game's Hosting Test, `sub_529A30`: its matchmaker connected back to the host's ports; the port: a reachable port node is asked to send to them) |
 | `net_lan_search` | `sub_535950` | "Starting LAN update on ports %d - %d" (`sub_535950`) |
@@ -2046,16 +2062,17 @@ never into the code.
 |  | `sub_52D580` | … as a hot swap hands it to a co-driver (its state and its laps, `sub_52D580`'s way) |
 | `hold_session` | `sub_52A480`, `sub_530820` | … in the other sessions the game's rule at once (spec_multijoueur 8.8, `sub_52A480`: the car unloaded, its laps kept for a join with the same name, Unique ID, VEH and upgrade code, `sub_530820`) |
 
-## `game/net_internet.c`
+## `game/net_listserver.c`
 
 | Port | Game | Note |
 |---|---|---|
 | `reach_text` | `sub_529A30` | … the game's texts (`sub_529A30`) |
 
-## `game/net_rendezvous.c`
+## `game/net_list.c`
 
 | Port | Game | Note |
 |---|---|---|
+| `list_queue_frame` | `sub_538AC0` | … at most Concurrent Server Updates in flight (the game's larger of it and three times the declared download, `sub_538AC0`: no declared connection, ~MP Net Rate) |
 | `g_sort_rev` | `sub_535BD0` | The list's sorts (spec_multijoueur 3.2: GAME NAME, PING, CIRCUIT, PLAYERS, RACE SERIES; Game List Sort Method 0 to 4, `sub_535BD0`) |
 
 ## `game/net_frame.c`
@@ -2947,6 +2964,7 @@ never into the code.
 | `cameras_step` | `dbl_9D5C78` | … choice and aim on the frame's game time dt (dt_s, `dbl_9D5C78`) |
 |  | `dbl_9D5C70`, `sub_43D170`, `sub_4390B0` | … smoothing and the glances on its real time real (dt_r, `dbl_9D5C70`: the vehicle's cameras' update `sub_43D170` and the glances `sub_4390B0` take that one; spec_cameras 4.3, 8, spec_reglages C 2.1) |
 | `cameras_replay_pending` | `sub_43ACC0` | … the track's cameras move by the replay's own time (`sub_43ACC0`: dt_s is the replay's step, its size for the path and the zoom, signed for the aim, backward while rewinding) |
+| `load_track_cams` | `sub_43C7B0`, `sub_43FFD0`, `sub_43DBE0` | A set ListenerPos negated as Position: the camera manager negates the point the camera's method 8 gives (`sub_43C7B0`; `sub_43FFD0`, `sub_43DBE0`; spec_son 20.1) |
 | `forced_view_frame` | `sub_43C7B0`, `sub_463F90` | The game's camera tick (`sub_43C7B0`, called by `sub_463F90` once a frame) |
 |  | `sub_4420A0`, `sub_5A6500` | … every vehicle is posed at the frame's game clock (`sub_4420A0`, `sub_5A6500`) |
 |  | `sub_5882E0`, `sub_43B2B0`, `sub_588980`, `sub_58E2B0` | … its graphics pose (vehicle + 0xAB4: the trackside aim `sub_5882E0` and choice `sub_43B2B0`, the vehicle's cameras `sub_588980` and `sub_58E2B0`) |
@@ -2981,6 +2999,7 @@ never into the code.
 |  | `sub_588E20` | … camber, toe), as the game draws them (`sub_588E20`) |
 |  | `sub_5A6500`, `sub_588C70` | The safety car's wheels: an AI car's, each one's height from its own suspension (the wheels' update chooses by the controller type, never by the slot: `sub_5A6500` -> `sub_588C70`; spec_safetycar 3.3.2) |
 | `draw_ai_exec` | `sub_5B2BA0` | … its byte +0x17AF, "leading" (`sub_5B2BA0`, spec_circuits 11.3) |
+| `DrawnPieces.sc_steer` | `sub_4420A0`, `sub_5A6500`, `sub_47F580`, `sub_58D890` | The safety car's steering as drawn: every vehicle's update of the frame reaches slot 104 too (`sub_4420A0` -> `sub_5A6500`) and copies its steering command to the value shown (`sub_47F580`), which turns its WHEEL instance (`sub_58D890`; spec_cameras 5.1) |
 | `draw_car_exec` | `sub_4BA220` | The box outline, in the main view only (`sub_4BA220` draws in the main camera's view) |
 
 ## `game/race_control.c`
@@ -3201,7 +3220,8 @@ never into the code.
 | `race_chat_show` | `sub_4BD200` | … the results' stream, as the game shows a chat (`sub_4BD200`) |
 | `rp_entry` | `sub_44A3D0`, `sub_47FB50` | … second name), the upgrade code of the vehicle's levels (`sub_44A3D0` -> `sub_47FB50`: its list after the track's configuration, spec_physique_inventaire 3.5) |
 |  | `sub_44A170` | The safety car's entry: the VEH it loaded (`sub_44A170`, spec_replay 8.3) |
-| `sc_susp` | `sub_5A6500` | The safety car's suspension in the recorder's and the network's samples, as an AI car's (`sub_5A6500`; spec_safetycar 3.3.2) |
+| `sc_driving` | `sub_5A6500` | The safety car's suspension in the recorder's and the network's samples, as an AI car's (`sub_5A6500`; spec_safetycar 3.3.2) |
+|  | `sub_451F50`, `sub_480530`, `sub_4814A0` | … and its steering command, packed as any car's: the recorder samples every slot, 104 too (`sub_451F50` -> `sub_480530`), the server sends every vehicle it drives (`sub_4814A0`) |
 | `rp_begin` | `sub_4524D0` | Session start (`sub_4524D0`) |
 | `rp_cross` | `sub_46C6F0` | … lap's float start, at 53 bits, the event's float (`sub_46C6F0`) |
 |  | `sub_46C6F0` | The car's fuel over its tank at the crossing (`sub_46C6F0`: the 11th byte) |
@@ -3498,6 +3518,7 @@ never into the code.
 |  | `dword_AB8AE0` | … or not, the player's interface state goes to 2 (`dword_AB8AE0`, "leave the track", spec_replacements 8.2) |
 | `go_green` | `sub_488900` | … start's green judges the player in its file first (`sub_488900`, phase 3: m = 1) |
 |  | `sub_488900` | … the skip's prompt taken off (`sub_488900`, phase 3) |
+|  | `sub_488900`, `sub_4843A0`, `sub_488180` | The spotter's GreenFlag with "Green Flag!" at the rolling start's green only (`sub_488900` phase 3), never at a standing start's lights out (`sub_4843A0`); the restart's is `sub_488180` state 6 (spec_son 20.2) |
 |  | `sub_469F00` | False start, judged at the green on standing starts (spec_penalites 4, `sub_469F00`) |
 | `lined_up` | `sub_469F00` | The grid's alignment in the formation (`sub_469F00` with the message) |
 | `form_lights` | `sub_4844A0`, `sub_464AE0` | The lights launch after a formation (`sub_4844A0`, then the phase 4's placing, `sub_464AE0`) |
@@ -3620,9 +3641,13 @@ never into the code.
 |  | `sub_450CC0` | … ap), `sub_4501D0` (reading), `sub_44AB70` / `sub_44ACA0` (instant replay), `sub_44B060` (speeds), `sub_450CC0` / `sub_450710` (playback). |
 |  | `sub_450710` | D0 (reading), `sub_44AB70` / `sub_44ACA0` (instant replay), `sub_44B060` (speeds), `sub_450CC0` / `sub_450710` (playback). |
 | `pack_sample` | `sub_480F30` | … index of the car's current driver among its drivers (`sub_480F30` -> vehicle +23564: whose name the replay texts show) |
-| `interp_rot` | `sub_5C0520` | Interpolation (6.5, `sub_5C0520` as a landmark; the port's own scheme on the note's description) |
+| `interp_sample` | `sub_5C0520`, `sub_5BFEC0` | A car's state between two of its samples (spec_replay 6.5: `sub_5C0520` sends the car states to `sub_5BFEC0`; its other branch, with the angular velocities, is the free objects') |
+| `join_share` | `sub_5BFEC0` | The share of the way, the 5 s and the cut at 25 m/s over the car's speed |
+| `join_place` | `sub_5BF260` | The cubic in time through both places with both velocities |
+| `join_axes` | `sub_60C170`, `sub_60C9F0`, `sub_60C150` | The shortest turn between the two orientations (`sub_60C170` the quaternion of three angles, `sub_60C9F0` the mix, `sub_60C150` back to the angles) |
 | `flush_oldest` | `sub_44EDB0` | Writes the oldest slice to the working stream (3.6, `sub_44EDB0`) |
-| `fits` | `sub_44EFD0`, `sub_44D870` | Thinning (3.2, `sub_44EFD0` / `sub_44D870`) |
+| `fits` | `sub_44D870` | A sample found again between its two neighbours within the fidelity's tolerance (3.2, `sub_44D870`) |
+| `thin_slot` | `sub_44EFD0`, `sub_44BBA0`, `sub_44BB80`, `sub_44ED10` | Thinning (3.2, `sub_44EFD0`): the samples not looked at yet (`sub_44BBA0`), marked as looked at (`sub_44BB80`), those found again taken out (`sub_44ED10`) |
 | `replay_wallskid` | `sub_5A7BD0`, `sub_499A90` | A wall skid (spec_replay 10.4, `sub_5A7BD0` / dispatch `sub_499A90`) |
 |  | `sub_592630` | … packed as an object's, the wall's normal at 1/127 (`sub_592630`) |
 | `replay_fx_state` | `sub_490840` | A car's compact effects state (spec_effets_restants 2.3, spec_replay 10.4; dispatch `sub_490840`) |
@@ -3750,6 +3775,9 @@ never into the code.
 | `rfm_max_opponents` | `sub_5BE880` | Min Championship Opponents as the game looks them up (`sub_5BE880` as a landmark) |
 | `rfm_rule` | `sub_484650` | … the game looks it up after the track's GDB (`sub_484650`, spec_seances 2) |
 |  | `sub_5BE880` | … none), then DefaultScoring (unless no_default: `sub_5BE880`'s three levels) |
+| `Rfm.seasons` | `sub_4654D0`, `sub_4EC820` | Every Season node of the rFm, without a bound (spec_petits_systemes 5.4) |
+| `Rfm.starting_vehicles` | `sub_474BE0` | Every StartingVehicle key, without a bound (spec_petits_systemes 5.4) |
+| `rfm_filter_match` | `sub_477AB0` | The filters' grammar: terms and words of any length, up to 4,095 of each kind (spec_petits_systemes 5.4) |
 
 ## `game/season.c`, `game/season.h`
 
@@ -3924,7 +3952,7 @@ never into the code.
 | `SpinInstance.piece` | `sub_590CB0` | the piece whose object it is (FWING, RWING, DEBRISn, LFTIRE.. RRTIRE: `sub_590CB0`) |
 | `SpinPiece` | `sub_558680` | … 8 of its largest mesh the contact points take (`sub_558680`'s choice, geometry alone) |
 | `FOLLOW_K` | `sub_58A010` | … each vertex's normal is made from after a dent (`sub_58A010`: those of its mesh with a vertex within 5 mm of it, facing away from its instance's origin, distinct normals, 7 at most; adj[adj_at[v] .. adj_at[v + 1]) |
-| `WSLOTS` | `sub_590CB0` | … by name under SLOT<ID> as the game finds them (`sub_590CB0`) |
+| `WSLOTS_GAME` | `sub_590CB0` | … by name under SLOT<ID> as the game finds them (`sub_590CB0`) |
 | `SpinModel.wheel_centre` | `sub_58B2B0` | … once the game has centred it at the load (`sub_58B2B0`: its pose, the block's last MeshFile's, plus the centre of the box of its meshes of the best mark in their own frame, x moved by the cockpit info's WheelOffsets; piece_finish, wheel_centres) |
 | `SpinModel.wheel_offsets` | `sub_58B2B0` | … added in x to each tyre's centring (`sub_58B2B0`) |
 | `g_room_dist` | `flt_73C254` | The showroom camera's distance (`flt_73C254`: 5 m; with Miscellaneous the right drag moves it between 0.5 and 20 m) |
@@ -3990,6 +4018,8 @@ never into the code.
 | `race_reflect_plane` | `sub_5EDCB0` | … none once a PLANAR reflection mapper took the scene's (`sub_5EDCB0` clears the scene's 0x400 and sets 0x2: the copies are drawn into its map instead, spec_scene_reflets 5.4) |
 | `spin_wheel_report` | `sub_590CB0`, `sub_5D3370` | … the model's steering wheel, the instance named WHEEL (`sub_590CB0` finds it by its name, `sub_5D3370`) |
 |  | `sub_58D060` | … name, `sub_5D3370`), and whether the cockpit's view draws it (the mode's switches, dv_compute: it and every instance above it walked, `sub_58D060`) |
+| `ps_part_cause` | `sub_5DFD30`, `sub_5DAE60` | A part whose LODOut is not past its LODIn is drawn at no distance: the game keeps both as the line writes them (`sub_5DFD30`) and its LOD test draws a mesh only between them (`sub_5DAE60`; spec_modeles_voiture 3.5) |
+|  | `sub_5A0870`, `sub_588B50` | … the tyre compound changes only the tread's image (`sub_5A0870` → `sub_588B50`), never a mesh's LOD |
 
 ## `game/spin_gen.c`
 
@@ -4006,6 +4036,9 @@ never into the code.
 |  | `sub_58C300` | … its two marks write "//" (`sub_58C300`) |
 | `parse_projector` | `sub_5DF080` | … .. } in car space (spec_phares 1.2: `sub_5DF080`'s keys and defaults; Filter, Frames, AnimRate and AnimType are on no car) |
 | `gen_dir_line` | `sub_5DDD60`, `sub_5DD9F0`, `sub_5DDB10` | … a line of several keys the word after it (`sub_5DDD60`, `sub_5DD9F0`, `sub_5DDB10`) |
+|  | `sub_5DD9F0` | A line of a single `=` that ends at it has no value, and then no key (`sub_5DD9F0`; spec_shared 2.2) |
+| `add_mesh_req` | `sub_5D4A10`, `sub_5D4E20`, `sub_5DFD30`, `sub_5E0AF0` | A mesh the game cannot load fails its instance, every instance above it and the scene's reading (`sub_5D4A10` → `sub_5D4E20` → `sub_5DFD30` → `sub_5E0AF0`); the port passes over the one mesh (spec_modeles_voiture 3.4, ROADMAP) |
+|  | `sub_590CB0`, `sub_460FC0` | … a car's GEN that fails gives "Unable to read", its root looked up by name, then the multiplayer's stand-in TEMPNETVEH (`sub_590CB0`, `sub_460FC0`) |
 | `feel_role` | `sub_5D3370`, `sub_590CB0` | FWING and RWING by their exact names under it (`sub_5D3370`, from `sub_590CB0`) |
 | `gen_reflect_plane` | `sub_5DFD30` | … says Render=False, is not loaded with its whole block (`sub_5DFD30`) |
 | `gen_closing` | `sub_58C300` | The game never gives a car's GEN itself to its scene reader: `sub_58C300` (vehgfx.cpp) first writes it again, each line normalized by `sub_60AE6` … |
@@ -4144,6 +4177,7 @@ never into the code.
 |  | `sub_5506A0` | The frame (`sub_5506A0`) |
 | `gaps` | `sub_550A60` | … seen from the player's record s at moment k (`sub_550A60`) |
 | `SpotFrame` | `sub_54F1E0` | One frame of the session's sound (`sub_54F1E0`) |
+|  | `sub_54AFC0`, `sub_54F1E0` | The sound's frame runs the spotter at every frame, whatever the camera (`sub_54AFC0` -> `sub_54F1E0`; spec_son 20.2) |
 
 ## `game/stepin.c`, `game/stepin.h`
 
@@ -4235,6 +4269,7 @@ never into the code.
 | Port | Game | Note |
 |---|---|---|
 | `texanim_entry` | `sub_5D1350` | … entry of the playback order the counter points at (\|counter\|, not bounded by this order: another stage of the material reads its own order with it, `sub_5D1350`) |
+| `TexAnim.seq` | `sub_5D92A0`, `sub_5D1350` | The whole playback order, as the game keeps it (`sub_5D92A0`) and reads it at the counter (`sub_5D1350`) |
 | `texanim_play` | `sub_5D1640`, `sub_5D1770`, `sub_5D1510`, `sub_5D0950` | The engine's four calls on an animated material (`sub_5D1640`, `sub_5D1770`, `sub_5D1510`, `sub_5D0950` as landmarks) |
 
 ## `game/textinput.c`, `game/textinput.h`
@@ -4439,6 +4474,9 @@ never into the code.
 |---|---|---|
 | `lamps_prepare` | `sub_487BF0`, `sub_48BD00` | … steward's lamps of the scene, from its instances' names (`sub_487BF0`: every instance whose name holds "CautionLight", its glow "CAUTIONGLOW" followed by what comes after it; `sub_48BD00`: PITLIGHTIN and PITGLOWIN) |
 | `banim_make` | `sub_482CF0` | … a lamp's stopped at image 0 (`sub_482CF0`) |
+| `banim_images` | `sub_5D1B20` | The textures of an animated material's base stage, its files 00 to frames - 1 loaded as the game loads them (`sub_5D1B20`: one texture per image, `%.2d` numbering, the stage's settings; spec_circuits 11.0) |
+| `stage_image` | `sub_5D1B20` | … the game creates every image of an animated stage with its stage's settings (`sub_5D1B20`) |
+| `base_file` | `sub_5D1B20` | … two digits at least, as the game names an animated stage's images (`sub_5D1B20`: `%.2d`, `.DDS` then the map's own extension) |
 | `banim_drawn` | `sub_5EAA40`, `sub_5D1400` | … its animation steps when its clock is due (`sub_5EAA40` then `sub_5D1400`) |
 | `lamps_apply` | `sub_487B50` | The steward's states (`sub_487B50`) |
 | `track_texture` | `sub_49BD00` | … the scene's maps, unless its Pixel line says NoReduceDetail (the stage flag 0x1, `sub_49BD00`; spec_materiaux_textures 4) |

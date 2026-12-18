@@ -42,8 +42,8 @@ void net_test_read(const char *text);
    "Connection lost" was said; main.c then leaves the session for the main menu, as the game's network frame does
    (spec_multijoueur 8.8.1). */
 int net_session_lost(void);
-/* The program ends: the session closed, the router's ports given back (waited for, 1.5 s at most), the DHT's caches
-   written (main.c's leave). */
+/* The program ends: the session closed, the router's ports given back (waited for, 1.5 s at most), the
+   servers seen and the players met written (main.c's leave). */
 void net_shutdown(void);
 /* The labels and the seats (spec_multijoueur 2, 11.4: Display Laggy Labels, Show Seating): a field car's latency (s) when it
    is a remote car (laggy: above the server's Collision Fade Thresh), 1; a car's seats (ai_index -1 the machine's own),
@@ -102,6 +102,10 @@ int net_ready_hold_drive(void);
 /* The server: 1 while its race's start waits for its drivers (and 3 s after the outcome, every car in place). */
 int net_ready_wait(void);
 int net_active(void);
+/* The session's animated pit crews shown on every machine, the whole crew whatever each player's ~Animated Pit Crew
+   (protocol 27: its server's ~MP Force Pit Crews; docs/MULTIPLAYER.md, "The pit crews online"). Read with
+   net_active. */
+int net_crews_forced(void);
 /* The machine's player car's slot in the session (the server's numbering, 0..104), -1 none. */
 int net_own_slot(void);
 /* A client: the car its driver follows in the queue as the server's race control last said for this session (protocol
@@ -141,16 +145,18 @@ void net_frame(void);
 /* The LAN search (spec_multijoueur 3.2): QUERY to the query ports, the answers listed (net_list_*). */
 void net_lan_search(void);
 /* The server list refreshed as the JOIN tab and Refresh do (spec_multijoueur 3.2): the LAN search, the favourites
-   asked, and with Multiplayer Enum Type 1 (the Internet) and the port choice ~Internet List the DHT's Internet list
-   (netfind.h: the servers already seen, every shard of the key), all at once. */
+   asked, and with Multiplayer Enum Type 1 (the Internet) and the port choice ~Internet List the Internet list
+   (listclient.h the list server's; the servers already seen and met), all at once. */
 void net_list_refresh(void);
-/* The server list's note on the Internet list (its first start from the public nodes, its cache, the servers it could
-   not reach): 1 a line given. */
+/* The list is being shown: called at each frame that shows it (the list server is asked only meanwhile). */
+void net_list_watch(void);
+/* The server list's note on the Internet list (what the list server answered, the servers nobody reaches): 1 a line
+   given. */
 int net_list_note(char *out, size_t cap);
 /* "mplist" (test): the list opened at the menus as the JOIN tab opens it. */
 int net_test_list(void);
 /* The network settings' Hosting Test (APP_BUTTON_TESTFIREWALL, spec_multijoueur 3.3): the ports opened as a server's
-   (the router asked with ~Router Port) and reached from another port node; the game's texts on the page's message line.
+   (the router asked with ~Router Port) and reached by the list server; the game's texts on the page's message line.
    "mpreach" (test): pressed at the menus. */
 void net_hosting_test(void);
 void net_add_server(const char *address);
@@ -166,11 +172,14 @@ int net_list_count(void);
    two say the rest to the log only (the test words' lines). A row of another version (protocol or network identity): 1
    and the words of its version ("protocol 7", its build). */
 int net_list_other(int i, char *what, size_t cap);
-/* How an Internet row is reached (docs/MULTIPLAYER.md, "The DHT made reliable"): "direct", "rendezvous", or
-   "rendezvous, connecting N s" while a row shown from its signed record has not answered yet; 0 for a row of the LAN. */
+/* How an Internet row is reached (docs/MULTIPLAYER.md, "The list server"): "direct", "rendezvous",
+   or "rendezvous, connecting N s" while a row the list server named has not answered yet; 0 for a row of the LAN. */
 int net_list_way(int i, char *what, size_t cap);
-/* 1 while a row shown from its signed record has not answered yet. */
+/* 1 while a row the list server named has not answered yet. */
 int net_list_pending(int i);
+/* The AI of row i's session as its server says it (protocol 26; docs/MULTIPLAYER.md, "The AI the server chooses"): 1
+   on the player's physics, 0 the original game's, -1 not known (a server of another version, or not answered yet). */
+int net_list_ai(int i);
 /* (This machine's own servers, the one it runs and the old ones under its host key, are never listed: net.c, the
    list's answers.) */
 int net_list_entry(int i, NetServerInfo *si, char *address, size_t acap, int *ping_ms);

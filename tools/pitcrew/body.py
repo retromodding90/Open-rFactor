@@ -21,12 +21,17 @@ import numpy as np
 from mathx import axis_angle, between, forward, frame, rot_y, slerp, unit
 from anatomy import hinge_joint
 from limits import CLEAR, ELBOW_MAX, FOREARM_SHARE, KNEE_MAX, SETTLE_DEPTH, SETTLE_ROUNDS, hinge_min, trunk_within
+from hands import FINGERS, RELAXED_UP_TO, finger_rotations, relaxed_rotations
 from rig import Pose
 
 UP = np.array([0.0, 1.0, 0.0])
 GRIP_ALONG = 0.085   # m: from the wrist to the fist's middle along the fingers
 GRIP_PALM = 0.03     # m: and out of the palm
 PALM_OFF = 0.036     # m: a flat hand's grip origin off what it lies on (its fingers' roots and thumb: props.py)
+# the middle of the palm on the glove's skin, from the wrist in the hand's grip frame: along the fingers (half way to
+# their roots), out of the palm, across towards the index (where the four fingers' roots' middle is): the glove's mesh
+# at rest (hands.py HandShape measures it again and stops the generator if it differs)
+PALM_CENTRE = (0.0537, 0.0298, -0.0087)
 
 
 class Limb:
@@ -63,7 +68,7 @@ class Body:
         self.foot = {'l': None, 'r': None}  # Limb or None (the foot stands under the hip)
         self.arm_swing = {'l': 0.0, 'r': 0.0}  # a hanging arm swung forward (+), radians
         self.hand_from = {'l': None, 'r': None}  # (Limb, weight): a hanging arm's target pulled towards that Limb
-        self.grip = {'l': 0.15, 'r': 0.15}     # fingers: 0 open, 1 closed fist
+        self.grip = {'l': 0.3, 'r': 0.3}       # fingers: 0 open, 1 closed fist (an empty hand's: relaxed)
         self.props = {}            # things placed: name -> (position, rotation 3x3)
         self.held = {}             # things held: name -> (hand 'l' / 'r', (rotation, position) in the grip frame)
 
@@ -148,6 +153,8 @@ class BodySolver:
                            for s in 'lr'})
         # the anatomy's choices (limits.Guard: gt_set.make_rig), none: the limbs as their targets and poles say
         self.guard = None
+        # the glove's shape (hands.HandShape: gt_set.make_rig), for the fingers stopped on what they hold
+        self.hands = None
 
     def _length(self, a, b):
         r = self.rig
@@ -210,7 +217,13 @@ class BodySolver:
         if self.guard is not None:
             self._arm(pose, body, 'l', yaw, chest_r, 'r')
         for s in 'lr':
-            self._fingers(pose, s, body.grip[s])
+            # (empty: nothing held, and no target, as a hand swinging as he walks, or one no more closed than
+            # RELAXED_UP_TO, laid on a thing or on its way between (a tyre he pushes, his thigh, the gun's side): its
+            # fingers together; one closed further (a signal's fist) keeps its own shape. Before (the coordinator's
+            # review of 14 December 2026) a hand off the wheel it pushed went back to his knee open, its fingers spread)
+            free = all(h != s for h, _ in body.held.values())
+            empty = free and (body.hand[s] is None or body.grip[s] <= RELAXED_UP_TO)
+            self._fingers(pose, s, body.grip[s], empty=empty)
         for name, (pos, rot) in body.props.items():
             pose.pos[name] = np.asarray(pos, dtype=np.float64)
             pose.rot[name] = np.asarray(rot, dtype=np.float64)
@@ -665,26 +678,19 @@ class BodySolver:
             pose.rot[ball] = foot_r @ rig.rest_r[idx[ball]]
 
     # ---- fingers
-    def _fingers(self, pose, s, grip):
+    def _fingers(self, pose, s, grip, empty=False):
+        """Hand s's fingers closed by grip (each stopped on what the hand holds after the solve: hands.py
+        wrap_fingers); an empty hand relaxed (hands.relaxed_rotations), no more closed than hands.RELAXED_UP_TO
+        (before (the coordinator's review of 14 December 2026) one closed further curled into a claw as he walked)."""
         rig = self.rig
-        idx = rig.index
         hand_r = pose.rot['hand_' + s]
-        hand_rest = rig.rest_rot[idx['hand_' + s]]
-        f0, n0, _lat = self.hand_rest[s]
-        n_now = hand_r @ hand_rest.T @ n0
-        bends = {'01': 0.9, '02': 1.35, '03': 0.9}
-        for finger in ('index', 'middle', 'ring', 'pinky', 'thumb'):
-            parent_r = hand_r
-            for k in ('01', '02', '03'):
-                name = '%s_%s_%s' % (finger, k, s)
-                i = idx[name]
-                neutral = parent_r @ rig.rest_r[i]
-                along = neutral @ np.array([0.0, 1.0, 0.0])  # a bone's own +Y runs along it
-                axis = np.cross(along, n_now)
-                amount = grip * bends[k] * (0.55 if finger == 'thumb' else 1.0)
-                r = axis_angle(axis, amount) @ neutral if np.linalg.norm(axis) > 1e-6 else neutral
-                pose.rot[name] = r
-                parent_r = r
+        n_now = hand_r @ rig.rest_rot[rig.index['hand_' + s]].T @ self.hand_rest[s][1]
+        pose_of = relaxed_rotations if empty else finger_rotations
+        if empty:
+            grip = min(grip, RELAXED_UP_TO)
+        for g in FINGERS:
+            for k, r in enumerate(pose_of(rig, hand_r, n_now, s, g, grip)):
+                pose.rot['%s_%02d_%s' % (g, k + 1, s)] = r
 
     # ---- grips and the explicit form of a Body
     def grip_frame(self, solved, s):

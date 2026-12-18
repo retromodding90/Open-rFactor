@@ -59,6 +59,8 @@ int mas_index_open(MasIndex *index, const char *path);
    stays open between extracts (port measure: one open per archive and load instead of one per member); a read that
    fails on it opens it again once. */
 int mas_index_extract(const MasIndex *index, const char *name, uint8_t **out, size_t *out_size);
+/* The same with blocks from malloc alone, for a reader on another thread than the load's (an index of its own). */
+int mas_index_extract_plain(const MasIndex *index, const char *name, uint8_t **out, size_t *out_size);
 /* Closes the archive kept open (the index stays usable: the next extract opens it again). */
 void mas_index_close(MasIndex *index);
 /* Port measure, totals since start: time reading archive members (opens included), time inflating them, archives
@@ -95,6 +97,11 @@ int mas_search_mas(MasSearch *s, const char *name);
 int mas_search_archive(MasSearch *s, const char *path);
 /* A loose file in the window (game folder, then the SearchPath folders). */
 int mas_search_file(MasSearch *s, const char *name, char *path, size_t cap);
+/* A folder of a window apart, for a reader on another thread than the load's (its own copy): its listing read now;
+   mas_dir_find then finds a file in it as mas_search_file does in each folder (its path; 0 when it is not there). */
+void mas_dir_open(MasDir *d, const char *path);
+int mas_dir_find(MasDir *d, const char *name, char *path, size_t cap);
+void mas_dir_free(MasDir *d);
 int mas_search_read(MasSearch *s, const char *name, uint8_t **out, size_t *out_size);
 /* The first `want` bytes of the file mas_search_read would give (*got of them) and its whole size, without reading
    the rest: a loose file's start, a MAS member's start (inflated from its first stored bytes). */

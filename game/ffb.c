@@ -11,6 +11,7 @@
 #include "ffbrec.h"
 #include "fsutil.h"
 #include "hud.h"
+#include "modfs.h"
 #include "padsteer.h"
 #include "physics.h"
 #include "plat.h"
@@ -103,10 +104,11 @@ static int g_model;             /* the port's model at the last reset */
 /* Real Feel (port choice ~Force Feedback Model 2, the PC's; ffbmodel.h, PORTING "Force feedback: Real Feel"): the game's
    effects as the game makes them, effect 0's value replaced as the plugin replaces it (ffbm_rf_force), the player car's
    telemetry every four steps from its steps (phys_ffb_steps: the rack force, the command, the speed, the front wheels'
-   grip and ground). Its settings, the player's RealFeelPlugin.ini where the plugin reads it (the game's folder, or the
-   copy's), read when the player gets into the car (the plugin reads them then), never written; the keys' changes kept
-   for the program's run (the plugin writes them into its file when the player leaves the car). A rumble pad with the
-   pad's steering by the force feedback (~Pad FFB Steering) keeps the port's model: Real Feel is a wheel's. */
+   grip and ground). Its settings, a RealFeelPlugin.ini where the plugin reads it (the game's folder, or the copy's: the
+   player's own, else the chosen series' mod's, rf_file), read when the player gets into the car (the plugin reads them
+   then), never written; the keys' changes kept for the program's run (the plugin writes them into its file when the
+   player leaves the car). A rumble pad with the pad's steering by the force feedback (~Pad FFB Steering) keeps the
+   port's model: Real Feel is a wheel's. */
 static int g_rf;
 static FfbRfSet g_rfs;
 static FfbRf g_rfst;
@@ -1104,13 +1106,50 @@ static float rf_like(float rack) {
     return clampf(g_rf_sign * rack / 1500.0f, -1, 1);
 }
 
+/* Real Feel's file (the plugin opens RealFeelPlugin.ini in the game's own folder; a copy made by the installer is a
+   game's folder), the author's rule of 14 December 2026 (PORTING "Force feedback: Real Feel"): RF_FILE_PLAYER the one
+   the player put at the root of his game's folder (the machine's own file, find_ci_disk), for every car whatever the
+   series; else RF_FILE_MOD the one the mod of the series chosen puts there (its archive's or its folder's: the series'
+   archive, modfs_selected), only while that series is chosen; else RF_FILE_NONE, the plugin's own values. Another mod's
+   file there is left aside: the mods' archives show their files under the game's folder whatever the series (modfs.h).
+   *raw: the file's bytes (malloc'd; 0 none, or an empty or unreadable file); what: the log's words for it. */
+enum { RF_FILE_NONE, RF_FILE_PLAYER, RF_FILE_MOD };
+static int rf_file(uint8_t **raw, size_t *size, char *what, size_t cap) {
+    static const char k_name[] = "RealFeelPlugin.ini", k_read[] = "read, never written",
+                      k_unread[] = "empty or unreadable: the plugin's own values",
+                      k_none[] = "no file (none at the root of the game's folder nor of the series' mod";
+    char path[PATH_CAP], arc[128], file[PATH_CAP];
+    const char *series = modfs_selected();
+    *raw = 0;
+    *size = 0;
+    if (g_rf_root[0] && find_ci_disk(g_rf_root, k_name, path, sizeof(path))) {
+        int read = read_file_disk(path, raw, size);
+        snprintf(what, cap, "the player's file %s (%s)", path, read ? k_read : k_unread);
+        return RF_FILE_PLAYER;
+    }
+    if (!g_rf_root[0] || !find_ci(g_rf_root, k_name, path, sizeof(path)) ||
+        !modfs_archive_file(path, arc, sizeof(arc), file, sizeof(file))) {
+        snprintf(what, cap, "%s): the plugin's own values", k_none);
+        return RF_FILE_NONE;
+    }
+    if (!series[0] || strcmp(arc, series) != 0) {
+        snprintf(what, cap, "%s; %s's left aside: not the series chosen): the plugin's own values", k_none, arc);
+        return RF_FILE_NONE;
+    }
+    {
+        int read = read_file(path, raw, size);
+        snprintf(what, cap, "the mod's file (%s, the series chosen): its %s, %s (%s)", arc, path_base(path), file,
+                 read ? k_read : k_unread);
+    }
+    return RF_FILE_MOD;
+}
+
 /* Its settings when the player gets into the car (the plugin reads its file then: after the session's start and each
-   time the player left the car): the player's RealFeelPlugin.ini in the game's folder (the plugin opens it in the
-   game's own folder; a copy made by the installer is a game's folder), never written; the car's section named as the
+   time the player left the car): its RealFeelPlugin.ini (rf_file), never written; the car's section named as the
    game names the car to the plugins (its class field: M, PORTING; here its Team, then its first class, the first the
    file has), else [General]'s defaults; the keys' changes of the run kept for the same section. */
 static void rf_config(void) {
-    char path[PATH_CAP], team[96] = "", cls[96] = "", name[64], line[700];
+    char team[96] = "", cls[96] = "", name[64], what[2 * PATH_CAP + 256], line[1600], fade[160];
     const char *names[2];
     uint8_t *raw = 0;
     size_t size = 0;
@@ -1123,8 +1162,8 @@ static void rf_config(void) {
             if (find_ci(ui, "UI.OSC", osc, sizeof(osc))) str_copy(g_rf_root, sizeof(g_rf_root), plat_game_root(i));
         }
     }
-    g_rf_file = g_rf_root[0] && find_ci(g_rf_root, "RealFeelPlugin.ini", path, sizeof(path)) && read_file(path, &raw, &size);
-    if (g_rf_file) {
+    g_rf_file = rf_file(&raw, &size, what, sizeof(what));
+    if (raw) {
         text = xrealloc(raw, size + 1);
         text[size] = 0;
         /* zero bytes read as blanks */
@@ -1147,24 +1186,35 @@ static void rf_config(void) {
     /* ~Real Feel Car Sign (PC 1; 0 Real Feel's): a car without its section pulls the way its steering does */
     if (!g_rf_found && port_on(PORT_RF_CAR_SIGN) && g_rf_sign != 0) g_rfs.max_force = fabsf(g_rfs.max_force) * (g_rf_sign < 0 ? -1.0f : 1.0f);
     if (g_rf_kept && strcmp(g_rf_kept_sec, g_rf_sec) == 0) g_rfs = g_rf_kept_set;
+    /* ~Real Feel Min Speed (PC 1; 0 the plugin's, MinSpeed unused): Real Feel's share faded in under MinSpeed */
+    g_rfs.fade = port_on(PORT_RF_MIN_SPEED);
+    if (!g_rfs.fade)
+        snprintf(fade, sizeof(fade), "MinSpeed %g km/h, unused as in the plugin (~Real Feel Min Speed off)",
+                 g_rfs.min_speed);
+    else if (g_rfs.min_speed > 0)
+        snprintf(fade, sizeof(fade), "MinSpeed %g km/h: Real Feel's share faded in under it (~Real Feel Min Speed)",
+                 g_rfs.min_speed);
+    else
+        snprintf(fade, sizeof(fade), "MinSpeed %g: no fade, 0 or less (~Real Feel Min Speed)", g_rfs.min_speed);
     free(text);
     /* the standstill model armed again, its force at nothing (the plugin's at each reading) */
     g_rfst.armed = 1;
     g_rfst.force = 0;
     g_rf_conf = 1;
     snprintf(line, sizeof(line),
-             "ffb: Real Feel: %s%s; the car [%s]: %s; MaxForceAtSteeringRack %.0f, SteeringDamper %.0f, SmoothingLevel %d, FrontGripEffect %.2f, "
-             "FFBMixerRealFeelPercent %.0f, Kf %.0f, Ks %.2f, A %.2f, Kr %.2f; SteerForceInputMax %.0f (the controller file's input max %.0f)%s",
-             g_rf_file ? path : "no RealFeelPlugin.ini in the game's folder: the plugin's own values", g_rf_file ? " (read, never written)" : "", g_rf_sec,
+             "ffb: Real Feel: %s; the car [%s]: %s; MaxForceAtSteeringRack %.0f, SteeringDamper %.0f, SmoothingLevel %d, FrontGripEffect %.2f, "
+             "FFBMixerRealFeelPercent %.0f, Kf %.0f, Ks %.2f, A %.2f, Kr %.2f; SteerForceInputMax %.0f (the controller file's input max %.0f)%s"
+             "; %s",
+             what, g_rf_sec,
              g_rf_found ? "its section" : "no section: [General]'s defaults", g_rfs.max_force, g_rfs.damper, g_rfs.smoothing, g_rfs.grip_effect, g_rfs.mix,
-             g_rfs.kf, g_rfs.ks, g_rfs.a, g_rfs.kr, g_rfs.input_max, g_p.input_max, g_rfs.on ? "" : "; RealFeelIsOn False: the game's force");
+             g_rfs.kf, g_rfs.ks, g_rfs.a, g_rfs.kr, g_rfs.input_max, g_p.input_max, g_rfs.on ? "" : "; RealFeelIsOn False: the game's force", fade);
     if (g_info) g_info(line);
     if (g_log) g_log(line);
     if (ffbrec_on())
         ffbrec_event("realfeel file=%d found=%d max_force=%.6g damper=%.6g smoothing=%d grip_effect=%.6g mix=%.6g kf=%.6g ks=%.6g a=%.6g kr=%.6g "
-                     "input_max=%.6g on=%d",
+                     "input_max=%.6g on=%d min_speed=%.6g fade=%d",
                      g_rf_file, g_rf_found, g_rfs.max_force, g_rfs.damper, g_rfs.smoothing, g_rfs.grip_effect, g_rfs.mix, g_rfs.kf, g_rfs.ks, g_rfs.a,
-                     g_rfs.kr, g_rfs.input_max, g_rfs.on);
+                     g_rfs.kr, g_rfs.input_max, g_rfs.on, g_rfs.min_speed, g_rfs.fade);
 }
 
 /* A step of the player's car: every fourth one the telemetry the game hands the plugins (1/90 s; spec_ai_physics 21):
@@ -1760,6 +1810,10 @@ void ffb_frame(void) {
 }
 
 void ffb_prof_line(char *out, size_t cap, int frames) {
+    const char *rf = !g_rf                         ? "off"
+                     : g_rf_file == RF_FILE_PLAYER ? "playing (the player's file)"
+                     : g_rf_file == RF_FILE_MOD    ? "playing (the mod's file)"
+                                                   : "playing (its own values)";
     int n, k = 0;
     fx_ready();
     for (n = 0; n < FFB_EFFECTS; n++) k += g_fx[n].handle != -1;
@@ -1767,7 +1821,7 @@ void ffb_prof_line(char *out, size_t cap, int frames) {
              "%u sent by its thread, %u wheel's readings, reference %.2f N m; Real Feel %s",
              g_prof_frames, g_prof_frames ? (float)g_prof_us / (float)g_prof_frames : 0.0f, k, g_virtual ? " (virtual)" : "", g_prof_sent, g_p.level,
              g_model ? (g_o.running ? "playing" : "idle") : "off", g_model_steps, g_model_steps ? 100.0f * (float)g_clip_steps / (float)g_model_steps : 0.0f,
-             g_o.sends, g_o.reads, g_ref, g_rf ? (g_rf_file ? "playing (the player's file)" : "playing (its own values)") : "off");
+             g_o.sends, g_o.reads, g_ref, rf);
     (void)frames;
     g_prof_frames = g_prof_us = g_prof_sent = 0;
     g_model_steps = g_clip_steps = 0;

@@ -18,6 +18,7 @@
 #include <bcrypt.h>
 #include <iphlpapi.h>
 
+#include "pc.h"
 #include "plat_pc_sockaddr.h"
 
 #include <stdlib.h>
@@ -33,6 +34,24 @@ static struct {
     int used, next;
 } g_udp[NET_SOCKS];
 static int g_wsa; /* 1 started, -1 failed */
+
+/* What this run did on the network, written in the log at its end (pc_net_report): a player who races alone sees that
+   nothing left his machine. */
+static struct {
+    unsigned sockets, datagrams, names, connections, addresses;
+} g_used;
+
+void pc_net_address_asked(void) {
+    g_used.addresses++;
+}
+
+void pc_net_report(void) {
+    if (!g_wsa && !g_used.addresses)
+        pc_log("rfpc: network: not used in this run (no socket opened, no datagram sent, no name or address asked)");
+    else
+        pc_log("rfpc: network: %u UDP socket(s) opened, %u datagram(s) sent, %u name(s) looked up, %u connection(s) made, "
+               "%u address(es) read over HTTPS", g_used.sockets, g_used.datagrams, g_used.names, g_used.connections, g_used.addresses);
+}
 
 static int wsa_up(void) {
     WSADATA d;
@@ -148,6 +167,7 @@ int plat_udp_open(const PlatAddr *at, int flags) {
     if (g_udp[i].s[0] == INVALID_SOCKET && g_udp[i].s[1] == INVALID_SOCKET) return -1;
     g_udp[i].used = 1;
     g_udp[i].next = 0;
+    g_used.sockets++;
     return i;
 }
 
@@ -179,6 +199,7 @@ int plat_udp_send(int sock, const PlatAddr *to, const void *data, int size) {
     if (s == INVALID_SOCKET) return -1;
     len = sockaddr_from_plat_addr(to, &ss);
     r = sendto(s, (const char *)data, size, 0, (struct sockaddr *)&ss, len);
+    g_used.datagrams++;
     return r == SOCKET_ERROR ? -1 : r;
 }
 
@@ -239,6 +260,7 @@ int plat_net_resolve_family(const char *host, int v6, PlatAddr *out) {
     if (getaddrinfo(host, 0, &hints, &res) != 0) {
         hints.ai_flags = 0;
         res = 0;
+        g_used.names++;
         if (getaddrinfo(host, 0, &hints, &res) != 0) res = 0;
     }
     /* either: IPv4 first */
@@ -396,6 +418,7 @@ int plat_tcp_connect(const PlatAddr *to) {
     }
     g_tcp[i] = s;
     g_tcp_used[i] = 1;
+    g_used.connections++;
     return i;
 }
 

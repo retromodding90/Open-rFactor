@@ -551,7 +551,7 @@ int modfs_remount(const char *root, const char *disabled, const char *rfm_path, 
 typedef struct Mount {
     Found *found;           /* the archives and folders of Mods, then the session's copies */
     int nf, fcap;
-    Found *rf;              /* the showrooms' folder's entries */
+    Found *rf;              /* the entries of Open-rFactor's own shelves (place: the shelf) */
     int nr, rcap;
     Arc *pre;               /* the folders' lists, by their place in found */
     /* not mounted: a RAR, turned off, a 7z, unreadable or without game content, left for a folder, a name an earlier
@@ -670,27 +670,47 @@ static void session_found(Mount *m) {
     }
 }
 
-/* The showrooms' folder (Mods/Showrooms): its folders and archives, each read as a showroom only (rooms_mount). */
-static void showrooms_found(Mount *m) {
+/* A pack of a shelf found (name "": the shelf's folder itself, a pit crew's kind folder holding a crew.ini). */
+static void shelf_found(Mount *m, int shelf, const char *name, const PlatStat *st) {
+    if (m->nr == m->rcap) {
+        m->rcap = m->rcap ? m->rcap * 2 : 8;
+        m->rf = xrealloc(m->rf, (size_t)m->rcap * sizeof(Found));
+    }
+    memset(&m->rf[m->nr], 0, sizeof(m->rf[0]));
+    str_copy(m->rf[m->nr].name, sizeof(m->rf[m->nr].name), name);
+    str_copy(m->rf[m->nr].key, sizeof(m->rf[m->nr].key), name);
+    m->rf[m->nr].st = *st;
+    m->rf[m->nr].place = shelf;
+    m->nr++;
+}
+
+/* Open-rFactor's own shelves (Mods/Showrooms, Mods/PitCrew/<kind>: modfs_rooms.c): their folders and archives, each
+   read as a pack of its shelf only (rooms_mount); a pit crew's kind folder holding a crew.ini itself, its own pack. */
+static void shelves_found(Mount *m) {
     PlatDirEntry ent;
     char sdir[PATH_CAP];
-    int d;
+    int d, shelf, own;
     g_room_n = 0;
-    snprintf(sdir, sizeof(sdir), "%s/Showrooms", g_modfs.mods);
-    d = plat_sys_dir_open(sdir);
-    if (d >= 0) {
+    g_widgets_print = widgets_print();
+    for (shelf = 0; shelf < MODFS_SHELVES; shelf++) {
+        snprintf(sdir, sizeof(sdir), "%s/%s", g_modfs.mods, shelf_dir(shelf));
+        d = plat_sys_dir_open(sdir);
+        if (d < 0) continue;
+        own = 0;
         while (plat_sys_dir_read(d, &ent) > 0) {
+            if (shelf >= MODFS_SHELF_CREW && shelf < MODFS_SHELF_CREW + MODFS_CREW_KINDS && !ent.st.is_dir &&
+                shelf_key_file(shelf, ent.name))
+                own = 1;
             if (ent.st.is_dir ? ent.name[0] == '.' : arc_kind_of_name(ent.name) == ARC_NONE) continue;
-            if (m->nr == m->rcap) {
-                m->rcap = m->rcap ? m->rcap * 2 : 8;
-                m->rf = xrealloc(m->rf, (size_t)m->rcap * sizeof(Found));
-            }
-            str_copy(m->rf[m->nr].name, sizeof(m->rf[m->nr].name), ent.name);
-            str_copy(m->rf[m->nr].key, sizeof(m->rf[m->nr].key), ent.name);
-            m->rf[m->nr].st = ent.st;
-            m->nr++;
+            shelf_found(m, shelf, ent.name, &ent.st);
         }
         plat_sys_dir_close(d);
+        if (own) {
+            PlatStat st;
+            memset(&st, 0, sizeof(st));
+            st.is_dir = 1;
+            shelf_found(m, shelf, "", &st);
+        }
     }
 }
 
@@ -929,10 +949,11 @@ static void archives_log(ModfsLog log) {
         for (m = 0; m < a->mount_n && at < sizeof(where); m++)
             at += (size_t)snprintf(where + at, sizeof(where) - at, "%s\"%s\" as %s%s", m ? ", " : "", a->mounts[m].from[0] ? a->mounts[m].from : "its top",
                                    a->mounts[m].to[0] ? "" : "the game's folder", a->mounts[m].to);
-        if (a->showroom) {
+        if (a->pack) {
             /* (rooms_mount said what it is; its files only here) */
-            snprintf(line, sizeof(line), "mods: Showrooms/%s: %s, %.1f MiB, %d file%s mounted as %s (a showroom only, never a mod)", a->name,
-                     "zip", (double)a->size / 1048576.0, a->files, a->files == 1 ? "" : "s", where);
+            snprintf(line, sizeof(line), "mods: %s/%s: zip, %.1f MiB, %d file%s mounted as %s (%s only, never a mod)",
+                     shelf_dir(a->pack - 1), a->name, (double)a->size / 1048576.0, a->files, a->files == 1 ? "" : "s",
+                     where, shelf_what(a->pack - 1));
         } else if (a->kind == ARC_DIR) {
             snprintf(line, sizeof(line),
                      "mods: %s%s/: folder, %.1f MiB, %d file%s mounted (read in place, as they are at each opening: a mod "
@@ -1029,13 +1050,14 @@ static void clashes_log(ModfsLog log) {
 static void mount_summary(const Mount *m, int mode, int rooms, uint64_t t0, ModfsLog log) {
     char line[900 + 2 * PATH_CAP];
     size_t index_bytes;
-    int i, in_place[MOD_PLACES] = {0};
+    int i, in_place[MOD_PLACES] = {0}, showrooms = rooms_on_shelf(MODFS_SHELF_SHOWROOMS);
+    int widgets = rooms_on_shelf(MODFS_SHELF_WIDGETS), crews = g_room_n - showrooms - widgets;
     index_bytes = (size_t)g_modfs.node_cap * sizeof(Node) + g_modfs.pool_cap + (size_t)g_modfs.slot_cap * sizeof(uint32_t) + (size_t)(m->nf ? m->nf : 1) * sizeof(Arc);
     for (i = 0; i < g_modfs.arc_n; i++) {
         const Arc *a = &g_modfs.arcs[i];
         index_bytes += (size_t)a->list.n * (sizeof(ArcEntry) + 2);
         if (a->kind == ARC_DIR) index_bytes += a->list.bytes - (size_t)a->list.n * sizeof(ArcEntry);
-        if (!a->showroom && a->place > 0 && a->place < MOD_PLACES) in_place[a->place]++;
+        if (!a->pack && a->place > 0 && a->place < MOD_PLACES) in_place[a->place]++;
     }
     /* the categories (modplace.h): what they hold, and the names not read because an earlier place has them */
     snprintf(line, sizeof(line),
@@ -1045,11 +1067,15 @@ static void mount_summary(const Mount *m, int mode, int rooms, uint64_t t0, Modf
     log(line);
     snprintf(line, sizeof(line),
              "mods: %s: %d archive%s mounted (%d turned off, %d RAR not read, %d 7z not read, %d not mounted), of them %d folder%s (%d "
-             "archive%s left for a folder of the same name; %d folder%s of Mods %s), %d showroom%s in Mods/Showrooms (%d of them archives "
-             "mounted as showrooms), %d names in the index, %.1f KiB; cache %s: %u files, %.1f MiB; %.1f ms",
+             "archive%s left for a folder of the same name; %d folder%s of Mods %s), %d showroom%s in Mods/Showrooms, "
+             "%d pit crew%s in Mods/" MODFS_PIT_CREW " and %d HUD widget%s in Mods/" MODFS_WIDGETS " (%d of them "
+             "archives mounted as such), %d names in the index, "
+             "%.1f KiB; cache %s: %u files, %.1f MiB; %.1f ms",
              g_modfs.mods, g_modfs.arc_n - rooms, g_modfs.arc_n - rooms == 1 ? "" : "s", m->off, m->rar, m->skipped7, m->bad, g_modfs.folder_mounted, g_modfs.folder_mounted == 1 ? "" : "s", m->twin,
              m->twin == 1 ? "" : "s", g_modfs.folder_n, g_modfs.folder_n == 1 ? "" : "s", g_modfs.folders > 0 ? "read as mods, offline" : "not read: the archives only",
-             g_room_n, g_room_n == 1 ? "" : "s", rooms, g_modfs.node_n - 1, (double)index_bytes / 1024.0, g_modfs.cache, m->cache_files, (double)m->cache_bytes / 1048576.0,
+             showrooms, showrooms == 1 ? "" : "s", crews, crews == 1 ? "" : "s", widgets, widgets == 1 ? "" : "s",
+             rooms,
+             g_modfs.node_n - 1, (double)index_bytes / 1024.0, g_modfs.cache, m->cache_files, (double)m->cache_bytes / 1048576.0,
              (double)(thread_now_us() - t0) / 1000.0);
     log(line);
 }
@@ -1070,7 +1096,7 @@ static int mount_idx(const char *root, int mode, const char *disabled, ModfsLog 
     memset(&m, 0, sizeof(m));
     mods_found(&m, log);
     session_found(&m);
-    showrooms_found(&m);
+    shelves_found(&m);
     if (!m.nf && !m.nr) {
         /* No archive: nothing mounted, nothing held; the cache of archives gone is removed. */
         uint64_t gone = cache_sweep(log);
@@ -1092,7 +1118,8 @@ static int mount_idx(const char *root, int mode, const char *disabled, ModfsLog 
     slots_grow();
     node_add(-1, "", 1, -1);
     for (i = 0; i < m.nf; i++) found_mount(&m, i, mode, disabled, log);
-    /* The showrooms after the mods: their own paths, which no mod's file reaches (arc_mounts maps none under Mods). */
+    /* The shelves' packs after the mods: their own paths, which no mod's file reaches (arc_mounts maps none under
+       Mods). */
     rooms = g_modfs.arc_n;
     rooms_mount(m.rf, m.nr, log);
     rooms = g_modfs.arc_n - rooms;

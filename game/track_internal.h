@@ -8,6 +8,7 @@
 #define CELL_SIZE 96.0f
 #define HAT_CELL 8.0f
 #define GRID_SLOTS 128
+#define AUX_PLACES 8 /* the game's [AUX] places */
 
 enum { MESH_SKY = 1, MESH_HAT = 2, MESH_COLL = 4, MESH_HIDDEN = 8 };
 
@@ -27,6 +28,8 @@ typedef struct MeshReq {
     int dyn;        /* ROTATE, Billboard or Stamp draw group, -1 */
     char name[32];  /* its instance */
     int special2;   /* Special2 of its instance, on the instance's first mesh (a sounding object, spec_son 7); 0 */
+    int region;     /* 1 + the region loaded at the load it is a mesh of, when a seen region may hide it
+                       (load_region_of); 0 */
     /* Shadows (spec_ombres 1.1 to 1.3): 1 a ShadowCaster, 2 a ShadowObject, whose shadow the scene makes (the instance's
        category); a receiver the scene takes; the line's values and the fixed blot's texture. */
     uint8_t cast, recv;
@@ -61,6 +64,12 @@ typedef struct MeshReq {
     /* A mesh of a group's instance that the port would not read (hidden, without collision): read for the group's bounds
        alone (spec_scene_reflets 6: every vertex of the instance's meshes), never drawn. */
     uint8_t bounds_only;
+    /* A HeightFile line's mesh (port choice ~Height Grids, track_hgt.c): file is a grid of heights, made into a mesh at
+       the load (req_mesh_parse). */
+    uint8_t height;
+    /* Its line's DepthPush=(k) (port choice ~Depth Push): its materials drawn with their depth taken (1 + k) times
+       farther (shader_depth_push); 0 none. */
+    float depth_push;
 } MeshReq;
 
 /* Port tool, the track survey (test word "tracksurvey", track_survey_begin / track_survey_write; apps.c
@@ -205,7 +214,9 @@ typedef struct Batch {
     int cell;
     float lo[3], hi[3];
     float c[3], e[3];      /* box centre and half extents, for culling */
-    float lod_c[3];        /* instance centre; LOD distances are measured from it */
+    float lod_c[3];        /* instance centre; LOD distances are measured from it (a merged lot's: its members' box) */
+    float lod_e[3];        /* a merged lot's members' centres: their box's half extents about lod_c (0 for one mesh) */
+    int mem, mem_n;        /* a merged lot's members in g_member (~Merge LOD Lots), 0 none */
     float lod_in2, lod_out2;
     int lod;
     int pit;
@@ -240,6 +251,8 @@ typedef struct Batch {
     int anim;              /* 1 + its animated map in g_banim (spec_circuits 11), 0 none */
     uint8_t score;         /* its material's base map is the number pylon's (spec_circuits 11.1) */
     int scg;               /* 1 + the scene's group that draws it (Group=, spec_scene_reflets 6); 0 the ordinary list */
+    int region;            /* its meshes' region loaded at the load that a seen region may hide (MeshReq.region): its
+                              lots stay apart from the others'; 0 */
     /* A reflection mapper's lot (scg < 0, one mesh each): that mesh's sphere (the file's, else its box's centre and
        farthest vertex), in the lot's vertex coordinates (a Dyn's: before its matrix); radius 0 none. */
     float rs[4];
@@ -247,11 +260,14 @@ typedef struct Batch {
 
 /* The scene's animated maps (spec_circuits 11; texanim.h): a batch of a material whose base stage plays by itself, or
    of one of the steward's lamps, keeps its animation (one per batch: one per instance and material, as the game keeps
-   one per primitive) and the textures of its files. */
+   one per primitive) and the textures of its files, all of them as the game loads them. A seen region's lot keeps one
+   too, given back when the region is freed (used 0: the place taken again by the next). */
 typedef struct BAnim {
     TexAnim a;
-    unsigned tex[16];      /* by file number */
+    unsigned *tex;         /* by file number, tex_n of them (the stage's images) */
+    int tex_n;
     int lamp;              /* 1 + its lamp in g_lamp, 0 none */
+    uint8_t used;
 } BAnim;
 /* The steward's lamps (Steward::Init): each CautionLight<suffix> instance with the CautionGlow<suffix> of the same
    suffix, and the pit entry's PITLIGHTIN with PITGLOWIN. A lamp is stopped at the load (its files 00 shown), then set
@@ -355,6 +371,9 @@ typedef struct TMat {
     /* The base stage takes the scene's texture MIRROR (spec_retros_cockpit 1.8): it shows what the rear view's map
        shows (cockpit_mirror_shown). */
     int mirror;
+    /* Its depth drawn (1 + depth_push) times farther (a DepthPush=(k) line's material, ~Depth Push; shader_depth_push):
+       the same GMT material without the key is another TMat. 0 none. */
+    float depth_push;
 } TMat;
 /* ~Wet Track Look (the port's, not the game's): what the wet look and its lines know of each material of g_mats, beside
    it (not in TMat: the materials' sharing, their batches and their order are the game's, the same dry or wet): a road of
@@ -575,7 +594,7 @@ typedef struct ScnKeys {
     int includes;            /* IncludeFile scenes read */
     int include_fail;        /* an IncludeFile the window has not: the game stops the scene's load in error */
     int rmap_fail;           /* a ReflectionMapper whose TextureSize is not a power of 2: the same */
-    int billboards, stamps, own_poses, reflect_meshes, planes_small, zbias, zbuffer_off, rotates;
+    int billboards, stamps, own_poses, reflect_meshes, planes_small, zbias, zbuffer_off, rotates, depth_push;
     int unrendered;          /* instances of Render=False on their own line (flag 0x40000), kept */
     int clear[2];            /* View Clear: main view, rear view (0 without the key) */
     float color[2][3];       /* View Color, 0..1 (72, 72, 72 without) */
@@ -730,9 +749,10 @@ extern unsigned g_blot_tex[64];
 extern char g_blot_name[64][64];
 extern int g_blot_n;
 extern float g_max_shadow_range;
+extern float g_sky_fog_distance;
 extern OSet *g_oset;
 extern int g_oset_n, g_oset_cap;
-extern short *g_oset_cand;
+extern int *g_oset_cand;
 extern int g_oset_cand_n, g_oset_cand_cap;
 extern int *g_group_first, *g_group_pick;
 extern unsigned *g_group_view;
@@ -744,6 +764,31 @@ extern int g_night_mat;
 extern RecvMesh *g_recv_mesh;
 extern RecvRange *g_recv_range;
 extern int g_recv_mesh_n, g_recv_mesh_cap, g_recv_range_n, g_recv_range_cap;
+/* A merged lot's member (~Merge LOD Lots, track_build.c merge_lod_lots): the stretch of indices one mesh with a LOD
+   range brought to it, from `first` in the lot, that mesh's LOD centre and its box (tested against the view's sides as
+   a piece is, when the lot straddles its LOD range). */
+typedef struct LotMember {
+    float c[3];
+    Piece box;
+    int first, count;
+} LotMember;
+extern LotMember *g_member;
+extern int g_member_count;
+/* The few lots each frame visits by themselves (frame_lots_make, at the upload): the starting lights' and the pit
+   exit's (sig_n), and those animated by a steward's lamp. A scene of many lots keeps those visits short. */
+extern int *g_sig_lot, g_sig_lot_n, *g_lamp_lot, g_lamp_lot_n;
+void frame_lots_make(void);
+void merged_lots_free(void);
+/* The draw order's cells (track_cells.c, ~Draw Cells): made at the upload, freed at the unload; a view's candidates
+   (draw_cells_view: 0 when the cells are not in use) walked by draw_cells_next. */
+void draw_cells_make(void);
+void draw_cells_free(void);
+int draw_cells_view(const struct Frustum *fr, const float eye[3]);
+int draw_cells_next(int p);
+/* The view's own tests on the lot at position p of the draw order (track_draw.c; the cells' check, "cellcheck"). */
+int track_lot_seen(int p, const struct Frustum *fr, const float eye[3]);
+/* visible_sides: a merged lot some of whose members are outside their LOD range (each is tested: lot_ranges). */
+#define LOT_SPLIT (1u << 8)
 extern Piece *g_piece;
 extern int g_piece_count, g_piece_cap;
 extern Range *g_vis;
@@ -799,8 +844,9 @@ extern float g_alt[GRID_SLOTS][4];
 extern int g_alt_at, g_alt_next;
 extern int g_start_loc;
 extern float g_teleport[GRID_SLOTS][4];
-extern float g_aux[GRID_SLOTS][4];
-extern int g_aux_count;
+extern float g_aux[AUX_PLACES][4]; /* the AIW's [AUX] places by LocationIndex, all zero where it gives none */
+extern unsigned g_aux_given;       /* bit i: the AIW gives place i */
+extern int g_aux_at;               /* the LocationIndex of the lines being read, -1 none */
 extern int g_teleport_count;
 extern float g_pit[PIT_SLOTS][4], g_garage[PIT_SLOTS][GARAGE_SPOTS][4];
 extern Wp *g_wp;
@@ -878,18 +924,292 @@ int starts_key(const char *line, const char *key);
 int ints_after(const char *line, const char *key, int *out, int n);
 const char *next_line_uncommented(const char *cursor, char *line, size_t cap);
 
+/* ---- What the regions built during a session share (track_regions.c) ---- */
+
+/* A builder's own view of the scene's window (its folders, its archives opened again for it alone: the scene's
+   indexes belong to the main thread and are closed at the load's end), made while the window is open. */
+typedef struct RegionFiles {
+    MasDir *dirs;
+    int dir_n;
+    MasIndex *src;
+    int src_n, src_cap;
+} RegionFiles;
+void region_files_open(RegionFiles *f);
+void region_files_free(RegionFiles *f);
+/* A file's bytes, wherever the view finds it (its folders first, then its archives in the window's order, as the
+   scene's mas_search_where): blocks of malloc; region_files_text the same ended by a zero. */
+int region_files_read(RegionFiles *f, const char *name, uint8_t **data, size_t *size);
+char *region_files_text(RegionFiles *f, const char *name);
+
+/* The files of one build, each read once (found 0: not in the window). */
+typedef struct RegionFile {
+    char name[112];
+    uint8_t *data;
+    size_t size;
+    int found;
+} RegionFile;
+typedef struct RegionFileSet {
+    RegionFile *f;
+    int n, cap;
+} RegionFileSet;
+const RegionFile *region_file_get(RegionFileSet *s, RegionFiles *files, const char *name);
+void region_file_set_free(RegionFileSet *s);
+
+/* An instance's pose from its lines, as the scene reads them (scn_instance_line): Pos, Orient, Scale (~Instance
+   Scale: scale_on), the last values each gives; a mesh line loaded after them undoes it (posed 0). Applied to a mesh
+   as the scene's instance_pose and mesh_pose_move put it. */
+typedef struct RegionPose {
+    float pos[3], ang[3], scale[3];
+    uint8_t posed, scaled;
+} RegionPose;
+void region_pose_line(RegionPose *in, const char *line, int scale_on);
+void region_pose_apply(const RegionPose *in, GmtMesh *mesh);
+
+/* A region's file walked by a builder (region_walk): each top-level Instance= line opens an instance (its pose added
+   to poses, line told with REGION_LINE_OPEN, value the instance's name); in its block, its pose lines are read (Pos, Orient, Scale), and line is
+   given its mesh lines (REGION_LINE_HEIGHT, REGION_LINE_MESH: value the file's name) and its own Render line
+   (REGION_LINE_RENDER: value the key's); a block that is not an instance (a light) is passed over; an instance inside
+   another, a moveable one or one of VisGroups refuses the region. Each returns why the region cannot be read (a fixed
+   text), 0 when it can. A region refused by its builder (region_refuse_note): why kept for the log, its flag set
+   (atomic), the count of refused regions added to. */
+enum { REGION_LINE_OPEN, REGION_LINE_POSE, REGION_LINE_HEIGHT, REGION_LINE_MESH, REGION_LINE_RENDER };
+typedef struct RegionPoses {
+    RegionPose *p;
+    int n, cap;
+} RegionPoses;
+typedef struct RegionWalk {
+    void *ctx;
+    RegionPoses *poses;
+    int scale_on;
+    const char *(*line)(void *ctx, const char *p, int kind, const char *value);
+} RegionWalk;
+const char *region_walk(RegionFiles *files, const char *file, const RegionWalk *w);
+void region_refuse_note(const char **why_slot, int *refused, unsigned *count, const char *why);
+
+/* A builder's thread: it takes the regions of its queue one at a time (turn), in the floating-point state of the
+   thread that started it. region_queue_put: region i put at the queue's end (first: at its start) and *state set to
+   asked; one whose *state is asked already is moved first while it still waits (one being built is left alone).
+   region_queue_stop: the thread ended once its turn is over, the queue freed. */
+typedef struct RegionQueue {
+    Thread thread;
+    ThreadSema work;
+    ThreadMutex lock;
+    ThreadState fp;
+    int *item;
+    int n, cap, quit, started;
+    void (*turn)(int i);
+} RegionQueue;
+int region_queue_start(RegionQueue *q, const char *name, void (*turn)(int i));
+void region_queue_put(RegionQueue *q, int i, int first, int *state, int asked);
+void region_queue_stop(RegionQueue *q);
+
+/* Cells of the ground listing the regions whose box (x0, z0, x1, z1: boxes[i * stride]) meets each: made once, then
+   the span of cells within big of a point (0 none). The square distance seen from above from a point to a box. */
+typedef struct RegionCells {
+    float x0, z0, side;
+    int w, h;
+    int *start, *items;
+} RegionCells;
+int region_cells_make(RegionCells *c, float side, const float *boxes, size_t stride, int n);
+int region_cells_span(const RegionCells *c, float x, float z, float big, int span[4]);
+void region_cells_free(RegionCells *c);
+float region_box_d2(const float b[4], float x, float z);
+
 /* track_scn.c: the scene file. */
 int scn_value(const char *line, const char *key, char *out, size_t cap);
 int scn_floats(const char *line, const char *key, float *out, int n);
+float scn_depth_push(const char *line);
 int pull(const char *name, uint8_t **out, size_t *out_size);
+/* Files pull serves before the scene's window, or none (0, 0): a seen region's maps, read by its builder, once the
+   window is closed (track_view.c). */
+void pull_given(const RegionFile *files, int n);
+/* A request's mesh from its file's bytes (track_hgt.c): a GMT parsed (full: gmt_parse_full_owned, which may decrypt
+   data in place; else gmt_parse), or a HeightFile's grid made into a mesh (~Height Grids). 1 when there is one. */
+int req_mesh_parse(const MeshReq *req, uint8_t *data, size_t size, GmtMesh *mesh, int full);
+/* A height grid's mesh (track_hgt.c; PORTING "Large scenes: regions, shared meshes, scaled instances and height grids
+   (port choices)"); full: the four uv sets and the colours too. */
+int hgt_mesh(const uint8_t *data, size_t size, GmtMesh *mesh, int full);
+/* For the regions loaded while driving (track_drive.c), whose builder runs on a thread of its own: a height grid's mesh
+   made with malloc alone, without its material (freed by hgt_mesh_plain_free); the GMT file a grid's header names
+   (from its first bytes; the grid's material is that file's first). 1 when there is one. */
+int hgt_mesh_plain(const uint8_t *data, size_t size, GmtMesh *mesh);
+/* The same mesh for the drawing of the regions seen while driving (track_view.c): the four uv sets and the colours
+   too, its material the one given (the builder read it from the file the header names; flags: that file's). */
+int hgt_mesh_full_plain(const uint8_t *data, size_t size, const GmtMaterial *material, uint32_t flags, GmtMesh *mesh);
+void hgt_mesh_plain_free(GmtMesh *mesh);
+int hgt_material_file(const uint8_t *head, size_t size, char *out, size_t cap);
+/* A request whose mesh is game geometry (track.c): the fixed ground, collision and triggers, and the free objects. */
+int req_is_game(const MeshReq *q);
+/* ~Shared Mesh Files (track_stream.c): the scene's lines counted by file before the meshes load; a copy of a shared
+   file's parse taken (1) or not (0: the caller reads the file); the caller's parse kept for the file's next lines; a
+   line done (the parse freed after the file's last); the table freed, said in the log. */
+void shared_meshes_begin(const MeshReq *reqs, int count);
+int shared_mesh_take(const MeshReq *req, GmtMesh *mesh);
+void shared_mesh_keep(const MeshReq *req, const GmtMesh *mesh);
+void shared_mesh_done(const MeshReq *req);
+void shared_meshes_end(void);
+/* ~Stream Regions (track_stream.c): the layout's path read from its AIW before the scene; whether a region's box
+   (x0, z0, x1, z1) loads, with its Within and Beyond distances (-1: none given); a region's file not found; after the
+   scene's reading, the regions loaded while driving read, the log's line and the path freed. */
+void stream_begin(const char *gdb_path);
+int stream_region_wanted(const float box[4], float within, float beyond);
+void stream_region_missing(const char *name);
+void stream_end(void);
+/* ~Drive Regions (track_stream.c): whether a DriveRegion line's box passes the layout path's rule of its Within and
+   Beyond distances (-1: none given: no limit), counted for the log's line. */
+int stream_region_drive(const float box[4], float within, float beyond);
+/* ~View Regions (track_stream.c): the same for a ViewRegion line. */
+int stream_region_view(const float box[4], float within, float beyond);
+
+/* ---- The regions loaded while driving (track_drive.c; PORTING "Regions while driving") ---- */
+
+/* A driving region's collision once built, from its height grids and GMTs: its ground (the game's, its own), its two
+   collision grids (the ground faces, the walls), its fixed collision instances. */
+typedef struct DriveGround {
+    Hat hat;
+    TriGrid walls, ground;
+    CollInst *ci;
+    int ci_n;
+    int rank;     /* its place among the scene's driving regions */
+    int tri_base; /* its ground's triangle t is tri_base + t in the queries' numbers (the scene's own come first) */
+} DriveGround;
+
+/* The regions the steps' queries see at this step, in their order; read by any thread (a set is freed only between
+   frames, when nothing reads it). */
+typedef struct DriveSet {
+    int n;
+    const DriveGround *g[];
+} DriveSet;
+
+/* The scene's DriveRegion lines (track_scn.c): one kept, its box (x0, z0, x1, z1) and its reach. Then, while the
+   scene's window is open, the builder's own view of it made (its folders, its archives opened again:
+   drive_regions_prepare, stream_end), the regions' files being read when they are built; once the scene's ground and
+   grids are made, the builder started (drive_regions_start, build_grids); freed with the track. */
+void drive_region_add(const char *file, const float box[4], float reach);
+void drive_regions_prepare(void);
+void drive_regions_start(void);
+void drive_regions_free(void);
+/* The set now (0 without driving regions); the ground holding a triangle number of the queries (the scene's or a
+   region's of the set, 0 none) and the triangle's own number there. */
+const DriveSet *drive_set(void);
+const Hat *drive_tri_hat(const DriveSet *s, int tri, int *local);
+
+/* ---- The regions seen while driving (track_view.c; PORTING "Regions seen while driving") ---- */
+
+/* The scene's ViewRegion lines (track_scn.c): one kept, its box, its reach and the regions it hides once shown (their
+   SCN files' names, "(a.scn,b.scn)": regions loaded at the load, or other seen regions). The builder's view of the
+   window made while it is open (view_regions_prepare, stream_end), the builder started once the scene is loaded
+   (view_regions_start), freed with the track. */
+void view_region_add(const char *file, const float box[4], float reach, const char *hides);
+void view_regions_prepare(void);
+void view_regions_start(void);
+void view_regions_free(void);
+/* At the load's end (track.c, the AIW read): the seen regions within their reach of the grid's slots and of the
+   garages made ready (read, made and given to the graphics card), the session's first camera being near one. */
+void view_regions_ready_load(void);
+/* After a lost graphics device (track_device_check): the regions shown or being uploaded, whose lots keep no copy,
+   freed; read again from their files around the camera before the next frame is drawn. */
+void view_regions_device_lost(void);
+
+/* The scene cache (track_cache.c, PORTING "The scene cache"): a static buffer of the scene given to the graphics card
+   noted (scene_cache_add, in the upload's order: the chunks, the lots with buffers of their own, the shadow casters);
+   at the end of the scene's upload their bytes in a file checked and held, and the graphics' copies let go of
+   (scene_cache_end); its hold and list let go of with the track (scene_cache_free). */
+void scene_cache_add(unsigned buf, int kind);
+void scene_cache_end(void);
+void scene_cache_free(void);
+
+/* A region loaded at the load that a seen region may hide (track_stream.c): its name noted by a ViewRegion line read
+   before its StreamRegion line (its lots then stay apart from the others': Batch.region); the number of a noted
+   region's name (1 + its place, 0 none); a region hidden or shown again (d +1 or -1: hidden while above 0). */
+void load_region_note(const char *name);
+int load_region_of(const char *name);
+void load_region_hide(int region, int d);
+int load_region_hidden(int region);
+void load_regions_free(void);
+
+/* What a seen region shown draws (track_view.c makes it, track_draw.c draws it). A lot: its own buffers (a Batch whose
+   chunk is -1: vbo, ibo, its material, its box), its groups (members of one LOD range one after the other), its order
+   class. A group: its members' LOD centres' box and its range (as a merged lot's: members_reach), its members' box,
+   its stretch of the lot's indices. A member: one mesh's primitives of the lot's material, its LOD centre, its box,
+   its stretch. */
+typedef struct ViewMember {
+    float c[3];
+    Piece box;
+    int first, count;
+    int set;   /* its mesh's set of omni lights in the region's (ViewSet), -1 none (spec_eclairage 2) */
+} ViewMember;
+
+typedef struct ViewGroup {
+    float lod_c[3], lod_e[3];
+    float in2, out2;
+    Piece box;
+    int mem, mem_n;
+    int first, count;
+    int set;   /* its members' one set of omni lights (ViewMember.set), -2 when they have several */
+    int glow;  /* 1 + the night lamp whose glow its meshes are (spec_eclairage 5): drawn while the lamp is on; 0 */
+} ViewGroup;
+
+/* A seen region's set of omni lights (spec_eclairage 2, as the scene's OSet): the lights whose sphere touches the
+   sphere of the meshes that take it (their candidates, in the scene's order, made by the builder), and its list of
+   those on, made by the main thread when it draws them after a light went on or off. Six candidates or fewer: the
+   meshes with the same ones share it; more: one mesh's, the nearest six to its centre. */
+typedef struct ViewSet {
+    int cand, n;      /* its candidates: the region's set_cand[cand .. cand + n) */
+    float c[3];
+    unsigned key;     /* its lots' key while drawn with it (track_draw.c lit_key), the scene's sets each their own */
+    unsigned epoch;   /* omni_epoch() its list was made at, 0 never */
+    OmniList list;
+} ViewSet;
+
+typedef struct ViewLot {
+    Batch b;               /* b.anim: its animated map, playing as the scene's (spec_circuits 11.0), 0 none */
+    int group, group_n;
+    int cls;
+    int slot;              /* its material in its region's (track_view.c) */
+} ViewLot;
+
+typedef struct ViewDrawn {
+    ViewLot *lot;          /* the lots' animated maps step as they are drawn */
+    int lot_n;
+    const ViewGroup *group;
+    const ViewMember *memb;
+    ViewSet *set;             /* its sets of omni lights (their lists made as they are drawn) */
+    const int *set_cand;
+    Piece box;       /* its vertices' box */
+    float out2;      /* its farthest LOD range's end (squared) */
+    int serial;      /* its build (the sun's kept cascades' signatures) */
+} ViewDrawn;
+
+/* The shown regions that are not hidden, for this frame's views (0 none); a view's camera (track_draw.c), which the
+   regions are read and freed around when it is the main view's (not a mirror's, a reflection mapper's or the wet
+   road's). */
+int view_regions_drawn(const ViewDrawn **list);
+/* A view's camera, told by track_draw once view_begin has said which view it draws (g_in_mirror and the others):
+   told before it, the flag was still the last view's, and the rear view, drawn every frame before the main view,
+   kept the main view's eye out, so that the regions followed the car's mirror, not a camera moved away from the car. */
+void track_view_eye(const float eye[3]);
+/* The lots of the shown regions of order classes [c0, c1) that pass the view's tests, drawn (track_draw.c; never in a
+   reflection mapper's view or the wet road's; among the sun's moving casters only the lots whose animated map plays,
+   as the scene's, lot_moving); draw_classes: the scene's lots of those classes (draw_range, lit), then the seen
+   regions'. */
+void draw_view_classes(int c0, int c1, const struct Frustum *fr, const float eye[3], DrawState *st);
+void draw_classes(int c0, int c1, const struct Frustum *fr, const float eye[3], DrawState *st);
 int mirror_read(const char *name, uint8_t **data, size_t *size, void *ctx);
 extern MatRegHold g_matreg;
 extern int g_track_matreg_taken;
 /* The triangles a HATTarget mesh gives the game's ground: as they are, in the order of the mesh's own list (hat_build
    keeps what the game keeps); without that list, primitive by primitive. */
 int req_move(const MeshReq *req, const GmtMesh *mesh, float mv[12]);
+/* The move from a mesh's vertices as gmt.c laid them to an instance's own pose (Pos / Orient: the GMT's own pose undone,
+   then the given one); req_move's for an instance that gave one. */
+void mesh_pose_move(const GmtMesh *mesh, const float pose[12], float mv[12]);
+/* An instance's pose (rows, then its place) from its Pos, Orient and Scale (0: none, ~Instance Scale) lines' values. */
+void instance_pose(const float pos[3], const float ang[3], const float *scale, float pose[12]);
 void move_point(const float mv[12], float *p);
 void mesh_move(GmtMesh *mesh, const float mv[12]);
+/* The centre of a mesh's vertices' box, where its LOD distances are measured from (track_build.c). */
+void lod_centre(const GmtMesh *mesh, float lod_c[3]);
 int dyn_new(void);
 void rows_ypr(const float r[9], float a[3]);
 void sinst_place(int inst, int req_index, const float origin[3]);
@@ -924,8 +1244,19 @@ int base_file(const char *name, int frame, int step, char *file, size_t cap);
 void tex_key(const char *name, const char *kind, char *key, size_t cap);
 unsigned texture_for(const char *name, int frame);
 void lamps_prepare(MeshReq *reqs, int count);
+/* A material whose base stage plays by itself (modes 1 to 4), or any animated material of a steward's lamp (req: the
+   mesh's request; 0 for a seen region's, which has no lamp). */
 int anim_material(const GmtMaterial *m, const MeshReq *req);
+/* The textures of an animated material's base stage, its files 00 to frames - 1 loaded as the game loads them (with
+   the stage's mips, reduction and colour keys): a heap array of *n, 0 without memory. */
+unsigned *banim_images(const GmtMaterial *m, int *n);
+/* The batch's animation (b->anim), as a primitive starts in the game: banim_make loads the images, banim_take takes a
+   copy of images (n of them, banim_images'). req as anim_material's. */
 void banim_make(Batch *b, const GmtMaterial *m, const MeshReq *req);
+void banim_take(Batch *b, const GmtMaterial *m, const unsigned *images, int n, const MeshReq *req);
+/* A seen region's lot's animation given back (anim: Batch.anim), and all of them at the track's end. */
+void banim_free(int anim);
+void banim_free_all(void);
 extern int g_wet_view;
 extern WetView g_wv;
 int banim_drawn(Batch *b);
@@ -933,7 +1264,8 @@ extern unsigned g_score_shown;
 extern unsigned g_view_serial;
 extern int g_serial_lent;
 void flush_textures(void);
-int mat_for(const GmtMaterial *m);
+/* The scene material of a GMT material drawn with the depth push depth_push (a DepthPush=(k) line's, 0 none). */
+int mat_for(const GmtMaterial *m, float depth_push);
 unsigned track_texture_kib(const char *name);
 /* After the scene's read: the instances the mappers name, and their maps (made by rank, kept for the run). The map
    texture goes into the scene's table under RMAPnnnTEX (frame 0 and -1 for a 2D map and a stage's map, "cube" for a
@@ -955,6 +1287,12 @@ void grid_free(TriGrid *g);
 void *hat_alloc(size_t bytes);
 void hat_dump(const HatCheck *chk, const float *dry, const float *sink);
 void grid_build(TriGrid *g);
+/* grid_build's work with the caller's allocator (track_drive.c's builder: malloc): its cells and boxes; GRID_SLOW
+   without the boxes (the same answers, slower), GRID_FAILED without the cells (no answer). */
+enum { GRID_SLOW = 1, GRID_FAILED = 2 };
+int grid_cells(TriGrid *g, void *(*get)(size_t bytes, const char *what));
+/* A face as the collision sorts it: -1 without area, 1 steep (a wall even in a ground mesh), 0 a ground face. */
+int face_steep(const float *a, const float *b, const float *c);
 extern int g_live_on;
 extern float g_live_eye[3];
 const OmniList *oset_lights(int s);
@@ -984,6 +1322,10 @@ void water_gpu_params(GfxSunShadow *s);
 
 /* track_ground.c: the ground and the collisions. */
 void sg_mesh(const GmtMesh *mesh, const MeshReq *req);
+/* A fixed collision instance's entry from its first mesh (its sphere, its slabs past 75 vertices), rank its place in
+   the scene's order; its cells of the search grid once the grid is made (sg_finish). */
+void sg_inst_make(const GmtMesh *mesh, int rank, CollInst *ci);
+void sg_inst_cells(CollInst *ci);
 int sg_ci_of(int inst);
 void sg_finish(void);
 void sg_free(void);
@@ -1110,5 +1452,6 @@ void sky_publish(void);
 
 /* track_tod.c: the time of day. */
 void fog_weather(void);
+void night_material_state(RMat *r);
 void tod_compute(float hours, int yday, TodOut *o);
 void tod_load(void);

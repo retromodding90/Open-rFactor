@@ -262,7 +262,7 @@ static int sun_lots_same(int k, float Rm, const float eye[3], DrawState *st) {
     g_lot_pick = 1;
     g_sig = &sig;
     g_sig_dry = 1;
-    draw_range(g_order_start[ORD_OPAQUE], g_order_start[ORD_TESTED + 1], &fr, eye, st, 1);
+    draw_classes(ORD_OPAQUE, ORD_TESTED + 1, &fr, eye, st);
     g_sig = 0;
     g_sig_dry = 0;
     g_lot_pick = 0;
@@ -429,7 +429,7 @@ static void sun_cascade(const SunView *sv, int k) {
             rf.d[2] = (float)-y0;
             rf.d[3] = (float)y1;
             gfx_sun_cascade_scissor(q);
-            draw_range(g_order_start[ORD_OPAQUE], g_order_start[ORD_TESTED + 1], &rf, sv->eye, &st, 1);
+            draw_classes(ORD_OPAQUE, ORD_TESTED + 1, &rf, sv->eye, &st);
             g_sk[k].rects++;
             g_sk[k].rect_texels += rect_area(q);
         }
@@ -443,7 +443,7 @@ static void sun_cascade(const SunView *sv, int k) {
         g_sk[k].why[why < 0 ? 4 : why]++;
         g_lot_pick = 1;
         g_sig = &sig;
-        draw_range(g_order_start[ORD_OPAQUE], g_order_start[ORD_TESTED + 1], &fr, sv->eye, &st, 1);
+        draw_classes(ORD_OPAQUE, ORD_TESTED + 1, &fr, sv->eye, &st);
         g_sig = 0;
         g_lot_pick = 0;
         g_sk[k].sig = sig;
@@ -455,11 +455,11 @@ static void sun_cascade(const SunView *sv, int k) {
     g_fp_n = g_fp_over = 0;
     g_fp_on = 1;
     g_lot_pick = 2;
-    draw_range(g_order_start[ORD_OPAQUE], g_order_start[ORD_TESTED + 1], &fr, sv->eye, &st, 1);
+    draw_classes(ORD_OPAQUE, ORD_TESTED + 1, &fr, sv->eye, &st);
     g_lot_pick = 0;
     draw_dyn(ORD_OPAQUE, &fr, &st);
     state_end(&st);
-    if (crew_active()) sun_crews(sv->eye, &fr, &st);
+    if (crew_drawn()) sun_crews(sv->eye, &fr, &st);
     if (sv->cars) {
         /* The last cascade: the cars whose shadow lies wholly short of the blend into it (0.8 of the cascade
            before's reach) are read from the cascades before, and are left out of it (the most of its draws at a

@@ -961,11 +961,12 @@ void go_green(void) {
     if (!race_session_is_race()) return;
     g_lap_start = g_clock;
     g_s1_seen = 0;
-    sound_commentary("GreenFlag", 0, 0, 0);
-    /* "Green Flag!" for a rolling start only (a standing start's green is the lights going out, spec_seances 3.2); the
-       skip's prompt taken off (phase 3). */
+    /* "Green Flag!" and the spotter's GreenFlag for a rolling start only: a standing start's green is the lights going
+       out, which neither says nor asks anything, whatever the view (spec_seances 3.2, spec_son 20.2); the skip's
+       prompt taken off (phase 3). */
     if (g_start_mode == START_ROLLING || g_start_mode == START_FAST_ROLLING) {
         hud_message_remove(lang_tr("Press SPACE To Skip Formation Lap"));
+        sound_commentary("GreenFlag", 0, 0, 0);
         say(lang_tr("Green Flag!"));
     }
     /* False start, judged at the green on standing starts (spec_penalites 4): in its slot when stopped (0.5 m/s),

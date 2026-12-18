@@ -82,3 +82,11 @@ static inline void write_be32(uint8_t *p, uint32_t v) {
     p[2] = (uint8_t)(v >> 8);
     p[3] = (uint8_t)v;
 }
+
+/* 1 when the n bytes at p are all zero (a key, a tag or a secret never set); every byte is read, whatever it finds */
+static inline int bytes_all_zero(const uint8_t *p, size_t n) {
+    size_t k;
+    int any = 0;
+    for (k = 0; k < n; k++) any |= p[k];
+    return !any;
+}

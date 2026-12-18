@@ -11,6 +11,8 @@
 #include "glview.h"
 #include "gmt.h"
 #include "image.h"
+#include "modfs.h"
+#include "net.h"
 #include "plat.h"
 #include "png.h"
 #include "port.h"
@@ -32,8 +34,6 @@
 
 #include "crew_internal.h"
 
-static int set_load(const char *dir, const char *set);
-
 /* ---- the set's text (crew.ini) ---- */
 
 static int anchor_of(const char *v) {
@@ -49,7 +49,7 @@ static int kind_of(const char *v) {
     return strncasecmp(v, "Open", 4) == 0 ? CAR_OPEN : strncasecmp(v, "Closed", 6) == 0 ? CAR_CLOSED : strncasecmp(v, "Stock", 5) == 0 ? CAR_STOCK : -1;
 }
 
-static const char *kind_words(int kind) {
+const char *crew_kind_words(int kind) {
     return kind == CAR_OPEN ? "open wheels" : kind == CAR_CLOSED ? "closed wheels" : kind == CAR_STOCK ? "stock cars" : "any car";
 }
 
@@ -62,7 +62,8 @@ static int wheel_of(const char *v) {
     return -1;
 }
 
-static int clip_index(const char *name) {
+/* A clip of the set by its name, -1 none. */
+int clip_index(const char *name) {
     int i;
     for (i = 0; i < g_set.nclips; i++) {
         if (strcmp(g_set.clips[i].name, name) == 0) return i;
@@ -118,14 +119,17 @@ static int clip_at(const Role *ro, const char *key, const char *v, int *clip, fl
     return *clip >= 0;
 }
 
-/* A wheel object's name: o or n (old, new), then FL FR RL RR. */
-static int obj_of(const char *v) {
+/* A wheel object's name (Carry=, RepairPlace=): o or n (old, new), then FL FR RL RR; its index in OBJS' order, -1
+   none. */
+int crew_obj_of(const char *v) {
     int w;
     if ((v[0] != 'o' && v[0] != 'n') || (w = wheel_of(v + 1)) < 0) return -1;
     return w + (v[0] == 'n' ? 4 : 0);
 }
 
-/* Carry=obj,clipA@tA,clipB@tB / Appear=obj,clip@t */
+/* Carry=obj,clipA@tA,clipB@tB (appear 0), Unused=obj,clipA@tA,clipB@tB (appear 2: the same span for a new wheel whose
+   tyre is not changed), Appear=obj,clip@t (appear 1, read and no longer used). Unused= lines were kept as Appear= ones
+   until 17 December 2026, so that a new wheel not put on vanished from its man's hands. */
 static void carry_read(Role *ro, const char *key, const char *val, int appear) {
     char buf[256], *f[3] = {0, 0, 0}, *p;
     int k = 0;
@@ -137,17 +141,19 @@ static void carry_read(Role *ro, const char *key, const char *val, int appear) {
         p = strchr(p, ',');
         if (p) *p++ = 0;
     }
-    if (!f[0] || !f[1] || (d.obj = obj_of(str_trim(f[0]))) < 0 || !clip_at(ro, key, f[1], &d.ca, &d.ta)) {
+    if (!f[0] || !f[1] || (d.obj = crew_obj_of(str_trim(f[0]))) < 0 || !clip_at(ro, key, f[1], &d.ca, &d.ta)) {
         crew_say("pitcrew: set %s: role %s: %s=%s not read", g_set.name, ro->name, key, val);
         return;
     }
-    if (appear) {
+    if (appear == 1) {
         if (ro->nappear < 4) ro->appear[ro->nappear++] = d;
         return;
     }
     if (!f[2] || !clip_at(ro, key, f[2], &d.cb, &d.tb)) return;
     d.unused = appear == 2;
     if (ro->ncarry < CARRY_MAX) ro->carry[ro->ncarry++] = d;
+    else crew_say("pitcrew: set %s: role %s: %s=%s not read (more than %d Carry= and Unused= lines)", g_set.name, ro->name,
+                  key, val, CARRY_MAX);
 }
 
 static int read_vec3(const char *v, float out[3]) {
@@ -248,6 +254,14 @@ static void livery_line(const char *val) {
     }
 }
 
+/* [Set] Version=: the set's version as written, its printable ASCII only (a line of the journal), cut to its room. */
+static void version_line(const char *val) {
+    size_t n = 0;
+    for (; *val && n + 1 < sizeof(g_set.version); val++)
+        if (*val >= 0x20 && *val < 0x7f) g_set.version[n++] = *val;
+    g_set.version[n] = 0;
+}
+
 /* [Set] Screen=<middle x,y,z>,<normal x,y,z>,<width>,<length>[,<bulge>] (the GT set's windscreen man, crew_jobs.c). */
 static void screen_line(const char *val) {
     float *s = g_set.screen;
@@ -341,6 +355,7 @@ static int job_key(Role *ro, const char *key, const char *val) {
     else if (strcasecmp(key, "Clear") == 0) ro->clear = atoi(val) != 0;
     else if (strcasecmp(key, "HomeEarly") == 0) ro->home_early = atoi(val) != 0;
     else if (strcasecmp(key, "OutAtTurn") == 0) ro->out_turn = atoi(val) != 0;
+    else if (strcasecmp(key, "RepairOutAtTurn") == 0) ro->repair_out_turn = atoi(val) != 0;
     else if (strcasecmp(key, "JackCross") == 0) ro->jack_cross = jack_cross_bits(val);
     else if (strcasecmp(key, "Ahead") == 0) ahead_key(ro, val);
     else if (strcasecmp(key, "TurnAheadMax") == 0) sscanf(val, "%f,%f", &ro->turn_ahead[0], &ro->turn_ahead[1]);
@@ -360,7 +375,7 @@ static void role_init(Role *ro) {
     ro->wheel = ro->wheel2 = -1;
     ro->anchor = ro->anchor2 = A_NONE;
     ro->hips = -1;
-    ro->wheel_node = ro->partner = -1;
+    ro->wheel_node = ro->wheel_node2 = ro->partner = -1;
     ro->tool_node = ro->tool_tip = -1;
     ro->release_at = ro->unplug_at = -1.0f;
     ro->lance_node = -1;
@@ -416,6 +431,7 @@ static int read_ini(const char *path, int pass, char *model, size_t model_cap) {
         val = str_trim(eq + 1);
         if (section == 1) {
             if (strcasecmp(key, "Name") == 0) str_copy(g_set.name, sizeof(g_set.name), val);
+            else if (strcasecmp(key, "Version") == 0) version_line(val);
             else if (strcasecmp(key, "Model") == 0) str_copy(model_hi, sizeof(model_hi), val);
             else if (strcasecmp(key, "ModelLow") == 0) str_copy(model_lo, sizeof(model_lo), val);
             else if (strcasecmp(key, "Garage") == 0) g_set.garage_right = strcasecmp(val, "Left") != 0;
@@ -423,13 +439,21 @@ static int read_ini(const char *path, int pass, char *model, size_t model_cap) {
             else if (strcasecmp(key, "Filler") == 0) g_set.has_filler = read_vec3(val, g_set.filler);
             else if (strcasecmp(key, "Kind") == 0) g_set.kind = kind_of(val);
             else if (strcasecmp(key, "TyresAfterFuel") == 0) g_set.tyres_after_fuel = atoi(val) != 0;
+            else if (strcasecmp(key, "Complete") == 0 && pass == 0) crew_complete_line(val);
+            else if (strcasecmp(key, "LentPlace") == 0 && pass == 0) crew_lent_place_line(val);
+            else if (strcasecmp(key, "RepairPlace") == 0 && pass == 0) crew_repair_place_line(val);
             else if (strcasecmp(key, "Pace") == 0) g_set.pace = (float)atof(val);
+            else if (strcasecmp(key, "StopLength") == 0) g_set.stop_gestures = strcasecmp(val, "Gestures") == 0;
             else if (strcasecmp(key, "Screen") == 0) screen_line(val);
             else if (strcasecmp(key, "Back") == 0) g_set.has_back = sscanf(val, "%f", &g_set.back) == 1;
             else if (strcasecmp(key, "FrontRoom") == 0) g_set.front_room = (float)atof(val);
             else if (strcasecmp(key, "Jack") == 0) g_set.has_jack = read_vec3(val, g_set.jack);
             else if (strcasecmp(key, "PieceFront") == 0) g_set.has_piece[0] = read_vec3(val, g_set.piece_c[0]);
             else if (strcasecmp(key, "PieceRear") == 0) g_set.has_piece[1] = read_vec3(val, g_set.piece_c[1]);
+            else if (strcasecmp(key, "DentsFront") == 0) g_set.has_dents[0] = read_vec3(val, g_set.dents_c[0]);
+            else if (strcasecmp(key, "DentsRear") == 0) g_set.has_dents[1] = read_vec3(val, g_set.dents_c[1]);
+            else if (strcasecmp(key, "FistL") == 0) g_set.has_fist |= read_vec3(val, g_set.fist[0]);
+            else if (strcasecmp(key, "FistR") == 0) g_set.has_fist |= read_vec3(val, g_set.fist[1]) << 1;
             else if (strcasecmp(key, "Tyre") == 0) g_set.has_tyre = sscanf(val, "%f , %f", &g_set.tyre[0], &g_set.tyre[1]) == 2 && g_set.tyre[0] > 0;
             else if (strcasecmp(key, "ArmL") == 0 || strcasecmp(key, "ArmR") == 0) {
                 three_names(val, g_set.arm_names[toupper((unsigned char)key[3]) == 'R']);
@@ -455,8 +479,8 @@ static int read_ini(const char *path, int pass, char *model, size_t model_cap) {
                 team_line(val, TEAM_TOOL);
             }
         } else if (section == 2 && pass == 0) {
-            if (strcasecmp(key, "WheelNode") == 0 || strcasecmp(key, "Tool") == 0 || strcasecmp(key, "Hose") == 0 ||
-                strcasecmp(key, "PieceNode") == 0 || strcasecmp(key, "Glass") == 0)
+            if (strcasecmp(key, "WheelNode") == 0 || strcasecmp(key, "WheelNode2") == 0 || strcasecmp(key, "Tool") == 0 ||
+                strcasecmp(key, "Hose") == 0 || strcasecmp(key, "PieceNode") == 0 || strcasecmp(key, "Glass") == 0)
                 extra_names(val);
         } else if (section == 2 && pass == 1 && ro) {
             int s;
@@ -482,6 +506,8 @@ static int read_ini(const char *path, int pass, char *model, size_t model_cap) {
             } else if (strcasecmp(key, "Anchor") == 0) ro->anchor = anchor_of(val);
             else if (strcasecmp(key, "Anchor2") == 0) ro->anchor2 = anchor_of(val);
             else if (strcasecmp(key, "Partner") == 0) str_copy(ro->partner_name, sizeof(ro->partner_name), val);
+            else if (strcasecmp(key, "HoldL") == 0 || strcasecmp(key, "HoldR") == 0)
+                hold_line(ro, toupper((unsigned char)key[4]) == 'R', val);
             else if (strcasecmp(key, "Carry") == 0) carry_read(ro, key, val, 0);
             else if (strcasecmp(key, "Appear") == 0) carry_read(ro, key, val, 1);
             else if (strcasecmp(key, "Unused") == 0) carry_read(ro, key, val, 2);
@@ -491,6 +517,7 @@ static int read_ini(const char *path, int pass, char *model, size_t model_cap) {
             else if (strcasecmp(key, "Props") == 0) str_copy(ro->props, sizeof(ro->props), val);
             else if (strcasecmp(key, "PropsSteps") == 0) ro->prop_steps = steps_of(val);
             else if (strcasecmp(key, "WheelNode") == 0) str_copy(ro->wheel_name, sizeof(ro->wheel_name), val);
+            else if (strcasecmp(key, "WheelNode2") == 0) str_copy(ro->wheel2_name, sizeof(ro->wheel2_name), val);
             else if (strcasecmp(key, "ReleaseAt") == 0) ro->release_at = (float)atof(val);
             else if (strcasecmp(key, "UnplugAt") == 0) ro->unplug_at = (float)atof(val);
             else if (strcasecmp(key, "Tool") == 0 || strcasecmp(key, "Hose") == 0) {
@@ -729,7 +756,7 @@ void material_make(Mat *m, const char *name, const char *map) {
     }
     g->level = shader_level_pick(g);
     g->base = g->levels[g->level].first;
-    shader_resolve(g, &m->r);
+    shader_resolve(g, SHADER_MODEL, &m->r);
     free(g);
 }
 
@@ -973,7 +1000,7 @@ void role_primitive(const cgltf_data *d, const cgltf_node *nd, const cgltf_primi
 }
 
 /* The current set's content given back (its GPU buffers and maps too), the set emptied. */
-static void free_set(void) {
+void free_set(void) {
     int i;
     team_free_set();
     for (i = 0; i < g_set.nclips; i++) {
@@ -999,24 +1026,41 @@ static void free_set(void) {
     }
     free(g_set.mats);
     if (g_set.blob) glview_free_tex(g_set.blob);
-    for (i = 0; i < g_set.nroles; i++) free(g_set.role[i].rig);
+    for (i = 0; i < g_set.nroles; i++) {
+        free(g_set.role[i].rig);
+        hold_free(&g_set.role[i]);
+    }
     free(g_set.tools);
     memset(&g_set, 0, sizeof(g_set));
 }
 
-/* Every instance given back (its palettes, its processor's buffers). */
+/* An instance's own memory given back (its palettes, its processor's buffers, its trolley, its tools). */
+static void inst_free(Inst *in) {
+    int k, c;
+    for (k = 0; k < ROLES_MAX; k++) {
+        free(in->man[k].pal);
+        rope_free(&in->man[k]);
+        for (c = 0; c < MAN_CHUNKS; c++) gfx_buf_free(&in->man[k].dvbo[c]);
+    }
+    free(in->trolley);
+    free(in->tool_now);
+}
+
+/* Every instance given back, and its mate (crew.c crew_set). */
 static void free_insts(void) {
-    int i, k, c;
+    int i;
     for (i = 0; i < g_ninst; i++) {
-        for (k = 0; k < ROLES_MAX; k++) {
-            free(g_inst[i].man[k].pal);
-            rope_free(&g_inst[i].man[k]);
-            for (c = 0; c < MAN_CHUNKS; c++) gfx_buf_free(&g_inst[i].man[k].dvbo[c]);
+        Inst *in = g_inst[i];
+        if (!in) continue;
+        if (in->mate) {
+            inst_free(in->mate);
+            free(in->mate);
         }
-        free(g_inst[i].trolley);
-        free(g_inst[i].tool_now);
+        inst_free(in);
+        free(in);
     }
     free(g_inst);
+    inst_moved_free();
     g_inst = 0;
     g_ninst = 0;
 }
@@ -1042,16 +1086,14 @@ int crew_active(void) {
     return g_nsets > 0 && g_crew_sets[0].loaded;
 }
 
-/* The set for a car's kind (1 open, 0 closed, 2 a stock car, -1 unknown): the first by name of that kind, else the first
-   by name (the rule of find_set); a stock car without a stock-car set installed: the closed-wheel set (a stock car is a
-   closed car). */
-int set_for(int kind) {
-    int k;
-    for (k = 0; kind >= 0 && k < g_nsets; k++) {
-        if (g_crew_sets[k].loaded && g_crew_sets[k].kind == kind) return k;
-    }
-    if (kind == CAR_STOCK) return set_for(CAR_CLOSED);
-    return 0;
+int crew_drawn_level(void) {
+    int level = (int)port_value(PORT_ANIMATED_PIT_CREW);
+    if (net_active() && net_crews_forced()) return 2;
+    return level < 0 ? 0 : level > 2 ? 2 : level;
+}
+
+int crew_drawn(void) {
+    return crew_active() && crew_drawn_level() >= 1;
 }
 
 const char *crew_set_name(int kind) {
@@ -1172,6 +1214,12 @@ int node_named(const cgltf_data *d, const char *name) {
     return -1;
 }
 
+/* The node that carries the set's wheel w (0..3) in a man's hands: his second wheel's own (WheelNode2: a two-wheel man
+   who carries both at once, one in each hand), else his WheelNode. */
+int role_wheel_node(const Role *ro, int w) {
+    return ro->wheel_node2 >= 0 && w == ro->wheel2 ? ro->wheel_node2 : ro->wheel_node;
+}
+
 /* The chain of nodes from tip down its children to fixed (fixed's parents up to tip), at most cap of them, into out
    from the tip: their count, -1 when fixed does not hang from tip. */
 static int node_chain(const cgltf_data *d, const char *tip_name, const char *fixed_name, int *out, int cap) {
@@ -1289,8 +1337,8 @@ static void tool_contacts(void) {
                 for (q = 0; q < ro->ncarry; q++) {
                     const CarryDef *d = &ro->carry[q];
                     float M[16];
-                    if (d->obj != w + 4 || d->unused || ro->wheel_node < 0) continue;
-                    node_world(d->cb, d->tb, ro->wheel_node, M);
+                    if (d->obj != w + 4 || d->unused || role_wheel_node(ro, w) < 0) continue;
+                    node_world(d->cb, d->tb, role_wheel_node(ro, w), M);
                     if (v3_dist(M + 12, g_set.hub[w]) > 0.15f) continue;
                     for (k = 0; k < 3; k++) {
                         R[k] = M[k];
@@ -1358,35 +1406,41 @@ static void post_reach(void) {
 /* At the track's load: the first set by name (a car of unknown kind), then the first of each car kind (an open-wheeler's,
    a closed car's, a stock car's: find_set's rule), each loaded once, whatever cars the session has: an instance takes its
    car's kind's set at its call (set_for), with nothing to load during the session (the simulation reads their clip
-   lengths, crew_min_stop). The same folder is loaded once. */
+   lengths, crew_min_stop). The same folder is loaded once. Loaded whatever ~Animated Pit Crew: their gestures give the
+   stops their length, drawn or not (crew_drawn_level). */
 int crew_load(int start_box) {
-    static const int k_kinds[SETS_MAX] = {-1, CAR_OPEN, CAR_CLOSED, CAR_STOCK};
+    static const int k_kinds[] = {-1, CAR_OPEN, CAR_CLOSED, CAR_STOCK};
     char dir[PATH_CAP], set[64];
-    int mode = (int)port_value(PORT_ANIMATED_PIT_CREW), k, j, dup;
+    int k, j, dup;
     team_free();
     free_sets();
-    if (mode < 1) return 0;
     if (!start_box) {
         crew_say("pitcrew: animated crew: none, the game's crew is not made (Pitcrew Detail under 2 or STARTBOX.GMT missing)");
         return 0;
     }
-    for (k = 0; k < SETS_MAX && g_nsets < SETS_MAX; k++) {
+    for (k = 0; k < (int)(sizeof(k_kinds) / sizeof(k_kinds[0])) && g_nsets < SETS_MAX; k++) {
         if (!find_set(dir, sizeof(dir), set, sizeof(set), k_kinds[k])) {
-            if (k == 0) crew_say("pitcrew: animated crew: no set (folder \"%s\"): the game's crew", plat_pit_crew_dir());
-            if (k == 0) return 0;
+            if (k == 0) break;
             continue;
         }
         for (j = 0, dup = 0; j < g_nsets; j++) dup |= strcasecmp(g_crew_sets[j].dir, dir) == 0;
         if (dup) continue;
         g_cur = &g_crew_sets[g_nsets];
-        if (set_load(dir, set)) g_nsets++;
+        if (set_load(dir, set, 0)) g_nsets++;
     }
+    /* the sets of Mods/PitCrew (crew_mods.c), after the pack's */
+    crew_mods_load();
     g_cur = &g_crew_sets[0];
+    if (!g_nsets || !g_crew_sets[0].loaded) {
+        crew_say("pitcrew: animated crew: no set (folder \"%s\", Mods/" MODFS_PIT_CREW "): the game's crew", plat_pit_crew_dir());
+        free_sets();
+        return 0;
+    }
     if (g_nsets > 1) {
         char line[200] = "";
         for (j = 0; j < g_nsets; j++) {
             size_t n = strlen(line);
-            snprintf(line + n, sizeof(line) - n, "%s%s (%s)", j ? ", " : "", g_crew_sets[j].name, kind_words(g_crew_sets[j].kind));
+            snprintf(line + n, sizeof(line) - n, "%s%s (%s)", j ? ", " : "", g_crew_sets[j].name, crew_kind_words(g_crew_sets[j].kind));
         }
         crew_say("pitcrew: animated crew: %d sets loaded, each car's crew by its kind: %s", g_nsets, line);
     }
@@ -1597,6 +1651,10 @@ static void set_roles(cgltf_data *d, const char *set) {
             }
             if (ro->wheel_node < 0) crew_say("pitcrew: set %s: role %s: no node %s in the model", set, ro->name, ro->wheel_name);
         }
+        if (ro->wheel2_name[0]) {
+            ro->wheel_node2 = node_named(d, ro->wheel2_name);
+            if (ro->wheel_node2 < 0) crew_say("pitcrew: set %s: role %s: no node %s in the model", set, ro->name, ro->wheel2_name);
+        }
         if (ro->ncarry && ro->wheel_node < 0) {
             crew_say("pitcrew: set %s: role %s: Carry without a WheelNode: left out", set, ro->name);
             ro->ncarry = ro->nappear = 0;
@@ -1605,6 +1663,7 @@ static void set_roles(cgltf_data *d, const char *set) {
         for (i = 0; i < d->nodes_count; i++) {
             if (d->nodes[i].name && strcmp(d->nodes[i].name, g_set.hips_name[0] ? g_set.hips_name : "body_hips") == 0) ro->hips = (int)i;
         }
+        hold_nodes(d, ro, set);
         ro->lance_node = ro->lance_name[0] ? node_named(d, ro->lance_name) : -1;
         if (ro->nrope < 0) ro->nrope = node_chain(d, ro->rope_names[0], ro->rope_names[1], ro->rope, ROPE_NODES);
         if (ro->nrope < 0 || (ro->lance_name[0] && ro->lance_node < 0)) {
@@ -1670,8 +1729,9 @@ static void set_roles(cgltf_data *d, const char *set) {
     }
 }
 
-/* One set into the current slot (g_cur, emptied). */
-static int set_load(const char *dir, const char *set) {
+/* One set into the current slot (g_cur, emptied): of the port's pack (mod 0), or of Mods/PitCrew (mod: 1 + its kind
+   folder, whose kind it takes without a [Set] Kind of its own; crew_mods.c). */
+int set_load(const char *dir, const char *set, int mod) {
     char ini[PATH_CAP + 16], model[96] = "", path[PATH_CAP + 128];
     uint8_t *data = 0;
     size_t size = 0;
@@ -1689,12 +1749,14 @@ static int set_load(const char *dir, const char *set) {
     if (!find_ci(dir, "crew.ini", ini, sizeof(ini))) snprintf(ini, sizeof(ini), "%s/crew.ini", dir);
     g_set.garage_right = 1;
     g_set.kind = -1;
+    g_set.mod = mod;
     g_nwheel_names = 0;
     if (!read_ini(ini, 0, model, sizeof(model)) || !model[0]) {
         crew_say("pitcrew: set %s: crew.ini names no Model", set);
         free_set();
         return 0;
     }
+    if (mod && g_set.kind < 0) g_set.kind = crew_mod_kind(mod);
     if (!find_ci(dir, model, path, sizeof(path))) snprintf(path, sizeof(path), "%s/%s", dir, model);
     if (!read_file(path, &data, &size) || !data) {
         crew_say("pitcrew: set %s: %s cannot be read", set, path);
@@ -1747,6 +1809,8 @@ static int set_load(const char *dir, const char *set) {
     }
     /* ---- roles ---- */
     read_ini(ini, 1, model, sizeof(model));
+    crew_complete_roles();
+    crew_repair_places();
     set_roles(d, set);
     /* ~Pit Crew Team Colours: the motif on the materials crew.ini names */
     team_build(d);
@@ -1770,7 +1834,7 @@ static int set_load(const char *dir, const char *set) {
         for (r = 0; r < g_set.nroles; r++) tris += g_set.tris_role[r];
         crew_say("pitcrew: animated crew: set %s (%s, %s, for %s): %d roles, %d bones, %d clips, %d chunks, %d triangles for the whole crew, "
             "%s skinning, ~Animated Pit Crew %d, %u ms (its maps %u ms), the heap %+ld KiB",
-            g_set.name, model, g_set.garage_right ? "garage right" : "garage left", kind_words(g_set.kind), g_set.nroles, bones, g_set.nclips,
+            g_set.name, model, g_set.garage_right ? "garage right" : "garage left", crew_kind_words(g_set.kind), g_set.nroles, bones, g_set.nclips,
             g_set.nchunks, tris,
             g_set.cpu ? "processor" : "GPU", mode, (unsigned)((prof_now() - t_start) / 1000u),
             (unsigned)(g_maps_us / 1000u), ((long)plat_heap_used() - (long)heap0) / 1024);

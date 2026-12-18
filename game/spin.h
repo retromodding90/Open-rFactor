@@ -8,6 +8,8 @@
 #include <stdint.h>
 
 #include "deform.h"
+#include "mas.h"
+#include "wiperarm.h"
 #include "wiperfile.h"
 
 typedef struct SpinUpgradePick {
@@ -74,10 +76,15 @@ typedef struct SpinRainSurvey {
 } SpinRainSurvey;
 void spin_rain_survey(int on);
 int spin_rain_report(void (*log)(const char *line), const char *car, SpinRainSurvey *out);
-/* Port tool, test word "partsurvey" (apps_part_survey): what became of a car's meshes in the showroom, spin_parts_begin
-   before its load (spin_sync), spin_parts_end after it: a line of counts and a line for each cause met, with its
-   meshes. The causes of a mesh: */
+/* Port tools, test words "partsurvey" (apps_part_survey) and "carsurvey" (apps_car_survey): what became of a car's
+   meshes in the showroom or in its race model, spin_parts_begin before its load (spin_sync, spin_load_body),
+   spin_parts_end after it, the model loaded current (spin_use_body): a line of counts and a line for each cause met,
+   with its meshes; with every, a line for each instance and each MeshFile request too. The causes of a mesh: */
 typedef struct SpinPartSurvey {
+    int loads;      /* the models loaded since spin_parts_begin (0: its model was loaded already, nothing noted) */
+    int no_mesh;    /* lines holding "MeshFile=" that load no mesh by the game's key rule (a token made another key) */
+    int off_line;   /* meshes read without being drawn by the Render= or Visible= of their own line */
+    int off_inst;   /* meshes read without being drawn by their instance's Render= */
     int meshes;     /* the GEN's MeshFile lines the showroom draws (not those it reads without drawing: Render=False...) */
     int parts;      /* their parts */
     int drawn;      /* the parts the showroom draws, its distance 5 m */
@@ -95,12 +102,14 @@ typedef struct SpinPartSurvey {
     int bare;       /* blended without a texture */
     int lod_none;   /* outside their LOD range at 5 m and no other level of their instance drawn there */
     int lod_other;  /* outside it, another level of their instance drawn there (the game's LOD, not a loss) */
+    int lod_never;  /* LODOut not past LODIn: the game's LOD draws them at no distance (a mod's meshes for a plugin) */
+    int cmp_other;  /* ~Compound Tyre Meshes (port.h): the tyres of the compounds not mounted (the first one is) */
     /* the textures: */
     int tex_kept;   /* read from the window's own file though the pack's MAS of another folder, last in the window,
                        holds their <name>.DDS (spin_textures.c texture_files; the game's order would take that .DDS) */
     int tex_cube;   /* of those, the cube of a cube stage (that 2D .DDS was the game's filled cube: magenta in a DXT3 or DXT5) */
 } SpinPartSurvey;
-void spin_parts_begin(void);
+void spin_parts_begin(int every);
 void spin_parts_end(void (*log)(const char *line), const char *car, SpinPartSurvey *out);
 /* The player's race model of this VEH (its Graphics GEN), loaded in place of the showroom's before the physics reads
    the wheels from it: the car's LFTIRE..RRTIRE instances (spec_modeles_voiture 3.6), which a spinner GEN may not have
@@ -157,6 +166,9 @@ typedef struct SpinWheels {
        with ~Tread Per Wheel (port.h). */
     float spin[4];
     int spin_set, spin_gate, tread[4];
+    /* ~Compound Tyre Meshes (port.h): the compound mounted on each wheel, its rank in the car's TBC (0 the first: a car
+       drawn without its wheels' state). */
+    int compound[4];
     /* The port's animated pit crew (crew.h crew_wheel_carry): a wheel off its hub (carry_hide: its own place not drawn) and
        up to two places it is drawn at instead, each a placement (column-major) of the wheel's car-space vertices in the
        world, at rest (no steering, roll or travel): they do not follow the car once it leaves. Zero: the wheels as the
@@ -531,6 +543,11 @@ void spin_car_dent(int car, const DeformOp *op);
    back): sum[e][0..2] their places weighted by their depths, sum[e][3] their depths (m). Their number; nothing is
    written. */
 int spin_body_dents(int body, int car, float z_split, float sum[2][4]);
+/* The animated pit crew (a port feature): the distance from p (model frame of body `body`) to the nearest point of
+   the car of draw id `car` as it is drawn outside (its soft panels and dents as they are, its pieces `gone`
+   (PHYS_GONE_* bits) left out; never a wheel), that point in q and its face's normal out of the body in n; reach
+   (q and n unwritten) when none is nearer. */
+float spin_body_near(int body, int car, unsigned gone, const float p[3], float reach, float q[3], float n[3]);
 void spin_car_dent_time(int car, float t);
 void spin_car_dent_clear(int car);
 /* Port tool (log): the vertices of the car's drawn body away from their rest places (0 at rest). */
@@ -590,19 +607,22 @@ typedef struct SpinPick {
 } SpinPick;
 /* What the tool draws over the player's car: the selection (lit, orange) and the piece under the pointer (glow, white),
    each of a kind (1 an instance by its number, 2 a mesh by its load's rank, 3 the file's blade by its number; 0 none);
-   the faces chosen (of `mesh`, sorted), the face under the pointer; each blade's wiped surface on its glass (nsector
-   triangles of 9 floats, car space), the blade being set's pivot and axis. */
+   the face under the pointer; each blade's marks, those of the blade being set with its pivots, its axis and, of a
+   jointed one, its pieces by their role (the first arm green, the second violet, the carried piece orange) and its
+   holds. */
+typedef struct SpinBladeMark {
+    float pivot[3], axis[3];
+    const float *sector; /* its wiped surface on its glass: nsector triangles of 9 floats, car space */
+    int nsector;
+    int jointed, two;    /* a jointed blade; with a second arm */
+    float pivot2[3], hold[2][3];
+} SpinBladeMark;
 typedef struct SpinWiperMarks {
     int lit_kind, lit_id, glow_kind, glow_id;
-    char mesh[64];
-    const uint32_t *face;
-    int nfaces;
     int hover;
     float hover_tri[3][3];
     int blades, active;
-    float pivot[WIPER_BLADES][3], axis[WIPER_BLADES][3];
-    const float *sector[WIPER_BLADES];
-    int nsector[WIPER_BLADES];
+    const SpinBladeMark *blade; /* the caller's, kept while the marks are drawn */
     /* the Glass step (glass 1; 2 the one under the pointer only): the rows of the last spin_wipers_glass_parts, each
        given the rain (glass_on 1) or not, the one under the pointer (glass_hot, -1 none) */
     int glass, nglass, glass_hot;
@@ -634,6 +654,12 @@ const char *spin_wipers_veh(void);
 const char *spin_wipers_root(void);
 /* The meshes kept for the export. */
 int spin_wipers_meshes(const SpinWiperMesh **out);
+/* The folders the game searches for the files of a GEN (its text) drawn for the vehicle veh: the GEN's SearchPath lines
+   read as the car's load reads them (open_window, its archives left out), into s (the caller's to mas_search_free).
+   vdir: the VehiclesDir (full path) of the series that has the vehicle, 0 the series in use's. A folder the game does
+   not have is looked for under `more` (the files an export is about to add). A folder named by a token of the car's
+   upgrades is left out: the player's levels change it. */
+void spin_gen_folders(const char *veh, const char *vdir, const char *gen, const char *more, MasSearch *s);
 /* 1 when the car's own files turn the game's wipers (its wiper file left out). */
 int spin_wipers_game_own(void);
 /* The port's blades deduced from the player model's windscreen (~Rain Wipers) as shader blades: their count. */
@@ -642,6 +668,8 @@ int spin_wipers_deduced(WiperBlade *out, int cap);
    turned piece wipes): its way from the pivot at its angle 0 (unit, across the axis) and the line's distance from the
    pivot (m, along axis x way; rainfx.h RainWiper off); 0 none (a drawn blade, a blade not applied, no vertex). */
 int spin_wipers_line(int k, float rest[3], float *off);
+/* The wiper file's jointed blade k as the port moves it (wiperarm.h), in *a; 0 a blade in one block, or not applied. */
+int spin_wipers_arms(int k, WiperArms *a);
 /* The wiper file's blade k as the player's model turns it now: its pivot, axis and angle (rad); 0 none (a drawn blade,
    a blade not applied). */
 int spin_wipers_now(int k, float pivot[3], float axis[3], float *cur);
@@ -683,9 +711,29 @@ void spin_wipers_live(const WiperFile *f);
    mode at their distance; 1 found. through_outside: the pieces of the blades that are not the cockpit's let the ray
    through (a piece of the cockpit's own model chosen where an outside blade is drawn over its copy). */
 int spin_wipers_pick(const float o[3], const float d[3], int through_outside, SpinPick *out);
-/* The faces of the picked face's mesh joined to it by their corners (the piece it belongs to), sorted; their count. */
-int spin_wipers_piece(const SpinPick *seed, uint32_t *face, int cap);
-/* Every face of the mesh mesh_no (its load's rank) not detached into a blade, sorted; their count (at most cap). */
+/* The faces of the picked face's mesh joined to it by their corners (the piece it belongs to), sorted; their count, and
+   the piece's size (its box's diagonal, m) in *size. Of a blade's face: those of the blade. */
+int spin_wipers_piece(const SpinPick *seed, uint32_t *face, int cap, float *size);
+/* A piece of the player's model: faces of one mesh joined one to the next by their corners. */
+typedef struct SpinWiperPiece {
+    char mesh[64];
+    int mesh_no;
+    int blade;          /* 1 + the file's blade its faces are detached into, 0 none */
+    int far;            /* of a mesh drawn from afar only */
+    int glass;          /* of the cabin's glass */
+    int n;
+    uint32_t *face;     /* its faces (WIPER_FACE) */
+    float (*corner)[3]; /* their corners, three a face (car space, the model's pose: no Move=, no Turn=) */
+    float lo[3], hi[3]; /* its box */
+} SpinWiperPiece;
+/* The pieces of the model the view draws (inside 1 the cockpit's own model, 0 the rest), of every level of detail, that
+   meet a box (car space) and are no longer than `longest` (m, their box's diagonal), in *out (freed by
+   spin_wipers_pieces_free); their count. Those of the file's blade k with those of none; another blade's left out. */
+int spin_wipers_pieces(int k, int inside, const float lo[3], const float hi[3], float longest, SpinWiperPiece **out);
+void spin_wipers_pieces_free(SpinWiperPiece *p, int n);
+/* The point of the triangle (a, b, c) nearest p. */
+void spin_tri_nearest(const float p[3], const float a[3], const float b[3], const float c[3], float out[3]);
+/* Every face the mesh mesh_no (its load's rank) draws, not detached into a blade, sorted; their count (at most cap). */
 int spin_wipers_mesh_faces(int mesh_no, uint32_t *face, int cap);
 /* The tool's marks drawn over the player's car from now on (0: none). */
 void spin_wipers_marks(const SpinWiperMarks *m);

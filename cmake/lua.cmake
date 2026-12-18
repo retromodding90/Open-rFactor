@@ -1,9 +1,10 @@
 # SPDX-License-Identifier: MPL-2.0
 # Copyright (c) 2026 retromodding90 and the Open-rFactor contributors
-# Lua 5.4 (https://www.lua.org, MIT licence), the menu themes' scripts (game/theme.c, theme_api.c; docs/MODDING_THEMES.md):
-# the official release fetched at a fixed version and checked by its SHA-256 (lua.org's own), shared by the PC's build and
-# the Vita's. Only the core and the five libraries a theme's sandbox opens are built (base, string, table, math, utf8,
-# with lauxlib): no io, os, package (loadlib), debug, coroutine, no lua.c nor luac.c.
+# Lua 5.4 (https://www.lua.org, MIT licence), the menu themes' and the HUD widgets' scripts (game/luabox.c, theme.c,
+# theme_api.c, hudwidgets_lua.c; docs/MODDING_THEMES.md, docs/MODDING_WIDGETS.md): the official release fetched at a
+# fixed version and checked by its SHA-256 (lua.org's own), shared by the PC's build and the Vita's. Only the core and
+# the five libraries their sandbox opens are built (base, string, table, math, utf8, with lauxlib): no io, os, package
+# (loadlib), debug, coroutine, no lua.c nor luac.c.
 #   RFV_LUA_SOURCES   the C files to compile (into a library of the platform's, with its own flags)
 #   RFV_LUA_INCLUDE   the folder of lua.h, lauxlib.h, lualib.h (the common sources that use Lua include it)
 #   RFV_LUA_LICENSE   a file with Lua's licence (licenses/Lua-LICENSE.txt)
@@ -31,4 +32,4 @@ if(_rfv_lua_end GREATER 0)
   string(SUBSTRING "${_rfv_lua_notice}" 0 ${_rfv_lua_end} _rfv_lua_notice)
 endif()
 set(RFV_LUA_LICENSE "${CMAKE_BINARY_DIR}/licenses/Lua-LICENSE.txt")
-file(WRITE "${RFV_LUA_LICENSE}" "Lua 5.4.8 (https://www.lua.org), lua-5.4.8.tar.gz, SHA-256 4f18ddae154e793e46eeab727c59ef1c0c0c2b744e7b94219710d76f530629ae: the menu themes' scripts. MIT licence, as lua.h gives it:\n\n${_rfv_lua_notice}")
+file(WRITE "${RFV_LUA_LICENSE}" "Lua 5.4.8 (https://www.lua.org), lua-5.4.8.tar.gz, SHA-256 4f18ddae154e793e46eeab727c59ef1c0c0c2b744e7b94219710d76f530629ae: the menu themes' and the HUD widgets' scripts. MIT licence, as lua.h gives it:\n\n${_rfv_lua_notice}")

@@ -295,8 +295,9 @@ void rain_expo_prepare(const char *veh_path) {
         pp[p].vcount = part->vcount;
         pp[p].idx = part->indices;
         pp[p].icount = part->icount;
-        pp[p].occluder = part->dst_blend == GFX_ZERO && part->lod_in <= 0.0f;
-        pp[p].glass = part->dst_blend != GFX_ZERO && part->lod_in <= 0.0f;
+        /* (a mesh never drawn, the collision hull, is neither a roof nor a glass) */
+        pp[p].occluder = part->dst_blend == GFX_ZERO && part->lod_in <= 0.0f && part_drawn(part);
+        pp[p].glass = part->dst_blend != GFX_ZERO && part->lod_in <= 0.0f && part_drawn(part);
         pp[p].inside = part->instance >= 0 && part->instance < g_inst_count && (g_inst[part->instance].show & SHOW_COCKPIT);
         pp[p].wheel = part->corner >= 1 && part->corner <= 4;
         /* a lamp's glow (a blended part of an instance the game switches as a light) or a part blended by adding its
@@ -480,6 +481,7 @@ static void rain_roof_over_cockpit(const float eye[3], RoofSky *out) {
         }
         if (!part) break;
         if (part->scene || !part->verts || part->vcount <= 0 || part->icount <= 0 || part->lod_in > 0.0f || part->corner) continue;
+        if (!part_drawn(part)) continue;
         if (part->instance >= 0 && part->instance < g_inst_count && g_inst[part->instance].driver) continue;
         if (mesh_at < 0) {
             mesh_at = p;
@@ -552,7 +554,8 @@ static void rain_roof_over_cockpit(const float eye[3], RoofSky *out) {
 int glass_auto(const SpinPart *part, float mid) {
     float y = 0.0f;
     int v;
-    if (part->dst_blend == GFX_ZERO || part->lod_in > 0.0f || part->corner || part->vcount <= 0) return 0;
+    if (part->dst_blend == GFX_ZERO || part->lod_in > 0.0f || !part_drawn(part) || part->corner || part->vcount <= 0)
+        return 0;
     if (part->instance >= 0 && part->instance < g_inst_count &&
         (strncasecmp(g_inst[part->instance].name, "WIPER", 5) == 0 || g_inst[part->instance].light != LIGHT_NONE))
         return 0;
@@ -564,7 +567,7 @@ int glass_auto(const SpinPart *part, float mid) {
    level of detail, not a wheel's nor a blade's (a wiper's instance, a piece a wiper file detached). */
 int glass_candidate(const SpinPart *part) {
     if (part->scene || !part->verts || part->vcount <= 0 || part->icount <= 0 || part->dst_blend == GFX_ZERO || part->lod_in > 0.0f || part->corner ||
-        part->wt_blade)
+        part->wt_blade || !part_drawn(part))
         return 0;
     return !(part->instance >= 0 && part->instance < g_inst_count &&
              (strncasecmp(g_inst[part->instance].name, "WIPER", 5) == 0 || wslot_of_name(g_inst[part->instance].name) >= 0));
@@ -623,6 +626,7 @@ static void rain_glass_prepare(const char *veh_path, const char *name, const uin
         g_rsv.roof = 1;
         g_rsv.eye_own = own;
         memcpy(g_rsv.eye, eye, sizeof(eye));
+        v3_copy(in.eye, eye);
     }
     if (n > 0) {
         in.name = name;

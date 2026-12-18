@@ -326,7 +326,7 @@ static struct {
     float L[3];
     float sun[3];  /* the sun's irradiance across its rays at the ground (SUN_I x the air's transmittance) */
     float E[6][3]; /* the clear sky's irradiance on +x, -x, +y, -y, +z, -z (single scattering) */
-    float info[8]; /* the journal's: the ambient's factor, the sun's (G), the cube's walls and floor (G) */
+    float info[8]; /* the journal's: the ambient's factor, the sun's (G), the cube's walls and floor (G); the white */
 } g_dl;
 
 static void dl_integrate(const float L[3]) {
@@ -415,6 +415,17 @@ void sky_dir_light(const float L[3], const float amb[3], const float sun[3], flo
     g_dl.info[4] = light_luminance(cube[3]);
     g_dl.info[5] = c;
     g_dl.info[6] = share;
+    {
+        /* the brightest a white surface this light lights can be (linear light): facing the sun and the brightest of
+           the sky's directions */
+        float white[3];
+        for (k = 0; k < 3; k++) {
+            float top = 0.0f;
+            for (a = 0; a < 6; a++) top = fmaxf(top, cube[a][k]);
+            white[k] = dl_lin(amb[k]) * ka * top + dl_lin(sun[k]) * sunk[k];
+        }
+        g_dl.info[7] = light_luminance(white);
+    }
 }
 
 void sky_dir_light_info(float out[8]) {

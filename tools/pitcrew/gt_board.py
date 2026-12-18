@@ -17,7 +17,7 @@ from gt_common import Story, idle, lane_ahead, lane_back, loop_len, standing
 from mathx import axis_angle, ease, lerp, rot_y, slerp, unit
 from motion import blend_body
 from postures import facing
-from props import grip
+from props import BOARD_POLE, round_grip
 
 # his place beside the car's nose, the garage's side: out of the car's way in (an AI car's nose swings towards the
 # garage as it comes in at an angle: only the board over its way, above its roof) and out (it leaves forwards,
@@ -31,8 +31,11 @@ POST = np.array([-2.62, 0.0, -0.15])
 # the board's middle as he holds it out: over the bonnet's front on his side, in front of the driver's eyes (seen
 # through the top of his windscreen as he comes in and once he stands), its plate's low edge 0.2 m over a GT car's roof
 # (the car comes in under it, also one that slides past its mark), his pole its length from his hands and ahead of the
-# near gun man kneeling at the front wheel
-OVER = np.array([-0.82, 1.70, -0.22])
+# near gun man kneeling at the front wheel; held high at his pole's end (the real board men's: their hands up, the
+# board well over the roof; before (the coordinator's review of 14 December 2026) 0.10 m lower, his hands 0.06 m
+# lower: OUT_HANDS)
+OVER = np.array([-0.82, 1.80, -0.22])
+OUT_HANDS = np.array([-0.10, 1.18, 0.22])   # m: his hands on the pole held out (his own frame: x left, y up, z forward)
 # s: the board out over the car's stop that long at least before the car stands (crew.ini GuideLead: the port starts
 # his guide from the car's way in, crew_steps.c lower_at)
 GUIDE_LEAD = 2.0
@@ -77,6 +80,7 @@ RIGHT_SIDE = ((0.0, -0.55, 0.83), (1.0, 0.0, 0.0))
 LEFT_UP = ((-0.84, 0.53, 0.15), (-0.26, -0.14, -0.96))
 LEFT_OUT = ((-0.70, 0.07, 0.71), (0.25, -0.91, 0.33))
 POLE_SLANT = math.radians(40.0)      # the pole across his palm aslant by this much at most (a fist's own slant)
+POLE_GRIP = 1.1   # his fingers round the pole: closed until each touches it (hands.py)
 
 
 def pole_hold(b, pos, rot, s, y, out=0.0, side=0.0):
@@ -96,7 +100,7 @@ def pole_hold(b, pos, rot, s, y, out=0.0, side=0.0):
     n = np.cross(a, across)
     if float(np.dot(n, turn @ palm)) < 0.0:
         n = -n
-    return hand_holding(pos, rot, grip(rot.T @ f, rot.T @ n, (0.0, y, 0.0)))
+    return hand_holding(pos, rot, round_grip(rot.T @ f, rot.T @ n, (0.0, y, 0.0), BOARD_POLE[3], s))
 
 
 def board_at_side(b, lift=0.0):
@@ -111,7 +115,7 @@ def board_at_side(b, lift=0.0):
 def board_out(b, over, tilt=0.0, flip=False):
     """The board held out over the car's nose: its pole from his hands towards 'over' (the board's middle), its
     face towards the car (the driver: -Z), turned to its back face (flip) for "1 GEAR"."""
-    hands = b.ground + rot_y(b.yaw) @ np.array([-0.10, 1.12, 0.22])
+    hands = b.ground + rot_y(b.yaw) @ OUT_HANDS
     d = unit(over - hands)
     zf = np.array([0.0, 0.0, 1.0 if flip else -1.0])
     zf = unit(zf - d * float(np.dot(zf, d)))
@@ -126,10 +130,10 @@ def hold_board(b, pos, rot, two=True, low=0.0, high=HIGH, spin=0.0, out=0.0, sid
     pole by spin (radians) in them (the pole turned in his fists: his hands keep their hold)."""
     b.props['board'] = (pos, rot @ axis_angle((0, 1, 0), spin))
     b.hand['r'] = pole_hold(b, pos, rot, 'r', low, side=side)
-    b.grip['r'] = 0.85
+    b.grip['r'] = POLE_GRIP
     if two:
         b.hand['l'] = pole_hold(b, pos, rot, 'l', high, out)
-        b.grip['l'] = 0.85
+        b.grip['l'] = POLE_GRIP
     else:
         b.hand['l'] = None
     return b

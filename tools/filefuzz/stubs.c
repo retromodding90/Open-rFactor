@@ -85,9 +85,12 @@ int shader_level_pick(const GmtMaterial *m) {
 uint64_t thread_now_us(void) {
     return (uint64_t)clock() * 1000000u / CLOCKS_PER_SEC;
 }
+/* The choices of large scenes on (PORTING "Large scenes: regions, shared meshes, scaled instances and height grids
+   (port choices)"): the scene's reader then reads their keys (Scale, HeightFile, StreamRegion, DriveRegion) in the
+   fuzzed text. */
 int port_on(PortChoice c) {
-    (void)c;
-    return 0;
+    return c == PORT_INSTANCE_SCALE || c == PORT_SHARED_MESH_FILES || c == PORT_HEIGHT_GRIDS ||
+           c == PORT_STREAM_REGIONS || c == PORT_DRIVE_REGIONS;
 }
 size_t plat_heap_size(void) {
     return 0;

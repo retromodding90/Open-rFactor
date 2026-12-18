@@ -65,6 +65,9 @@
       (buf, kind, bytes, data, dynamic, what)) \
     X(void, buf_free, (unsigned *buf), (buf)) \
     X(const void *, buf_peek, (int kind, unsigned buf), (kind, buf)) \
+    X(const void *, buf_copy, (unsigned buf), (buf)) \
+    X(size_t, buf_copy_bytes, (unsigned buf), (buf)) \
+    X(void, buf_drop_copy, (unsigned buf), (buf)) \
     X(void *, block_new, (size_t bytes), (bytes)) \
     X(void, block_free, (void *block), (block)) \
     X(void, buf_block, (int kind, unsigned buf, const void *block), (kind, buf, block)) \

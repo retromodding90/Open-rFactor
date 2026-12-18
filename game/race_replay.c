@@ -169,6 +169,7 @@ void car_ai_wheels(int i, float steer[4], float roll[4], float offset[4][3]) {
 void car_ai_spin(int i, SpinWheels *w) {
     ReplayView v;
     ai_wheel_spin(i, w->spin, w->tread);
+    ai_wheel_compounds(i, w->compound);
     w->spin_set = 1;
     w->spin_gate = 1;
     if (rp_view(i, &v)) {
@@ -190,8 +191,6 @@ float car_ai_steer_input(int i) {
 int car_ai_parked(int i) {
     return rp_on() ? 0 : ai_in_garage(i);
 }
-static float g_rp_sc_prev[3];
-static double g_rp_sc_t = -1.0;
 int g_session_tod_min;     /* the session's time of day at its start (minutes), for the replay's header */
 static uint8_t g_rp_order[GAME_SLOTS]; /* the standings last written to the replay */
 static int g_rp_order_n = -1;
@@ -213,43 +212,37 @@ static int rp_rec_car(int slot) {
     return slot >= 0 && slot < RP_CARS ? slot + 1 : -1;
 }
 
-/* The safety car's suspension at its last tick, each wheel's hub offset as an AI car's (the recorder's and the
-   multiplayer's samples of slot 104: it is recorded as the others, spec_replay 8.3, spec_safetycar 3.3.2). */
-static void sc_susp(float susp[4]) {
-    float steer[4], roll[4], off[4][3];
-    int k;
-    ai_wheels(-1, steer, roll, off);
-    for (k = 0; k < 4; k++) susp[k] = off[k][1];
+/* The steering lock a sample gives the replay's front wheels (rp_wheels): their angle over the steering input that
+   turned them, when that input is large enough to tell. */
+static void rp_lock(ReplayCar *c, float input, float front_angle) {
+    if (fabsf(input) > 0.05f) c->lock = front_angle / input;
 }
 
-/* The recorder's source (spec_replay 3.1), from the accessors of the physics and the AI. */
+/* The safety car's driving at its last tick, sampled as an AI car's: its wheels' spin, each one's hub offset (its
+   suspension) and its steering command (the recorder's and the multiplayer's samples of slot 104: it is recorded as the
+   others, spec_replay 8.3, spec_safetycar 3.3.2). */
+static void sc_driving(ReplayCar *c) {
+    float steer[4], roll[4], off[4][3];
+    int k;
+    ai_wheel_spin(-1, c->wheel, 0);
+    ai_wheels(-1, steer, roll, off);
+    for (k = 0; k < 4; k++) c->susp[k] = off[k][1];
+    c->steer = ai_steer_input(-1);
+    rp_lock(c, c->steer, steer[0]);
+}
+
+/* The recorder's source (spec_replay 3.1), from the accessors of the physics and the AI: each car's velocity and spin
+   are its own, never taken from two of its poses (a car set elsewhere in one step has neither). */
 int rp_car(int slot, ReplayCar *c) {
     float steer[4], roll[4], off[4][3], p[3], r[9];
     int k;
     slot = rp_rec_car(slot);
     if (slot == RP_SC_SLOT) {
-        /* The safety car while it is shown: its pose, its wheels' turn and steer; its velocity from its last pose. */
-        float rl = 0, st = 0;
-        int body = -1;
-        char dir[8], liv[8];
-        if (!ai_safety_car(c->pos, c->rot, &rl, &st, &body, dir, sizeof(dir), liv, sizeof(liv))) {
-            g_rp_sc_t = -1.0;
-            return 0;
-        }
-        if (g_rp_sc_t >= 0 && g_clock - g_rp_sc_t > 1e-4 && g_clock - g_rp_sc_t < 1.0) {
-            for (k = 0; k < 3; k++) c->vel[k] = (c->pos[k] - g_rp_sc_prev[k]) / (float)(g_clock - g_rp_sc_t);
-        }
-        memcpy(g_rp_sc_prev, c->pos, sizeof(g_rp_sc_prev));
-        g_rp_sc_t = g_clock;
-        /* Its wheels' spin, the AI's own as the game records it (+0x2974 of each wheel; spec_objets_etat 2.2), and its
-           suspension. */
-        ai_wheel_spin(-1, c->wheel, 0);
-        sc_susp(c->susp);
-        c->no_spin = 1;
+        /* The safety car while it is shown. */
+        if (!ai_motion(-1, c->pos, c->rot, c->vel, c->spin)) return 0;
+        sc_driving(c);
         c->headlights = 1;
         c->parts = 0x3FFFFu & ~ai_sc_parts_gone();
-        /* Its steering command is not kept by the AI (only the wheels' angle): 0. */
-        c->steer = 0;
         return 1;
     }
     if (slot == 0) {
@@ -273,22 +266,19 @@ int rp_car(int slot, ReplayCar *c) {
         c->in_pits = g_in_pits;
         /* Present parts (notes A): the wheels still on, the wings and DEBRIS pieces not knocked off (PHYS_GONE_* bits). */
         c->parts = 0x3FFFFu & ~phys_parts_gone();
-        if (fabsf(g_steer_input) > 0.05f) c->lock = steer[0] / g_steer_input;
+        rp_lock(c, g_steer_input, steer[0]);
         return 1;
     }
     {
         int i = slot - 1;
         AiDash d;
-        if (i < 0 || i >= ai_count() || i >= RP_CARS) return 0;
-        ai_pose(i, c->pos, c->rot);
-        if (!ai_rival(i, p, r, c->vel)) memset(c->vel, 0, sizeof(c->vel));
+        if (i < 0 || i >= RP_CARS || !ai_motion(i, c->pos, c->rot, c->vel, c->spin)) return 0;
         memset(&d, 0, sizeof(d));
         ai_dash(i, &d);
         ai_wheels(i, steer, roll, off);
         /* Its wheels' spin: the AI model's own, as the game records it (+0x2974 of each wheel; spec_objets_etat 2.2). */
         ai_wheel_spin(i, c->wheel, 0);
         for (k = 0; k < 4; k++) c->susp[k] = off[k][1];
-        c->no_spin = 1;
         c->engine = d.rpm * 0.10471976f;
         c->gear = d.gear;
         c->throttle = d.throttle;
@@ -299,7 +289,7 @@ int rp_car(int slot, ReplayCar *c) {
             c->in_pits = ai_incident(i, &inc) && inc.where == 2;
         }
         c->parts = 0x3FFFFu & ~ai_parts_gone(i);
-        if (fabsf(c->steer) > 0.05f) c->lock = ai_steer(i) / c->steer;
+        rp_lock(c, c->steer, ai_steer(i));
         return 1;
     }
 }
@@ -326,48 +316,12 @@ void other_sound_prepare(int ai, const char *veh_file) {
     phys_ai_code_end();
 }
 
-/* The multiplayer's car states (net.c): car 0 the player's, 1 + i the AI car i, -1 the safety car, as the recorder
-   samples them, with the AI's angular velocity in its car axes (its last tick's spin) and its gear. 0 when there is
-   none. */
+/* The multiplayer's car states (net.c): car 0 the player's, 1 + i the AI car i, -1 the safety car while it is shown (the
+   multiplayer's slot 104), as the recorder samples them (rp_car), and its gear. 0 when there is none. */
 int race_net_car(int car, ReplayCar *c, int *gear) {
     memset(c, 0, sizeof(*c));
-    if (car == -1 && g_active && !g_rp_replay_mode) {
-        /* The safety car while it is shown (the multiplayer's slot 104): sampled as the recorder samples it (rp_car), its
-           velocity from its last sample here (the recorder's own left alone). */
-        static float prev[3];
-        static double prev_t = -1.0;
-        float rl = 0, st = 0;
-        int body = -1, k;
-        char dir[8], liv[8];
-        if (!ai_safety_car(c->pos, c->rot, &rl, &st, &body, dir, sizeof(dir), liv, sizeof(liv))) {
-            prev_t = -1.0;
-            return 0;
-        }
-        if (prev_t >= 0 && g_clock - prev_t > 1e-4 && g_clock - prev_t < 1.0) {
-            for (k = 0; k < 3; k++) c->vel[k] = (c->pos[k] - prev[k]) / (float)(g_clock - prev_t);
-        }
-        if (g_clock != prev_t) {
-            memcpy(prev, c->pos, sizeof(prev));
-            prev_t = g_clock;
-        }
-        ai_wheel_spin(-1, c->wheel, 0);
-        sc_susp(c->susp);
-        c->no_spin = 1;
-        c->headlights = 1;
-        c->parts = 0x3FFFFu & ~ai_sc_parts_gone();
-        if (gear) *gear = 0;
-        return 1;
-    }
-    if (!g_active || g_rp_replay_mode || car < 0 || (car > 0 && car - 1 >= ai_count())) return 0;
-    if (car > 0 && !ai_present(car - 1)) return 0;
-    if (!rp_car(g_no_player ? car - 1 : car, c)) return 0;
-    if (car > 0) {
-        float rot[9], w[3], since;
-        int k;
-        if (ai_tick_state(car - 1, rot, w, &since)) {
-            for (k = 0; k < 3; k++) c->spin[k] = rot[3 * k] * w[0] + rot[3 * k + 1] * w[1] + rot[3 * k + 2] * w[2];
-        }
-    }
+    if (!g_active || g_rp_replay_mode || car < -1 || (car > 0 && (car - 1 >= ai_count() || !ai_present(car - 1)))) return 0;
+    if (!rp_car(car == -1 ? RP_SC_SLOT : g_no_player ? car - 1 : car, c)) return 0;
     if (gear) *gear = c->gear;
     return 1;
 }
@@ -453,7 +407,6 @@ void rp_begin(void) {
     st.car = rp_car;
     st.entry = rp_entry;
     g_rp_said = 0;
-    g_rp_sc_t = -1.0;
     g_rp_order_n = -1;
     replay_begin(&st);
     /* The records of the soft pieces' marker, at the session's first frame recorded (soft_frame). */

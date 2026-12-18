@@ -2,9 +2,9 @@
 /* Copyright (c) 2026 retromodding90 and the Open-rFactor contributors */
 /* The multiplayer's fuzz targets (docs/MULTIPLAYER.md, "Security for this step"): every reader of the port's protocol
    (game/netproto.c: the messages, the events' payloads, the favourites' file), the reliable layer (game/netrel.c), the
-   hashes' published vectors (game/nethash.c), and step 4's: the DHT's messages (game/netdht.c, a node fed as it is on
-   the network) and the router's answers (game/netgate.c: SSDP, HTTP, the device's XML, SOAP, NAT-PMP, PCP); protocol
-   22's: a server's archive's central directory alone (game/netzip.c netzip_dir).
+   hashes' published vectors (game/nethash.c), the router's answers (game/netgate.c: SSDP, HTTP, the device's XML,
+   SOAP, NAT-PMP, PCP), the list server's messages and the game's side of them (listfuzz.c); protocol 22's: a server's
+   archive's central directory alone (game/netzip.c netzip_dir).
 
    Two ways to run it (tools/netfuzz/build.py builds both):
    - with libFuzzer (clang -fsanitize=fuzzer,address,undefined; Linux CI): LLVMFuzzerTestOneInput below;
@@ -15,8 +15,10 @@
      mmap), so that a read one byte past the input stops the run, as AddressSanitizer would on the heap.
    A run ends with the count of inputs per target and how many each reader accepted. Exit code 0: no fault. */
 
+#include "netfuzz.h"
+
+#include "listproto.h"
 #include "netaddr.h"
-#include "netdht.h"
 #include "netgate.h"
 #include "netproto.h"
 #include "netrel.h"
@@ -47,19 +49,19 @@
 #endif
 
 enum { T_HEADER, T_QUERY, T_INFO, T_HELLO, T_CHALLENGE, T_REFUSE, T_JOIN, T_SESSION, T_READY, T_VERIFY, T_CHECK, T_VEHICLE,
-       T_CARS, T_EVENT, T_CHAT, T_CLOCK, T_BYE, T_EVENTS, T_REL, T_BOOK, T_FILES, T_NAT, T_DHT, T_SSDP, T_HTTP, T_DESC, T_SOAP,
-       T_NATPMP, T_PCP, T_SVM, T_SVMTEXT, T_REFLECT, T_DHT6, T_DESC6, T_FDATA, T_FACK, T_FLOW, T_ITEM, T_MIGRATE, T_MREC, T_SEAL,
-       T_CHEAT, T_RPASK, T_RPWIN, T_RPW, T_USED, T_ZIPDIR,
+       T_CARS, T_EVENT, T_CHAT, T_CLOCK, T_BYE, T_EVENTS, T_REL, T_BOOK, T_FILES, T_NAT, T_LIST, T_SSDP, T_HTTP, T_DESC, T_SOAP,
+       T_NATPMP, T_PCP, T_SVM, T_SVMTEXT, T_LISTCLIENT, T_DESC6, T_FDATA, T_FACK, T_FLOW, T_MIGRATE, T_MREC, T_SEAL,
+       T_CHEAT, T_RPASK, T_RPWIN, T_RPW, T_USED, T_ZIPDIR, T_LISTFILE,
        T_COUNT };
 static const char *const k_names[T_COUNT] = {"header", "query", "info", "hello", "challenge", "refuse", "join", "session",
                                              "ready", "verify", "check", "vehicle", "cars", "event", "chat", "clock", "bye",
                                              "event payloads", "reliable layer", "bookmarks.xml", "files (downloads)",
-                                             "nat (step 4)", "dht (KRPC)", "router: SSDP", "router: HTTP", "router: XML",
+                                             "nat (step 4)", "the list server's messages", "router: SSDP", "router: HTTP", "router: XML",
                                              "router: SOAP", "router: NAT-PMP", "router: PCP", "svm (setup parts)",
-                                             "svm text (a setup)", "dht reflection (rendezvous)", "dht IPv6 (KRPC, BEP 32)",
+                                             "svm text (a setup)", "the list server's client",
                                              "router: XML (IPv6 firewall)", "fdata (the downloads' flow)",
                                              "fack (the downloads' flow)", "the downloads' flow (sender and receiver)",
-                                             "dht BEP 44 record (a player's)", "migrate (step 5)",
+                                             "migrate (step 5)",
                                              "migrate: the server's state records (step 5)",
                                              "seal (a sealed command, step 5)",
                                              "the cheating checks (states and crossings)",
@@ -68,6 +70,7 @@ static const char *const k_names[T_COUNT] = {"header", "query", "info", "hello",
                                              "the re-simulation's window (netrpwin.c, inflated)",
                                              "used (the cars in use, protocol 19)",
                                              "zipdir (a server's directory alone, protocol 22)",
+                                             "the list servers' signed file",
 };
 static unsigned long g_runs[T_COUNT], g_ok[T_COUNT];
 
@@ -77,7 +80,7 @@ static size_t g_cur_n;
 static int g_cur_t;
 
 /* Every accepted message must hold its bounds: what the session reads of it afterwards is checked here too. */
-static void must(int cond, const char *what) {
+void must(int cond, const char *what) {
     if (!cond) {
         FILE *f = fopen("netfuzz_crash.bin", "wb");
         fprintf(stderr, "netfuzz: invariant broken: %s (target %d, %u bytes, written to netfuzz_crash.bin)\n", what, g_cur_t,
@@ -205,6 +208,12 @@ static void check_si(const NetServerInfo *s) {
     must(s->session <= 7 && s->phase <= 8 && s->players <= s->max_players && s->max_players <= 104, "server info");
     for (k = 0; k < NET_AIDS; k++) must(s->aids[k] <= 3, "aids");
     must(s->ses_n >= 1 && s->ses_n <= NET_SESSIONS && s->rule_n <= NET_RULES, "server info's weekend");
+    must(s->ai_physics <= 1, "server info's AI");
+    must(s->crews_forced <= 1, "server info's pit crews");
+    for (k = 0; k < NET_CREW_PACKS; k++) {
+        check_text(s->crew[k].name, NET_CREW_NAME_MAX);
+        check_text(s->crew[k].version, NET_CREW_VERSION_MAX);
+    }
     for (k = 0; k < s->ses_n; k++) must(s->ses_kind[k] <= 7 && s->ses_laps[k] <= 1500, "server info's session");
 }
 
@@ -354,216 +363,6 @@ static void rel_script(const uint8_t *d, size_t n) {
         bps = netflow_rate_frame(&rate, netrel_take_rtt(&a), a.dg_got, a.dg_lost, now);
         must(bps >= rate.floor && bps <= rate.top && rate.queue >= 0 && rate.m.loss_share >= 0 && rate.m.loss_share <= 1.0, "rate");
     }
-}
-
-/* The DHT's target (step 4): one node of game/netdht.c kept across the inputs, its queries to the fuzz's address kept
-   pending, an input read as a datagram from that address with its transaction number put back to the one last sent
-   there (so that the answers' path is fuzzed, not only the queries'). */
-static Dht *g_fdht, *g_fdht6;
-static uint8_t g_ftid[2][4];
-static int g_ftid_ok[2];
-static double g_ft;
-static const PlatAddr g_ffrom = {{203, 0, 113, 9}, 6881};
-/* (an IPv6 node's address: a global one, 2a00:1450:4007:80b::200e) */
-static const PlatAddr g_ffrom6 = {{0x2a, 0x00, 0x14, 0x50, 0x40, 0x07, 0x08, 0x0b, 0, 0, 0, 0, 0, 0, 0x20, 0x0e}, 6881, 1, 0};
-static uint64_t g_frng = 88172645463325252ull;
-
-static void fz_send(void *ctx, const PlatAddr *to, const uint8_t *d, int n) {
-    int i, f = (int)(intptr_t)ctx;
-    must(n > 0 && n <= 1400, "dht datagram size");
-    must(na_public(to) && to->port != 0 && to->v6 == f, "dht sends to a refused address (or of the other family)");
-    must(dht_bencode_check(d, n), "dht sends a message it would refuse");
-    for (i = 0; i + 9 <= n; i++) {
-        if (memcmp(d + i, "1:t4:", 5) == 0 && na_eq(to, f ? &g_ffrom6 : &g_ffrom)) {
-            memcpy(g_ftid[f], d + i + 5, 4);
-            g_ftid_ok[f] = 1;
-            break;
-        }
-    }
-}
-
-/* BEP 42's test of the self-test: the transaction number of the last query sent. */
-static uint8_t g_b42_tid[4];
-static int g_b42_ok;
-static void b42_send(void *ctx, const PlatAddr *to, const uint8_t *d, int n) {
-    int i;
-    (void)ctx, (void)to;
-    for (i = 0; i + 9 <= n; i++) {
-        if (memcmp(d + i, "1:t4:", 5) == 0) {
-            memcpy(g_b42_tid, d + i + 5, 4);
-            g_b42_ok = 1;
-            break;
-        }
-    }
-}
-
-static int fz_random(void *out, size_t n) {
-    size_t i;
-    for (i = 0; i < n; i++) {
-        g_frng ^= g_frng << 13, g_frng ^= g_frng >> 7, g_frng ^= g_frng << 17;
-        ((uint8_t *)out)[i] = (uint8_t)g_frng;
-    }
-    return 1;
-}
-
-/* The two nodes, IPv4's and IPv6's, siblings (BEP 32: "want", nodes6), as netfind.c runs them on one socket; f the one
-   the input is fed to. */
-static int fuzz_dht_f(const uint8_t *p, size_t n, int f) {
-    static uint8_t buf[1500];
-    static const uint8_t key[DHT_ID] = {1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20};
-    static unsigned count;
-    DhtStats a, b;
-    Dht *d;
-    const PlatAddr *from = f ? &g_ffrom6 : &g_ffrom;
-    int i, ok;
-    if (!g_fdht) {
-        DhtIo io;
-        memset(&io, 0, sizeof(io));
-        io.send = fz_send;
-        io.random = fz_random;
-        g_fdht = dht_new(&io, 0);
-        io.ctx = (void *)(intptr_t)1;
-        io.v6 = 1;
-        g_fdht6 = dht_new(&io, 0);
-        dht_set_sibling(g_fdht, g_fdht6);
-    }
-    d = f ? g_fdht6 : g_fdht;
-    if (n > sizeof(buf)) n = sizeof(buf);
-    memcpy(buf, p, n);
-    g_ft += 0.05;
-    if ((count++ & 63) == 0) {
-        dht_add_contact(d, from, g_ft);
-        dht_search(d, key, (count & 64) != 0, 34297, (count & 128) != 0, g_ft);
-    }
-    dht_tick(g_fdht, g_ft);
-    dht_tick(g_fdht6, g_ft);
-    if (g_ftid_ok[f]) {
-        for (i = 0; i + 9 <= (int)n; i++) {
-            if (memcmp(buf + i, "1:t4:", 5) == 0) {
-                memcpy(buf + i + 5, g_ftid[f], 4);
-                break;
-            }
-        }
-    }
-    dht_stats(d, &a);
-    dht_input(d, from, buf, (int)n, g_ft);
-    dht_stats(d, &b);
-    must(b.known <= 160 * DHT_K && b.searches <= DHT_SEARCHES && b.stored_keys <= 256, "dht tables");
-    ok = b.refused == a.refused && b.in > a.in;
-    ok |= dht_bencode_check(p, (int)n);
-    {
-        /* the other family's node too: never fed from an address of this one */
-        DhtStats c;
-        dht_stats(f ? g_fdht : g_fdht6, &c);
-        must(c.known <= 160 * DHT_K && c.searches <= DHT_SEARCHES, "dht sibling's tables");
-    }
-    return ok;
-}
-
-static int fuzz_dht(const uint8_t *p, size_t n) {
-    return fuzz_dht_f(p, n, 0);
-}
-
-/* BEP 44's vectors (the BEP's own: "12:Hello World!" at seq 1, with and without the salt "foobar") put into a node as the
-   network would (a get for its token, then the put), given back by a get; a forged signature refused (206); SHA-1's
-   FIPS vector. 1 when all hold. */
-static uint8_t g_b44_last[1500];
-static int g_b44_n;
-static void seed_add(int t, const uint8_t *d, int n);
-/* a player's record (netfind.c's): its IPv4 address, it hosts, protocol 12 */
-static const char k_rec4[] = "d2:a46:\x01\x02\x03\x04\x1a\xe1" "1:hi1e1:pi12ee";
-static void b44_send(void *ctx, const PlatAddr *to, const uint8_t *d, int n) {
-    (void)ctx, (void)to;
-    if (n > (int)sizeof(g_b44_last)) n = (int)sizeof(g_b44_last);
-    memcpy(g_b44_last, d, (size_t)n);
-    g_b44_n = n;
-}
-
-static void hex_in(const char *h, uint8_t *o, int n) {
-    int i;
-    for (i = 0; i < n; i++) {
-        unsigned v = 0;
-        sscanf(h + 2 * i, "%2x", &v);
-        o[i] = (uint8_t)v;
-    }
-}
-
-static int b44_put_get(Dht *d, const char *salt, const char *sighex, const char *targethex, int forge) {
-    static const PlatAddr from = {{203, 0, 113, 5}, 6881};
-    uint8_t q[600], k[32], sig[64], target[20], tok[8];
-    int n, i, got = 0;
-    hex_in("77ff84905a91936367c01360803104f92432fcd904a43511876df5cdf3e7e548", k, 32);
-    hex_in(sighex, sig, 64);
-    hex_in(targethex, target, 20);
-    if (forge) sig[5] ^= 1;
-    n = 0;
-    memcpy(q + n, "d1:ad2:id20:", 12), n += 12;
-    memset(q + n, 0x33, 20), n += 20;
-    memcpy(q + n, "6:target20:", 11), n += 11;
-    memcpy(q + n, target, 20), n += 20;
-    memcpy(q + n, "e1:q3:get1:t2:aa1:y1:qe", 23), n += 23;
-    seed_add(T_DHT, q, n);
-    g_b44_n = 0;
-    dht_input(d, &from, q, n, 1.0);
-    for (i = 0; i + 17 <= g_b44_n; i++) {
-        if (memcmp(g_b44_last + i, "5:token8:", 9) == 0) memcpy(tok, g_b44_last + i + 9, 8), got = 1;
-    }
-    if (!got) return 0;
-    n = 0;
-    memcpy(q + n, "d1:ad2:id20:", 12), n += 12;
-    memset(q + n, 0x33, 20), n += 20;
-    memcpy(q + n, "1:k32:", 6), n += 6;
-    memcpy(q + n, k, 32), n += 32;
-    if (salt) n += snprintf((char *)q + n, sizeof(q) - (size_t)n, "4:salt%d:%s", (int)strlen(salt), salt);
-    memcpy(q + n, "3:seqi1e3:sig64:", 16), n += 16;
-    memcpy(q + n, sig, 64), n += 64;
-    memcpy(q + n, "5:token8:", 9), n += 9;
-    memcpy(q + n, tok, 8), n += 8;
-    memcpy(q + n, "1:v12:Hello World!e1:q3:put1:t2:bb1:y1:qe", 41), n += 41;
-    seed_add(T_DHT, q, n);
-    dht_input(d, &from, q, n, 1.1);
-    n = 0;
-    memcpy(q + n, "d1:ad2:id20:", 12), n += 12;
-    memset(q + n, 0x33, 20), n += 20;
-    memcpy(q + n, "6:target20:", 11), n += 11;
-    memcpy(q + n, target, 20), n += 20;
-    memcpy(q + n, "e1:q3:get1:t2:cc1:y1:qe", 23), n += 23;
-    g_b44_n = 0;
-    dht_input(d, &from, q, n, 1.2);
-    for (i = 0; i + 18 <= g_b44_n; i++) {
-        if (memcmp(g_b44_last + i, "1:v12:Hello World!", 18) == 0) return 1;
-    }
-    return 0;
-}
-
-static int bep44_vectors(void) {
-    static const char v1[] = "305ac8aeb6c9c151fa120f120ea2cfb923564e11552d06a5d856091e5e853cff1260d3f39e4999684aa92eb73ffd136e6f4f3ecbfda0ce53a1608ecd7ae21f01";
-    static const char v2[] = "6834284b6b24c3204eb2fea824d82f88883a3d95e8b4a21b8c0ded553d17d17ddf9a8a7104b1258f30bed3787e6cb896fca78c58f8e03b5f18f14951a87d9a08";
-    uint8_t h[20], want[20];
-    DhtIo io;
-    Dht *d, *d2;
-    int ok = 1;
-    const uint8_t *s;
-    int sl;
-    long long iv;
-    net_sha1("abc", 3, h);
-    hex_in("a9993e364706816aba3e25717850c26c9cd0d89d", want, 20);
-    if (memcmp(h, want, 20) != 0) ok = 0;
-    memset(&io, 0, sizeof(io));
-    io.send = b44_send;
-    io.random = fz_random;
-    d = dht_new(&io, 0);
-    d2 = dht_new(&io, 0);
-    if (!b44_put_get(d, 0, v1, "4a533d47ec9c7d95b1ad75f576cffc641853b750", 0)) ok = 0;
-    if (!b44_put_get(d, "foobar", v2, "411eba73b6f087ca51a3795d9c8c938d365e32c1", 0)) ok = 0;
-    if (b44_put_get(d2, 0, v1, "4a533d47ec9c7d95b1ad75f576cffc641853b750", 1)) ok = 0;
-    dht_free(d);
-    dht_free(d2);
-    /* a record's fields (netfind.c's: a4, h) read by the same bounded reader */
-    if (dht_item_field((const uint8_t *)k_rec4, (int)sizeof(k_rec4) - 1, "a4", &s, &sl, 0) != 1 || sl != 6 || s[0] != 1 ||
-        dht_item_field((const uint8_t *)k_rec4, (int)sizeof(k_rec4) - 1, "h", 0, 0, &iv) != 2 || iv != 1)
-        ok = 0;
-    return ok;
 }
 
 static int fuzz_target(int t, const uint8_t *p, size_t n) {
@@ -817,7 +616,7 @@ static int fuzz_target(int t, const uint8_t *p, size_t n) {
     case T_NAT:
         ok = net_read_nat(p, nn, &u.na);
         if (ok) must(u.na.kind >= 1 && u.na.kind <= NET_NAT_KINDS && u.na.which <= 1, "nat kind");
-        if (ok && u.na.kind == NET_NAT_REACH_ASK) must(u.na.port[0] >= 1025 && u.na.port[1] >= 1025, "nat reach ports");
+        if (ok && u.na.kind == NET_NAT_COOKIE) must(u.na.again >= 1 && u.na.again <= NET_NAT_KINDS, "nat cookie's kind");
         break;
     case T_SVM: {
         /* A setup's part, then the parts put together (netsvm_rx_add): never past the text's buffer. */
@@ -866,26 +665,9 @@ static int fuzz_target(int t, const uint8_t *p, size_t n) {
         }
         break;
     }
-    case T_DHT: ok = fuzz_dht(p, n); break;
-    case T_DHT6: ok = fuzz_dht_f(p, n, 1); break;
-    case T_ITEM: {
-        /* a player's signed record as netfind.c reads it (its value's fields, the bounded reader) */
-        const uint8_t *s4 = 0;
-        int l4 = 0;
-        long long hv = 0;
-        int k4 = dht_item_field(p, (int)n, "a4", &s4, &l4, 0);
-        if (k4 == 1) must(s4 >= p && l4 >= 0 && s4 + l4 <= p + n, "record field outside its value");
-        ok = k4 != 0 || dht_item_field(p, (int)n, "h", 0, 0, &hv) != 0;
-        break;
-    }
-    case T_REFLECT: {
-        /* the rendezvous's reflection (netdht.h): an answer's transaction number and the address it says it saw */
-        uint32_t tid = 0;
-        PlatAddr seen;
-        ok = dht_reflect_answer(p, (int)n, &tid, &seen);
-        if (ok) must(n > 0 && p[0] == 'd' && dht_bencode_check(p, (int)n), "reflection taken from a message the reader refuses");
-        break;
-    }
+    case T_LIST: ok = listfuzz_message(p, nn); break;
+    case T_LISTCLIENT: ok = listfuzz_client(p, nn); break;
+    case T_LISTFILE: ok = listfuzz_file(p, nn); break;
     case T_SSDP: {
         static const unsigned char gw[4] = {192, 168, 1, 1};
         char loc[256];
@@ -1195,7 +977,7 @@ typedef struct Seed {
     int n;
     uint8_t d[4096];
 } Seed;
-#define SEEDS_MAX 192
+#define SEEDS_MAX 640
 static Seed g_seed[SEEDS_MAX];
 static int g_seeds;
 
@@ -1235,6 +1017,11 @@ static void fill_si(NetServerInfo *s) {
     s->bits = NET_SI_MUST_STOP | NET_SI_SPECTATORS;
     s->time_left_ms = 123456;
     s->laps_left = 4;
+    s->ai_physics = 1;
+    s->crews_forced = 1;
+    strcpy(s->crew[0].name, "Test Crew");
+    strcpy(s->crew[0].version, "12");
+    for (k = 0; k < 32; k++) s->crew[0].print[k] = (uint8_t)(k * 7 + 1);
 }
 
 static void put_f32le(uint8_t *p, float v) {
@@ -1264,6 +1051,35 @@ static int g_fail;
 static void hex(const uint8_t *d, int n, char *out) {
     int k;
     for (k = 0; k < n; k++) sprintf(out + 2 * k, "%02x", d[k]);
+}
+
+/* Each of the list server's messages, read back as it was written, then given to the two programs' targets from each
+   address and port, with the right numbers and without. */
+static void list_seeds(void) {
+    uint8_t d[1 + LISTMSG_MTU];
+    int i, n, how;
+    for (i = 0; (n = listfuzz_sample(i, d + 1, LISTMSG_MTU)) > 0; i++) {
+        if (listfuzz_message(d + 1, n) != 1 || listmsg_kind(d + 1, n) != i + 1) {
+            printf("selftest: the list server's message %d does not read back\n", i + 1);
+            g_fail++;
+        }
+        if (listfuzz_message(d + 1, n - 1) != 0) printf("selftest: the list's message %d accepted cut\n", i + 1), g_fail++;
+        seed_add(T_LIST, d + 1, n);
+        for (how = 0; how < 256; how += 37) {
+            d[0] = (uint8_t)(how | 16);
+            seed_add(T_LISTCLIENT, d, n + 1);
+        }
+    }
+    if (i != LISTMSG_KINDS) printf("selftest: %d of the list server's %d messages\n", i, LISTMSG_KINDS), g_fail++;
+    {
+        static const char file[] = "Open-rFactor servers 1\nnumber 7\ndate 2026-12-20\nlist 192.0.2.10 39002 39001\n"
+                                   "list 2001:db8::10 39002 39001\nserver 192.0.2.20 34297 A permanent server\n";
+        if (!listfuzz_file((const uint8_t *)file, (int)strlen(file))) {
+            printf("selftest: the list servers' signed file refused\n");
+            g_fail++;
+        }
+        seed_add(T_LISTFILE, (const uint8_t *)file, (int)strlen(file));
+    }
 }
 
 /* The password channel's primitives (game/netauth.c over Monocypher) against their published vectors: X25519 (RFC 7748
@@ -1441,63 +1257,6 @@ static int selftest(void) {
     int k;
     if (!auth_vectors()) g_fail++;
     cheat_selftest();
-    {
-        /* BEP 42's own examples (the address, the identifier's last byte, its first three bytes; the 21 bits checked),
-           an identifier made from each taken, another address's refused, a local network's address always taken. */
-        static const struct { uint8_t ip[4], rnd, id3[3]; } b42[5] = {
-            {{124, 31, 75, 21}, 1, {0x5f, 0xbf, 0xbf}}, {{21, 75, 31, 124}, 86, {0x5a, 0x3c, 0xe9}},
-            {{65, 23, 51, 170}, 22, {0xa5, 0xd4, 0x32}}, {{84, 124, 73, 14}, 65, {0x1b, 0x03, 0x21}},
-            {{43, 213, 53, 83}, 90, {0xe5, 0x6f, 0x6c}}};
-        static const uint8_t local[4] = {192, 168, 1, 141};
-        uint8_t id[DHT_ID], rest[DHT_ID];
-        int i, ok = 1;
-        for (i = 0; i < 5; i++) {
-            memset(rest, 0x5A, sizeof(rest));
-            dht_bep42_id(b42[i].ip, b42[i].rnd, rest, id);
-            if (id[0] != b42[i].id3[0] || id[1] != b42[i].id3[1] || (id[2] & 0xF8) != (b42[i].id3[2] & 0xF8) || id[DHT_ID - 1] != b42[i].rnd ||
-                !dht_bep42_ok(id, b42[i].ip) || dht_bep42_ok(id, b42[(i + 1) % 5].ip))
-                ok = 0;
-        }
-        memset(id, 0, sizeof(id));
-        if (!dht_bep42_ok(id, local)) ok = 0;
-        printf("selftest: BEP 42's examples %s\n", ok ? "match" : "FAIL");
-        if (!ok) g_fail++;
-        {
-            /* A node that learns its public address from the answers of three nodes (their "ip": 198.51.100.7; one vote
-               per node, three at least) makes its identifier from it, its table made again; two are not enough. */
-            static const uint8_t pub[4] = {198, 51, 100, 7};
-            DhtIo io;
-            Dht *n2;
-            int c;
-            memset(&io, 0, sizeof(io));
-            io.send = b42_send;
-            io.random = fz_random;
-            n2 = dht_new(&io, 0);
-            for (c = 0; c < 3; c++) {
-                PlatAddr a;
-                uint8_t ans[200], nid[DHT_ID];
-                int len = 0;
-                if (c == 2 && dht_bep42_ok(dht_id(n2), pub)) printf("selftest: BEP 42: the identifier made from two nodes' votes\n"), g_fail++;
-                memset(&a, 0, sizeof(a));
-                a.ip[0] = 203, a.ip[1] = 0, a.ip[2] = 113, a.ip[3] = (uint8_t)(1 + c), a.port = 6881;
-                g_b42_ok = 0;
-                dht_add_contact(n2, &a, 1.0);
-                dht_tick(n2, 1.0 + c);
-                memset(nid, 0x30 + c, sizeof(nid));
-                memcpy(ans + len, "d2:ip6:", 7), len += 7;
-                memcpy(ans + len, pub, 4), len += 4;
-                ans[len++] = 0x1a, ans[len++] = 0xe1;
-                memcpy(ans + len, "1:rd2:id20:", 11), len += 11;
-                memcpy(ans + len, nid, DHT_ID), len += DHT_ID;
-                memcpy(ans + len, "e1:t4:", 6), len += 6;
-                memcpy(ans + len, g_b42_tid, 4), len += 4;
-                memcpy(ans + len, "1:y1:re", 7), len += 7;
-                if (g_b42_ok) dht_input(n2, &a, ans, len, 1.1);
-            }
-            if (!dht_bep42_ok(dht_id(n2), pub)) printf("selftest: BEP 42: the identifier not made from the public address\n"), g_fail++;
-            dht_free(n2);
-        }
-    }
     /* FIPS 180-4's examples (and the empty message). */
     static const struct { const char *in, *out; } v[3] = {
         {"abc", "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"},
@@ -1566,6 +1325,7 @@ static int selftest(void) {
         c.flags = NET_CH_PASSWORD;
         memset(&j, 0, sizeof(j));
         strcpy(j.name, "Test Driver");
+        memset(j.crew[0], 0x5a, sizeof(j.crew[0]));
         j.nation = 164;
         j.unique_id = 4321;
         j.hz = 30;
@@ -2037,20 +1797,9 @@ static int selftest(void) {
             netflow_rx_close(&rx);
         }
         {
-            /* Step 4: the NAT message of each kind; the DHT's four queries and an answer with nodes, values and a token;
-               the router's answers (SSDP, HTTP in chunks, a device's description, SOAP, NAT-PMP, PCP). */
+            /* Step 4: the NAT message of each kind; the router's answers (SSDP, HTTP in chunks, a device's description,
+               SOAP, NAT-PMP, PCP). */
             static NetNat na;
-            static const char *const dht[] = {
-                "d1:ad2:id20:abcdefghij0123456789e1:q4:ping1:t2:aa1:y1:qe",
-                "d1:ad2:id20:abcdefghij01234567896:target20:mnopqrstuvwxyz123456e1:q9:find_node1:t2:aa1:y1:qe",
-                "d1:ad2:id20:abcdefghij01234567899:info_hash20:mnopqrstuvwxyz123456e1:q9:get_peers1:t2:aa1:y1:qe",
-                "d1:ad2:id20:abcdefghij012345678912:implied_porti1e9:info_hash20:mnopqrstuvwxyz1234564:porti6881e5:token8:aoeusnthe1:q13:"
-                "announce_peer1:t2:aa1:y1:qe",
-                "d2:ip6:\x01\x02\x03\x04\x1a\xe1" "1:rd2:id20:abcdefghij01234567895:nodes52:"
-                "AAAAAAAAAAAAAAAAAAAA" "\xcb\x00\x71\x0a\x1a\xe1" "BBBBBBBBBBBBBBBBBBBB" "\xcb\x00\x71\x0b\x1a\xe1"
-                "5:token8:tokentok6:valuesl6:" "\xcb\x00\x71\x0c\x86\x19" "6:" "\xcb\x00\x71\x0d\x86\x19"
-                "ee1:t4:TTTT1:v4:OR\x00\x01" "1:y1:re",
-                "d1:eli201e23:A Generic Error Ocurrede1:t4:TTTT1:y1:ee"};
             static const char ssdp[] = "HTTP/1.1 200 OK\r\nCACHE-CONTROL: max-age=120\r\nST: urn:schemas-upnp-org:device:InternetGatewayDevice:1\r\n"
                                        "LOCATION: http://192.168.1.1:5000/rootDesc.xml\r\n\r\n";
             static const char http[] = "HTTP/1.1 200 OK\r\nContent-Type: text/xml\r\nTransfer-Encoding: chunked\r\n\r\n1b\r\n<?xml version=\"1.0\"?><root>\r\n"
@@ -2124,88 +1873,38 @@ static int selftest(void) {
             for (kk = 1; kk <= NET_NAT_KINDS; kk++) {
                 int f6;
                 for (f6 = 0; f6 < 4; f6++) {
-                    /* (protocol 10: each address IPv4 or IPv6) */
+                    /* (each address IPv4 or IPv6) */
+                    static const uint8_t six[16] = {0x2a, 0x00, 0x14, 0x50, 0x40, 0x07, 0x08, 0x0b, [14] = 0x20, 0x0e};
                     memset(&na, 0, sizeof(na));
-                    na.kind = (uint8_t)kk, na.which = (uint8_t)(kk & 1), na.nonce = 0x01020304u * (unsigned)kk, na.id = 77;
+                    na.kind = (uint8_t)kk, na.which = (uint8_t)(kk & 1), na.nonce = 0x01020304u * (unsigned)kk;
+                    if (kk == NET_NAT_COOKIE) na.again = NET_NAT_REGISTER;
+                    memset(na.cookie, 0x11, sizeof(na.cookie));
+                    memset(na.sid, 0x22, sizeof(na.sid));
+                    memset(na.secret, 0x33, sizeof(na.secret));
                     na.a_v6 = (uint8_t)(f6 & 1), na.b_v6 = (uint8_t)(f6 >> 1);
-                    if (na.a_v6) memcpy(na.a_ip, g_ffrom6.ip, 16);
+                    if (na.a_v6) memcpy(na.a_ip, six, 16);
                     else na.a_ip[0] = 198, na.a_ip[3] = 7;
-                    if (na.b_v6) memcpy(na.b_ip, g_ffrom6.ip, 16), na.b_ip[15] = 0x0f;
+                    if (na.b_v6) memcpy(na.b_ip, six, 16), na.b_ip[15] = 0x0f;
                     else na.b_ip[0] = 198, na.b_ip[3] = 8;
                     na.a_port = 34297, na.b_port = 34397;
-                    na.port[0] = 34397, na.port[1] = 34297;
                     ROUND(T_NAT, net_write_nat, net_read_nat, NetNat, na);
                 }
             }
-            for (kk = 0; kk < (int)(sizeof(dht) / sizeof(dht[0])); kk++) {
-                int len = kk == 4 ? 213 : (int)strlen(dht[kk]);
-                if (kk == 4) {
-                    const char *e = dht[kk];
-                    for (len = 0; !(e[len] == 'r' && e[len + 1] == 'e' && e[len + 2] == 0); len++) {
-                    }
-                    len += 2;
-                }
-                if (!dht_bencode_check((const uint8_t *)dht[kk], len)) printf("selftest: a DHT message refused (%d)\n", kk), g_fail++;
-                seed_add(T_DHT, (const uint8_t *)dht[kk], len);
-                if (kk < 4) seed_add(T_DHT6, (const uint8_t *)dht[kk], len);
-                if (kk == 4) {
-                    /* the rendezvous's reflection: the answer's "ip" (1.2.3.4:6881) and its transaction number "TTTT" */
-                    uint32_t tid = 0;
-                    PlatAddr seen;
-                    if (!dht_reflect_answer((const uint8_t *)dht[kk], len, &tid, &seen) || tid != 0x54545454u || seen.ip[0] != 1 || seen.ip[3] != 4 ||
-                        seen.port != 6881)
-                        printf("selftest: the reflection's answer misread\n"), g_fail++;
-                    if (dht_reflect_answer((const uint8_t *)dht[0], (int)strlen(dht[0]), &tid, &seen))
-                        printf("selftest: a query taken as the reflection's answer\n"), g_fail++;
-                    seed_add(T_REFLECT, (const uint8_t *)dht[kk], len);
-                    seed_add(T_REFLECT, (const uint8_t *)"d2:ip6:\x7f\x00\x00\x01\x86\x19" "1:rd2:id20:abcdefghij0123456789e1:t4:TTTT1:y1:re", 61);
-                    {
-                        /* an IPv6 answer's "ip" (18 bytes): [::1]:6681 */
-                        static const char r6[] = "d2:ip18:\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\x01\x1a\x19" "1:rd2:id20:abcdefghij0123456789e1:t4:TTTT1:y1:re";
-                        if (!dht_reflect_answer((const uint8_t *)r6, (int)sizeof(r6) - 1, &tid, &seen) || !seen.v6 || seen.ip[15] != 1 || seen.port != 6681)
-                            printf("selftest: the reflection's IPv6 answer misread\n"), g_fail++;
-                        seed_add(T_REFLECT, (const uint8_t *)r6, (int)sizeof(r6) - 1);
-                    }
-                }
-            }
+            list_seeds();
             seed_add(T_SSDP, (const uint8_t *)ssdp, (int)strlen(ssdp));
             seed_add(T_HTTP, (const uint8_t *)http, (int)strlen(http));
             seed_add(T_DESC, (const uint8_t *)desc, (int)strlen(desc));
             {
-                /* IPv6 (protocol 10, BEP 32): the IPv6 firewall's service in a description; a find_node and a get_peers that
-                   want both families' nodes; an IPv6 node's answer with nodes6, values of 18 bytes and its "ip" */
+                /* IPv6 (protocol 10): the IPv6 firewall's service in a description */
                 static const char desc6[] = "<?xml version=\"1.0\"?><root><device><serviceList><service><serviceType>"
                                             "urn:schemas-upnp-org:service:WANIPv6FirewallControl:1</serviceType><controlURL>/ctl/IP6FCtl</controlURL>"
                                             "</service></serviceList></device></root>";
-                static const char want[] = "d1:ad2:id20:abcdefghij01234567896:target20:mnopqrstuvwxyz1234564:wantl2:n42:n6ee1:q9:find_node1:t2:aa1:y1:qe";
-                static const char want2[] = "d1:ad2:id20:abcdefghij01234567899:info_hash20:mnopqrstuvwxyz1234564:wantl2:n6ee1:q9:get_peers1:t2:aa1:y1:qe";
-                static const char ans6[] = "d2:ip18:\x2a\x00\x14\x50\x40\x07\x08\x0b\0\0\0\0\0\0\x20\x0f\x1a\xe1"
-                                           "1:rd2:id20:abcdefghij01234567896:nodes638:CCCCCCCCCCCCCCCCCCCC\x2a\x00\x14\x50\x40\x07\x08\x0b\0\0\0\0\0\0\x20\x10\x1a\xe1"
-                                           "5:token8:tokentok6:valuesl18:\x2a\x00\x14\x50\x40\x07\x08\x0b\0\0\0\0\0\0\x20\x11\x86\x19" "ee"
-                                           "1:t4:TTTT1:v4:OR\x00\x01" "1:y1:re";
                 char control[256];
                 if (!netgate_parse_description6(desc6, (int)strlen(desc6), (const unsigned char *)"\xc0\xa8\x01\x01", 5000, control, sizeof(control)) ||
                     strcmp(control, "http://192.168.1.1:5000/ctl/IP6FCtl") != 0)
                     printf("selftest: the IPv6 firewall's service misread\n"), g_fail++;
-                if (!dht_bencode_check((const uint8_t *)want, (int)strlen(want)) || !dht_bencode_check((const uint8_t *)want2, (int)strlen(want2)) ||
-                    !dht_bencode_check((const uint8_t *)ans6, (int)sizeof(ans6) - 1))
-                    printf("selftest: an IPv6 DHT message refused\n"), g_fail++;
                 seed_add(T_DESC6, (const uint8_t *)desc6, (int)strlen(desc6));
                 seed_add(T_DESC6, (const uint8_t *)desc, (int)strlen(desc));
-                seed_add(T_DHT, (const uint8_t *)want, (int)strlen(want));
-                seed_add(T_DHT6, (const uint8_t *)want, (int)strlen(want));
-                seed_add(T_DHT6, (const uint8_t *)want2, (int)strlen(want2));
-                seed_add(T_DHT6, (const uint8_t *)ans6, (int)sizeof(ans6) - 1);
-            }
-            {
-                /* BEP 44 (the DHT made reliable): its vectors through a node (their get and put kept as the DHT's seeds), a
-                   player's record's fields; the record's seeds */
-                int b44 = bep44_vectors();
-                printf("selftest: BEP 44's vectors %s (signatures, targets, a forged one refused; SHA-1)\n", b44 ? "match" : "FAIL");
-                if (!b44) g_fail++;
-                static const char rec6[] = "d2:a618:\x2a\x00\x14\x50\x40\x07\x08\x0b\0\0\0\0\0\0\x20\x0f\x1a\xe1" "1:hi0e1:pi12ee";
-                seed_add(T_ITEM, (const uint8_t *)k_rec4, (int)sizeof(k_rec4) - 1);
-                seed_add(T_ITEM, (const uint8_t *)rec6, (int)sizeof(rec6) - 1);
             }
             seed_add(T_SOAP, (const uint8_t *)soap, (int)strlen(soap));
             seed_add(T_SOAP, (const uint8_t *)fault, (int)strlen(fault));

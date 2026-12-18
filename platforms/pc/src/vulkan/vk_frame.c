@@ -194,10 +194,12 @@ static void frame_open(void) {
         vk_frame.gpu.wait_us += thread_now_us() - t0;
         read_timestamps(s);
         wetp_read(s);
+        vk_post_journal_read(s, 1);
         vk_frame.submitted[s] = 0;
     }
-    /* a probe of a frame never submitted goes with the arena */
+    /* a probe of a frame never submitted goes with the arena, and so does the exposure journal's copy */
     vk_wet_probe.map[s] = 0;
+    vk_post_journal_read(s, 0);
     checkpoints_slot(1, s);
     vk_mem_release(vk_frame.frame, 0);
     vk_arena_reset(s);
@@ -1119,7 +1121,7 @@ static void device_drop(void) {
 
 /* Counts of what was made again, for the log line. */
 typedef struct Remade {
-    int targets, buffers, buffers_failed;
+    int targets, buffers, buffers_failed, buffers_owned;
     uint64_t core_us, tex_us, prog_us, rest_us; /* the time of each part */
 } Remade;
 
@@ -1152,11 +1154,13 @@ static int device_remake(Remade *n) {
             n->targets++;
         }
     }
-    /* the buffers from their CPU copies */
+    /* the buffers from their CPU copies; those whose owner keeps the bytes (gfx_buf_drop_copy) left empty, not drawn
+       until the owner fills them again (the scene cache, as gfx_targets_epoch moves) */
     for (k = 0; k < vk_buffer_count; k++) {
         Buf *b = &vk_buffers[k];
         if (!b->used || b->block || !b->stored || b->a.page) continue;
-        if (buf_upload(b, b->cpu_bytes, b->cpu)) n->buffers++;
+        if (b->nocopy && !b->cpu) n->buffers_owned++;
+        else if (buf_upload(b, b->cpu_bytes, b->cpu)) n->buffers++;
         else n->buffers_failed++;
     }
     cmd_forget();
@@ -1205,10 +1209,11 @@ static void device_after_frame(void) {
         vk_tex_figures(&tn, &tb);
         vk_mem_process(&priv, &gpu);
         pc_log("vulkan: the device made again (loss %u, %u made again) in %.1f ms at frame %u (device to swapchain %.1f, textures %.1f, programs "
-               "%.1f, targets and buffers %.1f): %u textures (%u MiB) from their copies, %d buffers (%d failed), %d render targets cleared, %d "
-               "programs; process memory %u MiB, GPU memory used %u MiB",
+               "%.1f, targets and buffers %.1f): %u textures (%u MiB) from their copies, %d buffers (%d failed; %d left to their owner), "
+               "%d render targets cleared, %d programs; process memory %u MiB, GPU memory used %u MiB",
                VC.losses, VC.remade, (double)(thread_now_us() - t0) / 1000.0, vk_frame.frame, (double)n.core_us / 1000.0, (double)n.tex_us / 1000.0,
-               (double)n.prog_us / 1000.0, (double)n.rest_us / 1000.0, tn, (unsigned)(tb >> 20), n.buffers, n.buffers_failed, n.targets + 1,
+               (double)n.prog_us / 1000.0, (double)n.rest_us / 1000.0, tn, (unsigned)(tb >> 20), n.buffers, n.buffers_failed, n.buffers_owned,
+               n.targets + 1,
                vk_prog_count(), (unsigned)(priv >> 20), (unsigned)(gpu >> 20));
     }
 }

@@ -287,6 +287,18 @@ static void sv_add(Survey *s, const char *fmt, ...) {
     s->buf[s->n++] = '\n';
 }
 
+/* Text added as it is (its lines already ended). */
+static void sv_put(Survey *s, const char *text, size_t len) {
+    if (s->n + len + 2 > s->cap) {
+        size_t cap = s->cap ? s->cap * 2 : 65536;
+        while (cap < s->n + len + 2) cap *= 2;
+        s->buf = xrealloc(s->buf, cap);
+        s->cap = cap;
+    }
+    memcpy(s->buf + s->n, text, len);
+    s->n += len;
+}
+
 /* A name missing, counted once a car (the table of the most frequent). */
 static void sv_miss(Survey *s, const char *kind, const char *name) {
     char key[200];
@@ -473,8 +485,44 @@ typedef struct CarSurveyCounts {
     long files, files_missing, textures, textures_missing, samples, samples_missing, samples_port_only, samples_refused;
 } CarSurveyCounts;
 
-/* carsurvey's run: its file, the block being written, the counts, and the previous car's model (the same folder and
-   GEN: not read again). */
+/* What became of a model's meshes (spin.h SpinPartSurvey), by cause, in the order of k_part_cause: the counts of
+   carsurvey's race models and of partsurvey's showroom models. */
+enum { PART_ITEMS = 18 };
+static const char *const k_part_cause[PART_ITEMS] = {
+    "meshes taken from the showroom's files though the car's window holds them", "meshes not found",
+    "meshes not read as a GMT", "GEN lines whose folder or archive was not found", "empty meshes or parts",
+    "parts of an instance switched off", "parts of a visibility mask the run has not",
+    "parts of the cockpit's view only", "blended parts without a texture",
+    "parts outside their LOD at 5 m, no level of their instance drawn",
+    "parts outside their LOD at 5 m, another level drawn (the game's LOD)",
+    "textures read from the window's own file, not the .DDS of the pack's MAS of another folder "
+    "(the port's earlier versions read that .DDS)",
+    "of them, the cube of a cube stage (from that 2D .DDS the port's earlier versions got the game's "
+    "filled cube: magenta in a DXT3 or DXT5)",
+    "MeshFile lines that load no mesh by the game's key rule (a token written before the key, or no value)",
+    "meshes not drawn by the Render= or Visible= of their own line",
+    "meshes not drawn by their instance's Render=",
+    "parts drawn at no distance by the game's LOD (LODOut not past LODIn)",
+    "compound tyres of the compounds not mounted (~Compound Tyre Meshes; the first compound mounted)"};
+
+static void part_items(const SpinPartSurvey *ps, int item[PART_ITEMS]) {
+    const int v[PART_ITEMS] = {ps->taken,     ps->missing,   ps->refused,  ps->absent,   ps->empty,    ps->off,
+                               ps->vis,       ps->cockpit,   ps->bare,     ps->lod_none, ps->lod_other, ps->tex_kept,
+                               ps->tex_cube,  ps->no_mesh,   ps->off_line, ps->off_inst, ps->lod_never,
+                               ps->cmp_other};
+    memcpy(item, v, sizeof(v));
+}
+
+/* A race model's census (spin_parts_end), kept by its body while the bodies stay loaded: a car whose model was loaded
+   already (the same GEN and levels: no load, nothing noted) is given its census again. */
+typedef struct PartNote {
+    int body;
+    SpinPartSurvey ps;
+    char *text; /* its lines, each ending in CR LF */
+} PartNote;
+
+/* carsurvey's run: its file, the block being written, the counts, the previous car's model (the same folder and GEN:
+   not read again) and the censuses of the models loaded. */
 typedef struct CarSurveyRun {
     Survey sv;
     CarSurveyCounts counts;
@@ -483,7 +531,18 @@ typedef struct CarSurveyRun {
     void (*was_log)(const char *line);
     char prev_dir[PATH_CAP], prev_gen[96];
     int n;
+    PartNote *notes;
+    int notes_n, notes_cap;
+    int part_cars[PART_ITEMS];
+    long part_items[PART_ITEMS];
 } CarSurveyRun;
+
+/* "partlist" (test word): carsurvey and partsurvey list every instance and MeshFile request of a model. */
+static int g_part_list;
+
+void apps_survey_part_list(int on) {
+    g_part_list = on;
+}
 
 /* The livery the VEH names (DefaultLivery, in its folder dir) and the skins the menus list. */
 static void car_survey_livery(Survey *sv, const CatalogItem *v, const char *dir) {
@@ -510,15 +569,86 @@ static void car_survey_livery(Survey *sv, const CatalogItem *v, const char *dir)
     }
 }
 
+/* The bodies were dropped: their censuses with them. */
+static void car_survey_notes_clear(CarSurveyRun *run) {
+    int i;
+    for (i = 0; i < run->notes_n; i++) free(run->notes[i].text);
+    run->notes_n = 0;
+}
+
+static Survey g_part_lines;
+
+static void part_line(const char *line) {
+    sv_add(&g_part_lines, "  %s", line);
+}
+
+static void part_line_none(const char *line) {
+    (void)line;
+}
+
+/* The race model's census, after its load (spin_parts_begin before it): its lines into the car's block, its causes
+   counted; a model loaded already gives its kept census. */
+static void car_survey_parts(CarSurveyRun *run, int body, const char *car) {
+    SpinPartSurvey ps;
+    int item[PART_ITEMS], i, k;
+    PartNote *note = 0;
+    if (body <= 0) {
+        spin_parts_end(part_line_none, car, &ps);
+        return;
+    }
+    g_part_lines.n = 0;
+    spin_use_body(body);
+    spin_parts_end(part_line, car, &ps);
+    spin_use_body(0);
+    for (i = 0; i < run->notes_n && run->notes[i].body != body; i++) {
+    }
+    if (i < run->notes_n) note = &run->notes[i];
+    if (ps.loads > 0) {
+        if (!note && LIST_ROOM(run->notes, run->notes_cap, run->notes_n + 1)) {
+            note = &run->notes[run->notes_n++];
+            note->text = 0;
+        }
+        if (note) {
+            free(note->text);
+            note->body = body;
+            note->ps = ps;
+            note->text = xmalloc(g_part_lines.n + 1);
+            memcpy(note->text, g_part_lines.buf, g_part_lines.n);
+            note->text[g_part_lines.n] = 0;
+        }
+        sv_put(&run->sv, g_part_lines.buf, g_part_lines.n);
+    } else if (note) {
+        ps = note->ps;
+        sv_add(&run->sv, "  parts: the census of its model, loaded for an earlier car (body %d):", body);
+        sv_put(&run->sv, note->text, strlen(note->text));
+    } else {
+        sv_add(&run->sv, "  parts: no census (its model was loaded before the census)");
+        return;
+    }
+    part_items(&ps, item);
+    for (k = 0; k < PART_ITEMS; k++) {
+        run->part_cars[k] += item[k] > 0;
+        run->part_items[k] += item[k];
+    }
+    sv_add(&run->sv,
+           "  parts: meshes=%d parts=%d drawn=%d no_mesh=%d off_line=%d off_inst=%d missing=%d refused=%d empty=%d "
+           "absent=%d off=%d vis=%d cockpit=%d bare=%d lod_none=%d lod_other=%d lod_never=%d cmp_other=%d",
+           ps.meshes, ps.parts, ps.drawn, ps.no_mesh, ps.off_line, ps.off_inst, ps.missing, ps.refused, ps.empty,
+           ps.absent, ps.off, ps.vis, ps.cockpit, ps.bare, ps.lod_none, ps.lod_other, ps.lod_never, ps.cmp_other);
+}
+
 /* The car loaded as a session loads it, every line its load writes going into its block: its race model (body, its
-   number), its physics (*ok: read), its sounds and its cameras (cams). */
+   number) and what became of its meshes, its physics (*ok: read), its sounds and its cameras (cams). */
 static int car_survey_load(CarSurveyRun *run, const CatalogItem *v, char *cams, size_t cams_cap, int *ok) {
+    const char *shown = strstr(v->path, "Vehicles/");
     int body;
     glview_set_log(sv_log);
     g_log_fn = sv_log;
     spin_survey(sv_spin, &run->sv);
     spin_bodies_begin();
+    spin_parts_begin(g_part_list);
     body = spin_load_body(v->path);
+    car_survey_parts(run, body, shown ? shown + 9 : v->path);
     spin_survey(0, 0);
     phys_defs_clear();
     *ok = phys_def_load(v->path, body, run->car);
@@ -598,7 +728,10 @@ static void car_survey_one(CarSurveyRun *run, const Rfm *rfm, const CatalogItem 
     car_survey_livery(sv, v, dir);
     if (!spin_veh_graphics(v->path, gen, sizeof(gen))) gen[0] = 0;
     same = strcmp(dir, run->prev_dir) == 0 && strcasecmp(gen, run->prev_gen) == 0;
-    if (!same) spin_drop_bodies();
+    if (!same) {
+        spin_drop_bodies();
+        car_survey_notes_clear(run);
+    }
     str_copy(run->prev_dir, sizeof(run->prev_dir), dir);
     str_copy(run->prev_gen, sizeof(run->prev_gen), gen);
     body = car_survey_load(run, v, cams, sizeof(cams), &ok);
@@ -659,6 +792,16 @@ static void car_survey_totals(Survey *sv, const CarSurveyCounts *c, int n) {
     }
 }
 
+/* The race models' censuses: the cars with each cause, and its meshes or parts over all the cars. */
+static void car_survey_part_totals(CarSurveyRun *run) {
+    int k;
+    sv_add(&run->sv, "parts totals: the race models' meshes (spin_parts_end, at 5 m), the cars with each cause:");
+    for (k = 0; k < PART_ITEMS; k++) {
+        if (k == 0 || k == 11 || k == 12) continue; /* (the showroom's files and the pack's textures: partsurvey's) */
+        sv_add(&run->sv, "  %s: %d cars, %ld", k_part_cause[k], run->part_cars[k], run->part_items[k]);
+    }
+}
+
 void apps_car_survey(void (*log)(const char *line), const char *only) {
     char line[1600];
     signed char *best;
@@ -698,15 +841,20 @@ void apps_car_survey(void (*log)(const char *line), const char *only) {
             car_survey_one(&run, rfm, v);
         }
         spin_drop_bodies();
+        car_survey_notes_clear(&run);
         run.prev_dir[0] = 0;
     }
     g_sv = 0;
     car_survey_restore(log);
     car_survey_totals(&run.sv, c, run.n);
+    car_survey_part_totals(&run);
     fs_append(run.out_path, run.sv.buf, run.sv.n);
     for (i = 0; i < run.sv.nmiss; i++) free(run.sv.miss[i].name);
     free(run.sv.miss);
     free(run.sv.buf);
+    free(run.notes);
+    free(g_part_lines.buf);
+    memset(&g_part_lines, 0, sizeof(g_part_lines));
     free(best);
     free(run.car);
     snprintf(line, sizeof(line),
@@ -1417,23 +1565,13 @@ int apps_material_survey(void (*log)(const char *line), const char *only) {
    cause the cars and meshes or parts it touches. */
 static struct {
     int on, at, n, loaded, clean;
-    int cars[13], items[13];
+    int cars[PART_ITEMS], items[PART_ITEMS];
     char (*seen)[PATH_CAP + 96];
     int seen_n, seen_cap;
     uint64_t t0;
 } g_psv;
 
 int apps_part_survey(void (*log)(const char *line), const char *only) {
-    static const char *const k_cause[13] = {"meshes taken from the showroom's files though the car's window holds them",
-                                            "meshes not found", "meshes not read as a GMT", "GEN lines whose folder or archive was not found",
-                                            "empty meshes or parts", "parts of an instance switched off", "parts of a visibility mask the run has not",
-                                            "parts of the cockpit's view only", "blended parts without a texture",
-                                            "parts outside their LOD at 5 m, no level of their instance drawn",
-                                            "parts outside their LOD at 5 m, another level drawn (the game's LOD)",
-                                            "textures read from the window's own file, not the .DDS of the pack's MAS of another folder "
-                                            "(the port's earlier versions read that .DDS)",
-                                            "of them, the cube of a cube stage (from that 2D .DDS the port's earlier versions got the game's "
-                                            "filled cube: magenta in a DXT3 or DXT5)"};
     char line[700], path[PATH_CAP];
     const Rfm *rfm = current_rfm();
     const char *room;
@@ -1476,21 +1614,22 @@ int apps_part_survey(void (*log)(const char *line), const char *only) {
         }
         str_copy(g_psv.seen[g_psv.seen_n++], sizeof(g_psv.seen[0]), key);
         g_psv.n++;
-        spin_parts_begin();
+        spin_parts_begin(g_part_list);
         ok = spin_sync(v->path, 0, 0);
         snprintf(line, sizeof(line), "partsurvey %d %s (%s): %s", g_psv.n, shown ? shown + 9 : v->path, gfx ? gfx : "-", ok ? "loaded" : "NOT LOADED");
         survey_write(line);
         spin_parts_end(survey_write, shown ? shown + 9 : v->path, &ps);
         g_psv.loaded += ok != 0;
         {
-            const int item[13] = {ps.taken, ps.missing, ps.refused, ps.absent, ps.empty, ps.off, ps.vis, ps.cockpit, ps.bare, ps.lod_none, ps.lod_other,
-                                  ps.tex_kept, ps.tex_cube};
-            for (b = 0; b < 13; b++) {
+            int item[PART_ITEMS];
+            part_items(&ps, item);
+            for (b = 0; b < PART_ITEMS; b++) {
                 g_psv.cars[b] += item[b] > 0;
                 g_psv.items[b] += item[b];
                 /* (the instances switched off, the cockpit's parts and the game's LOD are the game's, not losses; the
-                   textures kept are the car's own files, read) */
-                if (item[b] && b != 5 && b != 7 && b != 10 && b != 11 && b != 12) hit = 1;
+                   textures kept are the car's own files, read; the lines without a mesh key and the meshes a Render=
+                   hides are the game's rules) */
+                if (item[b] && b != 5 && b != 7 && b != 10 && b < 11) hit = 1;
             }
         }
         g_psv.clean += ok && !hit;
@@ -1501,8 +1640,9 @@ int apps_part_survey(void (*log)(const char *line), const char *only) {
              g_psv.n, g_psv.loaded, rfm->name, (unsigned)((thread_now_us() - g_psv.t0) / 1000000u), g_psv.clean);
     survey_write(line);
     log(line);
-    for (b = 0; b < 13; b++) {
-        snprintf(line, sizeof(line), "partsurvey cause: %s: %d cars, %d", k_cause[b], g_psv.cars[b], g_psv.items[b]);
+    for (b = 0; b < PART_ITEMS; b++) {
+        snprintf(line, sizeof(line), "partsurvey cause: %s: %d cars, %d", k_part_cause[b], g_psv.cars[b],
+                 g_psv.items[b]);
         survey_write(line);
         log(line);
     }

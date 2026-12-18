@@ -7,6 +7,7 @@
 #include "cockpit.h"
 #include "rearview.h"
 #include "display.h"
+#include "hudwidgets.h"
 #include "plat.h"
 #include "port.h"
 #include "prof.h"
@@ -45,9 +46,12 @@ static const float k_default_range[G_COUNT][4] = {
 };
 static const char *const k_status_led[LED_COUNT - LED_RPM] = {"LEDLF", "LEDPSY", "LEDPSR", "LEDSL", "LEDFR", "LEDFY", "LEDFB"};
 static const char *const k_legacy_led[4] = {"LED182", "LED175", "LED170", "LED165"}; /* RPM slots 31..28 */
-static const char *const k_digital[D_COUNT] = {"Gears", "Speed", "Place", "Laps", "LCD"};
-static const char *const k_digital_font[D_COUNT] = {"FONTREAD", "FONTREAD", "FONTREAD", "FONTREAD", "FTIM24HUD"};
-static const char *const k_digital_bg[D_COUNT] = {"READOUT.BMP", "READOUT.BMP", "READOUT.BMP", "READOUT.BMP", "LCD00.BMP"};
+static const char *const k_digital[D_COUNT] = {"Gears", "Speed", "Place", "Laps", "LCD", "Fuel",
+                                               "Gears2", "Speed2", "LapTime2"};
+static const char *const k_digital_font[D_COUNT] = {"FONTREAD", "FONTREAD", "FONTREAD", "FONTREAD", "FTIM24HUD",
+                                                    "FONTREAD", "FONTREAD", "FONTREAD", "FONTREAD"};
+static const char *const k_digital_bg[D_COUNT] = {"READOUT.BMP", "READOUT.BMP", "READOUT.BMP", "READOUT.BMP",
+                                                  "LCD00.BMP", "", "", "", ""};
 static CockpitSet g_set0;
 static CockpitSet *g_sets[COCKPIT_SETS] = {&g_set0};
 CockpitSet *g_cockpit_set = &g_set0;
@@ -308,6 +312,7 @@ void cockpit_reset(void) {
     }
     g_rpm_led[0] = 0;
     memset(g_led_on, 0, sizeof(g_led_on));
+    memset(&g_full, 0, sizeof(g_full));
     memset(g_seen, 0, sizeof(g_seen));
     g_tex_seen_n = 0;
     g_lcd_top = 0;
@@ -380,7 +385,7 @@ static int handle_of_set(int local) {
 }
 
 /* key=value with the key matched case-insensitively; the value is trimmed and loses a trailing comment. */
-static int key_value(const char *line, const char *key, char *out, size_t cap) {
+int key_value(const char *line, const char *key, char *out, size_t cap) {
     size_t n = strlen(key);
     const char *p = line;
     char *end;
@@ -399,7 +404,7 @@ static int key_value(const char *line, const char *key, char *out, size_t cap) {
     return 1;
 }
 
-static int floats_of(const char *value, float *out, int n) {
+int floats_of(const char *value, float *out, int n) {
     const char *p = value;
     int k = 0;
     while (*p && k < n) {
@@ -439,11 +444,15 @@ void cockpit_parse(const char *text) {
             snprintf(g_rpm_led, sizeof(g_rpm_led), "%s", value);
         } else if (key_value(line, "RelativeTachometer", value, sizeof(value))) {
             g_relative_tach = atoi(value) != 0;
+        } else if (full_parse(line)) {
+            continue;
         }
         for (i = 0; i < D_COUNT; i++) {
             Digital *d = &g_digital[i];
             char key[48];
             float v[4];
+            /* The port's readouts (~Full Cockpit Displays): their keys read only with the choice. */
+            if (i >= D_PORT && !full_on()) continue;
             snprintf(key, sizeof(key), "%sFont", k_digital[i]);
             if (key_value(line, key, value, sizeof(value)) && value[0]) snprintf(d->font_name, sizeof(d->font_name), "%s", value);
             snprintf(key, sizeof(key), "%sBackground", k_digital[i]);
@@ -837,10 +846,12 @@ static int bind_local(const char *material, const char *texture, int target, con
     if (!texture) texture = "";
     target = texture_target(texture, target);
     /* A readout's background: the material named by its key, whole and in capitals, whose first stage's texture was
-       made a render target (spec_lcd_tableau 1.2, 5). */
+       made a render target (spec_lcd_tableau 1.2, 5). The port's readouts need none: the game, which does not read
+       them, would show a target it never draws in (cockpit_full.c). */
     for (i = 0; i < D_COUNT; i++) {
         if (!material[0] || strcasecmp(g_digital[i].background, material) != 0) continue;
-        if (target && io && io->read && texture[0] && bind_digital(i, texture, io)) return H_DIGITAL + i;
+        int port = i >= D_PORT;
+        if ((target || port) && io && io->read && texture[0] && bind_digital(i, texture, io)) return H_DIGITAL + i;
         if (!target && !g_digital[i].bound && !strstr(g_refused, material)) {
             size_t n = strlen(g_refused);
             snprintf(g_refused + n, sizeof(g_refused) - n, " %s(%s)", material, texture);
@@ -860,6 +871,8 @@ static int bind_local(const char *material, const char *texture, int target, con
     for (i = 0; i < 4; i++) {
         if (strcasecmp(material, k_legacy_led[i]) == 0) return H_LED + 31 - i;
     }
+    i = full_bind(material);
+    if (i) return i;
     /* A gauge's face: only a texture made a render target (bit 0x2 of its first material's stage, spec_aiguilles 1.1,
        2.2: the game draws into no other); the best name wins whatever the loading order. */
     for (i = 0; i < G_COUNT && texture[0] && target && io && io->read; i++) {
@@ -913,12 +926,9 @@ int cockpit_is_mirror(int handle) {
 
 int cockpit_frame(int handle) {
     CockpitSet *was = g_cockpit_set;
-    int h = handle_set(handle), on;
-    if (h < H_LED || h >= H_LED + LED_COUNT) {
-        g_cockpit_set = was;
-        return -1;
-    }
-    on = g_led_on[h - H_LED];
+    int h = handle_set(handle), on = -1;
+    if (h >= H_LED && h < H_LED + LED_COUNT) on = g_led_on[h - H_LED];
+    else if (h >= H_WORD) on = full_frame(h);
     g_cockpit_set = was;
     return on;
 }
@@ -1367,6 +1377,7 @@ int cockpit_report(char *out, size_t cap) {
         n = strlen(out);
         snprintf(out + n, cap - n, " not render targets:%s", g_refused);
     }
+    full_report(out, cap);
     return 1;
 }
 
@@ -1497,10 +1508,19 @@ static int mirror_target(void) {
            960 pixels of the screen, so a wider band only adds texels the screen cannot show, and pixels the GPU must
            fill (a 2048 x 128 band is half a screen more to fill in every frame; MIRROR.BMP of the game is 1024 x 64).
            ~Rearview Target Limit="0" (rfvita_options.ini) keeps the game's size. */
-        int limit = (int)port_value(PORT_REARVIEW_TARGET_LIMIT);
+        int limit = (int)port_value(PORT_REARVIEW_TARGET_LIMIT), n = hudw_mirror_eighths(), cap;
         while (limit >= 64 && want_w > limit && want_h > 16) {
             want_w /= 2;
             want_h /= 2;
+        }
+        /* Port choice ~HUD Widgets: the virtual mirror widget enlarged (hudwidgets.h) gets a target as many times
+           larger, in eighths (x 1: the size above, to the pixel), up to 3 times and 4096 pixels across, and never past
+           the limit above (the PS Vita's 1024: its mirror stays 1024 x 64). */
+        cap = limit >= 64 && limit < 4096 ? limit : 4096;
+        if (n > 8) {
+            int w = want_w * n / 8 <= cap ? want_w * n / 8 : cap > want_w ? cap : want_w;
+            want_h = (int)((long)want_h * w / want_w);
+            want_w = w;
         }
     }
     if (g_mirror.fbo && g_mirror.w == want_w && g_mirror.h == want_h) return 1;
@@ -1527,7 +1547,10 @@ static int mirror_target(void) {
     /* Sampled wrapped like every material's map (Direct3D's default): the mirrors' UVs run outside 0..1 (rTrainer: u
        from -0.47 to 0.50, v from -1 to 0). Clamped, the console showed one stretched row and one texel. */
     gfx_tex_repeat(g_mirror.tex, 1);
-    if (g_mirror.w != g_mirror_w)
+    if (g_mirror.w > g_mirror_w)
+        snprintf(line, sizeof(line), "rear view target %dx%d, wrapped (the texture MIRROR is %dx%d: the virtual mirror "
+                 "widget enlarged, ~HUD Widgets)", g_mirror.w, g_mirror.h, g_mirror_w, g_mirror_h);
+    else if (g_mirror.w != g_mirror_w)
         snprintf(line, sizeof(line), "rear view target %dx%d, wrapped (the texture MIRROR is %dx%d: ~Rearview Target Limit)",
                  g_mirror.w, g_mirror.h, g_mirror_w, g_mirror_h);
     else snprintf(line, sizeof(line), "rear view target %dx%d, wrapped", g_mirror.w, g_mirror.h);

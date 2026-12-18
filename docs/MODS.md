@@ -55,7 +55,8 @@ Where a mod lies changes nothing in the game:
   is ...`, and the Mods page says so under it). Rename one of them.
 - A category holds archives and mods' folders as the top does: a folder in it is a mod's folder (below, "A mod as a
   folder (for modders)"), and nothing deeper is a mod of its own (`Mods\Series\Old\MyMod.zip` is ignored).
-  `Mods\Showrooms` and `Mods\Servers` keep their own roles; `Series` and `Locations` are never a mod's name.
+  `Mods\Showrooms`, `Mods\PitCrew` and `Mods\Servers` keep their own roles; `Series` and `Locations` are never a mod's
+  name.
 - **Online** a server's archives are found in any of the three places, and the protocol is the same: a player whose
   mods lie in the categories plays with a server of an earlier version, and the other way round.
 
@@ -108,6 +109,9 @@ In your own rFactor installation the launcher moves nothing and zips nothing: pu
   series is chosen). To patch a mod, put the patch in an archive whose name sorts after it: `zz_MyMod_patch.zip`
   replaces the files it holds.
 - **Nothing is written in an archive.** Your setups, profiles and results go where they always went.
+- **A mod's `RealFeelPlugin.ini`** (the settings of the Real Feel force feedback, at the root of its archive) is read
+  only while that mod's series is chosen, and a `RealFeelPlugin.ini` you put yourself at the root of your game's folder
+  is always read instead (since 14 December 2026; for developers: PORTING.md, "Force feedback: Real Feel", point 8).
 - **A compressed file is unpacked once** into Open-rFactor's cache (its `run\cache\mods` folder), the first time the
   game opens it, never into `GameData`. The first start after adding a big compressed mod takes longer (a few seconds
   for hundreds of MB); the next ones do not. A changed archive is unpacked again, a removed one has its cache removed.
@@ -275,8 +279,8 @@ so that a mod is made or changed without packing it after each change (the setti
 
 - **Only at the top of `Mods`.** Its subfolders are its content: a folder or an archive inside it is never a mod of its
   own. `Set aside` (the launcher's, deleted once an action's result is checked), `Downloading` and `Servers` (the
-  multiplayer's) and `Showrooms` (below,
-  "Showrooms") are never mods, nor is a folder whose name starts with a dot; inside a mod, a folder whose name starts with a dot (`.git`, `.svn`) is left out. An empty folder,
+  multiplayer's), `Showrooms` and `PitCrew` (below,
+  "Showrooms", "Pit crews") are never mods, nor is a folder whose name starts with a dot; inside a mod, a folder whose name starts with a dot (`.git`, `.svn`) is left out. An empty folder,
   or one with nothing of the game in it, is not mounted. `log.txt` says why for each (`mods: <name>/: …`).
 - **Its place among the archives.** A folder stands where the zip it would be packed into stands (`MyMod\` as
   `MyMod.zip`), with the same rules: its series' files read first while its series is chosen, the conflicts, the last
@@ -310,6 +314,77 @@ so that a mod is made or changed without packing it after each change (the setti
 - **The PS Vita** reads a folder of `ux0:data/rfvita/Mods` the same way.
 - **The setting** (PC and PS Vita): `~Mod Folders` (a `~Mod Folders=0` line in `rfpc.ini` or `rfvita_options.ini`):
   `1` (the default) the folders read, `0` none, the archives alone (the log says so).
+
+## A cockpit picture lit with the headlights (for modders)
+
+rFactor lights a car's head lamps by switching the image of their glow meshes (`HLGLO_DS`, `HLGLO_PS`): a texture of two
+images, `<name>00` off and `<name>01` lit, the material's stage an animated texture of two images whose image the game
+sets. The game shows no lamp from the cockpit. Open-rFactor gives the same rule to the cockpit's own pictures (the
+setting `~Lit Cockpit Pictures`, on by default; PORTING.md, "Lit cockpit pictures with the headlights (port choice)"):
+
+- **Make the picture as a head lamp's glow**: its two files `<name>00` (off) and `<name>01` (lit) in the car's MAS, and
+  the base stage of the material's level drawn an animated texture of two images, in the order 0, 1, with the
+  animation mode 0, none (the glows and the cabins' LEDs carry the modes 5 or 6: those stay as the game draws them).
+- **On the instance `COCKPIT` or `WHEEL` of the GEN** (the mesh itself, not one in an instance inside them).
+- **Not an instrument the cockpit drives**: not one of its LEDs (the `RPMLED` row, `LEDLF`, `LEDPSY`...), not a gauge's
+  face or a readout's background (they are drawn into), not the mirror.
+- **Without the setting** (and in rFactor itself) the picture shows its image 0, the off one: the car stays as it was.
+- **A screen that keeps its own look when off**: as the game's glows, which are meshes of their own over the car, make
+  the lit picture a copy of the screen just over it (a fifth of a millimetre is enough), its image 0 with nothing in it
+  (alpha 0, the stage marked for the alpha test) and its image 1 the lit picture, its material's emissive 1 so that the
+  scene's light does not dim it. The screen under it keeps its own picture and material, by day and by night.
+- A readout drawn over such a picture (a gear, a speed, a lap time) can follow it: give the readout a background of
+  nothing (alpha 0 everywhere: the game draws the font's glyphs into it opaque, and the drawn face keeps their alpha),
+  its material a blending by its alpha (source SRCALPHA, destination INVSRCALPHA) and its picture alone (no reflection
+  stage: the screen under it has one). Only the digits are drawn, in the font's own colours, over the screen, off or
+  lit.
+- `log.txt` names the pictures taken for each car: `lit cockpit pictures (~Lit Cockpit Pictures): …`.
+
+## A full screen in the cockpit (for modders)
+
+rFactor's cockpit has 32 RPM LEDs and readouts of the gear, the speed, the place and the laps. A screen with more (70
+bars along the revs, shift lights, the fuel, the session's word), or a second screen that repeats the gear, the speed
+or the lap time, can show it all in Open-rFactor (the setting
+`~Full Cockpit Displays`, on by default; PORTING.md, "Full cockpit displays (port choice)"), with lines of the cockpit
+info that rFactor does not read:
+
+```
+RPMBar=MYCAR_BAR            // lamps MYCAR_BAR01 ... MYCAR_BAR70 (two digits)
+RPMBarCount=70
+RPMBarRange=(1450, 6900)    // lamp k lights from 1450 + k (6900 - 1450) / 70 rpm
+RPMLight=MYCAR_LIGHT        // the same for a second row
+RPMLightCount=2
+RPMLightRange=(6000, 6100)
+RPMLimitLight=MYCAR_LIMIT   // lit as rFactor's last RPM LED
+DisplayWords=MYCAR_W        // MYCAR_WFUEL, _WSPEED, _WLAPTIME, _WGEAR always, MYCAR_WPRACTICE, _WQUALIFY, _WWARMUP,
+                            // _WRACE in their session
+FuelFont=MYFONT.BMP         // the fuel readout: the four keys of rFactor's Gears readout, and its alignment
+FuelBackground=MYCAR_FUEL
+FuelScale=(1, 1)
+FuelAlign=RIGHT             // LEFT, CENTER or RIGHT in the readout's picture
+Speed2Font=MYFONT.BMP       // a second reading of the speed: the four keys of rFactor's Speed readout
+Speed2Background=MYCAR_SPEED2
+Speed2Scale=(1, 1)
+```
+
+- **Each lamp and word** is a material of its own with a texture of two images, `<name>00` and `<name>01`, the stage an
+  animated texture of two images in the order 0, 1, with the animation mode 0: Open-rFactor shows image 1 when it is
+  lit. While the cockpit names a row or the limit light, rFactor's 32 RPM LEDs stay off: give the screen's own lamps
+  every step of the revs.
+- **A car for both games**: make image 0 a picture of nothing (alpha 0, the stage marked for the alpha test with the
+  reference 1) and lay each lamp's copy just over the lamp (a tenth of a millimetre), the lamp itself kept on rFactor's
+  `RPMLED` row: rFactor then shows its 32 LEDs, Open-rFactor the whole row.
+- **The fuel readout** shows the litres (or gallons with the imperial units) of the player's car while its electrics
+  are on. Its background is a picture of nothing (the port draws the text into it); it needs no render-target flag,
+  and should have none for rFactor, which would show a target it never draws in. Blend it by its alpha (SRCALPHA,
+  INVSRCALPHA) to draw only the digits over the screen.
+- **The second readings** `Gears2`, `Speed2` and `LapTime2` (each with `Font`, `Background`, `Scale`, `AlphaColor`)
+  write what rFactor's `Gears` and `Speed` readouts write, and the time of the LCD's first line (the `CURRENT:` line of
+  its first page, whatever page the LCD shows), at the readout's top left: for a car whose wheel and dashboard both
+  show them, rFactor's readouts on one screen, these on the other. Their backgrounds are pictures of nothing, as the
+  fuel's.
+- **Without the setting** the lamps and words show their image 0 and the port's readouts are not drawn.
+- `log.txt` sums them up in the cockpit's report: `full displays (~Full Cockpit Displays on): …`.
 
 ## Showrooms
 
@@ -366,6 +441,138 @@ one list: a texture the car names that the pack also holds (an environment map, 
 the series' and the car's own. That is the game's rule for any showroom, kept; it changes the car's look in the menus
 only, never on a track.
 
+## Pit crews
+
+Open-rFactor can draw an animated crew at your pit stops (the port's own, not rFactor's: rFactor's crew stands still).
+It comes with its own crew, and since 16 December 2026 you can install another one as you install a mod: drop it into
+`Mods\PitCrew`. For developers: [PORTING.md](PORTING.md), "Pit crews from the Mods folder".
+
+- **The folders.** `Mods\PitCrew\GT` for the closed cars (GT, touring and sports cars), `Mods\PitCrew\F1` for the
+  open-wheelers, `Mods\PitCrew\NASCAR` for the stock cars. The launcher makes them in each Open-rFactor copy when it
+  starts, and Open-rFactor does when it starts in a copy. In your own rFactor installation nothing is written: make
+  them yourself.
+- **A crew** is a zip or a folder in one of them that holds a `crew.ini` somewhere inside (the shallowest one's folder
+  is the crew's), or a `crew.ini` and its models put straight into the kind folder. One crew a kind: the kind folder's
+  own, else the first by name. A 7z or a RAR is not read: pack it again as a zip. `log.txt` has one line per crew found
+  at the start (`mods: PitCrew/GT/<name>/: a pit crew, read in place: ...` for a folder,
+  `mods: PitCrew/GT/<name>.zip: a pit crew: ...` for a zip).
+- **What it changes.** The crew of `GT` takes the place of Open-rFactor's own crew on every car, since that one serves
+  every car; a crew of `F1` or `NASCAR` serves the cars of its kind, the others keep the `GT` one. Remove it and the
+  port's own crew comes back. **Your stops do not change**: how long a stop lasts does not depend on the crew installed
+  (the crew's men fit their gestures into the stop), unless the crew itself asks for its own stops (`StopLength`,
+  below): then your stops last as long as its gestures take, offline and online.
+- **Never a mod.** What `Mods\PitCrew` holds is never read as a mod, never listed by the multiplayer nor sent to anyone.
+- **Online, the server's crews.** Since 17 December 2026 a server takes only the players whose crews of `Mods\PitCrew`
+  are its own, file for file (none on both sides is the same): another one is refused with "The server has another pit
+  crew pack: update Open-rFactor.". The launcher brings the crews every player needs: at each opening, and at the end
+  of each installation or update, it downloads into each Open-rFactor copy the crew a kind needs when the copy does not
+  have it (its window says "Additional download" meanwhile). A file of yours with the same name is moved to the copy's
+  `rfpc\backup\packs` first, never deleted; a crew of another name is never touched. For developers:
+  [MULTIPLAYER.md](MULTIPLAYER.md), "The pit crews online".
+- **Switched off.** The launcher's Graphics page, "Animated pit crew": unticked, no animated crew is drawn and rFactor's
+  still crew stands at your stall; your stops last exactly as long. A server may show the animated crews to every
+  driver all the same.
+- **A crew that does not load** (a file missing, a model that cannot be read) is said in `log.txt`
+  (`pitcrew: Mods/PitCrew/GT/<name>: not loaded ...`), and the port's own crew is drawn instead. Nothing else stops.
+
+### Making a crew (for modders)
+
+A crew is a crew set of the port's format: a `crew.ini` and binary glTF models (`.glb`), described in
+[PORTING.md](PORTING.md), "Animated pit crew (a port feature)" ("A set's format", "Making a set"). A set made for the
+port's pit crew folder works in `Mods\PitCrew` as it is. What is particular to a crew of the `Mods` folder:
+
+- **Its kind.** `[Set] Kind=Closed|Open|Stock` says which cars it is for; without it, its folder says (`GT` closed,
+  `F1` open, `NASCAR` stock).
+- **The men it does not have.** A crew may hold only some of the men: wheel men and a lollipop man, for example, and
+  no fuel man or windscreen man. `[Set] Complete=` says which men Open-rFactor's own crew of the same kind lends it:
+  - `Complete=Missing`: every kind of man your crew has none of;
+  - `Complete=Fuel,Screen` (names comma-separated, any case): those kinds of men, and your own men of those kinds are
+    then left out. The names: `Wheels` (the wheel men, the gun men and the wheel carriers), `Lollipop`, `Fuel`,
+    `Screen` (the windscreen man), `Jack` (the air jack's man), `Body` (the damage crews), `Corner` (the corner men);
+  - both together: `Complete=Missing,Fuel` lends every kind you lack, and the port's fuel man in place of yours;
+  - `Complete=None` or no key: your crew alone.
+  The lent men are Open-rFactor's crew as it is (its clothes in the team's colours, its props, its fuel trolley), at
+  their own places round the car and in the same stop as yours.
+- **Where the lent men stand.** When one of your men works where a lent man stands (your wheel man kneeling where
+  the windscreen man cleans the glass, for example), `[Set] LentPlace=<kind>,<along>,<out>` moves that kind of lent
+  men: `<along>` metres along the car (towards its front; a negative value moves them back), `<out>` metres out from
+  it on their side (negative: in). One line per kind, the kinds' names as in `Complete=`: `LentPlace=Screen,-0.40,0`
+  has the windscreen man clean the glass from 40 cm further back. Their hands still reach for the real car (the
+  windscreen man's cloth on its glass), as far as their arms go.
+- **Places in a repair.** A stop that repairs the car (its body or its suspension: the pit menu's damage line, or the
+  AI's stop) brings Open-rFactor's damage crews to its nose and its tail and the corner men to its front wheels, for
+  minutes. When one of your men waits, or one of the new wheels your men lay down lies, where they work,
+  `[Set] RepairPlace=<who>,<along>,<out>` moves it in those stops only; your other stops do not change. `<who>` is one
+  of your men (the `Name` of his `[Role]`: his props move with him, his walks out and home too) or a new wheel as your
+  `Carry=` lines name it (`nFL`, `nFR`, `nRL`, `nRR`: where it lies once put down; it slides there as it is let go, and
+  the man who picks it up again takes it from there). `<along>` metres along the car (towards its front; negative:
+  back), `<out>` metres out from it on its side (a wheel: its own side; a man: his `Anchor`'s side, the car's left for a
+  man at its middle such as `Anchor=Front`; negative: in). One line each: `RepairPlace=board,0.90,0` has your lollipop
+  man wait 90 cm further ahead while the car is repaired, `RepairPlace=nFR,0.35,0` lays the new front right wheel 35 cm
+  further ahead. A man still reaches for the real car from there as far as his arms go: move those who wait, not those
+  who work on the car; and the stall keeps him inside it as any man (never further towards the fast lane than your
+  gestures have him). The hands do not follow a moved wheel: the man who picks it up again reaches where your gestures
+  laid it, so a wheel moved more than about half a metre is seen to jump into his hands. A gun man or a carrier whose
+  way out at the crew's call, or a new wheel he lays down on it, goes where those men kneel for minutes can wait in the
+  garage in those stops: `RepairOutAtTurn=1` in his `[Role]` has him come out at his turn, to be at his first wheel as
+  it goes up, as Open-rFactor's own wheel men do in every stop (`OutAtTurn=1`: every stop). When his turn comes after
+  the car stands (the fuel first: `TyresAfterFuel`), his work's times do not change; a lift sooner than his way out
+  takes from there holds the jacks up for him, and the stop is longer if its repair is shorter than that. His way out
+  then passes the men at work around the car at that time (the fuel man at the filler, the damage crew at the tail, the
+  corner men leaving the front wheels): give it to the man whose way meets fewest of them.
+- **Its pace.** The stop's length comes from Open-rFactor's own crew, not from yours: your men's gestures are fitted
+  into the windows the game gives each job (sped up when they are longer). `[Set] StopLength=Gestures` asks for the
+  other rule: your men play their gestures at their own speed (`[Set] Pace=1`, or faster with a higher
+  value) and the stop lasts as long as they and the lent men need (the car leaves when the last of them is done), the
+  player's car and the AI's alike, as Open-rFactor's own crew does (with the port's choice
+  `~Pit Crew Sets The Minimum Stop`, on by default). It changes the races: a slow crew makes slower stops.
+  **Online too**, with one rule more: your stop is never shorter than Open-rFactor's own crew would make it.
+  - Who decides: each player's machine serves its own car's stops (the server its own car's and the AI cars') with
+    the crew it has, and tells the others when the car is jacked up, filled and released, as it always did. Nothing of
+    the crew is sent and the multiplayer's messages are unchanged.
+  - What the others see: their machines show your stop with the crew they have, its gestures fitted into your stop's
+    times: at their own speed when they have the same crew as you (the same `Version`), sped up or waiting otherwise.
+  - The floor: your machine works your stop out with your crew and with Open-rFactor's own crew, and keeps the longer.
+    So a crew faster than Open-rFactor's own gains nothing, a slow crew lengthens only its own player's stops, and
+    nobody can shorten another player's stop (only that player's machine makes it; the server passes it on).
+  - Two players with different crews (or none) stop for different times: each his crew's. To race with the same stops,
+    use the same crew and version: the server's players should all have it.
+  `log.txt` says which rule a stop took: `pitcrew: crew 0: set <Name>: StopLength=Gestures read: ...` (`online: ...`;
+  for another player's car, `a remote car: the stop its machine made, ...`), and the stop's line (`the crew's minimum
+  stop (set <Name>, ...)`) names the crew its length came from (`GT: the online floor` when Open-rFactor's own was
+  longer).
+- **Its version.** `[Set] Version=` (any short text, `Version=10` for example) is written in `log.txt` at the load:
+  `pitcrew: Mods/PitCrew/GT/<name>: set <Name>, version 10`, so that each player's log says which crew he raced
+  with. Change it with each release of your crew.
+- **Its name and credits.** `[Set] Name` is what the journal shows. Put a `CREDITS.txt` in it with the authors of its
+  models and animations, and their licences.
+- **Testing it.** Start a session, pit, and read `log.txt`: the lines that start with `pitcrew:` say which crew each
+  car took, which men were lent, and each man's work in the stop.
+
+## HUD widgets
+
+Open-rFactor lets you move, resize and turn off every part of the driving HUD with the mouse (a panel at the screen's
+right edge), and adds widgets written in Lua: a track map, a relative, the pedals, the tyres, a delta to your best lap.
+Those five are in **`Mods\Widgets`** of your copy, where the installer puts them. More widgets install as mods do:
+drop each into `Mods\Widgets`, as a folder or a zip holding a `widget.ini` somewhere inside (the shallowest one's
+folder is the widget's; a 7z or a RAR is not read). For players and widget authors:
+[MODDING_WIDGETS.md](MODDING_WIDGETS.md).
+
+- **Updates.** An update of Open-rFactor puts the five's new version into `Mods\Widgets`, but never over a file of
+  theirs you changed, and never over a widget of yours that has the name of one of theirs (`install.log` says what it
+  left).
+
+- **Turning one on.** Every widget is off until you turn it on in the panel (move the mouse while driving). Your choice
+  and your layout are kept per profile.
+- **When it is read.** At each track's load: add, change or remove a widget, then load the track again. Online, a
+  change is read at the next start.
+- **Never a mod.** What `Mods\Widgets` holds is never read as a mod, never listed by the multiplayer nor sent to
+  anyone: a widget is yours alone, and a server never asks for one.
+- **A widget that fails** stops alone: `log.txt` says why (`widget: <name>: stopped: ...`) and its row is red in the
+  panel. The game and the other widgets go on.
+- **Switched off.** The launcher's display page, "Movable HUD widgets": unticked, the game's HUD exactly, no panel and
+  no widget.
+
 ## Rain tyres for a car in an archive (PC)
 
 The launcher's tyres manager (page Tyres, in an Open-rFactor copy) lists the cars of your archives too, and says where
@@ -412,6 +619,9 @@ unpacked into the console's `GameData` or `rFm` is ignored, as on the PC,
 and the launcher's PS Vita page never copies one there: put the mod's zip in the console's `Mods` folder yourself (the
 page does not copy `Mods` yet). A showroom goes into `ux0:data/rfvita/Mods/Showrooms` (a zip or a folder); there is
 no launcher to pick it: a `~Showroom=<its name>` line in your profile's `rfvita_options.ini` does.
+HUD widgets go into `ux0:data/rfvita/Mods/Widgets` (a zip or a folder); the console keeps the layout of a PC's
+profile (`widgets_data/layout`) and runs the widgets turned on in it, but has no panel (its front touch is one of your
+controls).
 
 ## Troubleshooting
 

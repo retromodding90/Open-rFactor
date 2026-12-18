@@ -1157,6 +1157,7 @@ void spin_shutdown(void) {
         clear_model();
         g_m->graphics[0] = 0;
         dent_model_free(g_m, 1);
+        wslots_free(g_m);
         if (slot > 0) {
             free(g_models[slot]);
             g_models[slot] = 0;
@@ -1298,8 +1299,7 @@ int spin_wipers_game_own(void) {
     SpinModel *was = g_m;
     int own;
     use_player();
-    own = (dv_find(k_wiper_game_names[0]) >= 0 || dv_find(k_wiper_game_names[1]) >= 0) && (g_m->wiper[0].rate[1] > 0.0f || g_m->wiper[1].rate[1] > 0.0f) &&
-          (!g_m->wf || g_m->wf_own);
+    own = wipers_turned_by_game() && (!g_m->wf || g_m->wf_own);
     g_m = was;
     return own;
 }
@@ -1330,13 +1330,18 @@ int spin_wipers_now(int k, float pivot[3], float axis[3], float *cur) {
     int w;
     use_player();
     w = wf_slot(k);
-    if (w < 0 || !g_m->wiper_pivot_ok[w]) {
+    if (w < 0 || !g_m->ws[w].pivot_ok) {
         g_m = was;
         return 0;
     }
-    memcpy(pivot, g_m->wiper_pivot[w], sizeof(g_m->wiper_pivot[w]));
-    memcpy(axis, g_m->wiper_axis[w], sizeof(g_m->wiper_axis[w]));
-    if (cur) *cur = g_m->wiper[w].cur;
+    memcpy(pivot, g_m->ws[w].pivot, sizeof(g_m->ws[w].pivot));
+    memcpy(axis, g_m->ws[w].axis, sizeof(g_m->ws[w].axis));
+    if (cur) *cur = g_m->ws[w].turn.cur;
+    if (g_m->ws[w].over) {
+        /* (the file's own way) */
+        v3_scale(axis, axis, -1.0f);
+        if (cur) *cur = -*cur;
+    }
     g_m = was;
     return 1;
 }
@@ -1345,20 +1350,25 @@ void spin_wipers_live(const WiperFile *f) {
     SpinModel *was = g_m;
     int k;
     use_player();
-    if (g_m->wf && f) memcpy(g_m->wf, f, sizeof(*f));
+    if (g_m->wf && f) wiper_file_copy(g_m->wf, f);
     if (g_m->wf && g_m->wf_on && f) {
-        for (k = 0; k < f->count && k < WIPER_BLADES; k++) {
+        for (k = 0; k < f->count; k++) {
             int w = wf_slot(k);
             const WiperBlade *b = &f->blade[k];
             RvWiper *rw;
+            int over;
             if (w < 0) continue;
-            rw = &g_m->wiper[w];
-            rw->angle[0] = b->angle[0] * 0.017453293f;
-            rw->angle[1] = b->angle[1] * 0.017453293f;
-            rw->rate[0] = rw->rate[1] = b->rate * 0.017453293f;
-            if (rw->cur < rw->angle[0] || rw->cur > rw->angle[1]) rw->cur = rw->angle[0];
+            rw = &g_m->ws[w].turn;
+            over = g_m->ws[w].over;
             wf_place(w, b);
+            /* where it stands, counted about its axis as it is now */
+            if (over != g_m->ws[w].over) {
+                rw->cur = -rw->cur;
+                rw->back = !rw->back;
+            }
+            if (rw->cur < rw->angle[0] || rw->cur > rw->angle[1]) rw->cur = rw->angle[0];
         }
+        wf_arms(0);
     }
     /* the glass's wipers made again at the next frame (rain_own_wipers) */
     g_m->rg_own_done = 0;
@@ -1372,8 +1382,8 @@ void spin_wipers_pose(int k, float a) {
     use_player();
     w = wf_slot(k);
     if (w >= 0) {
-        g_m->wiper[w].cur = a;
-        g_m->wiper[w].back = 0;
+        g_m->ws[w].turn.cur = g_m->ws[w].over ? -a : a;
+        g_m->ws[w].turn.back = 0;
     }
     g_m = was;
 }
@@ -1382,10 +1392,10 @@ void spin_wipers_restart(void) {
     SpinModel *was = g_m;
     int w;
     use_player();
-    for (w = 0; w < WSLOTS; w++) {
-        g_m->wiper[w].cur = g_m->wiper[w].angle[0];
-        g_m->wiper[w].back = 0;
-        g_m->wiper_wait[w] = g_m->wiper_delay[w];
+    for (w = 0; w < g_m->ws_n; w++) {
+        g_m->ws[w].turn.cur = g_m->ws[w].turn.angle[0];
+        g_m->ws[w].turn.back = 0;
+        g_m->ws[w].wait = g_m->ws[w].delay;
     }
     g_m = was;
 }

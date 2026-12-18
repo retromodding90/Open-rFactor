@@ -330,7 +330,7 @@ static void spot_frame(void) {
         memcpy(c->pos, rc.pos, sizeof(c->pos));
         memcpy(c->rot, rc.rot, sizeof(c->rot));
         memcpy(c->vel, rc.vel, sizeof(c->vel));
-        if (!rc.no_spin) memcpy(c->spin, rc.spin, sizeof(c->spin));
+        memcpy(c->spin, rc.spin, sizeof(c->spin));
         if (ai_rival_box(i, lo, hi, cg)) spotter_box(lo, hi, cg, c);
         c->present = !car_ai_parked(i) && !rc.in_pits;
         k++;

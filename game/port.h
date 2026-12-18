@@ -43,6 +43,12 @@ typedef enum PortChoice {
                                    with "Fatal error compiling ... shader", which only a broken shader gives it; it never
                                    reads ShaderDowngrade. 0: the material is drawn by the basic program (its base map).
                                    1 on both machines: a game that would not start is no choice */
+    PORT_TRACK_FOLDER_SHADERS,  /* ~Track Folder Shaders: the GFX files beside a track's SCN read at its load, after the
+                                   series' ShadersDir and the core shaders, a shader name already known keeping its
+                                   block (shaders.c shaders_track_gfx): a track brings its own shaders without a copy
+                                   in each series' ShadersDir. The game reads ShadersDir only: a track whose GFX the
+                                   player did not copy there draws its materials at their lower level. 0: as the game.
+                                   Read when a track loads */
     PORT_SIMULATION_THREADS,    /* ~Simulation Threads: the steps on the second core, the views one frame late */
     PORT_SIMULATION_WORKERS,    /* ~Simulation Workers: worker threads inside the steps (stage E, simthread.h); 0 none, < 0 the
                                    useful count (two). Not a change of the game: the same result whatever the count */
@@ -59,6 +65,11 @@ typedef enum PortChoice {
                                    a load (image_dxt_dds: its 4 x 4 blocks in bands of rows, each written where the one
                                    thread wrote it); 0 none, < 0 the machine's cores but one (15 at most). Not a change of
                                    the game: the same bytes to the bit. The Vita keeps one thread (its heap) */
+    PORT_GROUND_BUILD_WORKERS,  /* ~Ground Build Workers: worker threads for the building of a track's ground when the
+                                   port's cache has none (hat.c: the heights smoothed and the triangles' overlaps found
+                                   in pieces, each writing only its own results); 0 none, < 0 the machine's cores but
+                                   one (15 at most). Not a change of the game: the same ground to the byte. The Vita
+                                   keeps one thread */
     PORT_CATCHUP_LIMIT,         /* ~Catch-up Limit: a console that cannot simulate in real time drops its delay
                                    past 4 steps a frame; 0 the game's rule (0.5 s a frame caught up) */
     PORT_FX_LAZY_SKID_PROBE,    /* ~FX Lazy Skid Probe: a wheel's ground probe for its marks only when a mark can be
@@ -187,6 +198,13 @@ typedef enum PortChoice {
                                    the force pulls the way the steering does (the PC's default, the user's choice: Real
                                    Feel's own default sign pulled a third of the cars the wrong way); 0 Real Feel's (its
                                    default's sign for every car: the player reverses a car with its keys) */
+    PORT_RF_MIN_SPEED,          /* ~Real Feel Min Speed: Real Feel (~Force Feedback Model 2) uses the MinSpeed of the
+                                   player's RealFeelPlugin.ini ([General], in km/h; 10 without a file), which the plugin
+                                   reads and leaves unused: under it Real Feel's share of the force grows smoothly from
+                                   nothing at rest to its own at MinSpeed, the game's force taking the rest, so that the
+                                   rack force's jolts when parking and crawling fade out with it; the standstill force
+                                   stays as it is. From MinSpeed up, the plugin's force to the bit; MinSpeed 0 or less:
+                                   no fade (PORTING "Force feedback: Real Feel"). 0: the plugin's, MinSpeed unused */
     PORT_WHEEL_FIRMWARE,        /* ~Wheel Firmware Fixes: the steering wheels' firmware particularities the port acts on
                                    (docs/PORTING_PC.md, "The wheels' makers"; packs/wheels): every periodic effect a sine
                                    on a wheel whose firmware plays only sines (its pack's trait sine_only, or a waveform
@@ -409,6 +427,19 @@ typedef enum PortChoice {
                                    car has come round the whole lap to pass the queue (Mills_Long, F1 2000: 121 s at
                                    17 km/h). A car out of the pits under the caution takes the safety car's counter
                                    (0 in the game). Changes the AI's speed under a caution. Hidden in the launcher */
+    PORT_SAFETY_CAR_FROM_LANE,  /* ~Safety Car Starts In The Lane (docs/PORTING.md, "An empty SafetyCar line, a track
+                                   without [AUX] 1"): called out (a rolling start's formation, a caution) on a track
+                                   whose AIW does not give its place, the safety car starts from the end of the pit
+                                   lane; a track without a pit lane either has none. 0 the game's: from the world's
+                                   origin, where it stands parked: it may have no ground under it or no way to the
+                                   track, and the field waits for it for ever (seen at C1). Hidden in the launcher */
+    PORT_EMPTY_SAFETY_CAR_NONE, /* ~Empty Safety Car Is None (docs/PORTING.md, the same): an rFm whose SafetyCar line
+                                   is there with no name (SafetyCar = "") has no safety car: none made in any session,
+                                   the field led by its first car in a rolling start's formation, no full-course caution
+                                   (an incident's local yellow only, as with Flag Rules under 2: the safety car leads a
+                                   caution, counts its laps and frees the track). 0 the game's rule (spec_safetycar
+                                   3.3.1): the first car of the mod's sorted list, as for a name the mod does not have.
+                                   The user's request. Hidden in the launcher */
     PORT_AI_CAREFUL_IN_LANE,    /* ~AI Careful In Pit Lane: on the pit branch going in and in the pit lane (the game's
                                    states 8 on the branch and 9) an AI car (the player's under the AI included) keeps
                                    behind any car in its path ahead (the human player's included; a car at its garage's
@@ -437,13 +468,21 @@ typedef enum PortChoice {
                                    changes (every installed series). 0 the game's rule (spec_meteo 6.1): the rain
                                    compound at the preparation only. The user's request. Changes the AI's stops in the
                                    rain. Read at each decision and each stop */
-    PORT_ANIMATED_PIT_CREW,     /* ~Animated Pit Crew (a function of the port, not of the game: crew.h, PORTING "Animated
-                                   pit crew"): with a crew set installed in the port's own folder
-                                   (plat_pit_crew_dir, ~Pit Crew Folder, ~Pit Crew Set), the player's pit crew is that
-                                   set's men, animated on the service's own times, in place of the game's still
-                                   STARTBOX.GMT; 1 its light crew only (the roles marked Lite: the lollipop man), 2 the
-                                   whole crew; 0 the game's crew. Without a set installed: the game's crew, whatever the
-                                   value. Read at a track's load */
+    PORT_AI_PLAYER_PHYSICS,     /* ~AI Player Physics (docs/AI_PLAYER_PHYSICS.md; by Martino Cesaratto, hotak92; a
+                                   function of the port, not of the game): every AI car but the safety car runs on the
+                                   player's own physics, the multibody model and the player's tyre at 360 Hz, with a
+                                   model of its own built from its vehicle and setup and the player's automatic box;
+                                   a car whose PM the model cannot run stays on the AI's model. 0 the game's AI, to
+                                   the byte. Online, the server's choice for its session; off on the Vita. Changes
+                                   the race. Read at each session's start */
+    PORT_ANIMATED_PIT_CREW,     /* ~Animated Pit Crew: the pit crews drawn as the men of the crew sets (the port's pack,
+                                   its folder, Mods/PitCrew), animated on the service's own times, in place of the
+                                   game's still STARTBOX.GMT (a function of the port, not of the game: crew.h, PORTING
+                                   "Animated pit crew"); 2 the whole crew, 1 the light crew only (the roles marked Lite:
+                                   the lollipop man), 0 the game's crew. The picture only: the sets are loaded and their
+                                   gestures give the stops their length whatever the value, so a stop lasts as long.
+                                   Online a server may show the whole crew to everyone (~MP Force Pit Crews). Without a
+                                   set installed: the game's crew. Read at each frame */
     PORT_PIT_CREW_LOW_MODEL,    /* ~Pit Crew Low Model: the set's ModelLow (fewer triangles and bones, a smaller map)
                                    instead of its Model; 0 the Model. Read at a track's load */
     PORT_PIT_CREW_CPU_SKINNING, /* ~Pit Crew CPU Skinning: the crew's vertices turned by the processor, written to a
@@ -755,6 +794,10 @@ typedef enum PortChoice {
                                    its own files turn none: its own blades turned as the game turns WIPERLEFT and
                                    WIPERFIGHT, or the port's blades (~Rain Wipers) laid where the file says. 0: the
                                    files are not read (the car as the game draws it) */
+    PORT_WIPER_BOTH_SIDES,      /* (no key) the pieces a wiper file moves are drawn on both sides, each with its own
+                                   light: a cockpit's blade is often modelled for the eye of the driver alone, and
+                                   shows its missing side once it has turned. Nothing else of the car is. 0: the side
+                                   its material draws, as the game (PORTING "The wiper tool (the port's own)") */
     PORT_RAIN_LENS_DROPS,       /* ~Rain Lens Drops (PORTING "Rain on the cars (the port's own, after a clean-room spec)"):
                                    while it rains, drops on the camera's lens: on the car's cameras (an open car's
                                    cockpit, the nose, the onboard and chase cameras) large drops near the lens, out of
@@ -799,11 +842,23 @@ typedef enum PortChoice {
                                    word of a treaded tyre in its name, physics.c compound_slick) on a paved ground in
                                    the wet keeps, of its dry grip, the share a smooth tyre keeps of a treaded one's on
                                    wet asphalt at that speed (Gallaway, Rose, Scott and Schiller 1974, TTI 138-6: 0.81
-                                   at 32 km/h, 0.57 at 64, 0.50 at 97), never more than its WetLatLong; the wetness
-                                   blends it in as the game blends its wet grip, the player's tyre and the AI's alike
+                                   at 32 km/h, 0.57 at 64, 0.50 at 97), never more than its WetLatLong; the road's
+                                   water blends it in: none on a dry road, all of it once the water fills the road's
+                                   texture (the rain's sheet flow on a reference track of the FIA's rules, 12 m at
+                                   1.5 %, or the wetness's water when deeper), the player's tyre and the AI's alike
                                    (its tyre, its tables, ~AI Weather Tyre Stops' choice); with ~Aquaplaning, every
                                    compound but a slick has a tread. Nothing changes on a dry track. 0 the game's tyre
                                    (its WetLatLong whatever the tyre) */
+    PORT_COLD_SLICK_GRIP,       /* ~Cold Slick Grip (PORTING "Cold slicks (port choice)"; the author's choice of 15
+                                   December 2026): a slick (physics_files.c compound_slick) under its optimum
+                                   temperature, the TBC's own (Temperatures, OptimumTemp: each mod keeps its window),
+                                   loses 0.19 % of its grip a degree, the slope of a race slick's published curve
+                                   (West and Limebeer 2022: an F1 tyre from 40 to 88 C), carried on down to the cold
+                                   tyre by the author's choice: 13 % at 20 C under an optimum of 90 C. Never less loss
+                                   than the game's (GripTempPress[0]'s term, spec_pneu_joueur 4.7); the grip over the
+                                   optimum, the pressure's term, the wear and the heating stay the game's. The player's
+                                   tyre and the AI's (its cold grip Theta0, spec_ia_pneus 3.3). 0 the game's tyre.
+                                   Changes the race. Read at each car's load */
     PORT_RAIN_TYRE_NAME,        /* ~Rain Tyre Name (PORTING "Language of the game (the game's rule)"): the game's rain
                                    compound ("Wet Compound") shown by one word of the dictionary's language in the
                                    garage and the pit menu (common.c lang_compound: French Pluie, German Regen, Italian
@@ -818,6 +873,12 @@ typedef enum PortChoice {
     PORT_TREAD_PER_WHEEL,       /* ~Tread Per Wheel (the same section): each wheel's TREAD materials show the image of
                                    the compound mounted on that wheel (a front and a rear compound may differ). 0 the
                                    game's: one image for the car, the compound mounted last */
+    PORT_COMPOUND_TYRE_MESHES,  /* ~Compound Tyre Meshes (PORTING "Compound tyre meshes (port choice)";
+                                   spec_modeles_voiture 3.10): a tyre instance whose GEN writes one tyre per compound for a third-party
+                                   plugin (its LODIn raised by 10000, so that the game never draws it) shows the tyre
+                                   of the compound mounted on that wheel, in the range the line writes once 10000 is
+                                   taken off, and changes it with the compound at a stop. Drawing only. 0 the game's:
+                                   those meshes never drawn (WEC 2024-25's hypercars without tyres) */
     PORT_HEADLIGHTS_IN_RAIN,    /* ~Headlights In Rain: the cars' headlamps light the port's rain in their cones (the
                                    streaks brighter, a glow of the mist), the tail lamps about them. 0 the scene's light
                                    only */
@@ -882,6 +943,22 @@ typedef enum PortChoice {
                                    its headlights on, all of it under 0.5, where its steward asks for them), the rest
                                    of the cabin left dark. The value: that light at night, a share of the face's own
                                    picture (0..1); 0 the game's (the instruments only as their materials light them) */
+    PORT_LIT_COCKPIT_PICTURES,  /* ~Lit Cockpit Pictures (PORTING "Lit cockpit pictures with the headlights (port
+                                   choice)"): a picture of the cockpit or of the steering wheel made as the game's
+                                   head lamps' glows, a base map of several images (<name>00 off, <name>01 lit) whose
+                                   animation mode is 0, none (not an LED, a gauge, a readout nor the mirror the
+                                   cockpit drives), shows image 1 while its car's headlights are on, image 0
+                                   otherwise, by the game's own rule for the glows (spec_phares 5.1). 0 the game's:
+                                   such a picture keeps image 0 (the game switches the glows' images only, and draws
+                                   no lamp from the cockpit) */
+    PORT_FULL_COCKPIT_DISPLAYS, /* ~Full Cockpit Displays (PORTING "Full cockpit displays (port choice)"): a cockpit
+                                   info's screen as complete as the car it comes from shows it, by keys the game does
+                                   not read: its rows of lamps along the revs (RPMBar, RPMLight: as many as it has, the
+                                   game's 32 RPM LEDs then held off), the light of the rev limit (RPMLimitLight), its
+                                   words (DisplayWords: FUEL, the session's), a readout of the fuel (Fuel, FuelAlign)
+                                   and a second reading of the gear, the speed and the lap time for a second screen
+                                   (Gears2, Speed2, LapTime2, with their headings). 0 the game's: those materials keep
+                                   their image 0, those readouts are not drawn */
     PORT_DEFORM_AI_CARS,        /* ~Deform AI Cars: the AI cars' bodies dented as the game dents every car's (spec_deformation:
                                    the meshes of their DeformableInstance, each car its own copy of the parts a dent moved);
                                    0 the drawing dents the player's car only: an opponent model keeps no CPU copy of its
@@ -1030,6 +1107,113 @@ typedef enum PortChoice {
                                    port's former ground: for comparisons); 2 the game's ground, and the planes when the
                                    memory to build it is short (the console), instead of the load failing. Read when a
                                    track loads */
+    PORT_INSTANCE_SCALE,        /* ~Instance Scale: Scale=(s) or Scale=(sx,sy,sz) on an instance's line of the scene
+                                   scales its pose along the model's own axes (a key rFactor ignores: it shows the
+                                   model at scale 1); 0 the game's rule, the key ignored. Read when a track loads
+                                   (PORTING "Large scenes: regions, shared meshes, scaled instances and height grids
+                                   (port choices)") */
+    PORT_SHARED_MESH_FILES,     /* ~Shared Mesh Files: a GMT file named by several MeshFile lines of the scene is read
+                                   and parsed once at the load, each line taking a copy (the same meshes); 0 read again
+                                   for each line, as the game. Read when a track loads */
+    PORT_HEIGHT_GRIDS,          /* ~Height Grids: HeightFile= lines of the scene, a grid of 16-bit heights made into
+                                   triangles at the load (track_hgt.c); 0 the lines ignored, as the game. Read when a
+                                   track loads */
+    PORT_DEPTH_PUSH,            /* ~Depth Push: DepthPush=(k) on a MeshFile or HeightFile line of the scene or of a
+                                   region: its materials' depth taken (1 + k) times farther from the eye than they
+                                   are, in every perspective view (their place and look unchanged): a terrain drawn
+                                   so never covers the roads laid on it, at any distance, as a converted game's
+                                   terrain shader does (shaders.c shader_depth_push, PORTING "Large scenes"); 0 the
+                                   key ignored, as the game. Read when a track loads */
+    PORT_SKY_FOG_DISTANCE,      /* ~Sky Fog Distance: SkyFogDistance=(d) of the scene: the dynamic and light skies' veil
+                                   of the dome by the scene's fog taken at d metres instead of at the dome's own
+                                   distance, so that a small dome over a scenery that reaches far (a converted island's
+                                   sea out to its far plane) meets that scenery's haze at the horizon, as a game that
+                                   hazes its sky by the depth does (track_sky.c, PORTING "Large scenes"); 0 the key
+                                   ignored, as the game. Read when a track loads */
+    PORT_STREAM_REGIONS,        /* ~Stream Regions: StreamRegion= lines of the scene, regions read when their box comes
+                                   near the layout's path (track_stream.c); 0 the lines ignored, as the game (the
+                                   console: the regions of a large scene do not fit its memory). Read when a track
+                                   loads */
+    PORT_STREAM_MARGIN,         /* ~Stream Margin: metres from the layout's path (the AIW's waypoints, grid, pits and
+                                   garages) within which a region's box loads it, when its line gives no Within= */
+    PORT_DRAW_CELLS,            /* ~Draw Cells: the draw order's lots put in loose cells of the ground at the load
+                                   (track_cells.c): each view tests a cell's box and LOD reach before its lots and
+                                   walks only the lots of the cells it sees, the same lots drawn in the same order;
+                                   fewer tests a frame for the processor in a scene of many lots; 0 every lot tested
+                                   in each view, as the game (the console: not measured there). Read when a track
+                                   loads */
+    PORT_MERGE_LOD_LOTS,        /* ~Merge LOD Lots: the lots of the meshes with a LOD range that share a cell, a range,
+                                   a material and VisGroups are one lot at the load, each mesh a member keeping its
+                                   own LOD centre (track_build.c merge_lod_lots): the same triangles drawn, fewer lots
+                                   a frame for the processor; 0 each mesh's lots apart, as the game. Read when a
+                                   track loads */
+    PORT_DRIVE_REGIONS,         /* ~Drive Regions: DriveRegion= lines of the scene, regions (height grids and GMTs at
+                                   their poses) whose collision is built around the cars during the session
+                                   (track_drive.c):
+                                   at each step the regions within their reach of a car make the ground the step's
+                                   queries see, built first when they are not; a car can drive anywhere on a scene
+                                   too large to collide whole; 0 the lines ignored, as the game (the console: not
+                                   measured there). Read when a track loads */
+    PORT_DRIVE_REGIONS_AHEAD,   /* ~Drive Regions Ahead: metres beyond a region's reach within which a car has the
+                                   region built beforehand by a thread of its own (the step then never waits); twice
+                                   that, the region is freed. 0 built at need only, the step waiting. The answers
+                                   are the same whatever this value. Read when a track loads */
+    PORT_VIEW_REGIONS,          /* ~View Regions: ViewRegion= lines of the scene, regions (height grids and GMTs at
+                                   their poses) drawn around the camera during the session, a thread of their own
+                                   reading and making them, the regions they hide (Hides=) not drawn while they are
+                                   (track_view.c, PORTING "Regions seen while driving"): a scene too large to load
+                                   whole shows its detail wherever the camera goes; 0 the lines ignored, as the game
+                                   (the console: not measured there). Never read by the simulation. Read when a track
+                                   loads */
+    PORT_VIEW_REGIONS_AHEAD,    /* ~View Regions Ahead: on a track too large to load whole, metres beyond a region's
+                                   reach within which the camera has it prepared beforehand, and the TV cameras the
+                                   followed car calls now and next too; twice that, it is freed. Less uses less
+                                   memory, but detail may appear later; 0 prepared when the camera reaches it. Never
+                                   read by the simulation. Read when a track loads */
+    PORT_TIMED_TEXTURE_ANIMATIONS, /* ~Timed Texture Animations: an animated map of kind 7 (the low bits of its stage's
+                                   mode, which the game never steps: it shows the order's first entry) plays by the
+                                   clock alone, entry floor(t / period) mod n of the session's time t, drawn or not,
+                                   so that two materials of opposite phases stay opposite (a crossing's traffic
+                                   lights: texanim.c, PORTING "Track animations of the port"); 0 the game's: the first
+                                   entry. Never read by the simulation */
+    PORT_FOLIAGE_WIND,          /* ~Foliage Wind: the trees, palms, hedges and grass a scene names in its SwayMaterial=
+                                   lines bend in the weather's wind, the more the higher above their foot, moved in the
+                                   vertex program (track_motion.c, PORTING "Track animations of the port"); their
+                                   shadows stay still. With ~Grass Pushed By Cars, those with a Push= lean away from the
+                                   cars. 0 still, as the game. The console: 0. Never read by the simulation. Read when a
+                                   track loads */
+    PORT_GRASS_PUSH,            /* ~Grass Pushed By Cars: with ~Foliage Wind, the materials of the SwayMaterial= lines
+                                   with a Push= lean away from the eight cars nearest to the camera within its radius
+                                   (track_motion.c). 0 they only sway. The console: 0. Never read by the simulation.
+                                   Read when a track loads */
+    PORT_WAVING_FLAGS,          /* ~Waving Flags: the flags a scene names in its FlagMaterial= lines wave along their
+                                   length, the more the farther from their pole and the stronger the wind
+                                   (track_motion.c, PORTING "Track animations of the port"). 0 still, as the game. The
+                                   console: 0. Never read by the simulation. Read when a track loads */
+    PORT_TERRAIN_DETAIL_BLEND,  /* ~Terrain Detail Blend: the port's own shader name L2TerrainT0T1T2T3 is known: the
+                                   base map's colour times three detail maps blended at each texel by the base map's
+                                   alpha (shaders.c, PORTING "Track animations of the port"); 0 the name is unknown, as
+                                   to the game: the material falls to its lower level. The console: 0 (four maps in a
+                                   program, PORT_PROGRAM_MAX_MAPS). Never read by the simulation. Read when a track
+                                   loads */
+    PORT_TRACK_EFFECTS,         /* ~Track Effects: the smoke, steam, fountains and splashes a scene's Effect= lines
+                                   place, their look an EffectKind= line's (a TDF's Reaction= line), emitted around the
+                                   camera by the game's particles (track_fx.c, PORTING "Track animations of the port");
+                                   0 none, as the game. The console: 0. Never read by the simulation. Read when a track
+                                   loads */
+    PORT_DETAIL_DISTANCE,       /* ~Detail Distance: the distances at which every object of the track and every car
+                                   changes to a simpler model or is no longer drawn (its meshes' LODIn and LODOut)
+                                   times this, in every view, as a camera's LODMultiplier does: less brings the
+                                   simpler models and the far objects' end nearer, fewer triangles and draws for the
+                                   processor and the graphics card, but the detail changes nearer the eye; 1 the
+                                   game's distances. Never read by the simulation. Read when a track loads */
+    PORT_SCENE_CACHE,           /* ~Scene Cache: the scene's static geometry kept in a file of the cache, read back
+                                   after a lost graphics device, in the place of the copy the graphics keep in memory
+                                   (as the game's engine keeps its geometry for a Reset); the regions seen while
+                                   driving read again from their own files (track_cache.c, PORTING "The scene
+                                   cache"). The value: the scenes' files kept, the most recently written; 0 the
+                                   copies kept, as the game. The console's graphics keep no copy: nothing there.
+                                   Never read by the simulation. Read when a track loads */
     PORT_SHADOW_MAP_MAX_SIZE,   /* ~Shadow Map Max Size: a shadow map's side capped at this many texels (shadows.c,
                                    spec_ombres 3.1: the size written on the caster's line, 32 to 2 048, and the Shadow
                                    Cache's): the console's GPU memory (a map is an RGBA target: 64 KiB at 128, 1 MiB
@@ -1138,6 +1322,15 @@ typedef enum PortChoice {
                                    (the series' menus, no theme). A theme not found, refused or stopped by an error
                                    gives the game's menus back, a line in log.txt and a message on the screen. Read at
                                    the start: the machine's value or rfpc.ini's line */
+    PORT_HUD_WIDGETS,           /* ~HUD Widgets (PORTING "HUD widgets (port choice)"; docs/MODDING_WIDGETS.md; the
+                                   author's wish, as Assetto Corsa's apps): every part of the driving HUD (the stats
+                                   bar, the tachometer, the MFD, the icons, the message centre, the Automap, Show
+                                   Seating, the virtual mirrors) a widget the mouse moves, resizes and turns off from a
+                                   panel at the screen's right edge, its layout kept per profile in the port's folder
+                                   (hudwidgets.c); the widgets written in Lua (the port's widgets folder, Mods/Widgets)
+                                   listed there too, each off until the player turns it on (hudwidgets_lua.c). A part
+                                   never moved is drawn as the game draws it, to the pixel. 0: the HUD as the game's,
+                                   no panel, no pointer, no Lua widget */
     PORT_THEME_SCREENS,         /* ~Theme Screens (docs/MODDING_THEMES.md, "Screen classes and the safe zone"): the screens
                                    the picture spans, for a theme's layout: 0 guessed from the ratio (4.2 and wider:
                                    three), 1 one, 3 three (three 5:4 screens make 3.75, which the ratio takes for one wide
@@ -1171,22 +1364,22 @@ typedef enum PortChoice {
                                    This is its ceiling in KiB/s: a server's for all its downloads together, a client's
                                    for its own; 0 none (automatic), the default on the PC and the Vita: nothing to set.
                                    Hidden in the launcher */
-    PORT_INTERNET_LIST,         /* ~Internet List (docs/MULTIPLAYER.md, step 4; manual, "The Internet list (step 4)";
-                                   the author's decisions: "the list must fill by itself", independent of any service):
-                                   the game's Internet list came from ISI's matchmaker, closed (spec_multijoueur 16);
-                                   the port finds its servers in BitTorrent's DHT (netdht.c, netfind.c): a server
-                                   announces its query port there, the server list looks it up when it opens
-                                   (Multiplayer Enum Type 1, the game's default) with the servers already seen, the LAN
-                                   and the favourites at once. The first start alone asks the public bootstrap nodes of
-                                   the BitTorrent programs (an empty node cache), never again. 0: no DHT, the LAN, the
-                                   favourites and the addresses typed only. Hidden in the launcher (the list's REFRESH
-                                   LIST TYPE, Multiplayer Enum Type, chooses the LAN alone) */
+    PORT_INTERNET_LIST,         /* ~Internet List (docs/MULTIPLAYER.md, "The list server"): the
+                                   game's Internet list came from ISI's matchmaker, closed (spec_multijoueur 16); the
+                                   port asks the project's own list server (listclient.h), whose address is read on
+                                   the project's site, signed, and beside it the place the player's own Multiplayer.ini
+                                   names (Alternate Matchmaker Address, when it is not ISI's closed one): a server
+                                   announces itself there, the server list asks it while it is open (Multiplayer Enum
+                                   Type 1, the game's default) with the servers already seen, the LAN and the
+                                   favourites; it also tells a server behind a router who wants in (hole punching) and
+                                   makes the Hosting Test. Nothing is asked of it outside these. 0: none of it, the LAN,
+                                   the favourites and the addresses typed only. Hidden in the launcher (the list's
+                                   REFRESH LIST TYPE, Multiplayer Enum Type, chooses the LAN alone) */
     PORT_ROUTER_PORT,           /* ~Router Port (docs/MULTIPLAYER.md, step 4, "Home routers"; the author's decision: a
                                    box of the creation page, ticked by default and kept): a server asks the player's own
                                    router, its default gateway and no other machine, to forward its two UDP ports to
                                    this machine (PCP, NAT-PMP or UPnP IGD, netgate.c) and gives them back at its end;
-                                   then another port node is asked to reach them (the game's Hosting Test, made by the
-                                   port). 0: the router is not asked: the ports forwarded by hand, as in the game. The
+                                   then the list server is asked to reach them (the game's Hosting Test). 0: the router is not asked: the ports forwarded by hand, as in the game. The
                                    box writes the profile's rfvita_options.ini. Hidden in the launcher (the creation
                                    page's box) */
     PORT_ONLINE_MONITOR_REPLAY, /* ~Online Monitor Replay (the user's trial: a client back at the monitor vanished from
@@ -1205,34 +1398,19 @@ typedef enum PortChoice {
                                    the port's download box (main.c dlbox_input) takes Enter (Download), Escape (Refuse)
                                    and the pad's Cross at the pointer. 0: the game's, their button with the mouse only
                                    (and the pad's pointer). Hidden in the launcher */
-    PORT_DHT_RENDEZVOUS,        /* ~DHT Rendezvous (docs/MULTIPLAYER.md, "Step 4: the rendezvous"; the author's request:
-                                   play with a friend at home without setting anything, his box refusing UPnP; the DHT
-                                   alone, no rendezvous service, no relay, no third player): a client that cannot reach
-                                   a server of the Internet list announces its own address under a key of that server in
-                                   the DHT (netfind.h), the server reads its keys every few seconds and both send at
-                                   once (hole punching), for the list and then for the join; tried after the direct way
-                                   and before an introducer. 0: the direct way and the introducers only. Hidden in the
-                                   launcher */
     PORT_IPV6,                  /* ~IPv6 (docs/MULTIPLAYER.md, "Step 4: IPv6"; the author's request: his line has IPv6,
                                    his box refuses UPnP in IPv4): every socket of the multiplayer has an IPv6 side
-                                   beside its IPv4 one at the same port (plat.h's PLAT_UDP_BOTH); the DHT runs a node in
-                                   each family (BEP 32), a server is announced in both and the list shows it once (its
+                                   beside its IPv4 one at the same port (plat.h's PLAT_UDP_BOTH); the list server is
+                                   asked in each family, a server is announced in both and the list shows it once (its
                                    identifier), IPv6 tried first when both sides have it, the same rendezvous and hole
                                    punching through IPv6's firewall, its pinholes asked of the router (PCP, UPnP's
                                    WANIPv6FirewallControl) beside the IPv4 ports. 0: IPv4 alone. The PS Vita's network
                                    library has no IPv6: 0 there. Hidden in the launcher */
     PORT_NAT_KEEPALIVE,         /* ~NAT Keepalive (same request): the seconds between two datagrams that keep a way a
-                                   router opened (a punched list entry asked again, a server's session socket shown to
-                                   the DHT's nodes again); home routers forget a UDP way after 30 s to 2 minutes (RFC
+                                   router opened (a punched list entry asked again, a server's signs of life to the list
+                                   server from its two sockets); home routers forget a UDP way after 30 s to 2 minutes (RFC
                                    4787's REQ-5 asks 2 minutes; many keep 30 s), so 15. A session sends every second
                                    anyway. Hidden in the launcher */
-    PORT_DHT_AT_START,          /* ~DHT At Start (docs/MULTIPLAYER.md, "The DHT made reliable"; the author's request:
-                                   "find the list faster"): the Internet list's DHT node starts in the background at the
-                                   main menu (its cache's nodes asked again, the dead ones left out, this player's
-                                   signed record put), so that its table is full when the list opens; 0: it starts when
-                                   the multiplayer is first used, as before. The PS Vita: 0 (its network only when the
-                                   multiplayer is used). A test run starts it only with "mpdhtboot=". Hidden in the
-                                   launcher */
     PORT_TRANSLATED_PORT_TEXTS, /* ~Translated Port Texts (manual, "The port's texts in the game's language"; the
                                    author's request): the lines the port adds to the game's pages (the multiplayer's
                                    boxes, lines, messages and refusals) in the language of the game's dictionary (its
@@ -1327,6 +1505,12 @@ typedef enum PortChoice {
                                    least recently read are deleted first until they are back under it (a download is
                                    never refused for it: the cleaning comes after, at the menus). 0: no limit. 10 on
                                    both. Hidden in the launcher */
+    PORT_MP_FORCE_PIT_CREWS,    /* ~MP Force Pit Crews (docs/MULTIPLAYER.md, "The pit crews online"; the author's request
+                                   of 17 December 2026; protocol 27): the animated pit crews shown on every machine of
+                                   this server's sessions, the whole crew whatever each player's ~Animated Pit Crew;
+                                   the stops are the same either way. 0: each player's own choice. The host sets it on
+                                   the creation page, a dedicated server on the launcher's Dedicated page. Hidden in the
+                                   launcher */
     PORT_TONE_MAPPING,          /* ~Tone Mapping (docs/PORTING_PC.md "Tone mapping (port choice)"; the PC only): the 3D
                                    world (the views with their sky, rain, lamps and reflections, the rear view, the
                                    showroom) is drawn into a picture of floating point (R11G11B10F) where the real

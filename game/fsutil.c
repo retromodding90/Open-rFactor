@@ -283,8 +283,8 @@ static int fs_cached_is_dir(const char *path) {
     return i < 0 ? -1 : d->is_dir[i];
 }
 
-int read_file(const char *path, uint8_t **out, size_t *out_size) {
-    int fd = plat_open(path, PLAT_O_READ);
+/* The whole file of the handle fd (plat_open's or plat_sys_open's; -1 none), closed here: read_file, read_file_disk. */
+static int read_open(int fd, uint8_t **out, size_t *out_size) {
     int64_t size;
     uint8_t *data;
     if (fd < 0) {
@@ -317,6 +317,15 @@ int read_file(const char *path, uint8_t **out, size_t *out_size) {
     return 1;
 }
 
+int read_file(const char *path, uint8_t **out, size_t *out_size) {
+    return read_open(plat_open(path, PLAT_O_READ), out, out_size);
+}
+
+/* plat_seek, plat_pread and plat_close on a handle of plat_sys_open are the machine's own calls (modfs_open.c). */
+int read_file_disk(const char *path, uint8_t **out, size_t *out_size) {
+    return read_open(plat_sys_open(path, PLAT_O_READ), out, out_size);
+}
+
 void fs_rotate(const char *path, int keep) {
     char from[PATH_CAP], to[320];
     const char *dot = strrchr(path, '.'), *slash = strrchr(path, '/');
@@ -334,25 +343,11 @@ void fs_rotate(const char *path, int keep) {
     }
 }
 
-int find_ci(const char *dir, const char *name, char *out, size_t out_size) {
-    int fd;
+/* The entry named name in the listing of the folder handle fd (plat_dir_open's or plat_sys_dir_open's; -1 none, else
+   closed here), as "dir/<its name as listed>": find_ci, find_ci_disk. plat_dir_read and plat_dir_close on a handle of
+   plat_sys_dir_open are the machine's own calls (modfs_open.c). */
+static int find_listed(int fd, const char *dir, const char *name, char *out, size_t out_size) {
     PlatDirEntry ent;
-    if (fs_cached()) {
-        const FsDir *d = fs_dir(dir);
-        const char *entry;
-        int i;
-        if (d->count < 0 || !name || !name[0]) return 0;
-        i = fs_entry(d, name, 0);
-        if (i >= 0) {
-            entry = d->names + d->offs[i];
-            if (strlen(dir) + strlen(entry) + 2 < out_size) {
-                snprintf(out, out_size, "%s/%s", dir, entry);
-                return 1;
-            }
-        }
-        return 0;
-    }
-    fd = plat_dir_open(dir);
     if (fd < 0) {
         return 0;
     }
@@ -371,6 +366,29 @@ int find_ci(const char *dir, const char *name, char *out, size_t out_size) {
     }
     plat_dir_close(fd);
     return 0;
+}
+
+int find_ci(const char *dir, const char *name, char *out, size_t out_size) {
+    if (fs_cached()) {
+        const FsDir *d = fs_dir(dir);
+        const char *entry;
+        int i;
+        if (d->count < 0 || !name || !name[0]) return 0;
+        i = fs_entry(d, name, 0);
+        if (i >= 0) {
+            entry = d->names + d->offs[i];
+            if (strlen(dir) + strlen(entry) + 2 < out_size) {
+                snprintf(out, out_size, "%s/%s", dir, entry);
+                return 1;
+            }
+        }
+        return 0;
+    }
+    return find_listed(plat_dir_open(dir), dir, name, out, out_size);
+}
+
+int find_ci_disk(const char *dir, const char *name, char *out, size_t out_size) {
+    return find_listed(plat_sys_dir_open(dir), dir, name, out, out_size);
 }
 
 void parent_of(const char *path, char *out, size_t cap) {
@@ -578,6 +596,11 @@ int fs_open(const char *path) {
     return fd < 0 ? 0 : fd + 1;
 }
 
+int fs_open_held(const char *path) {
+    int fd = plat_open_held(path);
+    return fd < 0 ? 0 : fd + 1;
+}
+
 int fs_pread(int handle, void *buf, size_t size, uint64_t offset) {
     uint8_t *p = buf;
     /* By pieces of 4 MiB at most: one request the size of a whole texture is no faster and holds the card longer. */
@@ -646,6 +669,36 @@ const char *path_under(const char *path, const char *root) {
 
 void port_dir_path(char *out, size_t cap, const char *name) {
     snprintf(out, cap, "%s/%s", plat_port_dir(), name);
+}
+
+int path_tidy(const char *in, char *out, size_t cap) {
+    size_t at = 0;
+    const char *p = in;
+    if (!cap) return 0;
+    out[0] = 0;
+    while (*p) {
+        const char *s;
+        size_t n;
+        while (*p == '/' || *p == '\\') p++;
+        s = p;
+        while (*p && *p != '/' && *p != '\\') p++;
+        n = (size_t)(p - s);
+        if (n == 0 || (n == 1 && s[0] == '.')) continue;
+        if (n == 2 && s[0] == '.' && s[1] == '.') {
+            /* the segment before it taken back, with its '/' */
+            if (!at) return 0;
+            while (at > 0 && out[at - 1] != '/') at--;
+            if (at) at--;
+            out[at] = 0;
+            continue;
+        }
+        if (at + n + 2 > cap) return 0;
+        if (at) out[at++] = '/';
+        memcpy(out + at, s, n);
+        at += n;
+        out[at] = 0;
+    }
+    return at > 0;
 }
 
 void path_forward_slashes(char *path) {

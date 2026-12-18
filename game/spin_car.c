@@ -154,11 +154,15 @@ static void wheel_transform(float m[16], const SpinWheels *wheels, int corner) {
    headlights (the tail lights), reverse 1 in reverse, rain light 1 lit (its blinking: weather_fx.c). It sets the lamp's
    counter (an image past the playback order changes nothing) and the file shown is the entry of the order at the
    counter (spec_objets_etat 6). */
+static int headlights_shown(void) {
+    return (g_draw_ghost ? g_ghost_head : g_state.headlights) ? 1 : 0;
+}
+
 static int light_image(const SpinPart *part) {
-    int head = g_draw_ghost ? g_ghost_head : g_state.headlights;
+    int head = headlights_shown();
     switch (part->light) {
     case LIGHT_HEAD:
-        return head ? 1 : 0;
+        return head;
     case LIGHT_BRAKE:
         return (g_draw_ghost ? g_ghost_brake : g_state.brake) > 0.025f ? 2 : head ? 1 : 0;
     case LIGHT_REVERSE:
@@ -481,31 +485,36 @@ int spin_body_projector(int body, LightsProjector *out) {
     return 1;
 }
 
-/* g7: the wiper (0 left, 1 "fight", 2 rear; 3 on a wiper file's blade of the port's only) a part turns with, -1 for
-   none. */
+/* g7: the wiper (SpinModel.ws: 0 left, 1 "fight", 2 rear; 3 on a wiper file's blade of the port's only) a part turns
+   with, -1 for none. */
 int part_wiper(const SpinPart *part) {
     int k;
     if (part->instance < 0) return -1;
     dv_roles();
-    for (k = 0; k < WSLOTS; k++) {
-        if (g_m->disp_role[DR_WIPER0 + k] == part->instance) return g_m->wiper_pivot_ok[k] ? k : -1;
+    for (k = 0; k < g_m->ws_n; k++) {
+        if (g_m->ws[k].inst == part->instance) return g_m->ws[k].pivot_ok ? k : -1;
     }
     return -1;
 }
 
-/* A wiper's placement now (car space, column-major): its turn about its axis through its pivot, after its piece's own
-   move (the wiper file's Move=, Turn=). */
-void wiper_matrix(int w, float m[16]) {
-    const float *pv = g_m->wiper_pivot[w];
-    gfx_mat_identity(m);
-    gfx_mat_translate(m, pv[0], pv[1], pv[2]);
-    gfx_mat_rotate(m, g_m->wiper[w].cur * 57.2957795f, g_m->wiper_axis[w][0], g_m->wiper_axis[w][1], g_m->wiper_axis[w][2]);
-    gfx_mat_translate(m, -pv[0], -pv[1], -pv[2]);
-    if (g_m->wiper_pm_on[w]) {
+/* m, then wiper w's placement now (wiper_matrix). */
+static void wiper_place(int w, int role, float m[16]) {
+    const WiperSlot *s = &g_m->ws[w];
+    if (s->arms) {
         float t[16];
-        gfx_mat_mul(t, m, g_m->wiper_pm[w]);
-        memcpy(m, t, sizeof(t));
+        wiper_arms_matrix(s->arms, role, s->turn.cur, t);
+        gfx_mat_mul(m, m, t);
+    } else {
+        gfx_mat_translate(m, s->pivot[0], s->pivot[1], s->pivot[2]);
+        gfx_mat_rotate(m, s->turn.cur * 57.2957795f, s->axis[0], s->axis[1], s->axis[2]);
+        gfx_mat_translate(m, -s->pivot[0], -s->pivot[1], -s->pivot[2]);
     }
+    if (s->pm_on) gfx_mat_mul(m, m, s->pm);
+}
+
+void wiper_matrix(int w, int role, float m[16]) {
+    gfx_mat_identity(m);
+    wiper_place(w, role, m);
 }
 
 /* Scale on the LOD distances of the next car drawn (Garage Detail for a car parked at its garage). */
@@ -640,6 +649,37 @@ static void car_occlusion(const float car_mv[16]) {
     g_car_tests = occl_piece_tests(&x, g_m->occ_c, g_m->occ_e, 0.02f, 0, inside);
 }
 
+/* ~Compound Tyre Meshes (port.h; spec_modeles_voiture 3.10): a compound tyre (SpinPart.cmp) takes the range written
+   for it while its compound is mounted, none while another one is; a compound beyond its instance's tyres, or the
+   choice off, leaves the GEN's ranges as the game draws them. */
+int part_lod_range(const SpinPart *part, int compound, float *in, float *out) {
+    *in = part->lod_in;
+    *out = part->lod_out;
+    if (!part->cmp || compound < 0 || compound >= part->cmp_n || !port_on(PORT_COMPOUND_TYRE_MESHES)) return 1;
+    if (compound != part->cmp - 1) return 0;
+    *in = part->cmp_in;
+    *out = part->cmp_out;
+    return 1;
+}
+
+/* Whether a part of the car is in its LOD range (spec_modeles_voiture 3.5; spec_perf 3.2): its distance from the eye
+   to its centre c, squared and times the bias, when lod_on; else at no distance (part_near). The range is
+   part_lod_range's for the compound its wheel holds. */
+static int part_lod_ok(const SpinPart *part, const SpinWheels *wheels, int lod_on, const float eye[3], const float c[3],
+                       float bias) {
+    float in = part->lod_in, out = part->lod_out;
+    if (part->cmp) {
+        int w = part->corner - 1;
+        if (!part_lod_range(part, wheels && w >= 0 && w < 4 ? wheels->compound[w] : 0, &in, &out)) return 0;
+    }
+    if (lod_on) {
+        float bx = eye[0] - c[0], by = eye[1] - c[1], bz = eye[2] - c[2];
+        float d2 = (bx * bx + by * by + bz * bz) * bias;
+        return !(d2 <= in * in || d2 > out * out);
+    }
+    return in <= 0.0f && out > in;
+}
+
 /* The car's lists of the scene's omni lights, one per instance, or none when the scene has none lit. */
 static void car_omni_lists(const CarDraw *cd) {
     int i, k;
@@ -656,13 +696,7 @@ static void car_omni_lists(const CarDraw *cd) {
             if (!part->omni || part->scene || part->omni_r <= 0.0f) continue;
             if (g_piece_only >= 0 && (part->instance < 0 || !inst_in_piece(part->instance, g_piece_only))) continue;
             if (!cd->car_visible || part_hidden(part)) continue;
-            if (cd->lod_on) {
-                float bx = cd->eye_l[0] - part->lod_c[0], by = cd->eye_l[1] - part->lod_c[1], bz = cd->eye_l[2] - part->lod_c[2];
-                float d2 = (bx * bx + by * by + bz * bz) * cd->lod_bias;
-                if (d2 <= part->lod_in * part->lod_in || d2 > part->lod_out * part->lod_out) continue;
-            } else if (part->lod_in > 0.0f) {
-                continue;
-            }
+            if (!part_lod_ok(part, cd->wheels, cd->lod_on, cd->eye_l, part->lod_c, cd->lod_bias)) continue;
             {
                 float wc[3];
                 v3_rotate(wc, cd->rot, part->omni_c);
@@ -701,6 +735,21 @@ static void lit_instruments_log(int lit_on) {
 /* Whether a part is drawn in this pass at all (0: the scene's, the other pass's, hidden, out of the piece drawn
    alone, an opponent's cockpit in a test, the arms of a car not watched), and whether it is a steering wheel turned
    or a tyre seen only in the crew's hands. */
+/* A wheel's part hidden only because its tyre came off the car (its PHYS_GONE bit, g_gone_mask): the animated crew's
+   new wheel for it is drawn from it where they carry it and on the hub (SpinWheels.carry), never the car's own. */
+static int tyre_off_only(const SpinPart *part) {
+    unsigned keep = g_gone_mask;
+    int hidden, dv = g_dv_mode;
+    if (part->corner < 1 || part->corner > 4) return 0;
+    g_gone_mask &= ~(1u << ((part->corner - 1) & 3));
+    /* (nor by the watched car's display mode: a cockpit's leaves its rear wheels out, not the ones in the crew's hands) */
+    g_dv_mode = -1;
+    hidden = part_hidden(part);
+    g_gone_mask = keep;
+    g_dv_mode = dv;
+    return !hidden;
+}
+
 static int part_kept(const CarDraw *cd, PartDraw *pd, int pass) {
     SpinPart *part = pd->part;
     if (part->scene || part_opaque(part) != pass) {
@@ -714,9 +763,10 @@ static int part_kept(const CarDraw *cd, PartDraw *pd, int pass) {
     if (g_piece_only >= 0) {
         /* A piece drawn alone: its instance's meshes and its children's, unmoved on it. */
         if (!cd->car_visible || part->instance < 0 || !inst_in_piece(part->instance, g_piece_only) || part_hidden(part)) return 0;
-    } else if (part_hidden(part) || (!cd->car_visible && !pd->carry_part)) {
+    } else if ((part_hidden(part) && !(pd->carry_part && tyre_off_only(part))) ||
+               (!cd->car_visible && !pd->carry_part)) {
         return 0;
-    } else if (!cd->car_visible) {
+    } else if (!cd->car_visible || part_hidden(part)) {
         pd->self_ok = 0;
     } else if (part->instance >= 0 && g_inst[part->instance].steering) {
         if (cd->no_wheel) return 0;
@@ -736,14 +786,7 @@ static int part_in_view(const CarDraw *cd, PartDraw *pd) {
     g_part_wr = g_radius + 0.5f;
     memcpy(g_part_wc, cd->car_c, sizeof(g_part_wc));
     /* GEN LODIn/LODOut, per mesh, from the centre of its mesh or of the mesh it continues (spec_perf 3.2). */
-    if (cd->lod_on) {
-        float bx = cd->eye_l[0] - part->lod_c[0], by = cd->eye_l[1] - part->lod_c[1], bz = cd->eye_l[2] - part->lod_c[2];
-        float d2 = (bx * bx + by * by + bz * bz) * cd->lod_bias;
-        if (d2 <= part->lod_in * part->lod_in || d2 > part->lod_out * part->lod_out) {
-            if (!pd->carry_part) return 0;
-            pd->self_ok = 0;
-        }
-    } else if (part->lod_in > 0.0f) {
+    if (!part_lod_ok(part, cd->wheels, cd->lod_on, cd->eye_l, part->lod_c, cd->lod_bias)) {
         if (!pd->carry_part) return 0;
         pd->self_ok = 0;
     }
@@ -795,13 +838,7 @@ static int carry_in_view(const CarDraw *cd, PartDraw *pd) {
             lc[k] = o[k] * part->lod_c[0] + o[4 + k] * part->lod_c[1] + o[8 + k] * part->lod_c[2] + o[12 + k];
             mc[k] = o[k] * part->mesh_c[0] + o[4 + k] * part->mesh_c[1] + o[8 + k] * part->mesh_c[2] + o[12 + k];
         }
-        if (cd->lod_on) {
-            float bx = g_cam_eye[0] - lc[0], by = g_cam_eye[1] - lc[1], bz = g_cam_eye[2] - lc[2];
-            float d2 = (bx * bx + by * by + bz * bz) * cd->lod_bias;
-            if (d2 <= part->lod_in * part->lod_in || d2 > part->lod_out * part->lod_out) continue;
-        } else if (part->lod_in > 0.0f) {
-            continue;
-        }
+        if (!part_lod_ok(part, cd->wheels, cd->lod_on, g_cam_eye, lc, cd->lod_bias)) continue;
         if (part->mesh_r > 0.0f && !sphere_visible(mc, part->mesh_r + 0.5f)) continue;
         pd->carry_ok[k2] = 1;
         any = 1;
@@ -831,8 +868,9 @@ static int part_image(PartDraw *pd) {
                 else texanim_stop(ta);
             }
         }
-        if (part->light && part->light != LIGHT_WARN) {
-            int k = light_image(part);
+        if ((part->light && part->light != LIGHT_WARN) || part->head_image) {
+            /* ~Lit Cockpit Pictures: a picture of the cockpit made as the glows, their rule (head_image_part). */
+            int k = part->head_image ? headlights_shown() : light_image(part);
             if (k != *applied) {
                 *applied = (int8_t)k;
                 texanim_image(ta, k);
@@ -868,10 +906,10 @@ static int part_image(PartDraw *pd) {
             pd->still_tex = f >= 0 && f < part->frame_count && *part_frame(part, f) ? *part_frame(part, f) : part->tex;
             pd->still_entry = texanim_entry(&still);
         }
-    } else if (part->light && part->frame_count > 0) {
+    } else if ((part->light || part->head_image) && part->frame_count > 0) {
         /* Only the image changes (spec_phares 5.1): the lamp keeps its material's own light (emissive 1 on the
            installed glows), as the game draws it. */
-        int f = light_frame(part);
+        int f = part->head_image ? headlights_shown() : light_frame(part);
         if (*part_frame(part, f)) pd->tex = *part_frame(part, f);
     } else if (part->bf_n > 0) {
         /* BACKFIRE: the image of the car's animation (an image the material has, spec_effets 7.2). */
@@ -900,14 +938,9 @@ static void part_place(CarDraw *cd, PartDraw *pd, int pass) {
         part_out_r(part, pd->tex, pd->alpha, cd->dc, pd->bright, pass);
     } else if ((wiper = part_wiper(part)) >= 0) {
         /* g7: a wiper at its angle, about its own y axis through its origin (spec_retros_cockpit 5); a wiper
-           file's piece moved or turned first (wiper_matrix's). */
-        const float *pv = g_m->wiper_pivot[wiper];
+           file's piece moved or turned first, a jointed blade's pieces each by its role (wiper_matrix's). */
         memcpy(cd->part_mv, cd->car_mv, sizeof(cd->part_mv));
-        gfx_mat_translate(cd->part_mv, pv[0], pv[1], pv[2]);
-        gfx_mat_rotate(cd->part_mv, g_m->wiper[wiper].cur * 57.2957795f, g_m->wiper_axis[wiper][0], g_m->wiper_axis[wiper][1],
-                       g_m->wiper_axis[wiper][2]);
-        gfx_mat_translate(cd->part_mv, -pv[0], -pv[1], -pv[2]);
-        if (g_m->wiper_pm_on[wiper]) gfx_mat_mul(cd->part_mv, cd->part_mv, g_m->wiper_pm[wiper]);
+        wiper_place(wiper, part->wt_role, cd->part_mv);
         g_cur_mv = cd->part_mv;
         part_out_r(part, pd->tex, pd->alpha, cd->dc, pd->bright, pass);
         g_cur_mv = cd->car_mv;
@@ -1141,7 +1174,7 @@ void spin_draw_car(const float pos[3], const float rot[9], const SpinWheels *whe
         }
         for (i = 0; i < g_part_count; i++) part_draw(&cd, pass, i);
         /* ~Rain Wipers: the port's wipers with the opaque parts */
-        if (pass && g_rain_bound && g_m->rg) rain_wipers_draw(car_mv, pos, &dc);
+        if (pass && g_rain_bound && g_m->rg && dv_screen_seen()) rain_wipers_draw(car_mv, pos, &dc);
         /* the wiper tool's marks over the player's car (spin_wipers_marks) */
         if (pass && g_wt_marks_on) wt_marks_draw(car_mv, &dc);
     }
@@ -1222,7 +1255,7 @@ void spin_shadow_draw_car(const float pos[3], const float rot[9], const SpinWhee
             float bx = eye_l[0] - s->lod_c[0], by = eye_l[1] - s->lod_c[1], bz = eye_l[2] - s->lod_c[2];
             float d2 = (bx * bx + by * by + bz * bz) * lod_bias;
             if (d2 <= s->lod_in * s->lod_in || d2 > s->lod_out * s->lod_out) continue;
-        } else if (s->lod_in > 0.0f) {
+        } else if (!part_near(s)) {
             continue;
         }
         gfx_bind_vertices(s->vbo);
@@ -1237,13 +1270,7 @@ void spin_shadow_draw_car(const float pos[3], const float rot[9], const SpinWhee
         in = &g_inst[part->instance];
         if (part->instance != sh->inst && in->parent != sh->inst) continue;
         if (part_hidden(part) || (in->arms && !g_watched)) continue;
-        if (lod_on) {
-            float bx = eye_l[0] - part->lod_c[0], by = eye_l[1] - part->lod_c[1], bz = eye_l[2] - part->lod_c[2];
-            float d2 = (bx * bx + by * by + bz * bz) * lod_bias;
-            if (d2 <= part->lod_in * part->lod_in || d2 > part->lod_out * part->lod_out) continue;
-        } else if (part->lod_in > 0.0f) {
-            continue;
-        }
+        if (!part_lod_ok(part, wheels, lod_on, eye_l, part->lod_c, lod_bias)) continue;
         /* a wheel in the pit crew's hands (SpinWheels.carry) casts no shadow from its hub */
         if (wheels && part->corner >= 1 && part->corner <= 4 && wheels->carry_hide[part->corner - 1]) continue;
         if (part->corner) {
@@ -1403,7 +1430,7 @@ void spin_shadow_draw_piece(int body, int bit, const float pos[3], const float r
     gfx_basic_modelview(mv);
     for (i = 0; i < g_m->shobj_count; i++) {
         const SpinShadowMesh *s = &g_m->shobj[i];
-        if (s->instance != inst || s->lod_in > 0.0f) continue;
+        if (s->instance != inst || !part_near(s)) continue;
         gfx_bind_vertices(s->vbo);
         gfx_basic_pointers(12, 0, 3, -1, -1);
         gfx_bind_indices(s->ibo);
@@ -1411,7 +1438,7 @@ void spin_shadow_draw_piece(int body, int bit, const float pos[3], const float r
     }
     for (i = 0; i < g_part_count; i++) {
         const SpinPart *part = &g_parts[i];
-        if (!part->cast || part->scene || !part->vbo || part->instance != inst || part->lod_in > 0.0f) continue;
+        if (!part->cast || part->scene || !part->vbo || part->instance != inst || !part_near(part)) continue;
         gfx_bind_vertices(part->vbo);
         gfx_basic_pointers(rvert_stride(part_rmat(part)), 0, 3, -1, -1);
         gfx_bind_indices(part->ibo);

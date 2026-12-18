@@ -6,7 +6,8 @@
    modfs_cache.c (an archive's bytes and the cache of its compressed members), modfs_open.c (plat.h's reading functions
    over the index), modfs_folders.c (a folder of Mods read as an archive), modfs_rules.c (which file each path reads:
    the conflicts, the entries made over another archive's, the series' archive), modfs_session.c (the multiplayer
-   session's archives, their members' sums and the check) and modfs_rooms.c (the showrooms of Mods/Showrooms). */
+   session's archives, their members' sums and the check) and modfs_rooms.c (the packs of Mods/Showrooms and
+   Mods/PitCrew). */
 
 #include "modfs.h"
 
@@ -44,7 +45,9 @@ typedef struct Arc {
     int aside;              /* entries made over another archive's file that is not at their path: not mounted */
     int veh, gdb, rfm;
     double walk_ms;         /* a folder (ARC_DIR): its walk */
-    int showroom;           /* a pack of Mods/Showrooms: mounted only as Mods/Showrooms/<its name>/ (modfs_showroom) */
+    int pack;               /* a pack of one of Open-rFactor's own shelves, 1 + its shelf (modfs.h MODFS_SHELF_*:
+                               Mods/Showrooms, Mods/PitCrew/<kind>): mounted only as Mods/<shelf>/<its name>/, never
+                               a mod */
     char rel[MODFS_SESSION_PATH]; /* a session's copy of a server's archive (modfs_session): its path under Mods */
     int view;               /* protocol 22: the session's view it is mounted under (g_modfs.views), -1 none */
     int hidden;             /* its members under GameData and rFm the view hides */
@@ -117,7 +120,7 @@ typedef struct Found {
     int place;              /* its place in Mods (modplace.h mod_place): 0 the top, else its category */
 } Found;
 
-/* the showrooms found at the last mount (modfs_rooms.c) */
+/* the packs of the shelves (the showrooms, the pit crews) found at the last mount (modfs_rooms.c) */
 extern int g_room_n, g_room_cap;
 
 /* Conflicts kept for the log. */
@@ -181,8 +184,16 @@ const char *own_folder(const char *name);
 const char *place_shown(int place);
 int folder_list(Arc *a, char *why, size_t cap);
 
-/* modfs_rooms.c: the showrooms mounted */
+/* modfs_rooms.c: the packs of Open-rFactor's own shelves mounted (Found.place: the shelf); a shelf's folder under Mods,
+   what a pack of it is (the log), whether a file's name is its key file, its packs at the last mount */
 void rooms_mount(Found *rf, int nr, ModfsLog log);
+const char *shelf_dir(int shelf);
+const char *shelf_what(int shelf);
+int shelf_key_file(int shelf, const char *name);
+int rooms_on_shelf(int shelf);
+/* Mods/Widgets' listing as one number (modfs_widgets_changed), and the one the last mount read. */
+uint64_t widgets_print(void);
+extern uint64_t g_widgets_print;
 
 /* modfs_rules.c: which file each path reads */
 void aside_note(int ai, int entry, int under, int under_entry, const char *rel);

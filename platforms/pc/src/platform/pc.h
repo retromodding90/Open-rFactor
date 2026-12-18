@@ -60,8 +60,12 @@ void pc_sample_init(void);
 void pc_sample_thread_self(const char *name);
 void pc_sample_thread_end(void);
 void pc_sample_report(void);
+/* The log's line of what the run did on the network (plat_pc_net.c), at its end. */
+void pc_net_report(void);
+void pc_net_address_asked(void); /* (one more address read over HTTPS, plat_pc_https.c) */
 
-/* An error the player must see (no game folder, no Vulkan): a message box, and the log. */
+/* An error the player must see (no game folder, no Vulkan): a message box, and the log; without a window (Headless)
+   the standard error instead of the box, and plat_exit then ends the program with the exit code 1. */
 void pc_fatal(const char *title, const char *text);
 /* Why the renderer refused this machine, in one short sentence for the player (vk_core.c: the card, its Vulkan, what it
    lacks), said by gfx_init's message box; printf-like. pc_gfx_refusal_text: that sentence, "" when none was given. */

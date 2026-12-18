@@ -141,6 +141,8 @@ All of `plat.h` is implemented. `plat_id` = `PLAT_PC`: the whole `port.h` table 
 
 UTF-8 to UTF-16 (`CreateFileW`, `FindFirstFileW`…), `/` or `\`. A table of handles (1,024); each handle keeps its position and reads and writes through `OVERLAPPED`: `plat_pread` does not move the position, and the threads can read the same file. Read, write and delete sharing (the journal can be read during the game, rotated while it is open). `plat_dir_*` reads the whole folder at opening (`.` and `..` skipped, UTC dates). `plat_space`: `GetDiskFreeSpaceExW`.
 
+Libraries (the AI's plugin point, `docs/AI_PLUGIN.md`; `plat_lib_open`, `plat_lib_symbol`, `plat_lib_close` in `plat_pc.c`): `LoadLibraryExW` with `LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | LOAD_LIBRARY_SEARCH_DEFAULT_DIRS`, so that what the library needs is taken from its own folder and from the system's, never from the current folder nor from the `PATH`; `GetProcAddress`; `FreeLibrary`.
+
 ### 6.4 Threads, clock, per-thread state
 
 - Win32 threads; the core asked for is a **preferred core** (`SetThreadIdealProcessor`), not a hard affinity: the scheduler knows the machine better (hybrid cores, other programs). Stack: at least 1 MiB reserved (the Vita's sizes, 32 KiB for the mixer, are too tight in x64). Priorities: sound highest, streaming above normal. Thread names (`SetThreadDescription`).
@@ -862,7 +864,7 @@ The loop goes faster after (+25 %: the blocks written by the CPU are now in its 
 **In rfpc** (`vk_frame.c`, "the device lost, made again"; `vk_core.c`, `vk_mem.c`, `vk_tex.c`, `vk_prog.c`, `vk_hlsl.c`):
 - **Detection**: `VK_ERROR_DEVICE_LOST` from a submission, a fence, the acquisition, the presentation or the swap chain (`vk_core_lost`, written once per loss: `vulkan: VK_ERROR_DEVICE_LOST at …, frame N (loss K)`). From then on nothing is recorded or submitted any more (`vk_live`); what the common code creates in the meantime (textures, buffers, targets, programs) is kept on the CPU side and made with the device.
 - **At the end of that frame** (the moment the game presents): everything is let go of (`device_drop`: what was waiting for its frames, sets of the mods, pipelines and modules, the sun's cascades, the screen's two copies (its picture's and its depth's, §30.5), targets, buffers, textures, objects of the frames, memory pages, swap chain, device; the surface, the messenger and the instance stay since §30.7), then **made again** (`device_remake`): device, samples, swap chain (on the same instance, surface and GPU; those made again first only when that device is refused); objects of the frames, memory; the bindless table and its samplers (those with a bias included); **each texture from its copy**; the programs from their kept SPIR-V (the pipelines are made again when the draws ask for them, with the disk's pipeline cache); the screen and **each target made again and cleared** (black, depth 1, like the game's restoring; mirror, dials, shadows are drawn again when the common code draws them, the fixed shadows at the next signal of the sky as in the game); **each buffer from its copy**. The common code's handles (textures, buffers, targets, programs, blocks) stay valid: nothing changes for it.
-- **Copies on the CPU side** (what Direct3D 9's "managed" pool does): each texture keeps its levels as uploaded (`VkTexCopy`); `gfx_tex_write_rect` (pictures of the videos) updates the copy; each buffer keeps its bytes. Cost: the size of the textures and buffers in the CPU's memory (136 MiB of textures in a race at Brianza_JR).
+- **Copies on the CPU side** (what Direct3D 9's "managed" pool does): each texture keeps its levels as uploaded (`VkTexCopy`); `gfx_tex_write_rect` (pictures of the videos) updates the copy; each buffer keeps its bytes. Cost: the size of the textures and buffers in the CPU's memory (136 MiB of textures in a race at Brianza_JR). Since 16 December 2026 a buffer whose owner keeps its bytes elsewhere lets go of its copy (`gfx_buf_drop_copy`: a loaded scene's static buffers, in the scene cache's file, and the lots of the regions seen while driving, read again from their files; PORTING "The scene cache: the graphics' copies of a loaded scene let go of"): a device made again leaves it empty and not drawn (`buf_storage` none) until its owner fills it before the next frame's first draw; the journal counts them (`879 buffers (0 failed; 2470 left to their owner)`). A large test scene: 820 MiB less for the process.
 - **Blocks written by the CPU** (`gfx_block_new`: effects, lists of the track's runs, showroom): the common code keeps their address; they are therefore now in the program's memory (`VirtualAlloc`), **imported** into the device (`VK_EXT_external_memory_host`), which keeps addresses and contents across a loss (the memory is imported again). Without the extension, the old memory (BAR) is kept and the device is not made again (journal: `the device is not made again: the GPU has no VK_EXT_external_memory_host`), as before.
 - **Failure** (driver still resetting): everything is released again, the session goes on without a picture, new try every second (**port choice**: the game asks at each presentation, which costs nothing under Direct3D; making a device costs one second here, §30.3).
 - **Surface lost** (`VK_ERROR_SURFACE_LOST_KHR` at the acquisition, at the presentation, at the swap chain): surface and swap chain made again on the same device at the end of the frame (`vk_core_surface_remake`); if the queue cannot present on the new one, the whole device is made again.
@@ -1255,7 +1257,7 @@ the clouds' light read at their surface, lit sides and grey bases), `~Sky Scene 
 
 A function of the port, not of the game: `PORTING.md`, "Dynamic sun shadows, cloud shadows and raindrops (the port's own)". On the PC its choices are on: `~Dynamic Shadows` 1,
 `~Dynamic Shadow Map Size` 4096, `~Dynamic Shadow Range` 800, `~Dynamic Shadow Sun Size` 0.53, `~Dynamic Shadow Filter`
-0.85, `~Dynamic Shadows Fade Lightmaps` 1, `~Cloud Shadows` 1,
+0.85, `~Dynamic Shadows Fade Lightmaps` 0 (1 before 13 December 2026), `~Cloud Shadows` 1,
 `~Rain Streaks` 1, `~Wet Track Look` 1, `~Raindrops On Screen` 1.
 
 - **The cascades** (`vk_frame_shadows.c` `vkg_sun_shadow_make`, `vkg_sun_cascade_begin` / `_end`, `sun_draw_prepare`): one
@@ -1280,7 +1282,8 @@ A function of the port, not of the game: `PORTING.md`, "Dynamic sun shadows, clo
   a mod's wrapper reads the same as 35 pixel rows (`vk_sun_rows`, `RFV_SUN_ROWS`). A lit program (`sun_reads`: made
   while one of the choices is on) computes `SUNV` first (`sun_term`, its text in `k_sun_funcs`), its `fDif` and `fSpc`
   macros multiplied by it; a DX7 program lit per vertex takes `mix(vColS, vCol, SUNV)` (location 10 from `shaders.c`
-  `shader_vertex_shade_body`) and its eye-space point at location 9; the lightmaps fade (`lightmap_stage`); the wet look
+  `shader_vertex_shade_body`) and its eye-space point at location 9; a track's lightmaps fade (the bits of
+  `GfxProgFeat.lightmaps`); the wet look
   after the pixel shader's text (`sun_wet`).
 - **The sky's family** (`vk_prog_glsl.c` `sky_vertex_glsl`, `sky_fragment_glsl`): kinds 2 (the clouds' shadow map) and 3 (the
   drops on the screen) draw a quad at its corners (no projection), kind 4 (the rain) a cylinder through the model-view
@@ -3535,17 +3538,29 @@ network" (`plat_net_available` 0) until step 6; its pages say "Multiplayer is no
   profile=any`); a rule of that name already there for that program (`netsh ... show rule`, not elevated) is left, so an
   update asks nothing again; uninstalling the copy removes the rule. Its name is the copy's entry in Windows' installed
   programs (`Open-rFactor-<id>`). Declined or failed, nothing changes (the box of Windows at the first game, as before);
-  `install.log` says which. `--firewall add|remove <copy>` does it alone; `--firewall-dry-run` runs nothing and writes
-  the commands (tests). **A test run** (`autotest.txt`) binds every socket to the loopback (127.0.0.1, ::1) only and
-  searches the LAN on the loopback: nothing leaves the machine and no box is shown (main.c `net_loopback_only`).
+  `install.log` says which. Until 18 December 2026 the rule's program was written wrong (`rfpc` + a carriage return +
+  `fpc.exe`: a backslash left unescaped in `firewall_rule`), so the rule matched no program: the next installation or
+  "Repair or update" from the window finds no rule for the right path and asks once to put it right (an automatic update
+  asks nothing: Windows' box at the first game). `--firewall add|remove <copy>` does it alone; `--firewall-dry-run`
+  runs nothing and writes the commands (tests). **A test run** (`autotest.txt`) binds every socket to the loopback
+  (127.0.0.1, ::1) only and searches the LAN on the loopback: nothing leaves the machine and no box is shown (main.c
+  `net_loopback_only`).
 - **Verified**: two `rfpc` on this PC through the loopback (the manual's section), the server's socket on 127.0.0.1:34397
   and its query port on 34297, the client on an ephemeral loopback port; no firewall box appeared. The PC built without a
   warning (zig cc 0.16), the VPK too (the Vita's functions are stubs).
-- **The Internet list** (step 4, 1 December 2026; the manual's "The Internet list (step 4)"): the DHT's node shares the
-  list's socket (a client) or the query socket (a server): no other port. Its two caches are files of `run/`
-  (`dht_nodes.txt`, `servers_seen.txt`). At a first start (no node in `dht_nodes.txt`) the names of the BitTorrent
-  programs' public bootstrap nodes are resolved by the system (`getaddrinfo`) on a thread of their own. The client's list
+- **The Internet list** (the manual's "Multiplayer: the list server"; 13 December 2026, in the place of the DHT's node):
+  the list server is asked from the list's socket (a client) or the query and session sockets (a server), no other port;
+  the Hosting Test has a socket of its own. The files of `run/`: `servers_seen.txt`, `players_met.txt`,
+  `player_key.txt`, `list_port.txt`, and `servers_signed.txt`, the last good copy of the signed file. The client's list
   socket, bound to every interface, may show Windows' firewall box once, as the server's.
+- **The signed file read over HTTPS** (`src/platform/plat_pc_https.c`, `plat.h`'s `plat_https_start` and
+  `plat_https_take`): WinHTTP on a thread of its own, the frame never waits; the system's certificates and the player's
+  own proxy settings; 5 s at most, no redirection, no cookie, no name of the player's nor of his machine in the request,
+  the bytes asked for at most. Asked only when the player opens the Internet list, creates a server or presses Hosting
+  Test. The Vita's answers "not available" until step 6. A test run reads a site on the loopback alone.
+- **What a run used of the network** is the log's last line (`plat_pc_net.c`): the sockets opened, the datagrams sent,
+  the names looked up, the connections made, the addresses read over HTTPS, or "rfpc: network: not used in this run (no
+  socket opened, no datagram sent, no name or address asked)".
 - **The router** (`netgate.c`): the default gateway and this machine's address on it from the routing table
   (`plat_net_gateway`: `GetBestRoute` of `iphlpapi`, then a UDP socket "connected" to the gateway and its own address read
   back; nothing is sent); PCP and NAT-PMP on the gateway's UDP 5351, SSDP's M-SEARCH sent to the gateway's UDP 1900 (to its
@@ -3564,8 +3579,8 @@ network" (`plat_net_available` 0) until step 6; its pages say "Multiplayer is no
   (`getaddrinfo` in one family or either, IPv4 first); `plat_net_gateway6`: this machine's global IPv6 address (a UDP
   socket "connected" towards a public IPv6 address: nothing sent) and its adapter's default gateway (`GetAdaptersAddresses`
   with `GAA_FLAG_INCLUDE_GATEWAYS`; usually link-local, with its scope); the router's PCP over IPv6 leaves from that global
-  address (a link-local source would be refused: RFC 6887's ADDRESS_MISMATCH). The DHT's IPv6 node runs only where the
-  machine has a global IPv6 address. Without IPv6 in Windows (no `AF_INET6` socket) a handle is IPv4 alone.
+  address (a link-local source would be refused: RFC 6887's ADDRESS_MISMATCH). The list server is asked in IPv6 only
+  where the machine has a global IPv6 address. Without IPv6 in Windows (no `AF_INET6` socket) a handle is IPv4 alone.
 ## 55. The pad's steering by the force feedback (1 December 2026)
 
 The user's request: "a plugin for the pads, switched on and off in the launcher, that would pass the force feedback into the pad: the steering would use the FFB forces, softer than an ON/OFF input, and you would feel the shocks and the counter-steer, like CarX", with Assetto Corsa's "joypad assist" (Custom Shaders Patch) as the feel to find. Not a DLL nor a plugin: the port's own code, common to the machines (`game/padsteer.c`); the rule, its sources, the reference compared and the bench's figures: manual, "The pad's steering by the force feedback". On the PC before it: the pad's stick is the steering command at once (§6.9, `spec_reglages` §5) and the motors play the game's rumble pad (§6.9.6; with the port's model, §45, the car's whole torque on the right motor).
@@ -3686,7 +3701,7 @@ The user's request of 1 December 2026 (the PXN tester's "soft locking every tran
 
 ### 56.1 The launcher
 
-Controls page, card "Force feedback": the row "Force feedback model" (Real Feel, Open-rFactor, The game's; in the 26 languages), its sentence saying where Real Feel's settings are: the player's own `RealFeelPlugin.ini` in the game's folder (the copy's, after the installation: copy the file there from the real game's folder), read by `rfpc`, never written. Most of the card's other rows (the calibration's, the minimum force, the damping) are the port's model's: Real Feel does not read them (manual, 4.), and the launcher greys them while Real Feel is chosen (§57). The log line `ffb: Real Feel:` says the file read, the car's section found (or the defaults) and every value.
+Controls page, card "Force feedback": the row "Force feedback model" (Real Feel, Open-rFactor, The game's; in the 26 languages), its sentence saying where Real Feel's settings are: the player's own `RealFeelPlugin.ini` in the game's folder (the copy's, after the installation: copy the file there from the real game's folder), read by `rfpc`, never written; without it, the one a mod puts at its root, only while its series is chosen (§56.9). Most of the card's other rows (the calibration's, the minimum force, the damping) are the port's model's: Real Feel does not read them (manual, 4.), and the launcher greys them while Real Feel is chosen (§57). The log line `ffb: Real Feel:` says the file read (the player's, the mod's or none), the car's section found (or the defaults) and every value, and `MinSpeed` with whether Real Feel's share is faded under it (§56.8).
 
 ### 56.2 The replays of the tester's four recordings
 
@@ -3753,6 +3768,56 @@ the section used, or none.
 His own `RealFeelPlugin.ini` (copied from the real game's folder into the game's folder the port uses: the installer's copy); the launcher's "Force feedback model": Real Feel (the default); the game's force slider as in the real game; the recorder on, as before; for the 180SX a section of its own, `[Nissan 180SX (RPS13)]` (its VEH's `Team`, as the log's `ffb: Real Feel:` line names it) with `MaxForceAtSteeringRack=-4500`, or right Ctrl and numeric 8 in the car to reverse it; with `~Real Feel Car Sign`
 on (the default since §56.6) the 180SX without a section already pulls the right way, at his default's 4,500 N.
 
+### 56.8 Real Feel under `MinSpeed` (port choice `~Real Feel Min Speed`, on) (14 December 2026)
+
+A player's request, passed on by the user on 14 December 2026: Real Feel should use `MinSpeed`, which the plugin reads
+and leaves unused, going from 0 % of Real Feel at rest to 100 % at `MinSpeed`, for the jolts some cars give at low
+speed. The rule, the measures of where the jolts come from and the proofs: manual, "Force feedback: Real Feel", point 7.
+
+- **The launcher**: Controls page, card "Force feedback", right under "Force feedback model": the switch "Real Feel
+  faded in at low speed" (on by default), its sentence saying where `MinSpeed` is (the player's `RealFeelPlugin.ini`,
+  [General], in km/h; 10 without a file) and its long description, in the 26 languages. Greyed the other way from the
+  rows of §57: under any other model, with the line "Used only with Real Feel." (translated too).
+- **For the player**: without a `RealFeelPlugin.ini` in the game's folder (the installer copies none; nor one in the
+  chosen series' mod, §56.9) Real Feel fades
+  in from rest to 10 km/h; a file's `MinSpeed` sets that speed, and `MinSpeed=0` (the PXN tester's file) keeps the
+  plugin's force at every speed. From `MinSpeed` up the force is the plugin's to the bit; the switch off gives the
+  plugin's force everywhere. The jolts above `MinSpeed` stay: `SmoothingLevel` 1 or 2 or a higher `MinSpeed` there.
+- **The log**: `ffb: Real Feel:` ends with `MinSpeed 10 km/h: Real Feel's share faded in under it (~Real Feel Min
+  Speed)`, or `unused as in the plugin (~Real Feel Min Speed off)`, or `no fade, 0 or less`.
+- **Checks** (`main` b1a54fa8 first, then the branch): the harness 32/32 identical in float and on the PC (the walls
+  −222.82 and −222.27); the smoke `544179a9f69b` at 0 and 2 workers and the rain smoke `06d76c420a26`, as `main`'s
+  (3,320 `sim` lines); the VPK and the PC with Rust built without a warning; `check_build` 381 sources compiled, with
+  `code_quality --check`; `doc_refs` 0 broken; `site_stats --write` then `--check`; `gen_ui_data --check` 0 to
+  translate or to update (275 choices, 104 in the launcher); `Open-rFactor.exe --check-fit` 0 texts out of their box
+  (260,177 texts on 4,212 screens, the 27 languages at 100 % and 150 %, a test settings file); `make_public_release`
+  0 blocking. `rfpc` with Real Feel on a test copy (`race drive log track=Brianza_JR walldrive ffblog=LogitechG27
+  nopad`): the line ends with `MinSpeed 10 km/h: Real Feel's share faded in under it (~Real Feel Min Speed)`, and with
+  `--~Real Feel Min Speed 0` with `MinSpeed 10 km/h, unused as in the plugin (~Real Feel Min Speed off)`. The network
+  identity changes with `port.h` and `port.c` (4c78848c → 4f24c437, protocol 25).
+
+### 56.9 Which `RealFeelPlugin.ini` Real Feel reads (14 December 2026)
+
+At the user's the fade of §56.8 never acted: the `RealFeelPlugin.ini` read for every series was the one at the root of
+his mod `OrF_Historic.zip` (`MinSpeed=0`), which the mods' archives show under the game's folder whatever the series;
+with its series chosen it even came before a file of his own. His decision, the rule since then (manual, "Force
+feedback: Real Feel", point 8):
+
+- **The player's own file first**: a `RealFeelPlugin.ini` put at the root of the game's folder (in a copy made by the
+  installer, the copy's folder, beside `GameData`, `Mods` and `rfpc`), a file of the disk, is read for every car,
+  whatever the series.
+- **Else the mod's**: the one a mod brings at the root of its archive (or of its folder), only while that mod's series
+  is chosen. With any other series it is left aside.
+- **Else none**: the plugin's own values (`MinSpeed` 10 km/h).
+- **The log**: `ffb: Real Feel:` starts with `the player's file <its path>`, `the mod's file (<the archive>, the series
+  chosen)` or `no file (…)`, which names the archive left aside when another series' mod has one.
+- **Checks** (`main` 13da9ed7 first, then the branch): on a test copy with a copy of `OrF_Historic.zip`, the series
+  HISTORIC GT without a file of the player: the mod's file, `MinSpeed 0: no fade`; OWChallenge06: `main` still read the
+  mod's file, the branch none (`OrF_Historic.zip's left aside`), `MinSpeed 10 km/h` faded in; a player's file with
+  `MinSpeed=16` at the root: read with both series (`main` read the mod's with HISTORIC GT). The full verification as
+  §56.8's but `--check-fit` (no text of the launcher changed), every result as `main`'s; the network identity unchanged
+  (4f24c437: `ffb.c` and `fsutil.c` are not in it).
+
 ## 57. The launcher: the settings Real Feel does not read, greyed (1 December 2026)
 
 The user's request of 1 December 2026: when Real Feel is chosen in the launcher, grey every calibration setting that
@@ -3791,8 +3856,10 @@ with Real Feel `model_frame` still makes the port's model's level of each step (
 clip lights "FFB CLIP" (`g_clip_us`, through the scale of `ffbm_full_m`), besides Real Feel's own value past ±1 (the
 manual's "Force feedback: Real Feel" names only the latter): these three change nothing else with Real Feel. The
 calibration (it sets the rotation), "Before the calibration", the steering per car and the recorder (Real Feel's own
-ticks) stay as they are. No row of the launcher serves Real Feel alone: its settings are the player's
-`RealFeelPlugin.ini` (§56.1), and `~Real Feel Car Sign` is hidden. `rfpc` is unchanged.
+ticks) stay as they are. One row serves Real Feel alone since 14 December 2026, right under the model: "Real Feel
+faded in at low speed" (`~Real Feel Min Speed`, §56.8), greyed the other way, under any other model, with "Used only
+with Real Feel."; Real Feel's other settings are the player's `RealFeelPlugin.ini` (§56.1), and `~Real Feel Car Sign`
+is hidden. `rfpc` is unchanged.
 
 Checks: the PC built without a warning (`rfpc.exe` and `Open-rFactor.exe`); `gen_ui_data --check` 0 to translate or
 to update; `Open-rFactor.exe --check-fit` 0 texts out of their box (147,066 texts on 3,564 screens, the 27 languages at
@@ -4163,7 +4230,7 @@ same server:
 | Circuits | the series' tracks (its `Track Filter`, as the catalogue lists them) chosen and ordered, one row each (Remove), "Add a circuit"; none: every circuit of the series | `Dedicated<rFm>.ini`, the program's form (`[SETTINGS]`, `[TRACKS]` with each line's `//callvote event` reminder) |
 | Sessions | practice 1 to 4, qualifying, warm-up (on or off), the lengths ("The track's", 1 to 10, 15 to 90 by 5, 105 to 165 by 15 minutes) and qualifying's laps (the track's, 3 to 15, unlimited), each start time (random, random daytime, the track's, by half hours), private and closed qualifying, the race's length (a share of the track's race, laps, time, both), its time scale and weather | `DedicatedServer.plr` (`Run Practice1`... `MULTI ...`); `Multiplayer.ini` |
 | Start and race control, Rules, Aids allowed | the type of start, reconnaissance laps, the walkthrough, the safety car, the flag rules and blue flags; damage, failures, fuel and tyre use, crash recovery, speed compensation, parc fermé and its free settings, stopping before leaving a car, the AI toggle; the highest level of each of the thirteen aids | `DedicatedServer.plr` (`MULTI ...`); `Multiplayer.ini` (`Must Be Stopped`, `Allow AI Toggle`, `Allowed ...`) |
-| AI drivers, Drivers and spectators, Votes, Automatic advance | `Minimum AI`, `Maximum AI`, their strength; spectators, passengers, hot swaps, chats; the votes' percentages, voters, restarts, `Admin Functionality`, `Allow Any Event`; the delays, the laps finished after each session (`Allow Hotlap Completion`'s bits), the pause without players, the server's rate | `Multiplayer.ini`; the strength `MULTI AI Driver Strength` and the career's `MultiPlayerAIStrength` |
+| AI drivers, Drivers and spectators, Votes, Automatic advance | `Minimum AI`, `Maximum AI`, their strength, the AI on the player's physics (`~AI Player Physics`, in the profile's `rfvita_options.ini`: the server's choice for its sessions, 17 December 2026; `docs/MULTIPLAYER.md`, "The AI the server chooses"; without a line the switch shows the machine's value, the copy's `rfpc.ini` else `game/port.c`'s 0, `dedicated.c` `key_default`); spectators, passengers, hot swaps, chats; the votes' percentages, voters, restarts, `Admin Functionality`, `Allow Any Event`; the delays, the laps finished after each session (`Allow Hotlap Completion`'s bits), the pause without players, the server's rate | `Multiplayer.ini`; the strength `MULTI AI Driver Strength` and the career's `MultiPlayerAIStrength` |
 | Open-rFactor's network choices | `~Internet List`, `~Router Port`, `~IPv6`, `~Mod Downloads` (the game's own `Enable Autodownloads` beside it), `~Download Rate Limit`, `~MP Car Hold`, the start when every driver is ready and its countdown (`~MP Ready Start`, `~MP Ready Countdown`, 11 December 2026), the platforms accepted (`~Accept Platforms`' bits) | the profile's `rfvita_options.ini` (this server's only) |
 
 - **The dedicated server's profile** is its own, as the game's: the copy's `UserData\DedicatedServer` (in the player's
@@ -5358,3 +5425,28 @@ full screens asked drawn in a window of 1,280 x 720 by `TestWindowed`.)
   `check_build.py` 364 compiled and 0 failed; `doc_refs.py` 0 broken; `code_quality.py --check` no figure above
   `main`'s (the long lines 10,765, `main` 10,772).
 The launcher's checks: in `Open-rFactor.exe`, the installer and launcher (a closed program), not in this repository.
+
+## 76. The HUD widgets in the copy's Mods\Widgets (18 December 2026)
+
+(18 December 2026; the author's rule of the same day: "the widgets must be in Mods, not in rfpc".) The five Lua widgets
+the program ships (`map`, `relative`, `pedals`, `tyres`, `delta`; manual, "HUD widgets (port choice)") are in the
+copy's `Mods\Widgets`, beside the player's own, and nowhere else in the copy: `rfpc` reads a widget only from
+`Mods\Widgets` (`plat_widgets_dir` empty on the PC), lists them in the panel as the player's, off until he turns one on.
+`Mods\Widgets` stays what it was: never a mod, never listed online nor sent by a server, never counted in a mod's
+fingerprint, one of Open-rFactor's own folders of `Mods` for the launcher's Mods page and its start's sorting
+(`orf_modview.c` `mv_own_folder`, as `game/modfs_folders.c` `own_folder`). The panel's font (IBM Plex Sans Medium and
+its licence) is the port's, not a widget's: `fonts` beside `rfpc.exe` (`plat_fonts_dir`; the VPK's `app0:fonts`). The
+layout and the widgets' stores stay in the port's folder (`run\widgets_data`): a widget's line is its name's, so the
+move changes no layout. The PS Vita keeps its program's widgets in the VPK (`app0:widgets`, or
+`ux0:data/rfvita/widgets`): no installer nor update writes the console's `Mods`, and `rfvita` writing them there itself
+would be a second copy of the rules below.
+How `Open-rFactor.exe`, the installer and launcher (a closed program), puts them there: not in this repository.
+
+## 77. The launcher's content packs (18 December 2026)
+
+(18 December 2026; the author's decision of 17 December 2026: the pit crew pack will be on every player's machine, and
+a session online refuses another one: `docs/MULTIPLAYER.md`, "The pit crews online".) What every copy must hold in its
+`Mods\PitCrew` is said by one small signed text of the project's site, `packs.txt`, with the rules every signed text
+of the project shares (`game/signedtext.c`, those of the list servers' file `servers.txt` too).
+`Open-rFactor.exe`, the installer and launcher (a closed program), reads it and downloads the packs it names: not in
+this repository.

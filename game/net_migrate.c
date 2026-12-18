@@ -13,7 +13,7 @@
 #include "netauth.h"
 #include "netcar.h"
 #include "netdl.h"
-#include "netfind.h"
+#include "netmet.h"
 #include "netgate.h"
 #include "netrel.h"
 #include "netreplay.h"
@@ -426,7 +426,7 @@ static void mg_send_state(Peer *to) {
     mg_put(to, buf, &at, &r);
     if (g_host_own >= 0 && g_slot[g_host_own].used) {
         /* the host's own car and his way back to it (his slot's secret, his player key) */
-        const uint8_t *pk = netfind_player_key();
+        const uint8_t *pk = netmet_player_key();
         if (mg_own_car_rec(&r)) mg_put(to, buf, &at, &r);
         memset(&r, 0, sizeof(r));
         r.type = NET_MR_SLOT;
@@ -1034,6 +1034,20 @@ static void mg_old_host_out(int s) {
     slot_clear(s);
 }
 
+/* A car of the field driven by this machine's AI from now (ai_take_remote) from where it is shown. A car hidden (no
+   state younger than Extrapolation Time: a lone backup takes the server 10 s after its last word) has no shown pose:
+   the last one carried its latest state on by its velocity and the gravity's share, off the road or under it. It is
+   taken from that latest state, where its machine last had it. */
+static int mg_take_ai(Slot *sl, const PhysInner *in) {
+    AiRemote at;
+    if (!ai_remote_hidden(sl->ai) || !sl->rc.has) return ai_take_remote(sl->ai, in, 0);
+    memset(&at, 0, sizeof(at));
+    netcar_extrapolate(&sl->rc.s, sl->rc.s.stamp, &g_params, at.pos, at.rot, at.vel, at.w);
+    net_say("net: %s's car (slot %d) hidden here: taken from its latest state, %.1f s old", sl->name,
+        (int)(sl - g_slot), race_active() ? race_clock() - sl->rc.s.stamp : 0.0);
+    return ai_take_remote(sl->ai, in, &at);
+}
+
 /* The old server's field car s driven here from where it is shown (its inner state as the server sent it); a car the
    old server held for its driver held here as long as it had left. 1 when its AI takes it. */
 static int mg_take_field_car(int s, double now) {
@@ -1043,7 +1057,7 @@ static int mg_take_field_car(int s, double now) {
     for (k = 0; g_bs && k < g_bs_n; k++) {
         if (g_bs[k].r.type == NET_MR_CAR && g_bs[k].r.slot == s && !mg_stale(&g_bs[k]) && mg_inner_unpack(g_bs[k].r.inner, &in)) pin = &in;
     }
-    if (sl->ai >= 0 && ai_take_remote(sl->ai, pin)) taken = 1;
+    if (sl->ai >= 0 && mg_take_ai(sl, pin)) taken = 1;
     sl->local = 1;
     for (k = 0; g_bs && k < g_bs_n; k++) {
         const NetMRec *r = &g_bs[k].r;
@@ -1128,7 +1142,7 @@ static void mg_take_session(int *qport) {
    alone). */
 static void mg_take_internet(int qport, double now) {
     internet_start();
-    netfind_announce(1, qport, 1, 0, now);
+    listclient_moved(LC_QUERY);
     g_gate_asked = g_gate_done = 0;
     if (port_on(PORT_ROUTER_PORT) && g_game_port) {
         unsigned short ports[2] = {g_game_port, (unsigned short)qport};
@@ -1141,7 +1155,7 @@ static void mg_take_internet(int qport, double now) {
 
 /* The backup takes the server over: the server's state as its records gave it (its options, passwords, clients, the
    drivers who left), its field cars driven here from where they are shown (their inner state as the server sent it),
-   the session going on with its numbers; then the announcement to every client and the DHT. */
+   the session going on with its numbers; then the announcement to every client and the list server. */
 static void mg_take_over(double now, const char *why) {
     char line[160];
     int k, n, qport = (int)net_option("Query Port Start", 34297), cars, gone_host = -1, hold_msg = 0;
@@ -1394,7 +1408,7 @@ int car_hold(int s, const PhysInner *in) {
     int laps = 0;
     float best = 0;
     if (g_hold_s <= 0 || !hold_session() || sl->ai < 0 || !ai_present(sl->ai) || !ai_remote(sl->ai)) return 0;
-    if (!ai_take_remote(sl->ai, in)) return 0;
+    if (!mg_take_ai(sl, in)) return 0;
     ai_timing(sl->ai, &laps, &best, 0, 0);
     if (!sl->ctl_cur) {
         /* the laps so far its driver's, the lap under way both's */
@@ -1531,6 +1545,9 @@ static void back_go(Peer *pe) {
     net_say("net: %s takes his car back (slot %d, %d laps) at %.3f s", pe->name, s, (int)w.laps, race_clock());
 }
 
+/* This server's router kept open towards a held car's driver: home routers forget a way after some 30 s. */
+#define HOLD_PUNCH_EVERY 15.0
+
 /* Each frame on the server: the drivers back given their cars, the holds over, the held cars' laps' control. */
 void hold_frame(double now) {
     int s, k;
@@ -1552,6 +1569,10 @@ void hold_frame(double now) {
             }
         }
         if (!sl->held) continue;
+        if (now - sl->driver_punched >= HOLD_PUNCH_EVERY) {
+            sl->driver_punched = now;
+            rdv_punch_session(&sl->driver_at);
+        }
         if (hold_session()) {
             if (now < sl->held_until) continue;
             for (k = 0; g_peer && k < NET_PEERS; k++) waits |= g_peer[k].on && g_peer[k].back == s + 1;

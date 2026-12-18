@@ -79,16 +79,17 @@ static void step_node(const Role *ro, int step, float u, int node, float out[3])
     seg_node(ro, &sg, 0.0f, node, out);
 }
 
-/* A step's taking of a wheel that lies at its WheelNode from its own time u0: where (data frame), when the node leaves
-   that place (WHEEL_OFF: his hands have it) and when it is up in his hands (WHEEL_UP above where it lay; the step's end
-   if never), sampled at 30 Hz. 0: the node never leaves. */
-static int step_take(const Role *ro, int step, float u0, float at[3], float *lift, float *carry) {
+/* A step's taking of the set's wheel w that lies at its wheel node (role_wheel_node) from its own time u0: where (data
+   frame), when the node leaves that place (WHEEL_OFF: his hands have it) and when it is up in his hands (WHEEL_UP above
+   where it lay; the step's end if never), sampled at 30 Hz. 0: the node never leaves. */
+static int step_take(const Role *ro, int w, int step, float u0, float at[3], float *lift, float *carry) {
     float d = clip_dur(ro, step), u, p[3];
+    int node = role_wheel_node(ro, w);
     *lift = *carry = -1.0f;
-    if (ro->wheel_node < 0 || !ro->nclip[step]) return 0;
-    step_node(ro, step, u0, ro->wheel_node, at);
+    if (node < 0 || !ro->nclip[step]) return 0;
+    step_node(ro, step, u0, node, at);
     for (u = u0; u <= d; u += 1.0f / 30.0f) {
-        step_node(ro, step, u, ro->wheel_node, p);
+        step_node(ro, step, u, node, p);
         if (*lift < 0 && v3_dist(p, at) > WHEEL_OFF) *lift = u;
         if (*lift >= 0 && p[1] - at[1] >= WHEEL_UP) {
             *carry = u;
@@ -138,8 +139,8 @@ static int wheel_taker(const Inst *in, int o, Seg segs[][SEGS], const int *nseg,
                 if (d->ta > 0) {
                     /* from its clip's start when the wheel node already lies there (he walks to it in that clip) */
                     float p0[3], p1[3];
-                    step_node(ro, sa, *u0 - d->ta, ro->wheel_node, p0);
-                    step_node(ro, sa, *u0, ro->wheel_node, p1);
+                    step_node(ro, sa, *u0 - d->ta, role_wheel_node(ro, o & 3), p0);
+                    step_node(ro, sa, *u0, role_wheel_node(ro, o & 3), p1);
                     if (v3_dist(p0, p1) <= WHEEL_OFF) *u0 -= d->ta;
                 }
             }
@@ -192,7 +193,7 @@ static void plan_object_trip(Inst *in, int o, Seg segs[][SEGS], const int *nseg,
     tp->pick = -1;
     tp->home = o >= 4 && ro->nclip[S_CANCEL] ? S_CANCEL : S_BACK;
     if (!ro->nclip[tp->home]) return;
-    if (!step_take(ro, tp->home, 0, hp, &hl, &hc)) hl = hc = 0;
+    if (!step_take(ro, o & 3, tp->home, 0, hp, &hl, &hc)) hl = hc = 0;
     if (held) {
         tp->home_off = hc;
         tp->home_lift = -1.0f;
@@ -204,7 +205,7 @@ static void plan_object_trip(Inst *in, int o, Seg segs[][SEGS], const int *nseg,
         m_inv(I, M);
         m_point(I, in->orest[o] + 12, wd);
         if (pstep >= 0 && pstep != tp->home && sqrtf((wd[0] - hp[0]) * (wd[0] - hp[0]) + (wd[2] - hp[2]) * (wd[2] - hp[2])) > PICK_NEAR &&
-            step_take(ro, pstep, u0, pp, &pl, &pc)) {
+            step_take(ro, o & 3, pstep, u0, pp, &pl, &pc)) {
             tp->pick = pstep;
             tp->pick_off = u0;
             tp->pick_lift = pl;
@@ -267,7 +268,7 @@ static void cut_waits(Inst *in, int mode, float E, const float hub[4][3]) {
         int n, cur = -1;
         float w, best = 0, best_room = -1;
         in->cut_wait[r] = 0;
-        out[r] = role_in_stop(ro, in->stopgo, mode) && ro->hips >= 0;
+        out[r] = man_in_stop(in, r, mode) && ro->hips >= 0;
         if (!out[r]) continue;
         n = segments(in, ro, r, sg);
         for (k = 0; k < n; k++) {
@@ -317,7 +318,7 @@ void trips_plan(Inst *in, int slot, int mode, float E) {
         const Role *ro = &g_set.role[r];
         int n, cur = -1, st;
         in->man[r].on = 0;
-        if (!role_in_stop(ro, in->stopgo, mode)) continue;
+        if (!man_in_stop(in, r, mode)) continue;
         n = nseg[r] = segments(in, ro, r, segs[r]);
         for (k = 0; k < n; k++) {
             if (segs[r][k].a < E) cur = k;
@@ -385,7 +386,7 @@ void trips_plan(Inst *in, int slot, int mode, float E) {
                 model_walk(in, ro, r, sg[i].lift, sg, n, hub, M, -1, 0);
                 m_inv(I, M);
                 m_point(I, in->orest[tp->obj] + 12, wd);
-                seg_node(ro, &sg[i], sg[i].lift, ro->wheel_node, np);
+                seg_node(ro, &sg[i], sg[i].lift, role_wheel_node(ro, tp->obj & 3), np);
                 d1[0] = wd[0] - np[0];
                 d1[1] = wd[2] - np[2];
             }
@@ -425,8 +426,9 @@ void trips_plan(Inst *in, int slot, int mode, float E) {
     cut_waits(in, mode, E, hub);
 }
 
-int crew_wheel_carry(int slot, int corner, float places[2][16], float ground[2][2], int *hidden) {
-    const Inst *in = inst_of(slot, 0);
+/* The wheels of an instance's car in its men's hands (crew_wheel_carry). */
+static int inst_wheel_carry(const Inst *in, int corner, float places[2][16], float ground[2][2], int *hidden) {
+    unsigned lost;
     int w, n = 0, k;
     *hidden = 0;
     if (!in || !in->live || !in->posed || corner < 0 || corner > 3) return 0;
@@ -434,14 +436,33 @@ int crew_wheel_carry(int slot, int corner, float places[2][16], float ground[2][
     /* a car no longer on its stall (gone after its release, or taken off it before: "A stop that ends early") has every
        wheel: the one its men carry away is the old one */
     *hidden = in->ostate[w] >= 1 && in->ostate[w + 4] != 3 && !in->t_cut && !in->t_left;
+    /* A wheel the car lost (its tyre knocked off: PHYS_GONE bit corner, the drawing leaves every copy of it out until the
+       repair with the suspension puts it back): no old one to carry, the new one drawn in his hands and on its hub
+       from the moment it is on, until the car's own is back. Before (the coordinator's review of 12 December 2026):
+       the men worked at an empty hub, the new wheel in their hands not drawn. */
+    lost = (in->v.gone >> corner) & 1u;
     for (k = 0; k < 2; k++) {
         int o = w + 4 * k;
-        if (in->ostate[o] != 1) continue;
+        if (in->ostate[o] == 3 && k == 1 && lost && in->v.hubw_ok) {
+            memcpy(places[n], in->v.hubw[corner], sizeof(places[0]));
+            ground[n][0] = ground[n][1] = 0.0f;
+            n++;
+            continue;
+        }
+        if (in->ostate[o] != 1 || (k == 0 && lost)) continue;
         memcpy(places[n], in->oplace[o], sizeof(places[0]));
         ground[n][0] = in->olift[o];
         ground[n][1] = in->ogw[o];
         n++;
     }
+    return n;
+}
+
+int crew_wheel_carry(int slot, int corner, float places[2][16], float ground[2][2], int *hidden) {
+    const Inst *in = inst_of(slot, 0);
+    int n = inst_wheel_carry(in, corner, places, ground, hidden);
+    /* (the wheels' men of the pack's set completing a set of Mods/PitCrew: its mate's) */
+    if (!n && !*hidden && in && in->mate) n = inst_wheel_carry(in->mate, corner, places, ground, hidden);
     return n;
 }
 

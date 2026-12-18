@@ -122,9 +122,9 @@ void dv_roles(void) {
     r[DR_WHEEL] = dv_find("WHEEL");
     r[DR_INTACT] = dv_find(g_deactivate);
     r[DR_DAMAGED] = dv_find(g_activate);
-    for (k = 0; k < WSLOTS; k++) {
+    for (k = 0; k < g_m->ws_n; k++) {
         wslot_name(k, name, sizeof(name));
-        r[DR_WIPER0 + k] = dv_find(name);
+        g_m->ws[k].inst = dv_find(name);
     }
     g_m->disp_roles_ok = 1;
 }
@@ -263,8 +263,8 @@ void dv_compute(int mode, int rear) {
        game's own wipers of a car whose files turn them (wf_slot: none) keep the game's rule. */
     if (g_m->wf_on) {
         int ck = r[DR_COCKPIT], ck_on = ck >= 0 && walk[ck] && mesh[ck];
-        for (k = 0; k < WSLOTS; k++) {
-            int in = r[DR_WIPER0 + k], on = in >= 0 ? wf_view_on(k, mode, rear, ck_on) : -1, up, guard = 0;
+        for (k = 0; k < g_m->ws_n; k++) {
+            int in = g_m->ws[k].inst, on = in >= 0 ? wf_view_on(k, mode, rear, ck_on) : -1, up, guard = 0;
             if (on < 0) continue;
             dv_set(walk, mesh, in, on, on, 1);
             for (up = g_inst[in].parent; on && up >= 0 && guard < g_inst_count; up = g_inst[up].parent, guard++)
@@ -281,6 +281,11 @@ void dv_compute(int mode, int rear) {
 #undef DV_ON
 #undef DV_TRAV
 #undef DV_OFF
+
+int dv_screen_seen(void) {
+    int root = g_m->disp_role[DR_ROOT];
+    return g_dv_mode < 0 || !g_dv_rear || root < 0 || g_dv_mesh[root];
+}
 
 int spin_wheel_report(void (*log)(const char *line), const char *car) {
     char line[600];
@@ -313,13 +318,13 @@ void spin_wipers_step(float dt) {
         /* The game's frame moves two of them, WIPERLEFT and WIPERFIGHT (the game's loop runs twice): WIPERREAR keeps
            the orientation it was loaded with (spec_objets_etat 9). The port's: a wiper file's blades of its own (slots
            3 on), and each blade's wait at the start (Delay=). */
-        for (k = 0; k < WSLOTS; k++) {
+        for (k = 0; k < sm->ws_n; k++) {
             if (k == 2) continue;
-            if (sm->wiper_wait[k] > 0.0f) {
-                sm->wiper_wait[k] -= dt;
+            if (sm->ws[k].wait > 0.0f) {
+                sm->ws[k].wait -= dt;
                 continue;
             }
-            if (k < 2 || sm->wiper[k].rate[1] > 0.0f) rv_wiper_step(&sm->wiper[k], dt);
+            if (k < 2 || sm->ws[k].turn.rate[1] > 0.0f) rv_wiper_step(&sm->ws[k].turn, dt);
         }
     }
 }
@@ -423,36 +428,112 @@ int part_hidden(const SpinPart *part) {
     return !(in->show & (g_view_mode == SPIN_VIEW_COCKPIT ? SHOW_COCKPIT : SHOW_OUTSIDE));
 }
 
-void spin_parts_begin(void) {
+void spin_parts_begin(int every) {
     g_ps_on = 1;
+    g_ps_every = every;
+    g_ps_loads = 0;
     g_ps_meshes = g_ps_parts = 0;
     memset(g_ps_n, 0, sizeof(g_ps_n));
     memset(g_ps_list, 0, sizeof(g_ps_list));
-    free(g_ps_name);
+    free(g_ps_req);
     free(g_ps_part);
-    g_ps_name = 0;
+    g_ps_req = 0;
+    g_ps_req_n = 0;
     g_ps_part = 0;
     g_ps_part_n = 0;
 }
 
 /* Whether the showroom draws a car part at its distance d2 (squared), as draw_pass draws it (its LOD out of the
-   question when lod is 0); else the cause, PS_*. */
+   question when lod is 0); else the cause, PS_*. (A load for carsurvey, spin_survey, reads no texel: its parts have no
+   texture, none is called bare.) */
 static int ps_part_cause(const SpinPart *part, float d2, int lod) {
     const SpinInstance *in = part->instance >= 0 ? &g_inst[part->instance] : 0;
     if (part->icount <= 0 || part->vcount <= 0) return PS_EMPTY;
     if (in && inst_off(part->instance)) return PS_OFF;
     if (in && (in->vis & ~(g_run_mask & track_run_mask()))) return PS_VIS;
     if (in && !(in->show & SHOW_OUTSIDE)) return PS_COCKPIT;
-    if (!part_opaque(part) && !part->tex) return PS_BARE;
-    if (lod && (d2 < part->lod_in * part->lod_in || d2 >= part->lod_out * part->lod_out)) return PS_LOD_NONE;
+    if (!g_survey_fn && !part_opaque(part) && !part->tex) return PS_BARE;
+    if (lod) {
+        /* The game keeps LODIn and LODOut as the line writes them: a range that ends where it starts or before is
+           empty (PORTING "What each cause of partsurvey is against the game"). ~Compound Tyre Meshes (port.h): a
+           compound tyre's range while the first compound is mounted (a census's load has no car on the track). */
+        float in, out;
+        if (!part_lod_range(part, 0, &in, &out)) return PS_CMP_OTHER;
+        if (out <= in) return PS_LOD_NEVER;
+        if (d2 < in * in || d2 >= out * out) return PS_LOD_NONE;
+    }
     return -1;
 }
 
+/* The causes' names, by PS_*. */
+static const char *const k_ps_cause[PS_CAUSES] = {
+    "taken from the showroom's files", "not found", "not read as a GMT", "GEN lines that found nothing", "empty",
+    "instance off", "visibility mask", "cockpit view only", "blended without a texture", "LOD, no level drawn",
+    "LOD, another level drawn", "textures of the window's own file, not the pack's .DDS",
+    "not drawn: Render= or Visible= of their line", "not drawn: their instance's Render=",
+    "MeshFile lines that load no mesh (the game's key rule)", "LOD, drawn at no distance (LODOut not past LODIn)",
+    "another compound's tyre (~Compound Tyre Meshes)"};
+
+/* A car part's cause at d2, PS_LOD_NONE made PS_LOD_OTHER when another level of its instance is drawn there (the
+   game's LOD); -1 drawn. */
+static int ps_part_fate(int p, float d2) {
+    const SpinPart *part = &g_parts[p];
+    int c = ps_part_cause(part, d2, 1), k;
+    if (c != PS_LOD_NONE || part->instance < 0) return c;
+    for (k = 0; k < g_ps_part_n && k < g_part_count; k++) {
+        if (k == p || g_ps_part[k] < 0 || g_parts[k].instance != part->instance) continue;
+        if (ps_part_cause(&g_parts[k], d2, 1) < 0) return PS_LOD_OTHER;
+    }
+    return c;
+}
+
+/* With every: each MeshFile request of the load, its instance and what became of it (its parts drawn at d2, or why
+   none is), then the instances and how many of their meshes are drawn. */
+static void ps_list_every(void (*log)(const char *line), const char *car, float d2) {
+    static const char *const k_hide[] = {"", "not drawn: Render= or Visible= of its line",
+                                         "not drawn: its instance's Render=", "the shadow's mesh",
+                                         "switched off in the showroom"};
+    char line[400];
+    int i, p, k;
+    for (i = 0; i < g_ps_req_n; i++) {
+        const PsReq *q = &g_ps_req[i];
+        int parts = 0, drawn = 0, cause = -1;
+        for (p = 0; p < g_ps_part_n && p < g_part_count; p++) {
+            int c;
+            if (g_ps_part[p] != i) continue;
+            parts++;
+            c = ps_part_fate(p, d2);
+            if (c < 0) drawn++;
+            else cause = c;
+        }
+        int n = snprintf(line, sizeof(line), "partlist   %s: mesh %d %s (%s): ", car, i + 1, q->name, q->inst);
+        size_t at = n > 0 && (size_t)n < sizeof(line) ? (size_t)n : 0;
+        if (q->hide != MESH_DRAWN && q->hide < sizeof(k_hide) / sizeof(k_hide[0]))
+            snprintf(line + at, sizeof(line) - at, "%s", k_hide[q->hide]);
+        else if (q->lost || !parts)
+            snprintf(line + at, sizeof(line) - at, "%s", q->lost ? "NOT LOADED (not found, or not a GMT)" : "no part (empty)");
+        else
+            snprintf(line + at, sizeof(line) - at, "%d of %d parts drawn%s%s", drawn, parts,
+                     drawn < parts ? ", the others: " : "", drawn < parts ? k_ps_cause[cause] : "");
+        log(line);
+    }
+    for (k = 0; k < g_inst_count; k++) {
+        int asked = 0, drawn = 0;
+        for (i = 0; i < g_ps_req_n; i++) {
+            int d = 0;
+            if (g_ps_req[i].inst_i != k) continue;
+            asked++;
+            for (p = 0; p < g_ps_part_n && p < g_part_count && !d; p++)
+                d = g_ps_part[p] == i && ps_part_fate(p, d2) < 0;
+            drawn += d;
+        }
+        snprintf(line, sizeof(line), "partlist   %s: instance %s (in %s): %d meshes asked, %d drawn", car,
+                 g_inst[k].name, g_inst[k].parent >= 0 ? g_inst[g_inst[k].parent].name : "-", asked, drawn);
+        log(line);
+    }
+}
+
 void spin_parts_end(void (*log)(const char *line), const char *car, SpinPartSurvey *out) {
-    static const char *const k_cause[PS_CAUSES] = {"taken from the showroom's files", "not found", "not read as a GMT",
-                                                  "GEN lines that found nothing", "empty", "instance off", "visibility mask",
-                                                  "cockpit view only", "blended without a texture", "LOD, no level drawn",
-                                                  "LOD, another level drawn", "textures of the window's own file, not the pack's .DDS"};
     char line[2000];
     float d2 = g_room_dist * g_room_dist;
     int p, k, c, drawn = 0;
@@ -461,28 +542,25 @@ void spin_parts_end(void (*log)(const char *line), const char *car, SpinPartSurv
         const SpinPart *part = &g_parts[p];
         char more[96];
         if (part->scene || part->overlay || g_ps_part[p] < 0) continue;
-        c = ps_part_cause(part, d2, 1);
+        c = ps_part_fate(p, d2);
         if (c < 0) {
             drawn++;
             continue;
         }
-        if (c == PS_LOD_NONE && part->instance >= 0) {
-            /* another level of its instance drawn there: the game's LOD */
-            for (k = 0; k < g_ps_part_n && k < g_part_count; k++) {
-                if (k != p && g_ps_part[k] >= 0 && g_parts[k].instance == part->instance && ps_part_cause(&g_parts[k], d2, 1) < 0) break;
-            }
-            if (k < g_ps_part_n && k < g_part_count) c = PS_LOD_OTHER;
-        }
-        if (c == PS_LOD_NONE || c == PS_LOD_OTHER)
+        if (c == PS_LOD_NONE || c == PS_LOD_OTHER || c == PS_LOD_NEVER)
             snprintf(more, sizeof(more), "(%s, %.1f-%.1f m)", part->instance >= 0 ? g_inst[part->instance].name : "-", part->lod_in, part->lod_out);
         else
             snprintf(more, sizeof(more), "(%s)", part->instance >= 0 ? g_inst[part->instance].name : "-");
-        ps_add(c, g_ps_name[g_ps_part[p]], more);
+        ps_add(c, g_ps_req[g_ps_part[p]].name, more);
     }
     /* The textures the window read from its own file though the pack's last archives hold their .DDS (texture_files). */
     for (k = 0; k < g_late_kept_n && k < LATE_KEPT; k++) ps_add(PS_TEX_KEPT, g_late_kept[k], g_late_cube[k] ? "(cube stage)" : 0);
     if (g_late_kept_n > LATE_KEPT) g_ps_n[PS_TEX_KEPT] += g_late_kept_n - LATE_KEPT;
     memset(out, 0, sizeof(*out));
+    out->loads = g_ps_loads;
+    out->no_mesh = g_ps_n[PS_NO_MESH];
+    out->off_line = g_ps_n[PS_OFF_LINE];
+    out->off_inst = g_ps_n[PS_OFF_INST];
     out->meshes = g_ps_meshes;
     out->parts = g_ps_parts;
     out->drawn = drawn;
@@ -497,6 +575,8 @@ void spin_parts_end(void (*log)(const char *line), const char *car, SpinPartSurv
     out->bare = g_ps_n[PS_BARE];
     out->lod_none = g_ps_n[PS_LOD_NONE];
     out->lod_other = g_ps_n[PS_LOD_OTHER];
+    out->lod_never = g_ps_n[PS_LOD_NEVER];
+    out->cmp_other = g_ps_n[PS_CMP_OTHER];
     out->tex_kept = g_ps_n[PS_TEX_KEPT];
     out->tex_cube = g_late_cube_n;
     snprintf(line, sizeof(line), "partsurvey   %s: %d meshes drawn by the GEN, %d parts, %d drawn at %.1f m", car, out->meshes, out->parts, drawn,
@@ -504,18 +584,21 @@ void spin_parts_end(void (*log)(const char *line), const char *car, SpinPartSurv
     log(line);
     for (c = 0; c < PS_CAUSES; c++) {
         if (!g_ps_n[c]) continue;
-        snprintf(line, sizeof(line), "partsurvey   %s: %s %d:%s", car, k_cause[c], g_ps_n[c], g_ps_list[c]);
+        snprintf(line, sizeof(line), "partsurvey   %s: %s %d:%s", car, k_ps_cause[c], g_ps_n[c], g_ps_list[c]);
         log(line);
     }
-    free(g_ps_name);
+    if (g_ps_every) ps_list_every(log, car, d2);
+    free(g_ps_req);
     free(g_ps_part);
-    g_ps_name = 0;
+    g_ps_req = 0;
+    g_ps_req_n = 0;
     g_ps_part = 0;
     g_ps_part_n = 0;
 }
 
 /* The model-view each program holds since the last cache_reset (programs are shared with the track, which sets its
-   own in between): a part with the same matrix as the last one of its program does not send it again. */
+   own in between): a part with the same matrix as the last one of its program does not send it again. By program
+   (shader_program_of), not by entry: a mod's tyre and its steering wheel may be two entries of one block's program. */
 #define MV_PROGS 384
 static float g_prog_mv[MV_PROGS][16];
 static unsigned g_prog_mv_epoch[MV_PROGS];
@@ -533,6 +616,18 @@ void cache_reset(DrawCache *dc) {
     dc->b_prog = -2;
     dc->b_entry = -1;
     g_mv_epoch++;
+}
+
+/* The model-view of the part being drawn (g_cur_mv) given to the bound program, the one of entry `prog`, unless that
+   program holds it already. */
+static void program_modelview(int prog) {
+    int p = shader_program_of(prog), known = p >= 0 && p < MV_PROGS;
+    if (known && g_prog_mv_epoch[p] == g_mv_epoch && memcmp(g_prog_mv[p], g_cur_mv, sizeof(g_prog_mv[p])) == 0) return;
+    shader_modelview(g_cur_mv);
+    glview_count(GLC_MV, 1);
+    if (!known) return;
+    memcpy(g_prog_mv[p], g_cur_mv, sizeof(g_prog_mv[p]));
+    g_prog_mv_epoch[p] = g_mv_epoch;
 }
 
 /* Opaque bodywork is single-sided. The view already mirrors Z (left-handed gMotor into GL), so GL_BACK
@@ -784,16 +879,7 @@ void draw_part_tex(SpinPart *part, unsigned tex, float alpha, DrawCache *dc, int
             ok = bind_part_material(part, r, tex, c, bright, omni_on, lit, dc);
         }
         if (ok) {
-            const float *mv = g_cur_mv;
-            int p = lit ? r->prog_omni : r->prog;
-            if (p < 0 || p >= MV_PROGS || g_prog_mv_epoch[p] != g_mv_epoch || memcmp(g_prog_mv[p], mv, sizeof(g_prog_mv[p])) != 0) {
-                shader_modelview(mv);
-                glview_count(GLC_MV, 1);
-                if (p >= 0 && p < MV_PROGS) {
-                    memcpy(g_prog_mv[p], mv, sizeof(g_prog_mv[p]));
-                    g_prog_mv_epoch[p] = g_mv_epoch;
-                }
-            }
+            program_modelview(lit ? r->prog_omni : r->prog);
             shader_arrays(r, 0);
             dc->prog = 1;
             t2 = prof_now();
@@ -809,8 +895,9 @@ void draw_part_tex(SpinPart *part, unsigned tex, float alpha, DrawCache *dc, int
                 }
                 gfx_rain_part(part->rx_at > 0 ? g_m->rx_tex : 0, part->rx_at - 1, part->rx_cls);
                 /* the share of it the material draws, for the rain drawn over a program that does not read it: its base
-                   map's alpha at its uv pair, cut by its test (shader_bind_lit's reference) */
-                gfx_rain_part_cover(tex, uv, test ? r->ref : -1.0f);
+                   map's alpha at its uv pair (the pair's number, not its offset in the vertex), cut by its test
+                   (shader_bind_lit's reference) */
+                gfx_rain_part_cover(tex, rvert_base_pair(r), test ? r->ref : -1.0f);
                 if (gl) gfx_rain_glass_part(rainfx_glass_uv_tex(g_m->rg), part->rg_at - 1, fl, copy);
             }
             part_elements(part, runs, 0);

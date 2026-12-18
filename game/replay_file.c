@@ -517,9 +517,8 @@ int replay_debug_line(char *out, size_t cap) {
     if (g_job && g_job_done) job_finish();
     if (g.on) {
         int live = 0, i, s;
-        size_t held = sizeof(Ref) * REPLAY_SLOTS * REFS + sizeof(FrameIx) * (size_t)g.fx_cap + sizeof(EntryRec) * ENTRY_CAP;
+        size_t held = sizeof(g_refs) + sizeof(FrameIx) * (size_t)g.fx_cap + sizeof(EntryRec) * ENTRY_CAP;
         for (i = 0; i < RING; i++) held += sizeof(Elem) * (size_t)g.ring[i].cap;
-        for (i = 0; i < REPLAY_SLOTS; i++) held += g_dec[i] ? sizeof(DecCache) : 0;
         if (g.stream.mem) held += g.stream.cap;
         for (i = g.first; i < g.next; i++) {
             const Slice *sl = &g.ring[i % RING];
@@ -543,14 +542,13 @@ int replay_debug_line(char *out, size_t cap) {
 }
 
 /* Bytes the recorder holds: the thinning's tables (static), the ring's elements, the frames' index, the cars' entries,
-   the decoded samples, the stream (its memory copy, or the 64 KiB of the file's buffer and the read cache). */
+   the stream (its memory copy, or the 64 KiB of the file's buffer and the read cache). */
 size_t recorder_held(void) {
     size_t held = sizeof(g_refs);
     int i;
     if (!g.on) return held;
     held += sizeof(FrameIx) * (size_t)g.fx_cap + sizeof(EntryRec) * ENTRY_CAP;
     for (i = 0; i < RING; i++) held += sizeof(Elem) * (size_t)g.ring[i].cap;
-    for (i = 0; i < REPLAY_SLOTS; i++) held += g_dec[i] ? sizeof(DecCache) : 0;
     held += g.stream.mem ? g.stream.cap : 65536u;
     if (g.stream.cache) held += CACHE_BYTES;
     return held;

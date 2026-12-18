@@ -383,8 +383,8 @@ Keys compared without case (the reader compares names in capitals); integers rea
 | `Experience` | `StartingExperience` | §2 (earnings), never downwards |
 | `Money` | `StartingMoney` | §2 (earnings, fines, purchases, sales, entry fee) |
 | `CurSeasIndex` | 0 | `spec_championnat` |
-| `SinglePlayerVehicle`, filters | starting car, filters | menus (`spec_menus_avant_piste`) |
-| `AIRealism`, `…AIStrength` | −1 at the reset | copied from the PLR at the save (`spec_reglages` E.3; **M**, not followed here) |
+| `SinglePlayerVehicle`, filters | the first starting vehicle given, then both filters the list of the rFm's classes (only once a starting vehicle is given; empty without one) (`sub_474BE0`) | menus (`spec_menus_avant_piste`); at each save, the PLR's `Vehicle File`, `GPRIX` and `MULTI Allowed Vehicles` (`sub_4599B0`); at the loading of the mod, the filters checked (`spec_reglages` §4 "Application", point 6) |
+| `AIRealism`, `…AIStrength` | −1 at the reset | copied from the PLR at each save (`sub_4599B0`, `spec_reglages` E.3); at the loading of the mod, put into the PLR's `AI Realism` (when ≥ 0) and `QUICK` / `MULTI AI Driver Strength` (when > 0), within their options' bounds (`sub_4654D0`, `spec_reglages` §4 "Application", point 6) |
 | `AbortedSeasons` | 0 | **never** (no reference to its field nor to its address outside reset, reading, writing) |
 | `TotalLaps` | 0 | end of each session (§3.6) |
 | `TotalRaces` | 0 | start of a race (§3.4) |

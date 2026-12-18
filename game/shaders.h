@@ -60,6 +60,10 @@ typedef struct RMat {
     /* The same program with skin (gfx.h GfxProgDesc.skin: the port's animated pit crew, crew.h), made by
        shader_skin_ready; -1 none. */
     int prog_skin;
+    /* The port's track animations (track_motion.h): the material's motion (MOTION_*: its program's
+       GfxProgFeat.motion, its last uv pair the motion pair), its index in the motion table; 0 and -1 none. */
+    uint8_t motion;
+    int16_t motion_id;
 } RMat;
 
 /* The level bias of the map a material's sampler t (RS_T0..RS_CUBE) reads: its stage's, 0 without one. */
@@ -67,6 +71,9 @@ float shader_map_bias(const RMat *r, int t);
 
 /* Once at start: Config.ini ShaderLevel, the shaders the GFX files of ShadersDir define (core MAS, then each *.GFX). */
 void shaders_init(const char *root);
+/* At a track's load, after shaders_init: the shaders the GFX files beside its SCN define (port choice ~Track Folder
+   Shaders), a name already known keeping its block. */
+void shaders_track_gfx(const char *scn_dir);
 /* Port choice ~Series Refresh (apps_widgets.c series_refresh; PORTING "Change of series (port choice)"): every block,
    mod shader and program let go of (the programs given back to the backend, gfx_prog_free), so that the next load reads
    the new series' ShadersDir as a start on it would. Only while nothing drawn holds a program (no model, no track).
@@ -77,8 +84,11 @@ void shaders_series_reset(char *out, size_t cap);
 void shaders_test_core_as_mod(const char *word);
 /* Level (0..2) a material is drawn with (spec 1.3), for gmt.c's summary of the base stage. */
 int shader_level_pick(const GmtMaterial *m);
-/* Render states and program of a material at its level. Compiles the program the first time (load time). */
-void shader_resolve(const GmtMaterial *m, RMat *out);
+/* What a material is drawn on: a model that moves (a car, the crew) or the track. */
+enum { SHADER_MODEL, SHADER_TRACK };
+/* Render states and program of a material at its level, drawn on `on` (SHADER_MODEL, SHADER_TRACK: only the track has
+   lightmaps, GfxProgFeat.lightmaps). Compiles the program the first time (load time). */
+void shader_resolve(const GmtMaterial *m, int on, RMat *out);
 /* Port tool (test word "matsurvey", apps_material_survey): how a material came to the program it is drawn with, its
    levels from the highest the ShaderLevel allows down to the one drawn, why each one above was passed over, then the
    drawn shader and its program. out gets the text; the result is the mask of the reasons met (SV_*). */
@@ -108,12 +118,16 @@ const char *shader_drawn_name(const GmtMaterial *m, const RMat *r);
 int rvert_stride(const RMat *r);
 /* Interleaved vertices of a primitive for that layout; off (or 0) is subtracted from the positions. */
 void rvert_write(const GmtPrim *p, const RMat *r, const float *off, uint8_t *dst);
-/* Byte offset of the base stage's uv pair in the layout (the fixed pipeline's texture coordinates). */
+/* The base stage's uv pair: its number (0 the first pair; what gfx.h names a pair by, gfx_rain_part_cover) and its byte
+   offset in the layout (the fixed pipeline's texture coordinates). */
+int rvert_base_pair(const RMat *r);
 int rvert_base_uv(const RMat *r);
 /* Byte offsets in the layout of the colour (4 bytes: b g r a, the GMT's ARGB word) and of uv pair 0 (the sky's
    vertices written again, spec_ciel 3.1, 4.3, 4.4). */
 int rvert_color_at(const RMat *r);
 int rvert_uv0_at(const RMat *r);
+/* 1 when the layout is the packed one (the Vita's programs: PORT_PACKED_VERTICES). */
+int rvert_packed(const RMat *r);
 
 /* One scene's camera and lighting, before its draws. view and proj are GL column-major; sun points to the sun in
    world space; colours 0..1; fog mode 0 none, 1 linear, 2 exp, 3 exp2. */
@@ -159,6 +173,11 @@ int shader_omni_used(const RMat *r, int omni, int lights);
 void shaders_omni(int on);
 /* The model-view of the next draws (GL column-major). */
 void shader_modelview(const float mv[16]);
+/* The program an entry (RMat.prog, RMat.prog_omni) draws with, as the index of the first entry that draws with it, -1
+   none. Every entry of a mod's block (its material's uv pairs, its alpha test, the scene's omni lights) draws with the
+   one program of the block, and the model-view is the program's: what remembers the model-view a program holds goes by
+   this index, never by the entry. */
+int shader_program_of(int prog);
 /* Vertex arrays of the bound buffer for the bound material, base = byte offset of the first vertex. */
 void shader_arrays(const RMat *r, size_t base);
 /* The port's animated pit crew (crew.h): the material's program with skin (gfx.h GfxProgDesc.skin), made at load into
@@ -247,6 +266,9 @@ void shader_car_draw(int on);
 /* The track's material bound next is a road of its TDF (1: track_draw.c material_states, a material the TDF's paved
    blocks name; the wet look takes it as asphalt whatever its colour, GfxMatParams.road) or not (0). */
 void shader_road_draw(int on);
+/* The track's materials bound from now on have their depth taken (1 + k) times farther from the eye than they are
+   (k > 0: a mesh line's DepthPush=(k), track_draw.c material_states, ~Depth Push), or their own (0). */
+void shader_depth_push(float k);
 
 /* Load-time summary for the logs: programs compiled, failures, compile time, the cache's reads and writes. */
 const char *shaders_status(void);

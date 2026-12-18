@@ -37,6 +37,15 @@ OUT_WAY = [np.array([-5.4, 0.0, -3.05])]
 STAND_OFF = np.array([-0.62, 0.0, 0.38])
 TO_CARRY_S = 0.4      # s: the nozzle brought to his carrying hands before he walks with it
 PLUG_IN = 0.07                        # m: the nozzle's tip in the filler
+# The hose's weight in his hands (the coordinator's review of 14 December 2026: the real refuellers hold the nozzle
+# close in both hands, their back set against the hose's pull, never held out empty): carried HOSE_AHEAD in front of
+# him, his chest HOSE_BACK back; waiting, he hefts it once a loop (HEFT_M up, his left hand round it), over HEFT_S from
+# HEFT_AT of the loop.
+HOSE_AHEAD = 0.36     # m
+HOSE_BACK = 0.04      # radians
+HEFT_M = 0.05
+HEFT_S = 0.9
+HEFT_AT = 0.3
 
 
 def rig_point(local):
@@ -58,7 +67,7 @@ HOOK_POSE = (HOOK, nozzle_rot(UP, rot_y(RIG_YAW) @ np.array([0.0, 0.0, 1.0])))
 PLUGGED = (GT.filler + GT.filler_in * PLUG_IN, nozzle_rot(-GT.filler_in))
 
 
-def nozzle_in_hands(b, ahead=0.42, high=1.0, aim=None):
+def nozzle_in_hands(b, ahead=HOSE_AHEAD, high=1.0, aim=None):
     """The nozzle held in front of him at waist height in both hands, its tip towards aim (default ahead, a little
     down)."""
     fwd = rot_y(b.yaw) @ np.array([0.0, 0.0, 1.0])
@@ -79,8 +88,15 @@ def to_carry(B, p0, r0, dur=TO_CARRY_S):
 
 
 def carry_nozzle(bb, u, s, p):
-    """A walk's fn: the nozzle carried in his hands."""
+    """A walk's fn: the nozzle carried in his hands, his back set against the hose's weight."""
+    bb.lean -= HOSE_BACK
     return hold_nozzle(bb, *nozzle_in_hands(bb))
+
+
+def heft(t, loop):
+    """How far through his heft of the nozzle he is t s into a wait of loop s (0 to 1 and back)."""
+    u = (t - HEFT_AT * loop) / HEFT_S
+    return math.sin(math.pi * u) ** 2 if 0.0 < u < 1.0 else 0.0
 
 
 def hold_nozzle(b, pos, rot, left=True):
@@ -140,10 +156,18 @@ def make(solver, style, role='fuel'):
         B.walk([WAIT], style.walk_speed, style.gait, end_yaw=facing(WAIT, GT.filler), fn=carry_nozzle)
     clip('Out', 'out', out)
 
+    ready_s = loop_len(style, 5.5)
+
     def keep(bb, t):
-        return hold_nozzle(bb, *nozzle_in_hands(bb))
-    clip('Ready', 'ready', lambda B: idle(B, loop_len(style, 5.5), style,
-                                          [lane_back(), np.array([1.4, 1.5, 0.6]), GT.filler], extra=keep), loop=True)
+        # (the nozzle hefted once, his left hand round it again; his look down the lane the car comes from)
+        k = heft(t, ready_s)
+        bb.lean -= HOSE_BACK
+        hold_nozzle(bb, *nozzle_in_hands(bb, high=1.0 + HEFT_M * k))
+        bb.grip['l'] = 0.6 + 0.3 * k
+        return bb
+    lane = lane_back()
+    clip('Ready', 'ready', lambda B: idle(B, ready_s, style, [lane, lane + np.array([0.4, 0.0, 9.0]), GT.filler, lane],
+                                          extra=keep), loop=True)
 
     # go: a few steps in, the nozzle raised to the filler, its tip a hand from it
     stand_at = GT.filler + STAND_OFF

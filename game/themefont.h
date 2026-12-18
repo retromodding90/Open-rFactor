@@ -6,10 +6,16 @@
    file of a theme's folder, drawn through glview.h (stb_truetype rasterises each glyph once, at the pixel size asked,
    into pages of a glyph atlas). Texts are UTF-8. Nothing here is used while no theme is chosen. */
 
+#include <stddef.h>
+#include <stdint.h>
+
 typedef struct ThemeFont ThemeFont;
 
-/* The file read whole (it stays in memory while the font is used); 0 when it is no font stb_truetype reads. */
+/* The file read whole (it stays in memory while the font is used); 0 when it is no font stb_truetype reads.
+   themefont_load_data: from a file's bytes already read (malloc'd: the font keeps them, or frees them when it is
+   none). */
 ThemeFont *themefont_load(const char *path);
+ThemeFont *themefont_load_data(uint8_t *data, size_t size);
 void themefont_free(ThemeFont *f);
 /* The line of a size (pixels per em, as CSS's font-size): its ascent and its height (ascent - descent + line gap). */
 void themefont_metrics(ThemeFont *f, float size, float *ascent, float *line_h);

@@ -21,15 +21,18 @@
  *     lit, is darkened by the shadows' share of the sun's light in that air times the air's share of the pixel as the
  *     dome draws it (1 - exp(-D / its clouds' aerial distance)): a share, never a light taken off.
  *   - the measure (~Auto Exposure, ~Lens Flare): the picture's luminances on 64 x 32 cells (16 bilinear readings each:
- *     the mean of the log2 of those on the scenery, the cell's weight of a centre-weighted meter), their histogram (64
- *     bins of a quarter EV about the scene's grey, made in two passes: the rows, then their sum), and the eye's
- *     adaptation in one texel (two, written in turn): the mean of the log2 between 40 % and 95 % of the histogram's
- *     weight (the darkest and the brightest left out), the exposure that takes back the game's share of its difference
- *     with the scene's 18 % grey, bounded, reached exponentially (faster toward the light than toward the dark); with
- *     it, the share of the sun's disc the scenery leaves (32 readings over it, at least 2 pixels about its centre, each
- *     the sky's depth or a light past 8 times the game's white: the sun through a glass that writes the depth; a
- *     reading past the picture's edge takes the edge's pixel), smoothed in time (the lens's ghosts and glare follow it
- *     without flickering behind a fence or leaves).
+ *     the mean of the log2 of those on the surfaces the natural light lights, never a light: the sky, and what passes
+ *     the natural light's white; the cell's weight of a centre-weighted meter), their histogram (64 bins of a quarter
+ *     EV about the scene's grey, made in two passes: the rows, then their sum), and the eye's adaptation in one texel
+ *     (two, written in turn): the mean of the log2 between 40 % and 95 % of the histogram's weight (the darkest and the
+ *     brightest left out), the exposure that takes back the game's share of its difference with the scene's 18 % grey,
+ *     from 0 (the game's picture: never darker) to its bound (two stops, given back as the lights the game shows
+ *     nearly white take the picture: none left when they take the share the trimmed mean leaves out at its top),
+ *     reached exponentially (faster toward the light than toward the dark); with it, the share of the sun's disc the
+ *     scenery leaves (32 readings over it, at least 2 pixels about its centre, each the sky's depth or a light past 8
+ *     times the game's white: the sun through a glass that writes the depth; a reading past the picture's edge takes
+ *     the edge's pixel), smoothed in time (the lens's ghosts and glare follow it without flickering behind a fence or
+ *     leaves).
  *   - then vk_tone.c's pass of the effects (vk_tone_post_pass) reads this block: the surfaces' white (~Sky Grading:
  *     CAT02's gains as one matrix of Rec. 709, on the scenery's pixels only: the sky is a light, not a surface under
  *     the scene's light; every pixel of a pass without the depth's copy), the air brought up to the screen's pixels by
@@ -52,6 +55,10 @@
 #define LUM_W 64
 #define LUM_H 32
 #define HIST_N 64
+/* The share of the measure's weight its trimmed mean leaves out at the top (the brightest 5 %: Vlachos 2008); the
+   exposure's brightening is given back as the lights the game shows nearly white take that share of the scenery
+   (docs/PORTING.md "The exposure that only brightens") */
+#define EXPO_TOP 0.05f
 /* ~Bloom's pyramid: at most 9 levels from half the screen's size, down to a level of 8 rows or more */
 #define BLOOM_MAX 9
 
@@ -78,6 +85,8 @@ enum {
     R_GH,       /* the ghosts (GFX_POST_GHOSTS rows) */
     R_EX = R_GH + GFX_POST_GHOSTS, /* the exposure's target, its share, its bound, the frame's time */
     R_EX2,      /* the time constants, reset, the pictures */
+    R_EX3,      /* the natural light's white (the brightest a surface that light lights can be: the measure's bound),
+                   the share the trimmed mean leaves out at the top (EXPO_TOP) */
     R_CAT,      /* ~Sky Grading: the surfaces' white, CAT02's gains as a matrix of Rec. 709 (3 rows: its columns), on */
     R_GS = R_CAT + 3, /* ~Grade Sun: on, its contrast's k_half - 1, the curve's log slope at the grey, the height's share */
     R_BL,       /* ~Bloom: added (on), its threshold, each level's share, a pixel's cap (the pyramid: ~Bloom or ~Glare) */
@@ -89,10 +98,22 @@ enum {
     R_ROWS
 };
 
+/* A frame's measure copied for the exposure's journal (journal_take): where in its arena, its frame, the eye's clock
+   then, the effects it was measured with. */
+typedef struct PostJournal {
+    const uint8_t *map;
+    unsigned frame;
+    double clock;
+    GfxPost p;
+} PostJournal;
+
 static struct {
     int have;          /* a block given for frame `frame` */
     unsigned frame;
     GfxPost p;
+    double clock;      /* the eye's clock: the frames' times summed (s) */
+    double journal_at; /* its value at the journal's last copy */
+    PostJournal jr[VK_FRAMES]; /* each frame's slot's copy, read when the slot comes back */
     VkDeviceAddress sun_at; /* the centre picture's sun block (vkg_sun_shadow_set), its arena's epoch */
     unsigned sun_epoch;
     VkDeviceAddress sun;    /* the frame's, taken with the block */
@@ -132,7 +153,8 @@ static const char k_head_fmt[] =
     "%s"
     "layout(buffer_reference, std430, buffer_reference_align = 16) readonly buffer PostP { vec4 vr[3]; vec4 vp[3]; vec4 vd[3]; "
     "vec4 ew[9]; vec4 ec[9]; vec4 sun; vec4 sunc; vec4 amb; vec4 br; vec4 med; vec4 sky; vec4 on; vec4 scr; vec4 wr; vec4 fl; "
-    "vec4 fl2; vec4 fl3; vec4 fl4; vec4 gh[%d]; vec4 ex; vec4 ex2; vec4 cat[3]; vec4 gs; vec4 bl; vec4 bl2; uvec4 w; uvec4 w2; uvec4 w3; uvec4 w4; };\n"
+    "vec4 fl2; vec4 fl3; vec4 fl4; vec4 gh[%d]; vec4 ex; vec4 ex2; vec4 ex3; vec4 cat[3]; vec4 gs; vec4 bl; vec4 bl2; "
+    "uvec4 w; uvec4 w2; uvec4 w3; uvec4 w4; };\n"
     "layout(push_constant) uniform PC { mat4 mv; PostP pp; SunP sp; uint tex[8]; } pc;\n"
     "layout(set = 0, binding = 0) uniform texture2D T2D[];\n"
     "layout(set = 0, binding = 2) uniform sampler SMP[%d];\n"
@@ -240,10 +262,16 @@ static const char k_air_fs[] =
     "}\n";
 
 /* The luminances: cell q of 64 x 32 over the world's rectangle, 16 bilinear readings of the HDR picture; out: the
-   mean of the log2 of those on the scenery (the depth's copy: the sky is a light, not a surface the scene's grey stands
-   for: a reflected-light meter reads surfaces), 0, the cell's weight (a centre-weighted meter: 75 % of the weight
-   within the circle of a third of the picture's half height, as a camera's centre-weighted metering gives its centre)
-   times its share of scenery, 1. */
+   mean of the log2 of those on the surfaces the natural light lights (a reflected-light meter reads surfaces, never a
+   light: the sky left out by the depth's copy, and every reading past the natural light's white ex3.x, the brightest
+   such a surface can be (GfxPost.expo_white): a lamp, a glow and its cone, a lit sign, a glint, a reflection, the sun
+   through a glass, a surface a lamp or a beam lights more than the night does), the weight of the readings so
+   left out, the cell's weight (a centre-weighted meter: 75 % of the weight within the circle of a third of the
+   picture's half height, as a camera's centre-weighted metering gives its centre) times its share of those surfaces,
+   the weight of the lights the game shows nearly white (past the natural light's white, from two stops under the
+   game's white, the bound's reach, to that white, 1: 235 of 255 on the screen through the tone curve at ~Tone Mapping
+   Exposure 2.5): what the brightening would carry to white, the road in the beams at night; by day none, the
+   natural white being the game's own or more. */
 static const char k_lum_fs[] =
     "void main() {\n"
     " PostP P = pc.pp;\n"
@@ -251,39 +279,45 @@ static const char k_lum_fs[] =
     " vec4 r = P.wr;\n"
     " vec2 cell = r.zw / vec2(64.0, 32.0), inv = 1.0 / P.scr.xy;\n"
     " uint th = P.w.y, td = P.w.x;\n"
-    " float sl = 0.0, ns = 0.0;\n"
+    " float sl = 0.0, ns = 0.0, nn = 0.0, nw = 0.0, lw = max(P.ex3.x, exp2(-P.ex.z));\n"
     " for (int i = 0; i < 16; i++) {\n"
     "  vec2 f = (vec2(float(i & 3), float(i >> 2)) + 0.5) * 0.25;\n"
     "  vec2 c = r.xy + (q + f) * cell;\n"
     "  if (td != 0u && texelFetch(PP_TEX(td), ivec2(c), 0).r >= 1.0) continue;\n"
     "  float y = pp_y(pp_lin(textureLod(PP_TEX(th), c * inv, 0.0).rgb));\n"
+    "  if (y > lw && y < 1.0) nw += 1.0;\n"
+    "  if (y > P.ex3.x) { nn += 1.0; continue; }\n"
     "  sl += log2(max(y, 1e-6));\n"
     "  ns += 1.0;\n"
     " }\n"
     " vec2 u = (q + 0.5) / vec2(64.0, 32.0) - 0.5;\n"
     " u.x *= r.z / max(r.w, 1.0);\n"
     " float rr = length(u) * 2.0;\n"
-    " float wt = (1.0 + 47.5 * (1.0 - smoothstep(0.28, 0.38, rr))) * ns * (1.0 / 16.0);\n"
-    " outColor = vec4(ns > 0.0 ? sl / ns : 0.0, 0.0, wt, 1.0);\n"
+    " float cw = 1.0 + 47.5 * (1.0 - smoothstep(0.28, 0.38, rr));\n"
+    " float wt = cw * ns * (1.0 / 16.0);\n"
+    " outColor = vec4(ns > 0.0 ? sl / ns : 0.0, cw * nn * (1.0 / 16.0), wt, cw * nw * (1.0 / 16.0));\n"
     "}\n";
 
 /* The histogram in two passes (each texel a short loop: a GPU's threads in parallel rather than one thread's long
    one). First a row of the cells at a time: texel (b, y) holds, of row y's 64 cells, the weight of those in bin b (a
-   quarter EV from the scene's grey less 8 EV; the cells out of the range in the end bins) and their weighted log2; then
-   texel b of the sum holds bin b's over the 32 rows. */
+   quarter EV from the scene's grey less 8 EV; the cells out of the range in the end bins), their weighted log2, and the
+   row's weights of the lights left out and of those the game shows nearly white (every bin holds them: the
+   adaptation and the journal read the first); then texel b of the sum holds bin b's over the 32 rows. */
 static const char k_hist_fs[] =
     "void main() {\n"
     " PostP P = pc.pp;\n"
     " ivec2 q = ivec2(gl_FragCoord.xy);\n"
     " uint tl = P.w2.x;\n"
     " float lo = P.ex.x - 8.0, bw = 16.0 / 64.0;\n"
-    " float sw = 0.0, sl = 0.0;\n"
+    " float sw = 0.0, sl = 0.0, sn = 0.0, sg = 0.0;\n"
     " for (int x = 0; x < 64; x++) {\n"
     "  vec4 t = texelFetch(PP_TEX(tl), ivec2(x, q.y), 0);\n"
     "  float l = clamp(t.x, lo, lo + 16.0 - 1e-3);\n"
     "  if (int((l - lo) / bw) == q.x) { sw += t.z; sl += t.z * l; }\n"
+    "  sn += t.y;\n"
+    "  sg += t.w;\n"
     " }\n"
-    " outColor = vec4(sw, sl, 0.0, 0.0);\n"
+    " outColor = vec4(sw, sl, sn, sg);\n"
     "}\n";
 static const char k_sum_fs[] =
     "void main() {\n"
@@ -295,19 +329,24 @@ static const char k_sum_fs[] =
     " outColor = s;\n"
     "}\n";
 
-/* The adaptation: x log2 of the exposure, y the share of the sun's disc seen (the lens's: smoothed over the time
-   constant fl4.y; the clouds' share is the processor's), z that share this frame, w the measured mean (log2). A
-   reading of the disc sees the sun when its depth is the sky's, or when its light passes 8 times the game's white (the
-   sun through a glass that writes the depth: the scenery is shaded in the game's clamped values, the sun's disc passes
-   white by far); the disc read over at least 2 pixels about its centre (a wire of a fence takes a share, not all or
-   nothing), a reading past the picture's edge takes the edge's pixel (the sun just out of the field, within the hood). */
+/* The adaptation: x log2 of the exposure (never under 0: the exposure only brightens the game's picture, never darkens
+   it; its bound, two stops, given back in the share of the scenery the lights the game shows nearly white take, none
+   left once they take the share the trimmed mean leaves out at its top: they would only go whiter; docs/PORTING.md
+   "The exposure that only brightens"; with no surface measured, 0), y the share of the sun's disc
+   seen (the lens's: smoothed over the time constant fl4.y; the clouds' share is the processor's), z that share this
+   frame, w the measured mean (log2). A reading of the disc sees the sun when its depth is the sky's, or when its light
+   passes 8 times the game's white (the sun through a glass that writes the depth: the scenery is shaded in the game's
+   clamped values, the sun's disc passes white by far); the disc read over at least 2 pixels about its centre (a wire
+   of a fence takes a share, not all or nothing), a reading past the picture's edge takes the edge's pixel (the sun
+   just out of the field, within the hood). */
 static const char k_adapt_fs[] =
     "void main() {\n"
     " PostP P = pc.pp;\n"
     " uint th = P.w3.x, tp = P.w.w, td = P.w.x, tc = P.w.y;\n"
     " float W = 0.0;\n"
     " for (int i = 0; i < 64; i++) W += texelFetch(PP_TEX(th), ivec2(i, 0), 0).x;\n"
-    " float c0 = 0.4 * W, c1 = 0.95 * W, acc = 0.0, sw = 0.0, sl = 0.0;\n"
+    " float top = max(P.ex3.y, 1e-3);\n"
+    " float c0 = 0.4 * W, c1 = (1.0 - top) * W, acc = 0.0, sw = 0.0, sl = 0.0;\n"
     " for (int i = 0; i < 64; i++) {\n"
     "  vec4 h = texelFetch(PP_TEX(th), ivec2(i, 0), 0);\n"
     "  float f = h.x > 0.0 ? clamp((min(acc + h.x, c1) - max(acc, c0)) / h.x, 0.0, 1.0) : 0.0;\n"
@@ -316,7 +355,9 @@ static const char k_adapt_fs[] =
     "  acc += h.x;\n"
     " }\n"
     " float mean = sw > 0.0 ? sl / sw : P.ex.x;\n"
-    " float want = clamp(P.ex.y * (P.ex.x - mean), -P.ex.z, P.ex.z);\n"
+    " vec4 h0 = texelFetch(PP_TEX(th), ivec2(0), 0);\n"
+    " float white = W + h0.z > 0.0 ? h0.w / (W + h0.z) : 0.0;\n"
+    " float want = clamp(P.ex.y * (P.ex.x - mean), 0.0, P.ex.z * clamp(1.0 - white / top, 0.0, 1.0));\n"
     " float m = want;\n"
     " vec4 pv = vec4(0.0);\n"
     " bool cont = P.ex2.z < 0.5 && P.ex.w > 0.0;\n"
@@ -761,6 +802,7 @@ void vk_post_set(const GfxPost *p, unsigned frame) {
     P.p = *p;
     P.have = 1;
     P.frame = frame;
+    if (p->dt > 0.0f) P.clock += p->dt;
     P.sun = P.sun_at && P.sun_epoch == vk_arena_epoch ? P.sun_at : 0;
     vk_tone_grade(p->grade ? p->chroma : 1.0f, &p->gr);
 }
@@ -789,6 +831,123 @@ int vk_post_wants(unsigned frame, int mode) {
         if (P.p.grade) f |= VK_POST_GRADE;
     }
     return f;
+}
+
+/* The exposure's rows of the block: its target, share, bound and the frame's time; its time constants, its reset (the
+   first measure, or a frame without its time) and the pictures' count; the natural light's white, the trimmed
+   mean's top share. */
+static void block_exposure(float *f, const GfxPost *p) {
+    f[R_EX * 4 + 0] = p->expo_target;
+    f[R_EX * 4 + 1] = p->expo_k;
+    f[R_EX * 4 + 2] = p->expo_range;
+    f[R_EX * 4 + 3] = p->dt;
+    f[R_EX2 * 4 + 0] = p->expo_bright;
+    f[R_EX2 * 4 + 1] = p->expo_dark;
+    f[R_EX2 * 4 + 2] = p->dt <= 0.0f || !P.measured ? 1.0f : 0.0f;
+    f[R_EX2 * 4 + 3] = (float)p->views;
+    f[R_EX3 * 4 + 0] = p->expo_white;
+    f[R_EX3 * 4 + 1] = EXPO_TOP;
+}
+
+/* ---- the exposure's journal (port tool: the test word expolog=S, GfxPost.expo_log; docs/PORTING.md "The exposure's
+   journal") ----
+   Every S seconds of the eye's clock (the frames' times summed), the frame's measure (the adaptation's two texels and
+   the histogram's 64 bins) is copied into the frame's arena after the adaptation's pass, read when the frame's slot
+   comes back (vk_post_journal_read, its fence reached: nothing waits) and said in one line of log.txt. */
+#define JOURNAL_BYTES ((2 + HIST_N) * 16)
+
+/* m's first `texels` texels (one row, RGBA32F) into s at `at`: m from its pass's writes and the passes' reads to the
+   copy, then back to the programs' reads. */
+static void journal_copy(VkCommandBuffer cb, VkColorImage *m, int texels, const VkSpan *s, VkDeviceSize at) {
+    VkBufferImageCopy rg;
+    memset(&rg, 0, sizeof(rg));
+    rg.bufferOffset = s->offset + at;
+    rg.imageSubresource.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
+    rg.imageSubresource.layerCount = 1;
+    rg.imageExtent.width = (uint32_t)texels;
+    rg.imageExtent.height = 1;
+    rg.imageExtent.depth = 1;
+    vk_barrier(cb, m->image, VK_IMAGE_ASPECT_COLOR_BIT, 1, 1, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+               VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+               VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT | VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT,
+               VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT, VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT,
+               VK_ACCESS_2_TRANSFER_READ_BIT);
+    vkCmdCopyImageToBuffer(cb, m->image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, s->buffer, 1, &rg);
+    vk_barrier(cb, m->image, VK_IMAGE_ASPECT_COLOR_BIT, 1, 1, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+               VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT, 0,
+               VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT);
+}
+
+/* After the measure's passes on cb: the frame's measure copied for the journal when its time has come, the copies seen
+   by the processor once the frame is done. */
+static void journal_take(VkCommandBuffer cb) {
+    int s = vk_frame_slot();
+    VkSpan sp;
+    VkMemoryBarrier2 mb;
+    VkDependencyInfo di;
+    if (!(P.p.expo_log > 0.0f) || (P.journal_at > 0.0 && P.clock - P.journal_at < (double)P.p.expo_log)) return;
+    sp = vk_arena(JOURNAL_BYTES, 16);
+    if (!sp.map) return;
+    journal_copy(cb, &P.adapt[P.cur], 2, &sp, 0);
+    journal_copy(cb, &P.sum, HIST_N, &sp, 32);
+    memset(&mb, 0, sizeof(mb));
+    mb.sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER_2;
+    mb.srcStageMask = VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT;
+    mb.srcAccessMask = VK_ACCESS_2_TRANSFER_WRITE_BIT;
+    mb.dstStageMask = VK_PIPELINE_STAGE_2_HOST_BIT;
+    mb.dstAccessMask = VK_ACCESS_2_HOST_READ_BIT;
+    memset(&di, 0, sizeof(di));
+    di.sType = VK_STRUCTURE_TYPE_DEPENDENCY_INFO;
+    di.memoryBarrierCount = 1;
+    di.pMemoryBarriers = &mb;
+    vkCmdPipelineBarrier2(cb, &di);
+    P.journal_at = P.clock;
+    P.jr[s].map = sp.map;
+    P.jr[s].frame = P.frame;
+    P.jr[s].clock = P.clock;
+    P.jr[s].p = P.p;
+}
+
+/* The line of a frame's measure (a: the adaptation's two texels, h: the histogram's 64 bins): the exposure now and the
+   one aimed at (the game's share of the trimmed mean's difference with the scene's grey, from 0 to its bound), that
+   mean and the grey (log2 of the picture's light), the histogram's median and its 95th percentile, the weight the
+   measure counted, the shares of the scenery's readings left out past the natural light's white and of the lights
+   the game shows nearly white (the bound given back to them), the sun's disc seen and ~Grade Sun's facing of it. */
+static void journal_say(const float *a, const float *h, const PostJournal *j) {
+    double W = 0.0, acc = 0.0, med = 0.0, p95 = 0.0, scenery, white, bound, want;
+    double lo = (double)j->p.expo_target - 8.0;
+    int b;
+    for (b = 0; b < HIST_N; b++) W += h[b * 4];
+    for (b = 0; b < HIST_N; b++) {
+        double next = acc + h[b * 4];
+        if (acc < 0.5 * W && next >= 0.5 * W) med = lo + 0.25 * (b + 0.5);
+        if (acc < 0.95 * W && next >= 0.95 * W) p95 = lo + 0.25 * (b + 0.5);
+        acc = next;
+    }
+    scenery = W + h[2];
+    white = scenery > 0.0 ? h[3] / scenery : 0.0;
+    bound = (double)j->p.expo_range * (1.0 - white / EXPO_TOP);
+    if (bound < 0.0) bound = 0.0;
+    want = (double)j->p.expo_k * ((double)j->p.expo_target - a[3]);
+    if (want < 0.0) want = 0.0;
+    if (want > bound) want = bound;
+    pc_log("expo: %.2f s (frame %u): exposure %+.2f EV, aimed %+.2f (its bound %.2f); the trimmed mean %.2f, the grey "
+           "%.2f (share %.2f), median %.2f, 95th %.2f; weight %.1f, past the natural white (%.4f) %.1f %%, the lights "
+           "the game shows nearly white %.1f %%; the sun seen %.2f, its facing %.3f",
+           j->clock, j->frame, (double)a[0], want, bound, (double)a[3], (double)j->p.expo_target, (double)j->p.expo_k,
+           med, p95, W, (double)j->p.expo_white, scenery > 0.0 ? 100.0 * h[2] / scenery : 0.0, 100.0 * white,
+           (double)a[1], (double)a[4]);
+}
+
+void vk_post_journal_read(int slot, int done) {
+    PostJournal *j = &P.jr[slot];
+    float v[JOURNAL_BYTES / 4];
+    if (!j->map) return;
+    if (done) {
+        memcpy(v, (const void *)j->map, sizeof(v));
+        journal_say(v, v + 8, j);
+    }
+    j->map = 0;
 }
 
 VkDeviceAddress vk_post_begin(int wants, int w, int h, const VkRect2D *r, unsigned hdr_tex, unsigned depth_tex) {
@@ -869,14 +1028,7 @@ VkDeviceAddress vk_post_begin(int wants, int w, int h, const VkRect2D *r, unsign
     f[R_FL4 * 4 + 0] = p->glare[2];
     f[R_FL4 * 4 + 1] = p->vis_tau;
     memcpy(f + R_GH * 4, p->ghost, sizeof(p->ghost));
-    f[R_EX * 4 + 0] = p->expo_target;
-    f[R_EX * 4 + 1] = p->expo_k;
-    f[R_EX * 4 + 2] = p->expo_range;
-    f[R_EX * 4 + 3] = p->dt;
-    f[R_EX2 * 4 + 0] = p->expo_bright;
-    f[R_EX2 * 4 + 1] = p->expo_dark;
-    f[R_EX2 * 4 + 2] = p->dt <= 0.0f || !P.measured ? 1.0f : 0.0f;
-    f[R_EX2 * 4 + 3] = (float)p->views;
+    block_exposure(f, p);
     if ((wants & VK_POST_GRADE) && p->grade) {
         /* Rec. 709 to CAT02's cones (sky_post.c's), the gains, back: the matrix's columns */
         static const float m[3][3] = {{0.3904725f, 0.5499044f, 0.0089016f}, {0.0709259f, 0.9631074f, 0.0013581f}, {0.0231427f, 0.1280122f, 0.9360519f}};
@@ -954,6 +1106,7 @@ void vk_post_measure(VkCommandBuffer cb) {
     P.measured = 1;
     P.measured_frame = P.frame;
     P.passes += 4;
+    journal_take(cb);
 }
 
 void vk_post_bloom(VkCommandBuffer cb) {
@@ -1067,8 +1220,9 @@ static void gpu_free(void) {
 }
 
 void vk_post_drop(void) {
-    /* (made again at the next frame with the effects) */
+    /* (made again at the next frame with the effects; the journal's copies went with the arenas) */
     gpu_free();
+    memset(P.jr, 0, sizeof(P.jr));
 }
 
 void vk_post_shutdown(void) {

@@ -1396,16 +1396,24 @@ int race_test_day(void) {
 
 /* Add AI and Boot: the field of the session changes; the results list the new car, the car booted is listed as
    disconnected; a booted car watched gives the camera back to the first car (the player's). */
-int race_add_ai(void) {
+static int add_field_car(int remote) {
     int i;
     if (!g_active || g_rp_replay_mode) return -1;
-    i = ai_add();
+    i = remote ? ai_add_remote() : ai_add();
     if (i >= 0) {
         if (i < RP_CARS) g_ai_mass[i] = 0;
         results_field();
         pitboxes_update();
     }
     return i;
+}
+
+int race_add_ai(void) {
+    return add_field_car(0);
+}
+
+int race_add_remote(void) {
+    return add_field_car(1);
 }
 
 int race_can_add_ai(void) {

@@ -128,8 +128,9 @@ int vkg_buf_data(unsigned id, int kind, size_t bytes, const void *data, int dyna
     else vk_state.vbuf = id;
     if (!b) return 0;
     if (!bytes) bytes = 4;
-    /* The CPU's copy first (a device made again after a loss fills the buffer from it). */
-    if (data) {
+    /* The CPU's copy first (a device made again after a loss fills the buffer from it), unless its owner keeps the
+       bytes (gfx_buf_drop_copy). */
+    if (data && !b->nocopy) {
         if (!b->cpu || b->cpu_bytes != bytes) {
             void *n = realloc(b->cpu, bytes);
             if (!n) {
@@ -188,6 +189,27 @@ void vkg_buf_free(unsigned *id) {
         if (vk_state.ibuf == *id) vk_state.ibuf = 0;
     }
     *id = 0;
+}
+
+/* The copy kept for a device made again, and its size (gfx.h). */
+const void *vkg_buf_copy(unsigned id) {
+    Buf *b = buf_of(id);
+    return b ? b->cpu : 0;
+}
+
+size_t vkg_buf_copy_bytes(unsigned id) {
+    Buf *b = buf_of(id);
+    return b && b->cpu ? b->cpu_bytes : 0;
+}
+
+/* Its owner keeps the bytes from now on: the copy let go of, none kept by the next gfx_buf_data either; a device made
+   again leaves the buffer empty (not drawn) until its owner fills it (device_remake). */
+void vkg_buf_drop_copy(unsigned id) {
+    Buf *b = buf_of(id);
+    if (!b) return;
+    free(b->cpu);
+    b->cpu = 0;
+    b->nocopy = 1;
 }
 
 const void *vkg_buf_peek(int kind, unsigned id) {
@@ -438,6 +460,8 @@ void vkg_prog_material(GfxProg *p, const GfxMatParams *m) {
     }
     /* the scene ambient's part (~Directional Light, MatP la: after the omni lights, else in op[0]'s place) */
     memcpy(p->mp + (p->key.f.omni ? 72 : 20), m->la, 16);
+    /* a track's material that moves (game/track_motion.h): its rows after la's place with omni lights (MatP mo) */
+    if (p->key.f.motion && m->mo) memcpy(p->mp + VK_MOTION_AT, m->mo, GFX_MOTION_ROWS * 4 * sizeof(float));
     p->mp_set = 1;
     p->mp_epoch = 0;
 }
@@ -948,7 +972,9 @@ static int draw_prepare(int vcount) {
             if (!prog_frame_block(p, sh)) return 0;
         }
         if (p->mp_epoch != vk_arena_epoch) {
-            size_t mbytes = p->key.f.sky ? sizeof(((GfxSkyParams *)0)->v) : p->key.f.shadow ? 192 : p->key.f.proj == 2 ? 208 : p->key.f.proj ? 96 : p->key.f.omni ? 304 : 96;
+            size_t mbytes = p->key.f.sky ? sizeof(((GfxSkyParams *)0)->v) : p->key.f.shadow ? 192
+                            : p->key.f.proj == 2 ? 208 : p->key.f.proj ? 96
+                            : p->key.f.motion ? VK_MOTION_BYTES : p->key.f.omni ? 304 : 96;
             VkSpan sp = vk_arena(mbytes, 16);
             if (!sp.map) return 0;
             memcpy(sp.map, p->mp, mbytes);

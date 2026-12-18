@@ -13,6 +13,7 @@
 #include "rfm.h"
 #include "settings.h"
 #include "studio.h"
+#include "vec3.h"
 
 #include <math.h>
 #include <stdint.h>
@@ -76,6 +77,7 @@ static struct {
     double ev_t;         /* time of the element being given to the event function */
     StudioCamera cam;    /* the active camera, for a new timeline */
     int vsounds;         /* the vehicles' sounds (class 2, sub-type 0) of the tape */
+    int port_events;     /* the port's own events (class 7) of the tape: the port recorded it, not the game */
 } pb;
 
 double replay_event_time(void) {
@@ -131,6 +133,7 @@ static void tape_element(float t, uint32_t hdr, uint32_t off) {
            the repairs (class 5, 0 and 1). */
         tape_add(&pb.ev, &pb.ev_n, &pb.ev_cap, t, off, hdr);
         if (cls == 2 && sub == 0) pb.vsounds++;
+        if (cls == CLASS_PORT) pb.port_events++;
     }
     /* Not replayed: those acting on a live session or a network only, and the values not identified (1, 8; 1, 10; 2, 2;
        3, 7 to 3, 9; 3, 20 and 3, 21; spec_replay 10.1). */
@@ -183,7 +186,7 @@ static void tape_clear(void) {
     free(pb.ev);
     pb.ev = 0;
     pb.ev_n = pb.ev_cap = 0;
-    pb.vsounds = 0;
+    pb.vsounds = pb.port_events = 0;
     free(pb.overlay);
     pb.overlay = 0;
     pb.ov_len = pb.ov_cap = 0;
@@ -209,6 +212,10 @@ static void decode_at(SlotTape *st, int i, Sample *out) {
     uint8_t b[SAMPLE_BYTES];
     payload(&st->s[i], b, SAMPLE_BYTES);
     unpack_sample(b, st->s[i].hdr, st->s[i].t, out);
+    /* A recording of the port up to its version 0.8.1 has the safety car's velocity from its last two places: just set
+       elsewhere, at rest, it was recorded at the field's end, a speed no car has. The way to its next sample starts
+       from rest. */
+    if (fabsf(out->vel[0]) >= SAMPLE_SPEED_END || fabsf(out->vel[2]) >= SAMPLE_SPEED_END) v3_set(out->vel, 0, 0, 0);
 }
 
 /* The pair of samples around t (6.4): from the last pair, back then forward at most 64 steps, else a search. */
@@ -229,6 +236,15 @@ static int bracket(SlotTape *st, double t) {
     }
     st->hint = i;
     return i;
+}
+
+/* The recorder leaves 10 sampling intervals at most between two samples of a car, 2 s at the lowest fidelity. The
+   port's own, up to its version 0.8.1, thinned what it had thinned already, against a straight way: up to 12 s between
+   two samples of a car that drove on. Such a pair is joined as it was thinned. */
+#define THINNED_LONGEST 2.5f
+
+static int old_pair(const SlotTape *st) {
+    return pb.port_events && st->b.t - st->a.t > THINNED_LONGEST;
 }
 
 static void update_views(void) {
@@ -255,8 +271,8 @@ static void update_views(void) {
             else decode_at(st, j, &st->b);
             st->ib = j;
         }
-        if (j == i || pb.t <= st->a.t) m = st->a;
-        else interp_sample(&st->a, &st->b, (float)pb.t, &m);
+        if (j == i || pb.t < st->a.t) m = st->a;
+        else interp_sample(&st->a, &st->b, (float)pb.t, old_pair(st), &m);
         v->ok = 1;
         memcpy(v->pos, m.pos, sizeof(v->pos));
         memcpy(v->rot, m.rot, sizeof(v->rot));

@@ -4039,7 +4039,8 @@ static int ffbloop_main(const char *veh, float kmh, const char *csv) {
    Shift Street mod's 180SX, the harness's ffb mode's fit), its call at each frame, the game's value nothing (the car's
    SteeringFFBMult 0, the mods made for the plugin; RF_GAME 1: the port's level in its place), its settings RF_MAX
    (MaxForceAtSteeringRack, 4500), RF_DAMP (6450), RF_SMOOTH (0), RF_GRIP (0), RF_MIX (100), RF_KF (4000), RF_KS (7),
-   RF_A (1.5), RF_KR (3), RF_IN (SteerForceInputMax 11500), RF_GIN (the controller file's input max, 11500); the CSV's
+   RF_A (1.5), RF_KR (3), RF_IN (SteerForceInputMax 11500), RF_GIN (the controller file's input max, 11500), RF_MIN
+   (MinSpeed, km/h, 0 as in his file) and RF_FADE (~Real Feel Min Speed, 0: the plugin's); the CSV's
    columns rf_out (its level as the device gets it, the game's gain in it), rf_rack (N), rf_still, rf_level (before the
    gain); RF_DRIVE 1 (closed loop): the desk's wheel driven by Real Feel's level instead of the port's. */
 /* The rim's measures of ffbloop's (ffbloop rim:): from the replay's start, every millisecond: the motor's force, its
@@ -4247,6 +4248,7 @@ static int ffbreplay_main(const char *path, const char *csv) {
     rfs.max_force = (float)env_d("RF_MAX", 4500), rfs.damper = (float)env_d("RF_DAMP", 6450), rfs.smoothing = (int)env_d("RF_SMOOTH", 0);
     rfs.grip_effect = (float)env_d("RF_GRIP", 0), rfs.mix = (float)env_d("RF_MIX", 100), rfs.kf = (float)env_d("RF_KF", 4000);
     rfs.ks = (float)env_d("RF_KS", 7), rfs.a = (float)env_d("RF_A", 1.5), rfs.kr = (float)env_d("RF_KR", 3), rfs.input_max = (float)env_d("RF_IN", 11500);
+    rfs.min_speed = (float)env_d("RF_MIN", 0), rfs.fade = (int)env_d("RF_FADE", 0);
     if (rf_on) printf("ffbreplay: Real Feel: MaxForceAtSteeringRack %.0f, SteeringDamper %.0f, SmoothingLevel %d, FrontGripEffect %.2f, mix %.0f, Kf %.0f, Ks %.2f, A %.2f, "
                       "Kr %.2f, SteerForceInputMax %.0f, the controller file's input max %.0f; the rack force %.4f x the bars' torque over the wheel's ratio\n",
                       rfs.max_force, rfs.damper, rfs.smoothing, rfs.grip_effect, rfs.mix, rfs.kf, rfs.ks, rfs.a, rfs.kr, rfs.input_max, rf_gin, rf_k);
@@ -5319,6 +5321,8 @@ int main(int argc, char **argv) {
     if (getenv("HUB")) port_override(PORT_HUB_DAMAGE, (float)atof(getenv("HUB")));
     /* ~Slicks In The Wet (port.h): SLICK=0 the game's tyre, SLICK=1 the port's (the PC's column, the default). */
     if (getenv("SLICK")) port_override(PORT_SLICKS_IN_THE_WET, (float)atof(getenv("SLICK")));
+    /* ~Cold Slick Grip (port.h): COLD=0 the game's tyre, COLD=1 the port's (the PC's column, the default). */
+    if (getenv("COLD")) port_override(PORT_COLD_SLICK_GRIP, (float)atof(getenv("COLD")));
 #ifndef BASE_SRC
     if (getenv("MBCHECK")) atexit(vcheck_report);
 #endif

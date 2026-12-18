@@ -16,6 +16,7 @@
 #include "net.h"
 #include "opponents.h"
 #include "plat.h"
+#include "port.h"
 #include "profile.h"
 #include "race.h"
 #include "rfm.h"
@@ -36,7 +37,7 @@ int g_opp_list_pick;
 int g_pool_valid;
 static unsigned g_pool_gen;
 static int g_pool_mode = -1;
-static char g_pool_filter[600];
+static char g_pool_filter[sizeof(g_sp_filter)];
 
 static int opp_flag(const char *token) {
     return !token[0] || strcasecmp(token, "AI_ONLY") == 0 || strcasecmp(token, "NO_AI") == 0 || strcasecmp(token, "*") == 0;
@@ -77,18 +78,17 @@ static void add_class_cb(const char *token, void *ctx) {
     opp_add_class(token);
 }
 
+/* A class among the words of a filter, without case, whatever the filter's length. */
 static int class_listed(const char *classes, const char *token) {
-    char buf[256];
-    char *p;
-    str_copy(buf, sizeof(buf), classes ? classes : "");
-    for (p = buf; *p;) {
-        char *start;
-        while (*p == ' ' || *p == '\t' || *p == ',' || *p == '|' || *p == '&' || *p == '!') p++;
-        if (!*p) break;
-        start = p;
-        while (*p && *p != ' ' && *p != '\t' && *p != ',' && *p != '|' && *p != '&' && *p != '!') p++;
-        if (*p) *p++ = 0;
-        if (strcasecmp(start, token) == 0) return 1;
+    static const char separators[] = " \t,|&!";
+    const char *p = classes ? classes : "";
+    size_t token_len = strlen(token);
+    while (*p) {
+        size_t n;
+        p += strspn(p, separators);
+        n = strcspn(p, separators);
+        if (n && n == token_len && strncasecmp(p, token, n) == 0) return 1;
+        p += n;
     }
     return 0;
 }
@@ -123,9 +123,10 @@ void classes_all(char *out, size_t cap) {
 }
 
 /* The single player modes' opponents' filter, the player file's PRACT, QUICK and GPRIX Allowed Vehicles (and CURNT, the
-   mode in use's), apart from the career's SinglePlayerFilter: the game writes the career's only when it creates it
-   (every class) and copies it into those three at each loading of the mod; the OPPONENT INFORMATION ticks and
-   Auto-change Opponent List change those keys, never the career's (g_sp_filter). */
+   mode in use's), apart from the career's SinglePlayerFilter: the game copies the career's into those three at each
+   loading of the mod (career_filters_loaded), and GPRIX's back into the career at each save of it; the OPPONENT
+   INFORMATION ticks and Auto-change Opponent List change those keys (g_sp_filter). The port copies them into the
+   career only at the loading: a change made in the menus is not kept by the career (not followed). */
 
 /* The ticks from the opponents' filter. */
 void classes_ticks(void) {
@@ -173,6 +174,33 @@ static int filter_count(const char *filter) {
         if (rfm_admits(&g_cat->vehicles[i]) && rfm_filter_match(filter, g_cat->vehicles[i].classes)) n++;
     }
     return n;
+}
+
+/* After a career's loading, as the game: a filter of the career that is not empty becomes the player file's (the
+   single player one its PRACT, QUICK and GPRIX Allowed Vehicles, the port's one g_sp_filter for them; the multiplayer
+   one its MULTI Allowed Vehicles), an empty one leaves the player file's as it is; then each of the seven modes'
+   filters that takes no vehicle of the rFm (filter_count; an empty filter takes none) becomes every class
+   (classes_all). The game's next save of the career copies GPRIX's and MULTI's into its two filters: the career takes
+   them now. */
+void career_filters_loaded(void) {
+    static const char *const k_others[] = {"MULTI Allowed Vehicles", "CHAMP Allowed Vehicles",
+                                           "RPLAY Allowed Vehicles"};
+    char every[sizeof(g_sp_filter)], value[sizeof(g_sp_filter)];
+    size_t i;
+    ensure_classes();
+    classes_all(every, sizeof(every));
+    if (g_career.sp_filter[0]) str_copy(g_sp_filter, sizeof(g_sp_filter), g_career.sp_filter);
+    else if (!profile_get("PRACT Allowed Vehicles", g_sp_filter, sizeof(g_sp_filter))) g_sp_filter[0] = 0;
+    if (filter_count(g_sp_filter) <= 0) str_copy(g_sp_filter, sizeof(g_sp_filter), every);
+    str_copy(g_career.sp_filter, sizeof(g_career.sp_filter), g_sp_filter);
+    for (i = 0; i < sizeof(k_others) / sizeof(k_others[0]); i++) {
+        int multi = i == 0;
+        if (multi && g_career.mp_filter[0]) str_copy(value, sizeof(value), g_career.mp_filter);
+        else if (!profile_get(k_others[i], value, sizeof(value))) value[0] = 0;
+        if (filter_count(value) <= 0) str_copy(value, sizeof(value), every);
+        if (profile_has_key(k_others[i])) profile_set_text(0, k_others[i], value);
+        if (multi) str_copy(g_career.mp_filter, sizeof(g_career.mp_filter), value);
+    }
 }
 
 /* Auto-change Opponent List (player file, 1 by default), when the player picks a vehicle in the vehicle tree or the
@@ -253,16 +281,23 @@ void apps_test_filter(const char *classes) {
 }
 
 /* The Vehicle Filter of a championship's season (spec_championnat 1.3, 13 No. 10): its block's, else the rFm's root's,
-   else CHAMP Allowed Vehicles, a space and the root's (empty then). */
+   else CHAMP Allowed Vehicles, a space and the root's (empty then). CHAMP's is read whole from the player file (every
+   class of a big rFm, career_filters_loaded, is longer than a setting's text). */
 void season_vehicle_filter(const RfmSeason *rs, char *out, size_t cap) {
     const Rfm *rfm = current_rfm();
+    char champ[sizeof(g_sp_filter)];
     if (rs && rs->vehicle_filter[0]) str_copy(out, cap, rs->vehicle_filter);
     else if (rfm && rfm->vehicle_filter[0]) str_copy(out, cap, rfm->vehicle_filter);
-    else snprintf(out, cap, "%s ", settings_string("CHAMP Allowed Vehicles", ""));
+    else {
+        if (!profile_get("CHAMP Allowed Vehicles", champ, sizeof(champ))) {
+            str_copy(champ, sizeof(champ), settings_string("CHAMP Allowed Vehicles", ""));
+        }
+        snprintf(out, cap, "%s ", champ);
+    }
 }
 
 void pool_make(const char *classes, int champ) {
-    char filter[700];
+    char filter[sizeof(g_pool_filter) + 8];
     int i;
     if (g_pool_valid && g_pool_gen == g_career_gen && g_pool_mode == champ && strcmp(g_pool_filter, classes) == 0) return;
     if (!g_cat) return;
@@ -284,7 +319,7 @@ void pool_make(const char *classes, int champ) {
 static int g_no_player; /* below: the kiosk's session, the dedicated server */
 
 void pool_fill(void) {
-    char classes[600];
+    char classes[sizeof(g_sp_filter)];
     int champ = g_game_mode == GAME_MODE_CHAMPIONSHIP;
     if (champ) {
         const Rfm *rfm = current_rfm();
@@ -812,9 +847,12 @@ int apps_ai_paint(int nth, char *dir, size_t dcap, char *livery, size_t lcap) {
 
 /* The safety car (spec_safetycar 3.3.1): in the game's own list of the mod, which also holds its pace cars, the VEH
    whose file name is the rFm's SafetyCar (safetycar.veh without the key), else the list's first VEH in its order by
-   "Category,Team". F1 (2000) by RVR names a file it does not have: its own pace car, the Mercedes, is first. */
+   "Category,Team". F1 (2000) by RVR names a file it does not have: its own pace car, the Mercedes, is first.
+   ~Empty Safety Car Is None: none (0) for an rFm whose SafetyCar line has no name. */
 const CatalogItem *safety_car_vehicle(const Rfm *rfm) {
-    const CatalogItem *pick = content_list_find(g_cat, rfm && rfm->safety_car[0] ? rfm->safety_car : "safetycar.veh");
+    const CatalogItem *pick;
+    if (rfm && rfm->safety_car_empty && port_on(PORT_EMPTY_SAFETY_CAR_NONE)) return 0;
+    pick = content_list_find(g_cat, rfm && rfm->safety_car[0] ? rfm->safety_car : "safetycar.veh");
     return pick ? pick : content_list_head(g_cat);
 }
 

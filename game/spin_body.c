@@ -423,6 +423,68 @@ int spin_body_dents(int body, int car, float z_split, float sum[2][4]) {
     return n;
 }
 
+/* A part of the car's body as it is drawn outside the car (not a wheel or a spindle, the scene's or a far LOD's, a
+   cockpit's alone or one off the car: inst_off, its pieces gone), the vertices it is drawn from: the car's soft
+   panels as they hang (a panel off collapsed to a point), else its dents, else its rest. */
+static const float *near_part_verts(const DentCar *dc, int p) {
+    const SpinPart *part = &g_parts[p];
+    const SoftCar *sc = dc ? dc->soft : 0;
+    if (part->corner || part->scene || !part->verts || !part->indices || part->lod_in > 0.0f) return 0;
+    if (part->instance >= 0 && (inst_off(part->instance) || !(g_inst[part->instance].show & SHOW_OUTSIDE))) return 0;
+    if (sc && part->soft > 0 && sc->v[SOFT_CAR] && p < sc->parts && sc->v[SOFT_CAR][p]) return sc->v[SOFT_CAR][p];
+    return dent_verts(dc, p);
+}
+
+/* The nearest point of a part's triangles to p (model frame) nearer than *best: written to q, its triangle's normal
+   to n (turned as its vertices' own normals: out of the body), *best lowered. Its triangles of no area (a soft panel
+   off the car) left out. */
+static void near_part(const SpinPart *part, const float *v, const float p[3], float *best, float q[3], float n[3]) {
+    int t;
+    for (t = 0; t + 2 < part->icount; t += 3) {
+        const float *a = v + (size_t)part->indices[t] * 8, *b = v + (size_t)part->indices[t + 1] * 8,
+                    *c = v + (size_t)part->indices[t + 2] * 8;
+        float e1[3], e2[3], f[3], o[3], vn[3], d;
+        v3_sub(e1, b, a);
+        v3_sub(e2, c, a);
+        v3_cross(f, e1, e2);
+        if (v3_dot(f, f) < 1e-10f) continue;
+        v3_nearest_on_triangle(o, p, a, b, c);
+        d = v3_dist(o, p);
+        if (d >= *best) continue;
+        *best = d;
+        v3_copy(q, o);
+        v3_add(vn, a + 3, b + 3);
+        v3_add(vn, vn, c + 3);
+        if (v3_dot(f, vn) < 0.0f) v3_scale(f, f, -1.0f);
+        v3_unit(f, 1e-12f);
+        v3_copy(n, f);
+    }
+}
+
+float spin_body_near(int body, int car, unsigned gone, const float p[3], float reach, float q[3], float n[3]) {
+    SpinModel *keep = g_m;
+    const SpinModel *m = body ? body_model(physics_body(body)) : 0;
+    const DentCar *dc;
+    unsigned keep_gone = g_gone_mask;
+    float best = reach;
+    int i;
+    /* (an empty slot: the player's model, as its other measures; the drawing's own state for the model and the pieces
+       off its car while it is read, then given back) */
+    if (!m) m = g_models[0];
+    if (!m) return reach;
+    g_m = (SpinModel *)m;
+    g_gone_mask = gone;
+    dc = car + 2 >= 0 && car + 2 < m->dcar_n ? &m->dcar[car + 2] : 0;
+    for (i = 0; i < g_part_count; i++) {
+        const SpinPart *part = &g_parts[i];
+        const float *v = near_part_verts(dc, i);
+        if (v && v3_dist(p, part->mesh_c) - part->mesh_r < best) near_part(part, v, p, &best, q, n);
+    }
+    g_m = keep;
+    g_gone_mask = keep_gone;
+    return best;
+}
+
 float spin_body_top_of(int body, float z, float x0, float x1) {
     KindView v;
     int k, b, b0 = (int)(x0 / 0.05f), b1 = (int)(x1 / 0.05f);

@@ -18,6 +18,7 @@
  */
 #include "crew.h"
 
+#include "ai.h"
 #include "common.h"
 #include "crewpack.h"
 #include "crewtrolley.h"
@@ -25,6 +26,7 @@
 #include "glview.h"
 #include "gmt.h"
 #include "image.h"
+#include "net.h"
 #include "plat.h"
 #include "png.h"
 #include "port.h"
@@ -32,6 +34,7 @@
 #include "scalar.h"
 #include "settings.h"
 #include "shaders.h"
+#include "spin.h"
 #include "third_party/cgltf.h"
 #include "third_party/monocypher/monocypher.h"
 #include "vec3.h"
@@ -48,10 +51,11 @@
 const char *const k_step[S_STEPS] = {"Garage", "Out", "Ready", "Close", "Guide", "Steady", "Work", "Signal", "Done", "Release",
                                      "Await", "Departed", "Go", "Plug", "Fill", "Unplug", "Back", "End", "Cancel",
                                      "Hold", "Screw", "Move", "Work2", "Hold2", "Screw2", "Signal2", "Mount", "After", "Pickup",
-                                     "Steady2", "Mount2", "Putaway", "Match", "Mend", "Home"};
+                                     "Steady2", "Mount2", "Putaway", "Match", "Mend", "Home", "MendIn", "MendUp",
+                                     "DentsGo", "Rest", "Fetch"};
 /* The steps that loop (a list: its clips one after the other, again and again); the others play once (a list: in turn). */
 const uint8_t k_loop[S_STEPS] = {1, 0, 1, 0, 0, 1, 0, 0, 1, 0, 1, 0, 0, 0, 1, 0, 0, 1, 0,
-                                 1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1, 0, 0, 0, 1, 0};
+                                 1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0};
 const char *const k_anchor[A_NONE] = {"FL", "FR", "RL", "RR", "Front", "Rear", "Middle", "Left", "Right", "Filler",
                                       "Screen", "Jack"};
 
@@ -60,8 +64,11 @@ const char *const k_anchor[A_NONE] = {"FL", "FR", "RL", "RR", "Front", "Rear", "
 Set g_crew_sets[SETS_MAX];
 int g_nsets;
 Set *g_cur = &g_crew_sets[0];
-/* The instances: slot 0 the local player's car, CREW_SLOT_AI(i) AI car i's (grown as slots are fed). */
-Inst *g_inst;
+/* The instances, by slot: slot 0 the local player's car, CREW_SLOT_AI(i) AI car i's. Each is a block of its own, made
+   when its slot is fed the first time and never moved until the track's crews go (crew_load.c free_insts), so that a
+   pointer to it stays good from one frame to the next (a mate's Inst.owner); only this table of them grows (g_ninst
+   its slots, 0 a slot not fed yet). */
+Inst **g_inst;
 int g_ninst;
 int g_test_mirror; /* test word "crewmirror" */
 static char g_test_solo[32]; /* test words "crewcam=" and "crewsolo": the role of the man pictured alone */
@@ -70,6 +77,13 @@ int g_journal_all; /* test word "crewlogall": every crew's detailed journal, not
 static int g_pose_all; /* test word "crewposeall": and every crew posed, seen or not */
 int g_ground_log; /* test word "crewground": each frame, each wheel lying on the ground (journal) */
 static int g_lift_log; /* test word "crewlift": the car's hubs' heights through its service (journal) */
+/* test word "crewmove": the instances' table moved at each growth, its old block filled and kept until the track's
+   crews go (inst_table_grow, inst_moved_free): a pointer kept into it from one frame to the next reads this filling,
+   never a block the heap has given again */
+static int g_test_move;
+#define CREW_MOVE_FILL 0xDD
+static void **g_moved_out;
+static int g_nmoved_out, g_moved_out_cap;
 
 void crew_test_journal(int all) {
     g_journal_all = all != 0;
@@ -110,17 +124,38 @@ void crew_test_mirror(int on) {
     g_test_mirror = on != 0;
 }
 
-/* An instance, made (zeroed) when the slot is fed the first time. */
-Inst *inst_of(int slot, int make) {
-    if (slot < 0) return 0;
-    if (slot >= g_ninst) {
-        int n = slot + 1 > 2 * g_ninst ? slot + 1 : 2 * g_ninst;
-        if (!make) return 0;
-        g_inst = xrealloc(g_inst, (size_t)n * sizeof(Inst));
-        memset(g_inst + g_ninst, 0, (size_t)(n - g_ninst) * sizeof(Inst));
-        g_ninst = n;
+void crew_test_move(int on) {
+    g_test_move = on != 0;
+}
+
+/* The instances' table grown to hold slot (LIST_ROOM: its new slots 0); with the test word "crewmove" moved instead
+   to a new block of just that many slots, the old block filled with CREW_MOVE_FILL and kept (inst_moved_free). 0:
+   the heap has no room. */
+static int inst_table_grow(int slot) {
+    Inst **moved;
+    if (!g_test_move) return LIST_ROOM(g_inst, g_ninst, slot + 1);
+    if (!LIST_ROOM(g_moved_out, g_moved_out_cap, g_nmoved_out + 1)) return 0;
+    moved = calloc((size_t)slot + 1, sizeof(*moved));
+    if (!moved) return 0;
+    if (g_ninst) {
+        memcpy(moved, g_inst, (size_t)g_ninst * sizeof(*moved));
+        memset(g_inst, CREW_MOVE_FILL, (size_t)g_ninst * sizeof(*moved));
     }
-    return &g_inst[slot];
+    g_moved_out[g_nmoved_out++] = g_inst;
+    g_inst = moved;
+    g_ninst = slot + 1;
+    return 1;
+}
+
+void inst_moved_free(void) {
+    while (g_nmoved_out > 0) free(g_moved_out[--g_nmoved_out]);
+}
+
+/* The instance of a slot, made (zeroed) when the slot is fed the first time (make); 0 none. */
+Inst *inst_of(int slot, int make) {
+    if (slot < 0 || (slot >= g_ninst && (!make || !inst_table_grow(slot)))) return 0;
+    if (!g_inst[slot] && make) g_inst[slot] = calloc(1, sizeof(Inst));
+    return g_inst[slot];
 }
 
 int crew_test_clock(int slot, float t[5]) {
@@ -134,12 +169,45 @@ int crew_test_clock(int slot, float t[5]) {
     return in->tc_have;
 }
 
-int crew_test_view(int slot, const char *role, const float cam[4], int solo, float eye[3], float target[3]) {
-    const Inst *in = inst_of(slot, 0);
-    float side[3], d[3], centre[3], face[3], ground, az = cam[0], dist = cam[1], h = cam[2];
+/* The role of a test view's name ("role", or "role/l", "role/r": a close view of his left or right hand, "role/h" of
+   his head) into role, and its hand (0 left, 1 right, VIEW_HEAD his head; -1 none); the set's role (-1 none, "stall"). */
+#define VIEW_HEAD 2
+static int test_role(const char *role_hand, char role[32], int *hand) {
+    const char *slash = strchr(role_hand, '/');
     int r;
+    *hand = !slash ? -1 : slash[1] == 'h' ? VIEW_HEAD : slash[1] == 'r';
+    str_copy(role, 32, role_hand);
+    if (slash && slash - role_hand < 32) role[slash - role_hand] = 0;
+    for (r = 0; r < g_set.nroles && strcmp(g_set.role[r].name, role) != 0; r++) {
+    }
+    return r < g_set.nroles ? r : -1;
+}
+
+/* The instance of slot whose set has the role of a test view's name (its car's own, else its mate: crew_set), its set
+   in use, *r the role (-1 none: the car's own instance). */
+static const Inst *test_inst(int slot, const char *role_hand, char role[32], int *hand, int *r) {
+    const Inst *in = inst_of(slot, 0);
+    *r = -1;
+    *hand = -1;
     if (!in || !in->live) return 0;
     set_use(in->set);
+    *r = test_role(role_hand, role, hand);
+    if (*r < 0 && in->mate && in->mate->live) {
+        set_use(in->mate->set);
+        *r = test_role(role_hand, role, hand);
+        if (*r >= 0) return in->mate;
+        set_use(in->set);
+    }
+    return in;
+}
+
+int crew_test_view(int slot, const char *role_hand, const float cam[4], int solo, float eye[3], float target[3]) {
+    float side[3], d[3], centre[3], face[3], ground, az = cam[0], dist = cam[1], h = cam[2];
+    char role[32];
+    int r, hand;
+    /* (a hand's: his fist's middle as drawn) */
+    const Inst *in = test_inst(slot, role_hand, role, &hand, &r);
+    if (!in) return 0;
     if (strcmp(role, "stall") == 0) {
         /* the stall's mark, its front as the man's: the box and the lane round it (from above) */
         const float *S = in->v.stall;
@@ -148,14 +216,23 @@ int crew_test_view(int slot, const char *role, const float cam[4], int solo, flo
         ground = S[10];
     } else {
         const Man *m;
-        for (r = 0; r < g_set.nroles && strcmp(g_set.role[r].name, role) != 0; r++) {
-        }
-        if (r >= g_set.nroles) return 0;
+        if (r < 0) return 0;
         m = &in->man[r];
         if (!m->on) return 0;
         v3_copy(centre, m->centre);
         v3_copy(face, m->face);
         ground = m->ground[1];
+        if (hand == VIEW_HEAD) {
+            /* (his head's middle as drawn: its part, crew_bodies.c) */
+            if (!m->parts_on) return 0;
+            v3_lerp(centre, m->part[0].a, m->part[0].b, 0.5f);
+            ground = centre[1] - 0.1f;
+        } else if (hand >= 0) {
+            float H[16];
+            m_mul(H, m->model, m->hold_arm[hand][2]);
+            v3_point(centre, H, g_set.fist[hand]);
+            ground = centre[1] - 0.1f;
+        }
     }
     /* the view's point moved cam[3] metres along his front; the eye az degrees round from his front, dist metres from
        that point, h metres over the ground, on the side of him (his left or his right) farther from the car's middle:
@@ -173,7 +250,7 @@ int crew_test_view(int slot, const char *role, const float cam[4], int solo, flo
     v3_mad(eye, centre, d, dist);
     eye[1] = ground + h;
     v3_copy(target, centre);
-    target[1] -= 0.1f;
+    if (hand < 0) target[1] -= 0.1f;
     str_copy(g_test_solo, sizeof(g_test_solo), solo ? role : "");
     g_test_slot = slot;
     return 1;
@@ -185,29 +262,52 @@ int crew_test_view(int slot, const char *role, const float cam[4], int solo, flo
 #define CLEAR_VIEW_M 0.1f /* m: a sheet's view kept this clear of the car's box and of the garage's front */
 #define VIEW_STEP_M 0.05f  /* m: a sheet's view tested against the fuel trolley at points this far apart */
 
-/* Whether segment a-b (world) meets the car's model box (CrewView.box_lo, box_hi, CLEAR_VIEW_M wider each way): the
-   slabs' test in the model's frame (car_m: its axes the columns 0 to 2, its place the column 3). */
-static int view_hits_car(const CrewView *v, const float a[3], const float b[3]) {
+/* Whether segment a-b (world) meets a box (lo, hi: grow metres wider each way) of a frame whose axes are ax[0], ax[1]
+   and ax[2] (unit, world) and whose place is o: the slabs' test in that frame. */
+static int view_hits_box(const float *const ax[3], const float o[3], const float lo[3], const float hi[3], float grow,
+                         const float a[3], const float b[3]) {
     float t0 = 0.0f, t1 = 1.0f, p[2][3];
     int k, e;
     for (e = 0; e < 2; e++) {
         float d[3];
-        v3_sub(d, e ? b : a, v->car_m + 12);
-        for (k = 0; k < 3; k++) p[e][k] = v3_dot(d, v->car_m + 4 * k);
+        v3_sub(d, e ? b : a, o);
+        for (k = 0; k < 3; k++) p[e][k] = v3_dot(d, ax[k]);
     }
     for (k = 0; k < 3; k++) {
-        float lo = v->box_lo[k] - CLEAR_VIEW_M, hi = v->box_hi[k] + CLEAR_VIEW_M, dk = p[1][k] - p[0][k], ta, tb;
+        float l = lo[k] - grow, h = hi[k] + grow, dk = p[1][k] - p[0][k], ta, tb;
         if (fabsf(dk) < 1e-6f) {
-            if (p[0][k] < lo || p[0][k] > hi) return 0;
+            if (p[0][k] < l || p[0][k] > h) return 0;
             continue;
         }
-        ta = (lo - p[0][k]) / dk;
-        tb = (hi - p[0][k]) / dk;
+        ta = (l - p[0][k]) / dk;
+        tb = (h - p[0][k]) / dk;
         t0 = maxf(t0, minf(ta, tb));
         t1 = minf(t1, maxf(ta, tb));
         if (t0 > t1) return 0;
     }
     return 1;
+}
+
+/* Whether segment a-b (world) meets the car's model box (CrewView.box_lo, box_hi, CLEAR_VIEW_M wider each way; car_m:
+   its axes the columns 0 to 2, its place the column 3). */
+static int view_hits_car(const CrewView *v, const float a[3], const float b[3]) {
+    const float *const ax[3] = {v->car_m, v->car_m + 4, v->car_m + 8};
+    return view_hits_box(ax, v->car_m + 12, v->box_lo, v->box_hi, CLEAR_VIEW_M, a, b);
+}
+
+/* Whether segment a-b (world) meets one of the damage crew's pieces drawn this frame (JobStop.piece: carried, laid
+   down or fitted; each its object's box about its pivot, spin_piece_shape), grow metres wider each way. Before (the
+   coordinator's review of 12 December 2026): a hand's close view from inside the nose its man carried, black. */
+static int view_hits_pieces(const Inst *in, const float a[3], const float b[3], float grow) {
+    int k;
+    for (k = 0; k < in->job.npiece; k++) {
+        const CrewPiece *pc = &in->job.piece[k];
+        const float *const ax[3] = {pc->rot, pc->rot + 3, pc->rot + 6};
+        SpinPieceShape sh;
+        if (spin_piece_shape(in->v.body, pc->bit, &sh) && view_hits_box(ax, pc->pos, sh.lo, sh.hi, grow, a, b))
+            return 1;
+    }
+    return 0;
 }
 
 /* Whether segment a-b (world) passes within CLEAR_VIEW_M of the fuel trolley drawn this frame (its boxes: the cart, the
@@ -243,7 +343,10 @@ int crew_test_view_clear(int slot, const float eye[3], const float at[3]) {
     v3_scale(rel, rel, maxf(0.0f, 1.0f - VIEW_SHORT_M / maxf(v3_len(rel), 1e-3f)));
     v3_add(short_of, eye, rel);
     if (v->box_ok && view_hits_car(v, eye, short_of)) return 0;
-    if (view_hits_trolley(in, eye, short_of)) return 0;
+    /* (the trolley and the pieces of its mate's men too: crew_set) */
+    if (view_hits_trolley(in, eye, short_of) || (in->mate && view_hits_trolley(in->mate, eye, short_of))) return 0;
+    if (view_hits_pieces(in, eye, eye, CLEAR_VIEW_M)) return 0;
+    if (in->mate && view_hits_pieces(in->mate, eye, eye, CLEAR_VIEW_M)) return 0;
     /* the eye on the lane's side of its garage's front, or inside his own garage (its own walls, not the track's,
        between it and the next garages and at its back: within his box's ends, no deeper than him or GARAGE_IN_M past
        its front) */
@@ -259,9 +362,36 @@ int crew_test_view_clear(int slot, const float eye[3], const float at[3]) {
     return e[2] < lim[1] - GARAGE_SIDE_M && e[2] > lim[2] + GARAGE_SIDE_M;
 }
 
+#define VIEW_BODY_M 0.12f /* m: a hand's close view: its eye this far outside its man's parts, */
+#define VIEW_LINE_M 0.02f /* m: its line to his fist this thick clear of them (but that hand's own arm) */
+#define VIEW_PIECE_M 0.15f /* m: and clear of the damage crew's pieces but for this much at his fist */
+
+int crew_test_view_body(int slot, const char *role_hand, const float eye[3], const float at[3], int through_pieces) {
+    char role[32];
+    float short_of[3];
+    int r, hand;
+    const Inst *in = test_inst(slot, role_hand, role, &hand, &r);
+    if (!in) return 1;
+    if (r < 0 || hand < 0) return 1;
+    if (bodies_line_into(&in->man[r], eye, eye, VIEW_BODY_M, -1) > 0.0f) return 0;
+    /* (out of the pieces, its line clear of them but for VIEW_PIECE_M at his fist: a hand on a piece is on it) */
+    v3_sub(short_of, at, eye);
+    v3_scale(short_of, short_of, maxf(0.0f, 1.0f - VIEW_PIECE_M / maxf(v3_len(short_of), 1e-3f)));
+    v3_add(short_of, eye, short_of);
+    if (view_hits_pieces(in, eye, eye, VIEW_BODY_M)) return 0;
+    if (!through_pieces && view_hits_pieces(in, eye, short_of, VIEW_LINE_M)) return 0;
+    /* (a view of his head: its line clear of all his body but the head it ends in) */
+    if (hand == VIEW_HEAD) return bodies_line_into(&in->man[r], eye, short_of, VIEW_LINE_M, -1) <= 0.0f;
+    return bodies_line_into(&in->man[r], eye, at, VIEW_LINE_M, hand) <= 0.0f;
+}
+
+static int inst_idle(const Inst *in) {
+    return !in || !in->live || in->men_out == 0;
+}
+
 int crew_idle(int slot) {
     const Inst *in = inst_of(slot, 0);
-    return !in || !in->live || in->men_out == 0;
+    return inst_idle(in) && (!in || inst_idle(in->mate));
 }
 /* scratch of the poses (the largest skeleton: NODES_MAX): t r s a node, the last step's, the world of each node */
 float g_local[NODES_MAX * 10], g_prev[NODES_MAX * 10], g_world[NODES_MAX * 16];
@@ -345,9 +475,30 @@ void m_inv(float out[16], const float m[16]) {
 
 static void man_clear(Inst *in, Man *m, int slot, int r);
 
+/* Port tool (journal): a man's gestures in his repair (Mend, in his order: crew_steps.c mend_next), each clip and the
+   clock it starts at: "pitcrew: crew <slot> gestures <role>: <clip> <from> ..." (the drill's pictures every 0.1 s). */
+static void journal_gestures(int slot, const Role *ro, const Seg *sg) {
+    char line[400];
+    float t = sg->a, end = sg->b < 1e6f ? sg->b : sg->a;
+    int i, c = 0, n = ro->nclip[S_MEND];
+    if (sg->step != S_MEND || !sg->order || n <= 0 || !(sg->rate > 0.0f)) return;
+    snprintf(line, sizeof(line), "pitcrew: crew %d gestures %s:", slot, ro->name);
+    for (i = 0; i < MEND_GESTURES_MAX && t < end - 1e-3f && strlen(line) < sizeof(line) - 80; i++) {
+        const Clip *cl;
+        size_t len = strlen(line);
+        c = mend_next(sg->order, i, c, n);
+        cl = &g_set.clips[ro->clip[S_MEND][c]];
+        snprintf(line + len, sizeof(line) - len, " %s %.2f", cl->name, t);
+        if (!(cl->dur > 0)) break;
+        t += cl->dur / sg->rate;
+    }
+    crew_say("%s", line);
+}
+
 /* Port tool (journal): each man's whole plan of the stop, every step with its clock (the session's) and its rate,
    twelve to a line: "pitcrew: crew <slot> plan <role>: <step> <from> <to> x<rate> ..." (-1: not timed yet, a walk
-   home that waits for the car to leave; the men's spacing measured off the game: tools/pitcrew's checks). */
+   home that waits for the car to leave; the men's spacing measured off the game: tools/pitcrew's checks); then his
+   repair's gestures (journal_gestures). */
 static void journal_plan(const Inst *in, int slot, int mode) {
     Seg seg[SEGS];
     int r, s, n;
@@ -364,6 +515,7 @@ static void journal_plan(const Inst *in, int slot, int mode) {
                      seg[s].a < 1e6f ? seg[s].a : -1.0f, seg[s].b < 1e6f ? seg[s].b : -1.0f, seg[s].rate);
             if (s % 12 == 11 || s == n - 1) crew_say("%s", line);
         }
+        for (s = 0; s < n; s++) journal_gestures(slot, ro, &seg[s]);
     }
 }
 
@@ -371,12 +523,26 @@ static void journal_plan(const Inst *in, int slot, int mode) {
 static void journal_stop(Inst *in, int slot, int mode) {
     const CrewView *v = &in->v;
     if (in->logged < 1) {
+        /* (a mate: the set it lends its men to, its car's own instance's) */
+        const Set *lent_to = crew_lent_to(in);
+        const char *lends = !in->owner ? "" : lent_to ? lent_to->name : "(a set out of the table)";
         in->logged = 1;
-        crew_say("pitcrew: crew %d called at t=%.2f (state %d), %s, garage on the car's %s, %s, set %s (the car %s)%s", slot, in->t_call, v->state,
-            in->stopgo ? "stop/go: its stop/go roles" : mode < 2 ? "its light roles" : "every role", v->garage_left ? "left" : "right",
-            in->mirror ? "the set mirrored" : "the set as made", g_set.name,
+        crew_say("pitcrew: crew %d called at t=%.2f (state %d), %s, garage on the car's %s, %s, set %s%s%s (the car %s)%s",
+            slot, in->t_call, v->state,
+            in->stopgo ? "stop/go: its stop/go roles" : mode < 2 ? "its light roles" : "every role",
+            v->garage_left ? "left" : "right", in->mirror ? "the set mirrored" : "the set as made", g_set.name,
+            in->owner ? ": the men it lends to " : "", lends,
             v->kind == CAR_OPEN ? "an open-wheeler" : v->kind == CAR_CLOSED ? "a closed car" : v->kind == CAR_STOCK ? "a stock car" : "of unknown kind",
             slot ? " (AI car's crew)" : "");
+        /* a set of Mods/PitCrew that asks for its own stops (crew_mods.c crew_min_stop_set, crew_steps.c
+           crew_min_stop) */
+        if (!in->owner && g_set.mod && g_set.stop_gestures)
+            crew_say("pitcrew: crew %d: set %s: StopLength=Gestures read: %s", slot, g_set.name,
+                     slot >= 1 && ai_remote(slot - 1)
+                         ? "a remote car: the stop its machine made, its men's gestures fitted into it"
+                     : net_active() ? "online: the stop as long as its men's gestures and its lent men's, never shorter "
+                                      "than the pack's set's"
+                                    : "the stop as long as its men's gestures and its lent men's");
     }
     if (in->logged < 2 && v->started) {
         in->logged = 2;
@@ -391,6 +557,7 @@ static void journal_stop(Inst *in, int slot, int mode) {
                  "%d pieces the crew knows, ends %d, dents at the ends %d, mended without a piece %d", slot,
                  in->job.level, (double)in->job.repair_t, in->job.gone, in->job.semi, v->npiece, in->job.ends,
                  in->job.dent_ends, in->job.dents);
+        crew_repair_said(in, slot);
         if (in->job.ends && (jobs_rounds(in, 0) || jobs_rounds(in, 1)))
             crew_say("pitcrew: crew %d damage crews: the front's %d piece(s) in %d round(s), the rear's %d in %d (one "
                      "piece a round within the repair's time, the two ends together)", slot,
@@ -406,7 +573,7 @@ static void journal_stop(Inst *in, int slot, int mode) {
                 char line[400];
                 size_t len;
                 int bad = 0;
-                if (!ro->nchunk || (in->stopgo ? !ro->stopgo : (mode2 < 2 && !ro->lite))) continue;
+                if (!man_in_stop(in, r, mode2)) continue;
                 n = segments(in, ro, r, seg);
                 snprintf(line, sizeof(line), "pitcrew: crew %d %s:", slot, ro->name);
                 for (s = 0; s < n; s++) {
@@ -459,7 +626,7 @@ static void journal_cut(Inst *in, int slot, int mode, const char *why) {
     snprintf(line, sizeof(line), "pitcrew: crew %d: %s at t=%.2f: the men go back:", slot, why, in->t_cut);
     for (r = 0; r < g_set.nroles; r++) {
         const Role *ro = &g_set.role[r];
-        if (!role_in_stop(ro, in->stopgo, mode)) continue;
+        if (!man_in_stop(in, r, mode)) continue;
         n = segments(in, ro, r, seg);
         cur = -1;
         for (k = 0; k < n; k++) {
@@ -587,18 +754,32 @@ static void crew_gone(Inst *in, int slot, const CrewView *v) {
 }
 
 /* The crew called: its steps' start, its set, its garage's side. */
-static void crew_call(Inst *in, const CrewView *v) {
+static void crew_call(Inst *in, int slot, const CrewView *v) {
     /* the crew called (or the clock went back: a session again; or called again while its men are out: a new stop,
        race_start.c crew_show): its steps start now, or at the call the simulation took (crew_min_stop's); the set
        of its car's kind (~Pit Crew Car Kind; unknown: the first set) */
-    int again = in->live && in->t_cut > 0 && v->started && v->t0 > in->t_cut;
+    int again = in->live && in->t_cut > 0 && v->started && v->t0 > in->t_cut, own = set_for(v->kind);
     in->live = 1;
     in->logged = 0;
-    in->set = set_for(v->kind);
+    /* a mate: the pack's set that completes its car's set of Mods/PitCrew, its lent men alone (crew_mods.c) */
+    in->set = in->owner ? crew_mods_mate(own) : own;
+    if (in->set < 0) in->set = own;
+    in->roles_on = in->owner ? crew_lent_roles(in->set, g_crew_sets[own].complete) : ~0u;
     set_use(in->set);
     /* (a service after its stop ended early: its men out from now on) */
     in->t_call = v->call >= 0 && v->call <= v->now && !again ? v->call : v->now;
-    in->paced = port_on(PORT_PIT_CREW_MIN_STOP);
+    /* the gestures at the set's pace when the stop waits for them: the set the stop's length was made from
+       (crew_min_stop: the pack's, or a mod's with StopLength=Gestures) and the pack's men lent to it; a set of
+       Mods/PitCrew's men without it fitted into that stop's windows. A remote car's stop is its own machine's (net_cars.c
+       NET_EV_STOP), made from that machine's set: a set of Mods/PitCrew's men fitted into its windows there, at their
+       own speed when the windows are theirs (the same set), quicker in shorter ones (ai.h ai_remote) */
+    {
+        int ms = crew_min_stop_set(v->kind);
+        unsigned lent;
+        in->paced = port_on(PORT_PIT_CREW_MIN_STOP) &&
+                    (in->set == ms || (in->owner && ms >= 0 && in->set == crew_stop_mate(ms, &lent))) &&
+                    !(slot >= 1 && ai_remote(slot - 1) && !in->owner && g_crew_sets[in->set].mod);
+    }
     in->pace = set_pace(&g_set, v->kind);
     in->men_out = -1;
     in->t_app = in->t_cut = in->t_left = in->clock_off = in->t_lower = 0;
@@ -701,7 +882,7 @@ static void crew_segments(Inst *in, const CrewView *v, int mode, Seg segs[ROLES_
     for (k = 0; k < g_set.nroles; k++) {
         const Role *ro = &g_set.role[k];
         int n, s, cur = -1;
-        if (!role_in_stop(ro, in->stopgo, mode)) continue;
+        if (!man_in_stop(in, k, mode)) continue;
         n = nseg[k] = segments(in, ro, k, segs[k]);
         for (s = 0; s < n; s++) {
             if (v->now >= segs[k][s].a && v->now < segs[k][s].b) cur = s;
@@ -724,7 +905,7 @@ static void places_journal(const Inst *in, int slot, Seg segs[][SEGS], const int
             if (segs[r][k].step == S_OUT) out0 = segs[r][k].a, out_end = segs[r][k].b;
             if (segs[r][k].a <= in->v.t0) at = k;
         }
-        if (g_set.role[r].out_turn && (g_set.role[r].kind == K_GUN || g_set.role[r].kind == K_CARRIER)) {
+        if (crew_out_turn(in, &g_set.role[r])) {
             /* (a wheel man out at his turn: in the garage as the car came) */
             if (out_end < 0.0f)
                 crew_say("pitcrew: crew %d places: %s stays in the garage (no tyre of his side)", slot,
@@ -897,6 +1078,8 @@ static void man_pose(Inst *in, const CrewView *v, int slot, int mode, int r, Seg
     /* the GT set's own men: the fuel man's nozzle on the real filler, a gun man's gun on the real nut, the windscreen
        man's hands on the real glass, the damage crew's pieces in their hands */
     if (ro->kind >= K_SCREEN || ro->kind == K_FUEL || ro->kind == K_GUN) jobs_reach(in, ro, r, m, &seg[cur]);
+    /* his hands on what they hold (crew_hold.c: a tool, the board; a wheel or a piece once they are drawn) */
+    hold_pose(in, ro, r, m, seg, cur, w, slot);
     /* his feet where they came down while his place moves under him (crew_feet.c) */
     feet_keep(in, m);
     /* port tool: his tool on the real car, his bones against the car's ways, the fast lane and the glass (journal) */
@@ -948,18 +1131,15 @@ static void man_pose(Inst *in, const CrewView *v, int slot, int mode, int r, Seg
     }
 }
 
-void crew_set(int slot, const CrewView *v) {
-    Inst *in;
+/* An instance's view for this frame (crew_set: a car's own instance, then its mate). */
+static void inst_set(Inst *in, int slot, const CrewView *v) {
     CrewView vv;
     float hub[4][3];
     /* (the drawing's thread only: the men's plans kept off the stack, large) */
     static Seg segs[ROLES_MAX][SEGS];
     int nseg[ROLES_MAX];
-    int r, mode = (int)port_value(PORT_ANIMATED_PIT_CREW);
+    int r, mode = crew_drawn_level();
     uint64_t t0;
-    if (!crew_active() || slot < 0) return;
-    in = inst_of(slot, v && v->shown);
-    if (!in) return;
     if (v && v->shown && in->live && !new_call(in, v) && (v->ended || in->t_cut > 0 || v->now >= in->v.now - 1.0f))
         v = stop_cut(in, slot, mode, v, &vv);
     /* the frame's second view of the same clock (the rear view's capture, then the main one's): its men as posed */
@@ -975,7 +1155,7 @@ void crew_set(int slot, const CrewView *v) {
         return;
     }
     t0 = prof_now();
-    if (!in->live || v->now < in->v.now - 1.0f || new_call(in, v)) crew_call(in, v);
+    if (!in->live || v->now < in->v.now - 1.0f || new_call(in, v)) crew_call(in, slot, v);
     /* the car's approach (the lollipop man's guide): as the simulation took it (crew_min_stop's), else this frame's */
     if (!in->t_app && v->app > 0 && v->app <= v->now) in->t_app = v->app;
     if (!in->t_app && v->app < 0 && v->state == 2 && v->approach >= 0 && v->approach < 30.0f) in->t_app = v->now;
@@ -1040,6 +1220,24 @@ void crew_set(int slot, const CrewView *v) {
     objects_frame(in, slot, segs, nseg, hub);
     jobs_frame(in, slot, segs, nseg);
     g_p_pose_us += prof_now() - t0;
+}
+
+void crew_set(int slot, const CrewView *v) {
+    Inst *in;
+    int mate;
+    if (!crew_active() || slot < 0) return;
+    in = inst_of(slot, v && v->shown);
+    if (!in) return;
+    inst_set(in, slot, v);
+    /* A set of Mods/PitCrew completed by the pack's men ([Set] Complete=, crew_mods.c): its mate, the pack's set's
+       lent men, made at the first call that needs it and fed the same view; gone with its car's own (in never moves:
+       inst_of). */
+    mate = in->live ? crew_mods_mate(in->set) : -1;
+    if (mate >= 0 && !in->mate) {
+        in->mate = calloc(1, sizeof(Inst));
+        if (in->mate) in->mate->owner = in;
+    }
+    if (in->mate) inst_set(in->mate, slot, mate >= 0 ? v : 0);
 }
 static void man_clear(Inst *in, Man *m, int slot, int r) {
     const CrewView *v = &in->v;
@@ -1141,7 +1339,7 @@ static void cpu_skin(Chunk *c, Man *m, int mc, const float *pal) {
 }
 
 static void draw_blobs(const CrewDrawCtx *ctx) {
-    int s, r;
+    int i, r;
     gfx_basic_modelview(ctx->ffp_view);
     gfx_basic_bind(g_crew_sets[0].blob);
     gfx_basic_texture(1);
@@ -1153,9 +1351,9 @@ static void draw_blobs(const CrewDrawCtx *ctx) {
     gfx_depth_func(GFX_LEQUAL);
     gfx_basic_arrays_on(GFX_ARR_POS | GFX_ARR_UV);
     gfx_basic_arrays_off(GFX_ARR_NRM | GFX_ARR_COL);
-    for (s = 0; s < g_ninst; s++) {
-        const Inst *in = &g_inst[s];
-        if (!in->live || !in->posed) continue;
+    for (i = 0; i < 2 * g_ninst; i++) {
+        const Inst *in = inst_at(i / 2, i % 2);
+        if (!in || !in->live || !in->posed) continue;
         set_use(in->set);
         for (r = 0; r < g_set.nroles; r++) {
             const Man *m = &in->man[r];
@@ -1203,14 +1401,16 @@ void crew_hold(int slot, int near) {
 }
 
 void crew_draw(const CrewDrawCtx *ctx) {
-    int s, r, c, any = 0, all = 0;
+    int i, r, c, any = 0, all = 0;
     uint64_t t0;
     if (!crew_active() || !ctx || !ctx->view_mv) return;
     t0 = prof_now();
     gfx_mark("animated pit crew", -1);
-    for (s = 0; s < g_ninst; s++) {
-        Inst *in = &g_inst[s];
-        if (!in->live || !in->posed) continue;
+    for (i = 0; i < 2 * g_ninst; i++) {
+        /* (each slot's instance, then its mate) */
+        Inst *in = inst_at(i / 2, i % 2);
+        int s = i / 2;
+        if (!in || !in->live || !in->posed) continue;
         set_use(in->set);
         any = 0;
         for (r = 0; r < g_set.nroles; r++) {
@@ -1287,7 +1487,7 @@ void crew_prof_tail(char *out, size_t cap, int frames) {
         return;
     }
     for (i = 0; i < g_crew_sets[0].nodes; i++) bones += g_crew_sets[0].order[i] >= 0;
-    for (i = 0; i < g_ninst; i++) live += g_inst[i].live;
+    for (i = 0; i < g_ninst; i++) live += g_inst[i] && g_inst[i]->live;
     snprintf(out, cap, "; animated crew %s%s: %d crews called, %.2f posed, %.2f instances %.2f men %.1f draws %.0f tris drawn, %d bones, poses %.3f ms, "
              "draws %.3f ms per frame (%s); team colours: %u cars, %d maps, %u KiB, %.1f ms this track",
              g_crew_sets[0].name, g_nsets > 1 ? " and its other kinds" : "", live, (float)g_p_posed * f, (float)g_p_inst * f, (float)g_p_men * f,

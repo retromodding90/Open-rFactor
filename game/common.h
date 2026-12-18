@@ -89,6 +89,10 @@ void str_copy(char *dst, size_t dst_size, const char *src);
 float game_kph_ms(float kph);
 int str_eq(const char *a, const char *b);
 char *str_trim(char *text);
+/* A value of an INI text (a menu theme's theme.ini, a HUD widget's widget.ini: "[Section]", then "Key=value" lines,
+   ';' or '#' a comment line): the first line of key in that section, both without case, the value without its blanks
+   around (lines cut at 599 bytes); 0 ("" in out) without. */
+int ini_section_value(const char *text, const char *section, const char *key, char *out, size_t cap);
 /* Texts. str_ends_ci: 1 when s ends with tail, case aside (tail may be all of s). str_has_ext: 1 when name ends with
    ext, case aside, with something before it. str_contains_ci: 1 when needle is in hay, case aside (0 for no hay).
    str_copy_n and str_eq_n_ci: textspan.h. str_unquote: a value trimmed, then within its first pair of double quotes
@@ -124,8 +128,6 @@ int cmp_first_float(const void *a, const void *b);
 int point_in_rect(int x, int y, int rx, int ry, int rw, int rh);
 /* the same for a rectangle of floats (as drawn; an empty one holds nothing either) */
 int point_in_rect_float(int x, int y, float rx, float ry, float rw, float rh);
-/* 1 when the n bytes at p are all zero (a key, a tag or a secret never set); every byte is read, whatever it finds */
-int bytes_all_zero(const uint8_t *p, size_t n);
 /* Names at the file systems' boundary (spec_langue 3.3). The game's paths are ANSI bytes (Windows page 1252: a GDB's or
    a dictionary's text, a name typed in its code page 850 and handed to Windows as it is); the port's file systems take
    UTF-8 (the Vita's, the PC's). str_ansi_to_utf8: page 1252 to UTF-8. path_to_system: a path as the platform hands it

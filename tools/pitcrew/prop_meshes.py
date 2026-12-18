@@ -13,9 +13,9 @@ import math
 import numpy as np
 from PIL import Image, ImageDraw
 
-from props import (AIR_HOSE_LEN, AIR_POINTS, CLOTH_LONG, CLOTH_THICK, CLOTH_WIDE, FUEL_HOSE_LEN, GUN_SOCKET,
-                   HOSE_POINTS, LANCE_BACK, LANCE_TIP, NOZZLE_LEN, RIG_BOOM, RIG_HOOK, WRENCH_TIP, air_names,
-                   hose_names)
+from props import (AIR_HOSE_LEN, AIR_POINTS, CLOTH_LONG, CLOTH_THICK, CLOTH_WIDE, DRILL_BATTERY, DRILL_BIT,
+                   DRILL_BODY, DRILL_HANDLE, DRILL_TRIGGER, FUEL_HOSE_LEN, GUN_SOCKET, HOSE_POINTS, LANCE_BACK,
+                   LANCE_TIP, NOZZLE_LEN, RIG_BOOM, RIG_HOOK, WRENCH_TIP, air_names, hose_names)
 
 ATLAS = 512
 CELL = 32
@@ -333,10 +333,12 @@ def fuel_rig(lod):
 def drill(lod):
     m = Mesh('prop_drill', ['drill'])
     s = 8 if lod == 0 else 5
-    box(m, (0, 0.0, 0.0), (0.02, 0.06, 0.018), 'rubber')
-    box(m, (0, 0.075, 0.06), (0.03, 0.035, 0.085), 'yellow')
-    cylinder(m, (0, 0.075, 0.145), (0, 0.075, 0.19), 0.016, 0.012, s, 'metal')
-    box(m, (0, -0.075, 0.01), (0.035, 0.022, 0.05), 'rubber')
+    box(m, DRILL_HANDLE[1], np.add(DRILL_HANDLE[2], (0.0, 0.008, 0.0)), 'rubber')   # (into the body and the battery)
+    box(m, DRILL_TRIGGER[1], DRILL_TRIGGER[2], 'dark')
+    box(m, DRILL_BODY[1], DRILL_BODY[2], 'yellow')
+    front = DRILL_BODY[1][2] + DRILL_BODY[2][2]
+    cylinder(m, (0, DRILL_BIT[1], front), DRILL_BIT, 0.016, 0.012, s, 'metal')
+    box(m, DRILL_BATTERY[1], DRILL_BATTERY[2], 'rubber')
     return m
 
 

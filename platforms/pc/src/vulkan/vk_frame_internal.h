@@ -82,6 +82,7 @@ typedef struct Buf {
     void *cpu;
     size_t cpu_bytes;
     int stored;         /* it holds data (cpu_bytes of it, cpu 0: allocated without data) */
+    int nocopy;         /* its owner keeps its bytes (gfx_buf_drop_copy): no copy; after a loss, empty until filled */
 } Buf;
 
 extern Buf *vk_buffers;

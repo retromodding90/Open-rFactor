@@ -1263,7 +1263,9 @@ then GAMEOPT, as above.
 - Just before the writing, the 26 **CHAMP** values of the PLR are copied into the current season
   (`CurSeasIndex` of the career) (sub_458FD0); the other seasons keep their values. The same
   saving also copies the `AI Driver Strength` QUICK and MULTI and `AI Realism` into
-  `SinglePlayerAIStrength`, `MultiPlayerAIStrength` and `AIRealism` of `[CAREER]`.
+  `SinglePlayerAIStrength`, `MultiPlayerAIStrength` and `AIRealism` of `[CAREER]`, and the
+  `Vehicle File`, `GPRIX Allowed Vehicles` and `MULTI Allowed Vehicles` of the PLR into
+  `SinglePlayerVehicle`, `SinglePlayerFilter` and `MultiPlayerFilter` (sub_4599B0).
 - Creation of a season (sub_472BE0, called when one validates in Championship mode): an existing
   season of the same name with status 2 (under way) is first removed; the new one receives the
   values of the constructor, then (sub_4727F0) the name, PlayerVehicleID, status 2, race 0, a
@@ -1345,8 +1347,18 @@ Config.ini. There is no `UIDir`: the interface is `OptionsDir` (+ `OSCFile`).
 6. Then: checksum of the rFm, handling of its content (sub_464F90), reloading of the
    career of this rFm (sub_459960: CHAMP → old season, reading of the new `.cch`, current
    season → CHAMP), restoring of `AI Realism` and of the `AI Driver Strength` QUICK and MULTI
-   from `[CAREER]` (if the value read is ≥ 0 for the realism, > 0 for the strengths), then
-   check of the filters `Allowed Vehicles` of each mode.
+   from `[CAREER]` (if the value read is ≥ 0 for the realism, > 0 for the strengths; each kept
+   within its option's bounds, sub_436110 and sub_457C50; a key the `.cch` lacks keeps the
+   reset's −1, and a new career holds −1 there too, so nothing is restored), then
+   check of the filters `Allowed Vehicles` of each mode: the career's `SinglePlayerFilter`,
+   when not empty, is copied into `PRACT`, `QUICK` and `GPRIX Allowed Vehicles`, its
+   `MultiPlayerFilter`, when not empty, into `MULTI Allowed Vehicles` (an empty one leaves the
+   PLR's value); then each of the seven (`CURNT` to `RPLAY`) that takes no vehicle of the rFm
+   (sub_47C580 mode 4; an empty filter takes none) becomes the list of the rFm's classes, a "|"
+   before each, without `NO_AI`, `AI_ONLY` and `PACECAR` (built by sub_47C090). The next saving
+   copies `GPRIX` and `MULTI` back into the career (§3 above, sub_4599B0): an empty or absent
+   filter of the `.cch`, with a PLR whose filters take no car of the rFm, is written back as the
+   list of the classes.
 7. Season: if the name differs from the current season, the game looks for `Season = <name>` (without case)
    and reads `SeasonSum` (−99 if absent); season not found → warning in the journal.
 

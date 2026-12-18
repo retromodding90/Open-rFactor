@@ -1563,11 +1563,31 @@ int slick_ground(const TrackTerrain *ter) {
 /* A slick's wet grip at v (m/s), lateral and longitudinal: its dry grip times the share, as a treaded tyre of the same
    rubber keeps its dry grip on a wet road but for the road's own loss (the TDF's Wet, on every tyre; ISI's TBC note
    gives a rain tyre a wet grip as high as its dry), never more than the compound's WetLatLong: the choice only takes
-   grip away. The wetness blends it in as the game blends WetLatLong. */
+   grip away. The road's water blends it in (slick_water). */
 void slick_wet(const Tyre *ty, float v, float *lat, float *lon) {
     float k = phys_slick_share(v);
     *lat = sim_fminf(ty->wet_lat, ty->grip_lat * k);
     *lon = sim_fminf(ty->wet_long, ty->grip_long * k);
+}
+
+/* The reference track the rain's water is reckoned on: the bounds of the FIA's circuit rules (International Sporting
+   Code, Appendix O, 2023: a track width of at least 12 m, art. 7.3; a cross-fall of at least 1.5 %, art. 7.5), drained
+   across its whole width. */
+#define SLICK_ROAD_WIDTH_M 12.0f
+#define SLICK_ROAD_CROSS_FALL 0.015f
+
+/* The share of the road's texture the rain h fills (0..1). Gallaway's pairs were measured with the texture full (less
+   than 1 mm of water over it): a slick loses its whole share there, and in proportion while the water fills only a part
+   of the texture (the asperities above it dry). The water: the sheet flow's mean depth over the reference track
+   (water_film_mean_mm) over the texture's depth (WATER_MTD_MM); full from h 0.334 (3.7 mm/h). The game's ground has no
+   cross-fall of its own, so the map's runoff is not read: PORTING "Slicks in the wet (port choice)". */
+float phys_slick_film(float rain) {
+    float x = water_film_mean_mm(rain, SLICK_ROAD_WIDTH_M, SLICK_ROAD_CROSS_FALL) / WATER_MTD_MM;
+    return x < 1.0f ? x : 1.0f;
+}
+
+float phys_slick_water(float w) {
+    return (float)slick_water((preal)w);
 }
 
 /* Without a readable TBC: one compound at the constructor values and one curve. */

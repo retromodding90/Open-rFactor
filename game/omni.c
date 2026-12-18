@@ -8,14 +8,14 @@
 
 #include <ctype.h>
 #include <math.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <strings.h>
 
-/* The scene's lights (spec_eclairage 1): every type kept, in the SCN's order (the game's list of the scene). Installed
-   scenes have at most 70; the table holds more. */
-#define LIGHTS_MAX 512
+/* The scene's lights (spec_eclairage 1): every type kept, in the SCN's order (the game's list of the scene), as many as
+   the scene gives (installed scenes have at most 70; a large scene's street lamps are thousands). */
 
 typedef struct Light {
     char name[16];   /* upper case, 15 characters as the game keeps */
@@ -30,7 +30,7 @@ typedef struct Light {
 } Light;
 
 static Light *g_light;
-static int g_count, g_omni, g_live;
+static int g_count, g_cap, g_omni, g_live;
 static unsigned g_epoch = 1;
 static float g_sun_i = 1.0f;
 static int g_sun_set;
@@ -42,10 +42,13 @@ static double g_night_since;
 static float g_night_threshold = 0.825f;
 static unsigned g_night_switches;
 
+static void index_free(void);
+
 void omni_clear(void) {
+    index_free();
     free(g_light);
     g_light = 0;
-    g_count = g_omni = g_live = 0;
+    g_count = g_cap = g_omni = g_live = 0;
     g_sun_i = 1.0f;
     g_sun_set = 0;
     g_epoch++;
@@ -74,8 +77,8 @@ void omni_scene_light(const char *name, int type, const float pos[3], const floa
         g_sun_i = intensity;
         g_sun_set = 1;
     }
-    if (!g_light) g_light = calloc(LIGHTS_MAX, sizeof(Light));
-    if (!g_light || g_count >= LIGHTS_MAX) return;
+    if (!LIST_ROOM(g_light, g_cap, g_count + 1)) return;
+    index_free();
     l = &g_light[g_count++];
     memset(l, 0, sizeof(*l));
     str_copy(l->name, sizeof(l->name), name ? name : "");
@@ -106,6 +109,7 @@ int omni_take(const char *name) {
             if (l->type != order[t] || strcmp(l->name, up) != 0) continue;
             if (l->type != OMNI_OMNI) return 0;
             set_on(l, 0);
+            index_free();
             g_omni--;
             memmove(l, l + 1, (size_t)(g_count - i - 1) * sizeof(Light));
             g_count--;
@@ -132,11 +136,109 @@ unsigned omni_epoch(void) {
     return g_epoch;
 }
 
-/* A candidate and its squared distance (sorting the nearest). */
-typedef struct Cand {
-    float d2;
-    short id;
-} Cand;
+/* ---- The lights near a place ---- */
+
+/* The index the lights near a place are found with (omni_index): the plan cut into cells, each light in the cells its
+   sphere's square reaches; a light reaching over more than OMNI_SPAN cells a side is in the list looked at always; the
+   night lamps by name. Made on the loading thread once the scene's lights are all read, read only afterwards (the
+   regions' builders read it at the same time as the main thread). */
+#define OMNI_CELL 64.0f
+#define OMNI_SPAN 16
+/* Places and reaches the cells' numbers hold (int), larger ones looked at one by one */
+#define OMNI_FAR 1.0e8f
+#define OMNI_WIDE (OMNI_CELL * OMNI_SPAN)
+
+typedef struct CellEntry {
+    uint64_t cell;
+    int id;
+} CellEntry;
+
+static struct {
+    int made;
+    CellEntry *e;
+    int n, cap;
+    int *wide;
+    int wide_n, wide_cap;
+    int *lamp; /* the night lamps by name, then the scene's order */
+    int lamp_n;
+} g_ix;
+
+static void index_free(void) {
+    free(g_ix.e);
+    free(g_ix.wide);
+    free(g_ix.lamp);
+    memset(&g_ix, 0, sizeof(g_ix));
+}
+
+static uint64_t light_cell_key(int x, int z) {
+    return (uint64_t)(uint32_t)x << 32 | (uint32_t)z;
+}
+
+static int light_cell(float v) {
+    return (int)floorf(v / OMNI_CELL);
+}
+
+static int cell_entry_order(const void *a, const void *b) {
+    const CellEntry *x = a, *y = b;
+    if (x->cell != y->cell) return x->cell < y->cell ? -1 : 1;
+    return x->id - y->id;
+}
+
+static int is_lamp(const Light *l) {
+    return strncmp(l->name, "NIGHTLIGHT", 10) == 0;
+}
+
+static int lamp_order(const void *a, const void *b) {
+    int x = *(const int *)a, y = *(const int *)b, c = strcmp(g_light[x].name, g_light[y].name);
+    return c ? c : x - y;
+}
+
+/* One light in the cells its sphere's square reaches, or in the list looked at always: one reaching over more than
+   OMNI_SPAN cells, one beyond the cells' numbers, one whose Range is below 0 (touches squares it: it may reach any
+   cell). 0 short of room. */
+static int index_light(int i) {
+    const Light *l = &g_light[i];
+    float reach = l->range;
+    int x0, x1, z0, z1, x, z;
+    if (!(reach >= 0.0f && reach < OMNI_WIDE && fabsf(l->pos[0]) < OMNI_FAR && fabsf(l->pos[2]) < OMNI_FAR)) {
+        if (!LIST_ROOM(g_ix.wide, g_ix.wide_cap, g_ix.wide_n + 1)) return 0;
+        g_ix.wide[g_ix.wide_n++] = i;
+        return 1;
+    }
+    x0 = light_cell(l->pos[0] - reach);
+    x1 = light_cell(l->pos[0] + reach);
+    z0 = light_cell(l->pos[2] - reach);
+    z1 = light_cell(l->pos[2] + reach);
+    for (z = z0; z <= z1; z++) {
+        for (x = x0; x <= x1; x++) {
+            if (!LIST_ROOM(g_ix.e, g_ix.cap, g_ix.n + 1)) return 0;
+            g_ix.e[g_ix.n].cell = light_cell_key(x, z);
+            g_ix.e[g_ix.n++].id = i;
+        }
+    }
+    return 1;
+}
+
+void omni_index(void) {
+    int i, ok = 1;
+    if (g_ix.made) return;
+    index_free();
+    for (i = 0; ok && i < g_count; i++) {
+        if (g_light[i].type == OMNI_OMNI) ok = index_light(i);
+    }
+    g_ix.lamp = malloc((size_t)(g_count ? g_count : 1) * sizeof(int));
+    if (!ok || !g_ix.lamp) {
+        /* Short of room: the lights are looked at one by one, as without an index. */
+        index_free();
+        return;
+    }
+    qsort(g_ix.e, (size_t)g_ix.n, sizeof(CellEntry), cell_entry_order);
+    for (i = 0; i < g_count; i++) {
+        if (is_lamp(&g_light[i])) g_ix.lamp[g_ix.lamp_n++] = i;
+    }
+    qsort(g_ix.lamp, (size_t)g_ix.lamp_n, sizeof(int), lamp_order);
+    g_ix.made = 1;
+}
 
 static int touches(const Light *l, const float c[3], float r, float *d2_out) {
     float d2 = 0.0f, s = l->range + r;
@@ -149,70 +251,136 @@ static int touches(const Light *l, const float c[3], float r, float *d2_out) {
     return s * s >= d2;
 }
 
-/* Stable insertion sort by the squared distance (the game's qsort leaves equal distances in no given order). */
-static void by_distance(Cand *c, int n) {
-    int i, j;
-    for (i = 1; i < n; i++) {
-        Cand t = c[i];
-        for (j = i; j > 0 && c[j - 1].d2 > t.d2; j--) c[j] = c[j - 1];
-        c[j] = t;
-    }
+static int add_id(int **ids, int *cap, int n, int id) {
+    if (!LIST_ROOM(*ids, *cap, n + 1)) return -1;
+    (*ids)[n] = id;
+    return n + 1;
 }
 
-static void keep(Cand *c, int n, OmniList *out) {
+static int id_order(const void *a, const void *b) {
+    return *(const int *)a - *(const int *)b;
+}
+
+/* The first entry of a cell (g_ix.n when it has none). */
+static int cell_first(uint64_t cell) {
+    int lo = 0, hi = g_ix.n;
+    while (lo < hi) {
+        int mid = lo + (hi - lo) / 2;
+        if (g_ix.e[mid].cell < cell) lo = mid + 1;
+        else hi = mid;
+    }
+    return lo;
+}
+
+/* The omni lights whose sphere touches (c, r) whatever their state: all of them, in the scene's order, into *ids (grown
+   as needed); their count, -1 short of room. Through the index's cells when it is made and the sphere reaches fewer
+   cells than there are lights, else every light looked at; the same lights either way. */
+static int touching(const float c[3], float r, int **ids, int *cap) {
+    /* The cells of the sphere's square and a metre more (the cells' bounds rounded as the lights' were). */
+    float reach = (r > 0.0f ? r : 0.0f) + 1.0f, d2;
+    int x0 = 0, x1 = 0, z0 = 0, z1 = 0, n = 0, i, x, z, k, by_cell;
+    by_cell = g_ix.made && reach < OMNI_FAR && fabsf(c[0]) < OMNI_FAR && fabsf(c[2]) < OMNI_FAR;
+    if (by_cell) {
+        x0 = light_cell(c[0] - reach);
+        x1 = light_cell(c[0] + reach);
+        z0 = light_cell(c[2] - reach);
+        z1 = light_cell(c[2] + reach);
+        by_cell = (double)(x1 - x0 + 1) * (double)(z1 - z0 + 1) <= (double)g_omni;
+    }
+    if (!by_cell) {
+        for (i = 0; i < g_count && n >= 0; i++) {
+            if (g_light[i].type == OMNI_OMNI && touches(&g_light[i], c, r, &d2)) n = add_id(ids, cap, n, i);
+        }
+        return n;
+    }
+    for (z = z0; z <= z1 && n >= 0; z++) {
+        for (x = x0; x <= x1 && n >= 0; x++) {
+            uint64_t cell = light_cell_key(x, z);
+            for (k = cell_first(cell); k < g_ix.n && g_ix.e[k].cell == cell && n >= 0; k++) {
+                if (touches(&g_light[g_ix.e[k].id], c, r, &d2)) n = add_id(ids, cap, n, g_ix.e[k].id);
+            }
+        }
+    }
+    for (k = 0; k < g_ix.wide_n && n >= 0; k++) {
+        if (touches(&g_light[g_ix.wide[k]], c, r, &d2)) n = add_id(ids, cap, n, g_ix.wide[k]);
+    }
+    if (n <= 1) return n;
+    /* A light in several cells of the square was found in each: in the scene's order, once. */
+    qsort(*ids, (size_t)n, sizeof(int), id_order);
+    for (i = k = 1; i < n; i++) {
+        if ((*ids)[i] != (*ids)[k - 1]) (*ids)[k++] = (*ids)[i];
+    }
+    return k;
+}
+
+/* The game's pick among the lights on that touch a sphere, given in the scene's order (spec 2.2): six or fewer, all of
+   them in that order; more, the six nearest the centre (the game's qsort leaves equal distances in no given order:
+   here those given first come first), a Moveable light 1e6 further (squared). */
+typedef struct NearLight {
+    float d2;
+    int id;
+} NearLight;
+
+typedef struct LightPick {
+    int seen, n;
+    int first[OMNI_LIST];
+    NearLight best[OMNI_LIST];
+} LightPick;
+
+static void pick_light(LightPick *p, int id, const float c[3]) {
+    const Light *l = &g_light[id];
+    float d2 = 0.0f;
+    int k, at;
+    for (k = 0; k < 3; k++) {
+        float x = l->pos[k] - c[k];
+        d2 += x * x;
+    }
+    if (l->moveable) d2 += 1000000.0f;
+    if (p->seen < OMNI_LIST) p->first[p->seen] = id;
+    p->seen++;
+    for (at = p->n; at > 0 && p->best[at - 1].d2 > d2; at--) {
+    }
+    if (at >= OMNI_LIST) return;
+    for (k = p->n < OMNI_LIST ? p->n : OMNI_LIST - 1; k > at; k--) p->best[k] = p->best[k - 1];
+    p->best[at].d2 = d2;
+    p->best[at].id = id;
+    if (p->n < OMNI_LIST) p->n++;
+}
+
+static void pick_lights_end(const LightPick *p, OmniList *out) {
     int i;
-    if (n > OMNI_LIST) by_distance(c, n);
-    out->n = n > OMNI_LIST ? OMNI_LIST : n;
-    for (i = 0; i < out->n; i++) out->id[i] = c[i].id;
+    out->n = p->seen > OMNI_LIST ? OMNI_LIST : p->seen;
+    for (i = 0; i < out->n; i++) out->id[i] = p->seen > OMNI_LIST ? p->best[i].id : p->first[i];
 }
 
 void omni_list_for(const float c[3], float r, OmniList *out) {
-    Cand cand[LIGHTS_MAX];
-    int i, n = 0;
+    /* The main thread's (the views' moving objects): its candidates kept from call to call. */
+    static int *ids;
+    static int cap;
+    LightPick p = {0};
+    int i, n;
     out->n = 0;
     if (!g_live) return;
-    for (i = 0; i < g_count; i++) {
-        const Light *l = &g_light[i];
-        float d2;
-        if (l->type != OMNI_OMNI || !l->on) continue;
-        if (!touches(l, c, r, &d2)) continue;
-        cand[n].d2 = l->moveable ? d2 + 1000000.0f : d2;
-        cand[n].id = (short)i;
-        n++;
+    n = touching(c, r, &ids, &cap);
+    for (i = 0; i < n; i++) {
+        if (g_light[ids[i]].on) pick_light(&p, ids[i], c);
     }
-    keep(cand, n, out);
+    pick_lights_end(&p, out);
 }
 
-int omni_candidates(const float c[3], float r, short *ids, int cap) {
-    int i, n = 0;
-    for (i = 0; i < g_count; i++) {
-        float d2;
-        if (g_light[i].type != OMNI_OMNI || !touches(&g_light[i], c, r, &d2)) continue;
-        if (n < cap) ids[n] = (short)i;
-        n++;
-    }
-    return n;
+int omni_candidates(const float c[3], float r, int **ids, int *cap) {
+    return touching(c, r, ids, cap);
 }
 
-void omni_list_from(const short *cand, int n, const float c[3], OmniList *out) {
-    Cand on[LIGHTS_MAX];
-    int i, m = 0;
+void omni_list_from(const int *cand, int n, const float c[3], OmniList *out) {
+    LightPick p = {0};
+    int i;
     out->n = 0;
     if (!g_live) return;
     for (i = 0; i < n; i++) {
-        const Light *l = &g_light[cand[i]];
-        float d2 = 0.0f;
-        int k;
-        if (!l->on) continue;
-        for (k = 0; k < 3; k++) {
-            float x = l->pos[k] - c[k];
-            d2 += x * x;
-        }
-        on[m].d2 = l->moveable ? d2 + 1000000.0f : d2;
-        on[m].id = cand[i];
-        m++;
+        if (g_light[cand[i]].on) pick_light(&p, cand[i], c);
     }
-    keep(on, m, out);
+    pick_lights_end(&p, out);
 }
 
 void omni_view(const float v[16]) {
@@ -272,10 +440,6 @@ void omni_session_start(float threshold) {
     g_night_threshold = threshold;
 }
 
-static int is_lamp(const Light *l) {
-    return strncmp(l->name, "NIGHTLIGHT", 10) == 0;
-}
-
 void omni_night_step(double t, float bright) {
     /* Delays by the lamp's rank among the lamps (rank mod 8), and the three flicker patterns of a lamp being lit:
        on over ]0, p3], off over ]p3, p2], on over ]p2, p1], off over ]p1, p0], on after p0 (seconds past its delay). */
@@ -324,15 +488,33 @@ void omni_night_step(double t, float bright) {
 }
 
 int omni_glow_lamp(const char *instance) {
-    char want[48];
-    int i;
+    char want[24];
+    size_t len;
+    int i, lo, hi;
     if (!instance) return -1;
-    for (i = 0; i < g_count; i++) {
-        if (!is_lamp(&g_light[i])) continue;
-        snprintf(want, sizeof(want), "NIGHTLIGHT%sGLOW", g_light[i].name + 10);
-        if (strcasecmp(want, instance) == 0) return i;
+    /* NIGHTLIGHT<suffix>GLOW shows the lamp NIGHTLIGHT<suffix> (names upper case, kept to 15 characters). */
+    len = strlen(instance);
+    if (len < 14 || len - 4 >= sizeof(want) || strncasecmp(instance, "NIGHTLIGHT", 10) != 0 ||
+        strcasecmp(instance + len - 4, "GLOW") != 0) {
+        return -1;
     }
-    return -1;
+    for (i = 0; i < (int)len - 4; i++) want[i] = (char)toupper((unsigned char)instance[i]);
+    want[len - 4] = 0;
+    if (!g_ix.made) {
+        for (i = 0; i < g_count; i++) {
+            if (is_lamp(&g_light[i]) && strcmp(g_light[i].name, want) == 0) return i;
+        }
+        return -1;
+    }
+    /* The first of that name in the scene's order (the lamps by name, then that order). */
+    lo = 0;
+    hi = g_ix.lamp_n;
+    while (lo < hi) {
+        int mid = lo + (hi - lo) / 2;
+        if (strcmp(g_light[g_ix.lamp[mid]].name, want) < 0) lo = mid + 1;
+        else hi = mid;
+    }
+    return lo < g_ix.lamp_n && strcmp(g_light[g_ix.lamp[lo]].name, want) == 0 ? g_ix.lamp[lo] : -1;
 }
 
 int omni_on(int light) {

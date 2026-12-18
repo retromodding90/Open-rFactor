@@ -578,7 +578,7 @@ static int water_roof_read(WaterRoofs *r, const MeshReq *q, GmtMesh *mesh) {
     gmt_need_geometry(1);
     got = pull(q->file, &data, &bytes);
     mem_need(0);
-    if (got && gmt_parse(data, bytes, mesh)) {
+    if (got && req_mesh_parse(q, data, bytes, mesh, 0)) {
         water_roof_mesh(r, mesh, q);
         gmt_free(mesh);
         read = 1;

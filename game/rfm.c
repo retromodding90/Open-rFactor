@@ -10,95 +10,72 @@
 
 #include <strings.h>
 
-#define FILTER_TERMS 48
-
-static int split_terms(const char *text, const char *delims, char terms[][48], char *modes, int cap) {
-    const char *p = text;
-    int count = 0;
-    char mode = '|';
-    while (p && *p && count < cap) {
-        size_t n = 0;
-        while (*p && strchr(delims, *p)) {
-            if (modes && (*p == '|' || *p == '&' || *p == '!')) {
-                mode = *p;
-            }
-            p++;
-        }
-        if (!*p) {
-            break;
-        }
-        while (p[n] && !strchr(delims, p[n])) {
-            n++;
-        }
-        if (n >= 48) {
-            n = 47;
-        }
-        if (modes && n == 3 && strncasecmp(p, "OR:", 3) == 0) {
-            mode = '|';
-        } else if (modes && n == 4 && strncasecmp(p, "AND:", 4) == 0) {
-            mode = '&';
-        } else if (modes && n == 4 && strncasecmp(p, "NOT:", 4) == 0) {
-            mode = '!';
-        } else {
-            memcpy(terms[count], p, n);
-            terms[count][n] = 0;
-            if (modes) {
-                modes[count] = mode;
-            }
-            count++;
-        }
-        while (p[n] && !strchr(delims, p[n])) {
-            n++;
-        }
-        p += n;
-    }
-    return count;
+/* The next word of text at p, between the delimiters: its start and its length (*len), 0 at the end. */
+static const char *next_word(const char *p, const char *delims, size_t *len) {
+    while (*p && strchr(delims, *p)) p++;
+    if (!*p) return 0;
+    *len = strcspn(p, delims);
+    return p;
 }
 
-static int has_term(char props[][48], int prop_count, const char *term) {
-    int i;
-    for (i = 0; i < prop_count; i++) {
-        if (strcasecmp(props[i], term) == 0 || strcmp(term, "*") == 0) {
-            return 1;
+/* The next term of a filter at p, and the kind it has (*mode): '|' (OR), '&' (AND) or '!' (NOT), set by the
+   separator signs and the OR: / AND: / NOT: words before it, kept from one term to the next ('|' at the start). */
+static const char *next_term(const char *p, size_t *len, char *mode) {
+    static const char delims[] = " ,\t|&!";
+    for (;;) {
+        while (*p && strchr(delims, *p)) {
+            if (*p == '|' || *p == '&' || *p == '!') *mode = *p;
+            p++;
         }
+        if (!*p) return 0;
+        *len = strcspn(p, delims);
+        if (*len == 3 && strncasecmp(p, "OR:", 3) == 0) *mode = '|';
+        else if (*len == 4 && strncasecmp(p, "AND:", 4) == 0) *mode = '&';
+        else if (*len == 4 && strncasecmp(p, "NOT:", 4) == 0) *mode = '!';
+        else return p;
+        p += *len;
+    }
+}
+
+/* A property (the words of a vehicle's Classes) equal to the term without case, or the term "*" with any property. */
+static int has_term(const char *properties, const char *term, size_t term_len) {
+    const char *w;
+    size_t n;
+    for (w = next_word(properties, " ,\t", &n); w; w = next_word(w + n, " ,\t", &n)) {
+        if ((n == term_len && strncasecmp(w, term, n) == 0) || (term_len == 1 && term[0] == '*')) return 1;
     }
     return 0;
 }
 
+/* The terms of one kind of the filter: any of them among the properties (want_all 0), or all of them (want_all 1;
+   1 without any). *count is the number of terms of that kind. */
+static int terms_found(const char *filter, const char *properties, char kind, int want_all, int *count) {
+    const char *t;
+    size_t n;
+    char mode = '|';
+    int found_any = 0;
+    *count = 0;
+    for (t = next_term(filter, &n, &mode); t; t = next_term(t + n, &n, &mode)) {
+        int found;
+        if (mode != kind) continue;
+        (*count)++;
+        found = has_term(properties, t, n);
+        if (want_all && !found) return 0;
+        if (found) found_any = 1;
+    }
+    return want_all ? 1 : found_any;
+}
+
+/* As the game, every term of the filter and every word of the properties, of any length, in any number (the game
+   keeps up to 4,095 of each kind): an OR term among the properties, else every AND term (when there is one); then no
+   NOT term among them. */
 int rfm_filter_match(const char *filter, const char *properties) {
-    static char terms[FILTER_TERMS][48];
-    static char props[FILTER_TERMS][48];
-    char modes[FILTER_TERMS];
-    int term_count = split_terms(filter, " ,\t|&!", terms, modes, FILTER_TERMS);
-    int prop_count = split_terms(properties, " ,\t", props, 0, FILTER_TERMS);
-    int and_count = 0;
-    int matched = 0;
-    int i;
-    for (i = 0; i < term_count; i++) {
-        if (modes[i] == '|' && has_term(props, prop_count, terms[i])) {
-            matched = 1;
-        }
-        if (modes[i] == '&') {
-            and_count++;
-        }
+    int or_count, and_count, not_count;
+    if (!filter || !properties) return 0;
+    if (!terms_found(filter, properties, '|', 0, &or_count)) {
+        if (!terms_found(filter, properties, '&', 1, &and_count) || and_count == 0) return 0;
     }
-    if (!matched) {
-        if (and_count == 0) {
-            return 0;
-        }
-        for (i = 0; i < term_count; i++) {
-            if (modes[i] == '&' && !has_term(props, prop_count, terms[i])) {
-                return 0;
-            }
-        }
-        matched = 1;
-    }
-    for (i = 0; i < term_count; i++) {
-        if (modes[i] == '!' && has_term(props, prop_count, terms[i])) {
-            return 0;
-        }
-    }
-    return matched;
+    return !terms_found(filter, properties, '!', 0, &not_count);
 }
 
 static char *read_all(const char *path) {
@@ -272,7 +249,9 @@ static RfmSeason *root_value(Rfm *rfm, RfmSeason *season, const char *key, const
         rfm->root_val[rfm->root_count++] = rv;
     }
     if (key_is(key, "Season")) {
-        if (rfm->season_count < RFM_SEASONS) {
+        /* The block before moves with the list: its keys are all read, only the new season is written from here. */
+        season = 0;
+        if (LIST_ROOM(rfm->seasons, rfm->season_cap, rfm->season_count + 1)) {
             season = &rfm->seasons[rfm->season_count++];
             memset(season, 0, sizeof(*season));
             str_copy(season->name, sizeof(season->name), value);
@@ -290,6 +269,7 @@ static RfmSeason *root_value(Rfm *rfm, RfmSeason *season, const char *key, const
         str_copy(rfm->track_filter, sizeof(rfm->track_filter), value);
     } else if (key_is(key, "SafetyCar")) {
         str_copy(rfm->safety_car, sizeof(rfm->safety_car), value);
+        rfm->safety_car_empty = *skip_blanks(value) == 0;
     } else if (key_is(key, "Max Opponents")) {
         rfm->max_opponents = atoi(value);
         rfm->has_max_opponents = 1;
@@ -304,8 +284,9 @@ static RfmSeason *root_value(Rfm *rfm, RfmSeason *season, const char *key, const
         rfm->starting_money = atoi(value);
     } else if (key_is(key, "StartingExperience")) {
         rfm->starting_experience = atoi(value);
-    } else if (key_is(key, "StartingVehicle") && rfm->starting_vehicle_count < RFM_START_VEHICLES) {
-        str_copy(rfm->starting_vehicles[rfm->starting_vehicle_count++], 96, value);
+    } else if (key_is(key, "StartingVehicle")) {
+        if (LIST_ROOM(rfm->starting_vehicles, rfm->starting_vehicle_cap, rfm->starting_vehicle_count + 1))
+            str_copy(rfm->starting_vehicles[rfm->starting_vehicle_count++], sizeof(rfm->starting_vehicles[0]), value);
     } else if (key_is(key, "DriveAnyUnlocked")) {
         /* "no", "false", "0" -> 0 (own to drive); "all" or "2" -> 2 (drive anything); any other value -> 1
            (unlocked to drive), as a missing key. */
@@ -347,11 +328,11 @@ static void season_value(Rfm *rfm, RfmSeason *season, const char *key, const cha
     float rv;
     int ss = ses_start_key(key);
     if (ss >= 0) str_copy(season->ses_start[ss], sizeof(season->ses_start[ss]), value);
-    else if (rfm->season_key_count < RFM_SEASON_KEYS && rule_value(value, &rv)) {
-        int k = rfm->season_key_count++;
-        str_copy(rfm->season_key[k], sizeof(rfm->season_key[0]), key);
-        rfm->season_val[k] = rv;
-        rfm->season_of[k] = (unsigned char)(season - rfm->seasons);
+    else if (rule_value(value, &rv) && LIST_ROOM(rfm->season_keys, rfm->season_key_cap, rfm->season_key_count + 1)) {
+        RfmSeasonKey *k = &rfm->season_keys[rfm->season_key_count++];
+        str_copy(k->key, sizeof(k->key), key);
+        k->val = rv;
+        k->season = (int)(season - rfm->seasons);
     }
     if (key_is(key, "FullSeasonName")) {
         str_copy(season->full_name, sizeof(season->full_name), value);
@@ -551,7 +532,7 @@ float rfm_rule(const Rfm *rfm, const char *season, const char *key, float fallba
     }
     if (s >= 0) {
         for (i = 0; i < rfm->season_key_count; i++)
-            if (rfm->season_of[i] == s && key_is(rfm->season_key[i], key)) return rfm->season_val[i];
+            if (rfm->season_keys[i].season == s && key_is(rfm->season_keys[i].key, key)) return rfm->season_keys[i].val;
     }
     if (!no_default) {
         for (i = 0; i < rfm->score_count; i++)
@@ -584,6 +565,22 @@ int rfm_session_start(const Rfm *rfm, const char *season, int kind, char *out, s
     return 0;
 }
 
+/* A slot of the list emptied for the next file read into it: its grown lists are kept, empty, for that file. */
+static void rfm_clear(Rfm *rfm) {
+    RfmSeason *seasons = rfm->seasons;
+    RfmSeasonKey *season_keys = rfm->season_keys;
+    char (*starting_vehicles)[96] = rfm->starting_vehicles;
+    int season_cap = rfm->season_cap, season_key_cap = rfm->season_key_cap;
+    int starting_vehicle_cap = rfm->starting_vehicle_cap;
+    memset(rfm, 0, sizeof(*rfm));
+    rfm->seasons = seasons;
+    rfm->season_cap = season_cap;
+    rfm->season_keys = season_keys;
+    rfm->season_key_cap = season_key_cap;
+    rfm->starting_vehicles = starting_vehicles;
+    rfm->starting_vehicle_cap = starting_vehicle_cap;
+}
+
 static void scan_dir(const char *dir, RfmList *list, int depth) {
     int fd;
     PlatDirEntry ent;
@@ -606,7 +603,7 @@ static void scan_dir(const char *dir, RfmList *list, int depth) {
             char *text = read_all(path);
             Rfm *rfm = &list->items[list->count];
             if (text) {
-                memset(rfm, 0, sizeof(*rfm));
+                rfm_clear(rfm);
                 str_copy(rfm->path, sizeof(rfm->path), path);
                 str_copy(rfm->file, sizeof(rfm->file), ent.name);
                 str_copy(rfm->stem, sizeof(rfm->stem), ent.name);

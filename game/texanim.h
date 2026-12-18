@@ -10,22 +10,27 @@
 #include <stdint.h>
 
 typedef struct TexAnim {
+    const uint16_t *seq; /* playback order (file numbers): a material's kept order (gmt.h GmtStage.seq), n entries */
     int16_t clock;    /* its material's clock, -1 none (a plain texture) */
     uint16_t type;    /* the stage's mode word: low 4 bits 1 loop, 2 once, 3 back and forth, 4 once then the instance
-                         switched off, other none; 0x100: entry 0 is skipped */
-    uint8_t n;        /* entries of the playback order */
+                         switched off, other none (TEXANIM_TIMED: the port's timed kind); 0x100: entry 0 is skipped */
+    uint16_t n;       /* entries of the playback order (as many as the file has: GMT_ANIM_GUARD at most) */
     uint8_t stop;     /* stopped: <base>00 shown, no step */
     uint8_t hold;     /* held: the entry at the counter shown, no step */
     uint8_t off;      /* mode 4 ran out: the instance is switched off */
     int16_t counter;
-    uint8_t seq[16];  /* playback order (file numbers) */
 } TexAnim;
+
+/* The port's timed kind (~Timed Texture Animations; the game never steps a kind above 4): the entry floor(t / period)
+   mod n of the game time t every frame added, at each draw, whether the mesh was drawn before or not. */
+#define TEXANIM_TIMED 7
 
 /* The clock of a material (made at its first call); rate is the stage's own (images per second, 0: never due). -1 when
    the table cannot grow. */
 int texanim_clock(const char *material, float rate);
-/* An animation as a primitive starts in the game: playing, counter 0. clock -1 or n < 2 leaves it plain. */
-void texanim_init(TexAnim *a, int clock, int type, const uint8_t *seq, int n);
+/* An animation as a primitive starts in the game: playing, counter 0. clock -1 or no order leaves it plain. seq is a
+   kept order (GmtStage.seq), never copied: it outlives every animation. */
+void texanim_init(TexAnim *a, int clock, int type, const uint16_t *seq, int n);
 /* Once a frame, before the frame's draws: dt the frame's game time (paused 0). */
 void texanim_tick(float dt);
 /* The mesh of a is drawn in a view: one step when its clock is due this frame. 1 when the file shown changed. */
@@ -40,7 +45,7 @@ void texanim_play(TexAnim *a);
 void texanim_hold(TexAnim *a);
 void texanim_stop(TexAnim *a);
 void texanim_image(TexAnim *a, int k);
-/* 1 when the stage plays by itself (mode 1 to 4). */
+/* 1 when the stage plays by itself (mode 1 to 4, and the timed kind with its port choice). */
 int texanim_moves(int type);
 /* Port tool: clocks made, clocks due this frame, steps taken since the last call. */
 void texanim_counts(int *clocks, int *due, unsigned *steps);

@@ -41,6 +41,8 @@
 #include "spin.h"
 #include "pylon.h"
 #include "texanim.h"
+#include "track_fx.h"
+#include "track_motion.h"
 #include "water.h"
 
 
@@ -104,9 +106,10 @@ unsigned g_blot_tex[64];
 char g_blot_name[64][64];
 int g_blot_n;
 float g_max_shadow_range;
+float g_sky_fog_distance;                  /* SkyFogDistance=(d) of the scene (~Sky Fog Distance), 0 none */
 OSet *g_oset;
 int g_oset_n, g_oset_cap;
-short *g_oset_cand;
+int *g_oset_cand;
 int g_oset_cand_n, g_oset_cand_cap;
 /* By instance (a number per Instance block): its group's first set (-1), the view it was last resolved in and the set
    whose list it took then. */
@@ -221,8 +224,9 @@ float g_alt[GRID_SLOTS][4];
 int g_alt_at = -1, g_alt_next;
 int g_start_loc;
 float g_teleport[GRID_SLOTS][4];
-float g_aux[GRID_SLOTS][4];
-int g_aux_count;
+float g_aux[AUX_PLACES][4];
+unsigned g_aux_given;
+int g_aux_at = -1;
 int g_teleport_count;
 float g_pit[PIT_SLOTS][4], g_garage[PIT_SLOTS][GARAGE_SPOTS][4];
 Wp *g_wp;
@@ -402,9 +406,24 @@ void track_animate(float dt) {
     }
 }
 
-/* Factor on the squared distance of a LOD test: 1 / m^2, m the view's multiplier. */
+/* ~Detail Distance (port.h) as a factor on the squared distance of every LOD test: 1 / D^2, 1 at the game's distances.
+   Read when a track loads (detail_distance_read). */
+static float g_detail_distance_bias = 1.0f;
+
+static void detail_distance_read(void) {
+    float d = port_value(PORT_DETAIL_DISTANCE);
+    g_detail_distance_bias = d > 0.0f ? 1.0f / (d * d) : 1.0f;
+    if (g_detail_distance_bias != 1.0f) {
+        char line[96];
+        snprintf(line, sizeof(line), "track: ~Detail Distance %.2f, the LOD distances of every view times it", (double)d);
+        glview_log(line);
+    }
+}
+
+/* Factor on the squared distance of a LOD test: 1 / m^2, m the view's multiplier, times ~Detail Distance's in every
+   view. */
 float track_lod_bias(void) {
-    return g_in_mirror ? g_lod_mul : g_lod_mul / (g_detail_f * g_detail_f);
+    return (g_in_mirror ? g_lod_mul : g_lod_mul / (g_detail_f * g_detail_f)) * g_detail_distance_bias;
 }
 
 float track_detail_factor(void) {
@@ -471,10 +490,9 @@ void track_set_signals(int start_mode, int start_lit, int pit_closed) {
 /* sequence[state] is the texture frame: 0 off, 1 lit. Start gantries end on green; the pit exit uses 2 for red. */
 void apply_signals(void) {
     int i;
-    for (i = 0; i < g_batch_count; i++) {
-        Batch *b = &g_batches[i];
+    for (i = 0; i < g_sig_lot_n; i++) {
+        Batch *b = &g_batches[g_sig_lot[i]];
         int state, frame;
-        if (!b->sig_n) continue;
         if (b->sig_kind == 1) {
             if (g_sig_mode == 2) state = b->sig_n - 1;
             else if (g_sig_mode == 1) {
@@ -525,6 +543,7 @@ void track_publish(void) {
     /* The animations' clocks once a frame on the frame's game time, before its draws (from the scene's frame), and the
        steward's lamps (spec_circuits 11). */
     texanim_tick((float)dt);
+    motion_tick((float)dt);
     lamps_apply();
     if (g_tod_due) {
         g_tod_due = 0;
@@ -608,6 +627,20 @@ const char *next_line_uncommented(const char *cursor, char *line, size_t cap) {
     return cursor + n;
 }
 
+/* The places of an AIW before it is read: none; those of [AUX], which are kept by their index, at the world's origin. */
+static void aiw_places_clear(void) {
+    g_grid_count = g_grid_size = 0;
+    g_grid_at = -1;
+    memset(g_grid_on, 0, sizeof(g_grid_on));
+    memset(g_alt, 0, sizeof(g_alt));
+    g_alt_at = -1;
+    g_alt_next = 0;
+    g_teleport_count = g_pit_count = 0;
+    memset(g_aux, 0, sizeof(g_aux));
+    g_aux_given = 0;
+    g_aux_at = -1;
+}
+
 void track_unload(void) {
     /* The track's hold on the registry of materials goes (the cars' stay with their models). */
     matreg_release(&g_matreg);
@@ -619,14 +652,13 @@ void track_unload(void) {
     memset(g_actor, 0, sizeof(g_actor));
     crew_unload();
     /* spec_circuits 11: the animated maps, the steward's lamps, the number pylon. */
-    free(g_banim);
-    g_banim = 0;
-    g_banim_n = g_banim_cap = 0;
+    banim_free_all();
     g_lamp_n = 0;
     g_lamp_want[0] = g_lamp_want[1] = 0;
     g_score_shown = 0;
     pylon_unload();
     shadows_scene_end();
+    scene_cache_free();
     for (i = 0; i < g_cdraw_n; i++) {
         gfx_buf_free(&g_cdraw[i].vbo);
         gfx_buf_free(&g_cdraw[i].ibo);
@@ -656,6 +688,11 @@ void track_unload(void) {
     free(g_lot_idx);
     free(g_vis);
     free(g_piece);
+    draw_cells_free();
+    merged_lots_free();
+    drive_regions_free();
+    view_regions_free();
+    load_regions_free();
     free(g_recv_mesh);
     free(g_recv_range);
     g_recv_mesh = 0;
@@ -710,13 +747,7 @@ void track_unload(void) {
     g_tex = 0;
     g_batch_count = g_tex_count = 0;
     g_batch_cap = g_slot_cap = g_tex_cap = g_mat_cap = 0;
-    g_grid_count = g_grid_size = 0;
-    g_grid_at = -1;
-    memset(g_grid_on, 0, sizeof(g_grid_on));
-    memset(g_alt, 0, sizeof(g_alt));
-    g_alt_at = -1;
-    g_alt_next = 0;
-    g_teleport_count = g_pit_count = g_aux_count = 0;
+    aiw_places_clear();
     wp_clear();
     ai_values_reset();
     g_reverse_pits = 0;
@@ -753,6 +784,8 @@ void track_unload(void) {
     memset(g_box_mat, 0, sizeof(g_box_mat));
     objects_clear();
     particles_reset();
+    motion_reset();
+    trackfx_reset();
     sky_reset();
     /* the sun's kept maps hold this track's casters */
     sun_keep_forget();
@@ -788,6 +821,8 @@ static void scene_defaults(void) {
     g_scene.light_color[0] = g_scene.light_color[1] = g_scene.light_color[2] = 1.0f;
     g_fog = 0;
     g_fog_density = 0;
+    g_sky_fog_distance = 0.0f;
+    detail_distance_read();
 }
 
 /* The scene's tables (batches, materials, textures, instances); 0 when memory is short. */
@@ -852,6 +887,8 @@ static void prepare_groups(MeshReq *reqs, int count) {
     char line[300];
     int max_inst = -1;
     shaders_omni(omni_count() > 0);
+    /* The lights are all read (the groups took theirs): the index that finds those near a mesh (omni.h). */
+    omni_index();
     for (i = 0; i < count; i++) {
         if (reqs[i].inst > max_inst) max_inst = reqs[i].inst;
     }
@@ -905,33 +942,55 @@ static void reserve_lots(const MeshReq *reqs, int count) {
     glview_log(line);
 }
 
+/* A game mesh: the fixed ground, collision and triggers, and the free objects (see g_cc). Its file and its triangles
+   are asked before anything drawn. */
+int req_is_game(const MeshReq *q) {
+    return q->obj_type >= 0 || (!q->moveable && ((q->flags & (MESH_HAT | MESH_COLL)) || q->trigger));
+}
+
+/* A request's file read and its mesh made: a copy of the parse of a file several lines name (~Shared Mesh Files), else
+   the file pulled and parsed (a GMT, or a HeightFile's grid). *pulled: the file was found. 1 when there is a mesh. */
+static int mesh_of_request(const MeshReq *q, GmtMesh *mesh, int refused, int *pulled, uint64_t *t_gmt) {
+    uint8_t *data = 0;
+    size_t bytes = 0;
+    uint64_t t0;
+    int parsed;
+    *pulled = 0;
+    if (refused) return 0;
+    if (shared_mesh_take(q, mesh)) {
+        *pulled = 1;
+        return 1;
+    }
+    if (!pull(q->file, &data, &bytes)) return 0;
+    *pulled = 1;
+    mem_need(0);
+    t0 = prof_now();
+    /* Port load peak: an encrypted file is decrypted in its own buffer, and the file goes as soon as it is parsed,
+       before its meshes join the lots (the same meshes: gmt.c). */
+    parsed = req_mesh_parse(q, data, bytes, mesh, 1);
+    *t_gmt += prof_now() - t0;
+    free(data);
+    if (parsed) shared_mesh_keep(q, mesh);
+    return parsed;
+}
+
 /* One mesh of the scene: its file read and parsed, its triangles counted for the collision check, the mesh adopted
    into the scene; 1 when it was. */
 static int load_mesh(MeshReq *reqs, int i, GmtMesh *mesh, int coll_refuse, uint64_t *t_gmt) {
     int adopted = 0;
-    uint8_t *data = 0;
-    size_t bytes = 0;
-    /* A game mesh: the fixed ground, collision and triggers, and the free objects (see g_cc). Its file and its
-       triangles are asked before anything drawn. */
     const MeshReq *q = &reqs[i];
-    int game = q->obj_type >= 0 || (!q->moveable && ((q->flags & (MESH_HAT | MESH_COLL)) || q->trigger));
-    int ok;
+    int game = req_is_game(q);
+    int ok, parsed;
     if (game) {
         g_cc.meshes++;
         mem_need(1);
         gmt_need_geometry(1);
     }
-    ok = !(game && g_cc.meshes == coll_refuse) && pull(reqs[i].file, &data, &bytes);
+    parsed = mesh_of_request(q, mesh, game && g_cc.meshes == coll_refuse, &ok, t_gmt);
     mem_need(0);
+    shared_mesh_done(q);
     if (ok) {
-        uint64_t t0 = prof_now();
-        /* Port load peak: an encrypted file is decrypted in its own buffer, and the file goes as soon as it is
-           parsed, before its meshes join the lots (the same meshes: gmt.c). */
-        int parsed = gmt_parse_full_owned(data, bytes, mesh);
         unsigned got0 = g_cc.got;
-        *t_gmt += prof_now() - t0;
-        free(data);
-        data = 0;
         g_cc.limit = 0;
         if (g_survey.on) {
             /* A GMT of no primitive (its count at 0x174): nothing to draw or to test, for the game too. */
@@ -998,10 +1057,12 @@ static int load_mesh(MeshReq *reqs, int i, GmtMesh *mesh, int coll_refuse, uint6
     return adopted;
 }
 
-/* The scene's geometry given to the GPU, then the particles' maps and the scene's textures. */
+/* The scene's geometry given to the GPU (its static buffers' bytes then kept in the scene cache, track_cache.c), then
+   the particles' maps and the scene's textures. */
 static void upload_scene(uint64_t *t_lots, uint64_t *t_grids) {
     int was = glview_mem_category(GLM_TRACK_GEO);
     upload_batches();
+    scene_cache_end();
     glview_budget_done(GLM_TRACK_GEO);
     *t_grids = prof_now();
     *t_lots = *t_grids - *t_lots;
@@ -1134,13 +1195,13 @@ static void log_scene(const LoadClocks *clk, int loaded, int count) {
                  "scene keys: %d MeshFile lines, Billboard %d, Stamp %d (%d drawn turned to the view), ROTATE %d (%d free objects), "
                  "Pos/Orient poses %d, Reflect meshes %d, ReflectPlane %s (%.3f %.3f %.3f %.3f), GroupMethod %s, Group %d, "
                  "ReflectionMapper %d, IncludeFile %d, Planes<=4 %d, ZBias %d, ZBuffer=False %d, Clear %d/%d (%.0f %.0f %.0f / %.0f %.0f %.0f), "
-                 "Render=False on an instance line %d (not drawn)",
+                 "Render=False on an instance line %d (not drawn), DepthPush %d",
                  count, g_scn.billboards, g_scn.stamps, bb, g_scn.rotates, rb, g_scn.own_poses, g_scn.reflect_meshes,
                  g_scn.plane_on ? "on" : "off", g_scn.plane[0], g_scn.plane[1], g_scn.plane[2], g_scn.plane[3],
                  g_scn.group_method == 0x2000 ? "Dynamic" : g_scn.group_method == 0x1000 ? "LinkSingle" : "none", g_scn.groups,
                  g_scn.mappers, g_scn.includes, g_scn.planes_small, g_scn.zbias, g_scn.zbuffer_off, g_scn.clear[0], g_scn.clear[1],
                  g_scn.color[0][0] * 255.0f, g_scn.color[0][1] * 255.0f, g_scn.color[0][2] * 255.0f, g_scn.color[1][0] * 255.0f,
-                 g_scn.color[1][1] * 255.0f, g_scn.color[1][2] * 255.0f, g_scn.unrendered);
+                 g_scn.color[1][1] * 255.0f, g_scn.color[1][2] * 255.0f, g_scn.unrendered, g_scn.depth_push);
         glview_log(line);
     }
     snprintf(g_status, sizeof(g_status), "track: %d/%d meshes, %d batches, %d materials, %d tex, vertices %u KiB, %s, ground %d, walls %d, %d terrains, grid %d, pits %d, "
@@ -1206,6 +1267,7 @@ static int load_scene_meshes(MeshReq *reqs, int count, GmtMesh *mesh, TrackProgr
     /* Test word "collrefuse=N" (vita3k.txt): the file of the Nth game mesh is taken as not read, to see the load
        refuse a track whose collision is short. */
     coll_refuse = glview_compat_value("collrefuse", 0);
+    shared_meshes_begin(reqs, count);
     for (i = 0; i < count; i++) {
         loaded += load_mesh(reqs, i, mesh, coll_refuse, &clk->t_gmt);
         gmt_need_geometry(0);
@@ -1223,6 +1285,7 @@ static int load_scene_meshes(MeshReq *reqs, int count, GmtMesh *mesh, TrackProgr
         loadbar_scene_meshes(g_scn_loads);
         clk->t_screen += prof_now() - t0;
     }
+    shared_meshes_end();
     return loaded;
 }
 
@@ -1234,6 +1297,10 @@ static void build_grids(void) {
     grid_build(&g_walls);
     grid_build(&g_trig);
     g_trig_gen++;
+    /* The regions loaded while driving: their builder, once the scene's ground and search grid are made; the regions
+       seen while driving, theirs. */
+    drive_regions_start();
+    view_regions_start();
 }
 
 int track_load(const char *gdb_path, TrackProgress progress, void *ctx) {
@@ -1293,7 +1360,9 @@ int track_load(const char *gdb_path, TrackProgress progress, void *ctx) {
         loadbar_scene_file();
         clk.t_screen += prof_now() - t0;
     }
+    stream_begin(gdb_path);
     parse_scn((char *)text, scn_dir, &g_reqs, &count);
+    stream_end();
     reqs = g_reqs;
     shadows_set_range(g_max_shadow_range);
     sky_resolve(reqs, count);
@@ -1367,6 +1436,7 @@ int track_load(const char *gdb_path, TrackProgress progress, void *ctx) {
     /* The weather's fog states (spec_meteo 3.4): the AIW's, or the game's defaults (175 / 675 m, 0 / 150 m, the
        intermediate density dry + (0.01 - dry) L, the deluge's 0.01, L = 0.125 held to [0.01, 0.99]). */
     wet_fog_levels();
+    view_regions_ready_load(); /* the seen regions around the first places: the first frame finds them drawn */
     track_surface_ready();
     log_scene(&clk, loaded, count);
     if (!collision_check()) {

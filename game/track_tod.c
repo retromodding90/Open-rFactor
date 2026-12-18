@@ -287,16 +287,21 @@ void track_set_time(float hours, int yday) {
     tod_apply(&o);
 }
 
-/* The NIGHT_ materials (spec_eclairage 6): emissive white while the sun is under the horizon, black above; set when it
-   crosses (and at a session's start). */
+/* A NIGHT_ material's emissive (spec_eclairage 6): white while the sun is under the horizon, black above; its file's
+   until the session's first switch. Given to a material made after the switch too (a region read while driving:
+   PORTING.md, "Regions seen while driving"). */
+void night_material_state(RMat *r) {
+    int k;
+    if (!r->night || g_night_mat < 0) return;
+    for (k = 0; k < 3; k++) r->emi[k] = g_night_mat ? 0.0f : 1.0f;
+}
+
+/* The NIGHT_ materials' switch: when the sun crosses the horizon (and at a session's start). */
 static void night_materials(int day) {
-    int i, k;
+    int i;
     if (day == g_night_mat) return;
     g_night_mat = day;
-    for (i = 0; i < g_mat_count; i++) {
-        if (!g_mats[i].r.night) continue;
-        for (k = 0; k < 3; k++) g_mats[i].r.emi[k] = day ? 0.0f : 1.0f;
-    }
+    for (i = 0; i < g_mat_count; i++) night_material_state(&g_mats[i].r);
 }
 
 static void tod_apply(const TodOut *o) {

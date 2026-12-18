@@ -366,6 +366,9 @@ Three rules of the game's pages the generic layouts keep (Pit Wall's, Telemetry'
 
 ## The sandbox and the limits
 
+The same sandbox (`game/luabox.c`) runs the HUD widgets written in Lua, each in its own state with its own, smaller
+limits ([MODDING_WIDGETS.md](MODDING_WIDGETS.md), "The sandbox and the limits").
+
 - Lua 5.4.8 with the libraries `base`, `string`, `table`, `math` and `utf8` only: no `io`, `os`, `package`, `debug` or
   `coroutine`; `load` takes text only (no binary chunk), `dofile` and `loadfile` are gone, `string.dump` too;
   `require(name)` reads `name.lua` of the theme's folder; `print` writes to `log.txt`. A theme reads its own files only

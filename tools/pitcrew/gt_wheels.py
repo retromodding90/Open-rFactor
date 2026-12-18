@@ -21,12 +21,14 @@ import math
 import numpy as np
 
 import acts
-from body import Limb, hand_flat, hand_holding
+import mocap_work
+from body import Limb, hand_flat, hand_holding, held_from_grip
 from car import GT
 from gt_common import (Story, gun_in_right, gun_on_nut, idle, lane_back, loop_len, socket_spin,
-                       standing, wheel_held, wheel_upright)
-from mathx import axis_angle, ease, forward, left_of, lerp, rot_y, slerp, unit, window, wrap_angle
-from motion import FPS, PIVOT_FROM, blend_limb
+                       standing, turned_to_look, wheel_held, wheel_upright)
+from mathx import axis_angle, ease, forward, left_of, lerp, rot_y, slerp, smooth, unit, window, wrap_angle
+from mocap_walk import as_act
+from motion import FPS, PIVOT_FROM, blend_body, blend_limb, take_placed
 from postures import crouch, facing, kneel
 from props import GUN_RIGHT
 
@@ -53,12 +55,13 @@ FAR_CLEAR_X = 1.80  # m: the far side's men wait this far from the car's middle 
 FAR_OUT_Z = 1.00
 CARRIER_FAR_AFTER_S = 0.35   # s: the far carrier out of the garage this long after his gun man (OutAfter)
 # the far side's ways out of the garage round the car's nose (their last points the places their wheels stand by
-# their hubs): the gun man's down to the rear wheel along this line from the car's middle, his gun hand and his feet
-# well inside the box's lane-side edge where the fast lane comes nearest (as at Le Mans: 2.46 m); the carrier's to
-# the front wheel, turning down along the car as he comes to it
-FAR_RUN_X = 2.10
+# their hubs): the gun man's down to the rear wheel along this line from the car's middle, his gun hand and his
+# shoulders inside the box's lane-side edge where the fast lane comes nearest (the author's stop at Brianza: 2.25 m),
+# their wheels rolled between them and the car; the carrier's to the front wheel, turning down along the car as he
+# comes to it. Before (the author's review of 12 December 2026): along 2.10 m, an arm in the fast lane.
+FAR_RUN_X = 1.80
 # (the gun man's turn down the car's side at its nose: its outside foot inside that edge)
-FAR_TURN_X = 1.95
+FAR_TURN_X = 1.78
 FAR_GUN_OUT = [np.array([-2.6, 0.0, FAR_OUT_Z]), np.array([1.2, 0.0, FAR_OUT_Z]), np.array([FAR_TURN_X, 0.0, -0.1]),
                np.array([FAR_RUN_X, 0.0, -2.6])]
 # m: the near gun man lets his front wheel go this much farther back than its carrier's place before it: he stops
@@ -68,8 +71,8 @@ FAR_TYRE_OUT = [np.array([-2.6, 0.0, FAR_OUT_Z]), np.array([1.0, 0.0, FAR_OUT_Z]
 # their ways on once their wheels stand: the gun man's past its outside to his place behind its hub, a step out
 # first (his knees clear of its tread: the wheel let go as it rolled, its carrier turning it to its hub as he takes
 # it: no stop to turn it), the carrier's out round his and down outside the car's side to his place at the rear one
-FAR_GUN_PAST = [np.array([2.16, 0.0, -3.45]), np.array([2.06, 0.0, -3.95])]
-FAR_TYRE_ON = [np.array([2.12, 0.0, -0.95]), np.array([2.15, 0.0, -2.45])]
+FAR_GUN_PAST = [np.array([1.80, 0.0, -3.45]), np.array([1.78, 0.0, -3.95])]
+FAR_TYRE_ON = [np.array([1.80, 0.0, -0.95]), np.array([1.82, 0.0, -2.45])]
 # the wheel men's places at their turn, each at his own wheel: the far gun man at his first wheel's kneeling place, a
 # little out and back from it (his knee then goes down there)
 FAR_GUN_READY = (0.15, 0.10)   # m: out and back from his first kneeling place
@@ -81,16 +84,23 @@ FAR_GUN_READY = (0.15, 0.10)   # m: out and back from his first kneeling place
 # his knee and down the car's side to the rear of the corner (FAR_GUN_CLEAR); his carrier behind him once he is on his
 # way (FAR_TYRE_GO_S from the carrier's Signal2's start: his gun man's Screw2 ends 0.87 s into it, he walks off
 # 0.7 s later), never past him
-# kneeling (the strip is too narrow at Le Mans) nor turning by the fast lane: both turned down the car there
-FAR_TYRE_STEP = np.array([2.10, 0.0, -0.45])
+# kneeling (the strip is too narrow at Le Mans) nor turning by the fast lane: both turned down the car there (the
+# carrier's step 0.9 m out from the car's side: before (12 December 2026) 1 m, his chest 43 mm over the fast lane's
+# edge at the author's GTPC stall as he stepped back)
+FAR_TYRE_STEP = np.array([1.98, 0.0, -0.45])
 FAR_TYRE_CLEAR = np.array([2.05, 0.0, -2.25])
 FAR_GUN_CLEAR = np.array([2.15, 0.0, -3.10])
 FAR_TYRE_GO_S = 1.9
+# s: the far carrier's ways to his second wheel (Move after his first, Pickup when his first was not changed) and out
+# of the car's way after it (Signal2: crew.ini Clear), played within the times they took before his places came in by
+# the car (FAR_BY_X, 14 December 2026: 0.03 to 0.10 s longer each, an AI's stop 0.03 s longer): the stop's time sets
+# his pace, never the other way
+FAR_MOVE_S, FAR_PICKUP_S, FAR_CLEAR_S = 2.733, 3.533, 3.40
 # the carriers' ways from their first wheel to their second's new one, outside their gun men's: the near one's round
 # his gun man's way to the rear wheel, wide of its new wheel standing by its hub (his feet 0.45 m and more from its
 # tread's outer edge), the far one's up the car's side outside the front one's new wheel standing by its hub
 NEAR_SECOND_WAY = [np.array([-2.95, 0.0, -3.75])]
-FAR_SECOND_WAY = [np.array([1.98, 0.0, -2.0]), np.array([2.12, 0.0, -0.75])]
+FAR_SECOND_WAY = [np.array([1.82, 0.0, -2.0]), np.array([1.82, 0.0, -0.75])]
 # the near carrier's way out from the rear wheel he has stood by its hub to his place at the front one: round the fuel
 # man filling, wide of him
 NEAR_OUT_WAY = [np.array([-2.80, 0.0, -3.08])]
@@ -106,7 +116,10 @@ STEP_BACK_EACH = 0.40   # m: each step back of his (both feet) as he steps out o
 NEAR_BY_X = 2.15     # m: the near side's new wheels stand by their hubs, their carrier this far from the car's middle
                      # (his Mount's way in to the hub one step at most: MOUNT_STEP_M; the wheel clear of the old one
                      # pulled off its hub)
-FAR_BY_X = 1.95      # m: the far side's (its tyre 0.35 m and more from the car)
+FAR_BY_X = 1.80      # m: the far side's, each stood straight in front of him across the car as it goes on its hub
+#                      (its tread 75 mm from the car's side, the side's walks outside it: FAR_RUN_X)
+# m: the far side's new wheels stand this far ahead of their hubs (the old ones pulled straight out past them)
+FAR_BY_AHEAD = {1: 0.75, 2: 0.70}
 # m: their carrier this far behind a rear hub as he stands its wheel by it (the near one: 0.6 m and more from the fuel
 # man filling ahead of him, whatever the real car's filler and hub, gt_fuel.py STAND_OFF)
 REAR_BY_BACK = {'near': 0.78, 'far': 0.70}
@@ -124,8 +137,10 @@ BY_AHEAD = 0.50      # m: a wheel standing by, in front of its man
 # second: the near side's FR then RR, the far side's RL then FL); every one alike (the far side's turned round) but
 # the near front one: rolled straight on and laid nearer the car, inside the board man beside its nose (gt_board.py).
 OLD_OUT = 0.32
-# m along the car from its hub (past his down knee's foot before it turns out)
-OLD_PASS = {('near', 1): 0.85, ('near', 2): 0.52, ('far', 1): 0.55, ('far', 2): 0.55}
+# m along the car from its hub (past his down knee's foot before it turns out; the far front one 0.17 m farther than
+# before (the coordinator's review of 14 December 2026): it lay 0.39 m from the far gun man's toes where he waits,
+# FAR_GUN_CLEAR, which the real car at Brianza_JR brought to them)
+OLD_PASS = {('near', 1): 0.85, ('near', 2): 0.52, ('far', 1): 0.55, ('far', 2): 0.72}
 OLD_TURN_R = {('near', 1): 0.8, ('near', 2): 0.8, ('far', 1): 0.8, ('far', 2): 0.8}   # m: then turning on this radius
 OLD_REST_X = {('near', 1): 1.30, ('near', 2): 1.55, ('far', 1): 1.50, ('far', 2): 1.50}
 # radians about the upright: its rim turned from the car's side, outwards and away from the hub
@@ -190,8 +205,11 @@ class Side:
         hub = {a: GT.hub(self.wheel(a))[2] for a in (1, 2)}
         by_x = NEAR_BY_X if near else FAR_BY_X
         # (the far rear one's a little farther ahead: its tyre clear of the gun man's arms, kneeling behind that hub)
-        self.stand_by = {1: np.array([sx * by_x, 0.0, hub[1] - self.sz * (0.57 if near else 0.65)]),
-                         2: np.array([sx * by_x, 0.0, hub[2] - self.sz * REAR_BY_BACK['near' if near else 'far']])}
+        if near:
+            self.stand_by = {1: np.array([sx * by_x, 0.0, hub[1] - self.sz * 0.57]),
+                             2: np.array([sx * by_x, 0.0, hub[2] - self.sz * REAR_BY_BACK['near']])}
+        else:
+            self.stand_by = {a: np.array([sx * by_x, 0.0, hub[a] + FAR_BY_AHEAD[a]]) for a in (1, 2)}
         # the old wheels: let down in front of the gun man, then rolled to where they rest (OldRoll)
         self.old_drop = {a: np.array([sx * (GT.track[0 if self.wheel(a)[0] == 'F' else 1] * 0.5 + OLD_OUT), 0.0,
                                       hub[a] + self.sz * OLD_PULL_FWD]) for a in (1, 2)}
@@ -220,13 +238,19 @@ class Side:
     def by_axle(self, a):
         """The axle of a new wheel standing by its hub: towards the hub from its carrier's place, its way the one it
         has on the hub (its frame the hub's but for a turn about the upright)."""
+        return self._to_hub(a) * -self.sx
+
+    def _to_hub(self, a):
+        """From a new wheel's carrier's place towards it: towards its hub (the far side's straight across the car, as
+        it goes on it: FAR_BY_X)."""
         d = GT.hub(self.wheel(a)) * np.array([1.0, 0.0, 1.0]) - self.stand_by[a]
-        return unit(d) * -self.sx
+        if not self.near:
+            d[2] = 0.0
+        return unit(d)
 
     def by_place(self, a):
         """Where a new wheel stands by its hub: in front of its carrier at his place, facing the hub."""
-        d = unit(GT.hub(self.wheel(a)) * np.array([1.0, 0.0, 1.0]) - self.stand_by[a])
-        return self.stand_by[a] + d * BY_AHEAD
+        return self.stand_by[a] + self._to_hub(a) * BY_AHEAD
 
     def wheel(self, a):
         return self.first if a == 1 else self.second
@@ -437,8 +461,25 @@ ROLL_FEET = 0.6          # of his feet's width apart as he rolls it
 NEAR_BACK_WAY = [np.array([-1.00, 0.0, -3.60]), np.array([-0.85, 0.0, -1.20])]
 FAR_BACK_WAY = [np.array([1.35, 0.0, -2.60]), np.array([1.30, 0.0, -3.60]), np.array([1.35, 0.0, -4.30])]
 FAR_GUN_BACK_AFTER_S = 8.0   # s: the far gun man's wait before he goes for his old tyre (his carrier's by first)
+# a long repair (the port's Home, Rest and Fetch: crew_steps.c wheel_home): each man's way home from where his wheels
+# left him (Done) with the car still standing there, never through its box: the near side's along the car's garage
+# side, outside the old wheels lying there and the fuel rig, ahead of the air-jack man's post; the far side's up the
+# car's far side within the box's lane-side edge, round its nose 1.75 m ahead of it (clear of the nose's crew at work
+# there), past the board man into the garage's door ahead of the old nose's man waiting there (before (12 December
+# 2026) straight in from the board man, through him by an open-wheeler), the carrier first (he stands nearer the
+# nose: his gun man lets him go, FAR_HOME_AFTER_S)
+HOME_WAY = {('gun', True): [np.array([-2.75, 0.0, -2.6]), np.array([-3.3, 0.0, -0.95]), np.array([-5.2, 0.0, -1.2])],
+            ('tyres', True): [np.array([-3.1, 0.0, -4.2]), np.array([-5.4, 0.0, -3.95])],
+            ('gun', False): [np.array([1.80, 0.0, -2.4]), np.array([1.80, 0.0, 1.0]), np.array([1.2, 0.0, 1.75]),
+                             np.array([-3.4, 0.0, 1.75]), np.array([-4.6, 0.0, 0.55]), np.array([-5.4, 0.0, 0.0])],
+            ('tyres', False): [np.array([1.80, 0.0, -1.6]), np.array([1.80, 0.0, 1.0]), np.array([1.2, 0.0, 1.75]),
+                               np.array([-3.4, 0.0, 1.75]), np.array([-4.6, 0.0, 0.55]), np.array([-6.4, 0.0, 0.45])]}
+FAR_HOME_AFTER_S = 2.5
+# and his way out again once the car has gone, from his place in the garage to where his wheels left him (his Back from
+# there): the far side's across the empty stall behind the board man's way home
+FETCH_WAY = {('gun', True): [], ('tyres', True): [],
+             ('gun', False): [np.array([-3.0, 0.0, -1.2])], ('tyres', False): [np.array([-3.0, 0.0, -0.8])]}
 LET_GO = 0.4            # of a wheel's tipping over: his hand off it from there
-STAND_UP_S = 0.65       # s: a gun man up from his knee (his kneeling leg's knee up in a third of a second)
 SIGNAL_S = 0.5          # s: his hand up and down again, the wheel done
 STEP_BACK_S = 0.35      # s: then his step back out of the car's way
 GUN_KNEE_SIDE = -0.04   # m: a kneeling gun man's front foot out to its side (his knee wide of the gun, short of the
@@ -446,8 +487,20 @@ GUN_KNEE_SIDE = -0.04   # m: a kneeling gun man's front foot out to its side (hi
 GUN_KNEE_FRONT = 0.30  # m: and ahead of him (his knee short of the new wheel's face as it comes onto the hub)
 HOLD_BACK_LEAN = 0.14   # radians: a gun man waiting for the new wheel sits up this much from his lean to the nut
 HOLD_BACK_M = 0.06      # m: and his hips this much back, towards his heel (his head out of the new wheel's way)
+KNEE_REST_BACK = 0.12   # m: his left palm on his front thigh this far back from its knee...
+KNEE_REST_UP = 0.075    # m: ...on its top (the thigh's half thickness in the overalls)
+KNEE_REST_GRIP = 0.35   # his fingers there, round the thigh a little
 GUN_BACK_S = 0.25       # s: his gun from his hip back onto the nut
 SCREW_S = (0.5, 0.1, 0.2)  # s: the nut run on, its last turn, the gun drawn off it
+# The gun's kick as the nut seats (its last turn): the gun turned about its socket against its run, his shoulders
+# turned and his chest pushed back with it (the effort the real gun men's arms take, the coordinator's review of 14
+# December 2026), up in GUN_KICK_UP_S, dying away over GUN_KICK_FADE_S; within the screw's own time.
+GUN_KICK_ROLL = math.radians(9.0)
+GUN_KICK_TWIST = 0.05   # radians
+GUN_KICK_LEAN = 0.04    # radians
+GUN_KICK_UP_S = 0.04
+GUN_KICK_FADE_S = 0.09
+SCREW_LEAN = 0.04       # radians: leant into the gun as the nut runs on
 GUN_KNEE_TOE_OUT = 0.45  # radians: its toes turned out (his knee over them)
 
 
@@ -654,8 +707,10 @@ def roll_out(B, solver, style, side, a, way, yaw, dress=None, turn=True, shift=N
 
 
 def gun_back(solver, b):
-    """Kneeling, sat up a little with the gun down by his right hip and his left hand off the wheel: the hub and the
-    way to it free for the new wheel and its carrier (b changed and returned)."""
+    """Kneeling, sat up a little with the gun down by his right hip and his left hand off the wheel, on his front
+    thigh (knee_rest): the hub and the way to it free for the new wheel and its carrier (b changed and returned).
+    Before (the coordinator's review of 12 December 2026): his left hand hung where his arm fell, open in the air by
+    the wheel."""
     b.lean -= HOLD_BACK_LEAN
     b.hips = b.hips + rot_y(b.yaw) @ np.array([0.0, 0.0, -HOLD_BACK_M])
     g = gun_aside(solver, b)
@@ -664,13 +719,39 @@ def gun_back(solver, b):
     b.hand['r'] = hand_holding(g[0], g[1], GUN_RIGHT)
     b.grip['r'] = 0.85
     b.hand['l'] = None
+    b.hand['l'] = knee_rest(solver, b)
+    b.grip['l'] = KNEE_REST_GRIP
     return b
 
 
-def gun_ready(b, side, a, off=0.06):
-    """The gun held at the nut, its socket a little out from it."""
+def knee_rest(solver, b):
+    """His left palm resting on his front (left) thigh by its knee as b kneels, his fingers along it over the knee."""
+    pose = solver.pose(b)
+    hip = solver.rig.chain(pose, 'thigh_l')[1]
+    knee = solver.rig.chain(pose, 'calf_l')[1]
+    along = unit(knee - hip)
+    top = unit(UP - along * float(np.dot(UP, along)))
+    return hand_flat(knee - along * KNEE_REST_BACK + top * KNEE_REST_UP, along, -top)
+
+
+def gun_ready(b, side, a, off=0.06, roll=0.0):
+    """The gun held at the nut in both his hands, its socket a little out from it."""
     nut = GT.nut(side.wheel(a)) + np.array([side.sx * off, 0.0, 0.0])
-    return gun_on_nut(b, nut, side.axle_in())
+    return gun_on_nut(b, nut, side.axle_in(), roll=roll)
+
+
+def kick(t):
+    """The gun's torque kick as the nut seats, t s after it (0 to 1): up at once, then dying away (GUN_KICK_*)."""
+    if t < 0.0:
+        return 0.0
+    return t / GUN_KICK_UP_S if t < GUN_KICK_UP_S else math.exp(-(t - GUN_KICK_UP_S) / GUN_KICK_FADE_S)
+
+
+def kicked(b, side, k):
+    """His body taking the gun's kick k (0 to 1): his shoulders turned against it and his chest pushed back."""
+    b.twist -= side.sx * GUN_KICK_TWIST * k
+    b.lean -= GUN_KICK_LEAN * k
+    return b
 
 
 def lay_flat(B, solver, style):
@@ -728,12 +809,29 @@ def pull_hand(side, pos, rot, back=PULL_BACK):
     return hand_flat(point, unit(tangent - out * 0.15), -radial)
 
 
-def gun_aside(solver, b):
+GUN_BY_HIP = (0.14, 0.10, 0.0)   # m: his fist this far right of, ahead of and below his right hip's joint (gun_by_hip)
+
+
+def gun_by_hip(solver):
+    """A dress(body) for a gun man getting up, walking and kneeling with his gun: it hangs from his right fist by his
+    right hip, his elbow a little bent (GUN_BY_HIP: in his reach as he walks), never swung out with his arm; held, it
+    goes where his hand goes."""
+    def dress(b):
+        pos, rot = gun_aside(solver, b, GUN_BY_HIP)
+        b.props.pop('gun', None)
+        b.held['gun'] = ('r', held_from_grip(GUN_RIGHT))
+        b.hand['r'] = hand_holding(pos, rot, GUN_RIGHT)
+        b.grip['r'] = 0.85
+        return b
+    return dress
+
+
+def gun_aside(solver, b, aside=GUN_ASIDE):
     """The gun in his right hand down by his right hip (kneeling, b), hanging from his fist, its socket down and a
-    little forwards: (pos, rot)."""
+    little forwards: (pos, rot); aside: his fist's place from his hip's joint (right, ahead, down)."""
     hip = solver.rig.chain(solver.pose(b), 'thigh_r')[1]
     fwd, left = forward(b.yaw), left_of(b.yaw)
-    pos = hip - left * GUN_ASIDE[0] + fwd * GUN_ASIDE[1] - UP * GUN_ASIDE[2]
+    pos = hip - left * aside[0] + fwd * aside[1] - UP * aside[2]
     # (his palm towards his thigh, his fingers down: the grip's frame in the gun's turned onto those)
     grip_rot = GUN_RIGHT[0]
     palm = left
@@ -743,7 +841,121 @@ def gun_aside(solver, b):
     return pos, world @ grip_rot.T
 
 
-KNEELING_FIRST = 'rl'   # a gun man's feet as he gets up from his (right) knee: the kneeling leg's first
+# A gun man goes down onto his right knee and up from it as CMU's trial 23_03 does (mocap_work.kneel_frames): its
+# way down (its first step at its own pace) and GUN_RISE frames of its way up (his knee off the ground to standing),
+# each played in the time a gun man has for it (down: GUN_CLOSE_FAR_S, GUN_CLOSE_NEAR_S at his first wheel,
+# GUN_MOVE_DOWN_S at his second; up: GUN_UP_S, the times the stop's pace had before the capture) and joined to his
+# kneeling pose at the wheel (kneeling: his knee where his gun reaches the nut, bent over it) over GUN_SETTLE_S, and
+# from it into the captured kneel over GUN_RISE_SETTLE_S. Before (the author's review of 12 December 2026): blended
+# from standing to kneeling and back, the same stiff way each time; then (the coordinator's review of 12 December 2026)
+# the capture played at its own pace made each way 0.2 s longer and an AI's stop 0.43 s longer: the gestures fit the
+# stop's time, never the other way; then (14 December 2026) played in 0.6 s each way the AI's stop was 0.17 s shorter
+# than main's, and his bend over the nut, given 0.1 s, came at the start of his work (his head down 32 cm in a quarter
+# of a second, into the tyre man's hand).
+GUN_DROP_RATE = 3.0
+GUN_RISE = 20
+GUN_CLOSE_FAR_S = 0.8   # s: the far gun man's knee down at his first wheel (he is there: no step in)
+GUN_CLOSE_NEAR_S = 0.7  # s: the near one's after his step in
+GUN_MOVE_DOWN_S = 0.6   # s: at his second wheel, after his walk along the car
+GUN_UP_S = 0.65
+GUN_SETTLE_S = 0.2      # s: from the capture into his bend over the nut
+GUN_RISE_SETTLE_S = 0.2   # s: from his bend over the nut into the captured kneel he rises from
+GUN_STAND_SETTLE_S = 0.1  # s: and from its end into his standing pose
+KNEE_PUSH_TO = 0.5        # his way up: his left hand on his front thigh to this share of it, then to his side
+UP_TOWARDS_M = 0.15       # m: the near gun man up from his first wheel this far towards his second
+
+
+def _in_frames(frames, n):
+    """Captured frames played in n frames, each blended between the two it falls between."""
+    at = np.linspace(0.0, len(frames) - 1.0, max(2, n))
+    return [blend_body(frames[int(i)], frames[min(len(frames) - 1, int(i) + 1)], i - int(i)) for i in at]
+
+
+def knee_down(B, solver, t1, dress, dur):
+    """Down onto his right knee where he stands as captured (GUN_DROP_RATE), dress(body) on each frame (his gun in his
+    hand), then into his kneeling pose t1: dur seconds in all, the last GUN_SETTLE_S of them that settle."""
+    frames, k_down, _k_up = mocap_work.kneel_frames(solver, B.cur, hold=0.0, fn=lambda b, *_k: dress(b) or b,
+                                                    rate=GUN_DROP_RATE, step_rate=1.0)
+    B.act(*as_act(_in_frames(frames[:k_down + 1], int(round((dur - GUN_SETTLE_S) * FPS)))))
+    B.to(GUN_SETTLE_S, t1)
+
+
+FOOT_TOE_M = 0.17   # m: a shoe's tip ahead of its ankle along its toes
+# m: and each of them this far off the old wheel's tyre at least on his way up (the port lays the old wheel by the real
+# car's hub: 4 to 5 cm nearer him at Brianza_JR's touring car; before (the coordinator's review of 14 December 2026)
+# no nearer than as he knelt, 3 cm, his right foot into it there)
+FOOT_WHEEL_GAP = 0.10
+FOOT_OFF_Y = (0.02, 0.08)   # m: from its height as he knelt: off the ground (the gap kept from its lift on)
+
+
+def _foot_near(limb, yaw, centre):
+    """How near a foot (its ankle, or its shoe's tip: FOOT_TOE_M along its toes, its body's yaw when it has no
+    orientation) comes to a point along the ground, and the way out from the point at its nearest: (distance, unit)."""
+    toes = limb.orient[0] if limb.orient is not None else forward(yaw)
+    best = None
+    for p in (limb.pos, limb.pos + np.asarray(toes, dtype=np.float64) * FOOT_TOE_M):
+        d = np.array([p[0] - centre[0], 0.0, p[2] - centre[2]])
+        r = float(np.linalg.norm(d))
+        if best is None or r < best[0]:
+            best = (r, d / max(r, 1e-6))
+    return best
+
+
+def _feet_off_wheel(b, kneeling, centre):
+    """Body b (his captured way up) with each foot, its ankle and its shoe's tip, no nearer the old wheel lying flat at
+    centre than it was as he knelt (kneeling), nor than FOOT_WHEEL_GAP off its tyre once off the ground: moved
+    straight out from it along the ground. Before (the coordinator's review of 14 December 2026) its ankle only: the
+    near gun man's toes turned onto the old front wheel as he rose."""
+    for s in 'lr':
+        f, k = b.foot[s], kneeling.foot[s]
+        if f is None or k is None:
+            continue
+        r0 = _foot_near(k, kneeling.yaw, centre)[0]
+        # (as it comes off the ground: where it stands it stays)
+        lift = window(float(f.pos[1]), float(k.pos[1]) + FOOT_OFF_Y[0], float(k.pos[1]) + FOOT_OFF_Y[1])
+        r0 = max(r0, r0 + (GT.tyre_r + FOOT_WHEEL_GAP - r0) * lift)
+        r, way = _foot_near(f, b.yaw, centre)
+        if r >= r0:
+            continue
+        off = way * (r0 - r)
+        b.foot[s] = Limb(f.pos + off, None if f.pole is None else f.pole + off, f.orient,
+                         None if f.mid is None else f.mid + off)
+    return b
+
+
+def knee_up(B, solver, style, t_up, dress, fn=None, clear_of=()):
+    """Up from his right knee as captured (GUN_RISE frames of its way up), from the captured kneel where he kneels,
+    then into his standing pose t_up; dress(body) on each frame, fn(body, u) after (u: 0..1 over the whole). His feet
+    on their way up never nearer an old wheel lying flat (clear_of: their places) than as he knelt (before (12
+    December 2026) the captured right foot came forward into the one he had just pushed off, by 98 to 129 mm)."""
+    # (a gun placed on the nut in his right hand taken up as it lies there, held from his first frame up: blended from
+    # placed to held, it stayed on the nut half his way up as his hand rose from it, 16 cm out of his palm)
+    if 'gun' in B.cur.props and 'gun' in dress(B.cur.copy()).held:
+        B._end(take_placed(B.cur, 'gun', 'r', GUN_RIGHT))
+    start = standing(solver, style, B.cur.ground, B.cur.yaw)
+    frames, _k_down, k_up = mocap_work.kneel_frames(solver, start, hold=0.0, fn=lambda b, *_k: dress(b) or b)
+    # (whole frames: GUN_UP_S's half frame rounded up, the two settles' as Builder.to counts them)
+    settles = int(round(GUN_RISE_SETTLE_S * FPS)) + int(round(GUN_STAND_SETTLE_S * FPS))
+    up = _in_frames(frames[k_up:k_up + GUN_RISE], int(GUN_UP_S * FPS + 0.5) - settles)
+    for c in clear_of:
+        up = [_feet_off_wheel(b, B.cur, c) for b in up]
+    # (his left hand off the gun onto his front thigh by its knee as he pushes himself up from it, then to his side as
+    # he stands; before (the coordinator's review of 14 December 2026) it rose from the gun's side through the air,
+    # open, its fingers spread; a left hand hanging free as he knelt, or raised as he gets up (fn: the far one's
+    # signal; pushed down to his knee first, his right wrist turned over as he sat up), left so)
+    for k, b in enumerate(up):
+        if fn is None and B.cur.hand['l'] is not None and b.hand['l'] is not None:
+            w = window(k, len(up) * KNEE_PUSH_TO, len(up) - 1.0)
+            b.hand['l'] = blend_limb(knee_rest(solver, b), b.hand['l'], w)
+            b.grip['l'] = KNEE_REST_GRIP + (b.grip['l'] - KNEE_REST_GRIP) * w
+    n = len(up) + settles
+    k0 = len(B.frames)
+
+    def along(bb, u, k=0):
+        return fn(bb, (len(B.frames) - k0) / n) if fn else bb
+    B.to(GUN_RISE_SETTLE_S, up[0], fn=along)
+    B.act(len(up) / FPS, lambda u, t, s: along(up[min(len(up) - 1, max(0, int(round(u * len(up))) - 1))].copy(), u))
+    B.to(GUN_STAND_SETTLE_S, t_up, fn=along)
 
 
 def kneeling(solver, style, side, a):
@@ -781,7 +993,11 @@ def gun_work(st, step, suffix, side, a):
         g_side = gun_aside(st.solver, s0)
         t_grab = s0.copy()
         t_grab.props['wheel'] = hub_pose(side, a)
-        t_grab.props['gun'] = g_side
+        # (the gun in his hand from the nut to his hip, going where it goes: placed at both ends and blended between,
+        # it went another way than his hand, 0.1 m out of it)
+        B._end(take_placed(B.cur, 'gun', 'r', GUN_RIGHT))
+        t_grab.props.pop('gun', None)
+        t_grab.held['gun'] = ('r', held_from_grip(GUN_RIGHT))
         t_grab.hand['r'] = hand_holding(g_side[0], g_side[1], GUN_RIGHT)
         t_grab.hand['l'] = pull_hand(side, *t_grab.props['wheel'])
         t_grab.grip['l'] = PULL_GRIP
@@ -888,9 +1104,20 @@ def gun_screw(st, step, suffix, side, a):
         t_on.hips = t_on.hips + rot_y(t_on.yaw) @ np.array([0.0, 0.0, HOLD_BACK_M])
         B.to(GUN_BACK_S, gun_ready(t_on, side, a, off=0.02))
         st.socket = (B.t, B.t + SCREW_S[0])
-        B.act(SCREW_S[0], lambda u, t, s: gun_on_nut(s.copy(), nut, side.axle_in(), buzz=acts.buzz(t) * 1.3))
-        B.act(SCREW_S[1], lambda u, t, s: gun_on_nut(s.copy(), nut, side.axle_in(), buzz=acts.buzz(t * 3) * 0.6))
-        B.act(SCREW_S[2], lambda u, t, s: gun_ready(s.copy(), side, a, off=0.08 * ease(u)))
+
+        def run_on(bb, u, t):
+            # (leant into it as it runs the nut on: the effort)
+            bb.lean += SCREW_LEAN * math.sin(math.pi * min(1.0, u * 1.3))
+            return gun_on_nut(bb, nut, side.axle_in(), buzz=acts.buzz(t) * 1.3)
+
+        def seat(bb, t, off):
+            # (the nut seated: the kick, the gun turned back about its socket against its run)
+            k = kick(t)
+            bb = gun_ready(bb, side, a, off=off, roll=-side.sx * GUN_KICK_ROLL * k)
+            return kicked(bb, side, k)
+        B.act(SCREW_S[0], lambda u, t, s: run_on(s.copy(), u, t))
+        B.act(SCREW_S[1], lambda u, t, s: seat(s.copy(), u * SCREW_S[1], 0.0))
+        B.act(SCREW_S[2], lambda u, t, s: seat(s.copy(), SCREW_S[1] + u * SCREW_S[2], 0.08 * ease(u)))
     c = st.clip(step, suffix, make)
     socket_spin(c, st.socket[0], st.socket[1], 3.0, side.sx)
     return c
@@ -921,15 +1148,36 @@ def gun_signal(B, side, solver, stand_up_to=None, style=None):
         return bb
     B.act(SIGNAL_S, lambda u, t, s: up(s.copy(), u))
     if stand_up_to is not None:
-        # up from his knee where he kneels (his kneeling leg first), then the step back: never his body carried back
-        # before his front foot follows (a leg stretched out of its reach)
+        # up from his knee where he kneels (knee_up), then the step back: never his body carried back before his front
+        # foot follows (a leg stretched out of its reach)
+        # (the gun hanging by his hip as he gets up: before (the coordinator's review of 14 December 2026) as the
+        # captured man's empty hand, up at his chest from the nut in 0.17 s)
+        by_hip = gun_by_hip(solver)
         t_up = standing(solver, style, s0.ground, s0.yaw)
         t1 = standing(solver, style, stand_up_to, s0.yaw)
         for t in (t_up, t1):
-            gun_in_right(t)
+            by_hip(t)
             t.hand['l'] = None
-        B.to(STAND_UP_S, t_up, order=KNEELING_FIRST)
+        knee_up(B, solver, style, t_up, by_hip, clear_of=[side.old_pose(2)[0]])
         B.to(STEP_BACK_S, t1)
+
+
+def early_home(st, solver, style, side, job, home, yaw_home):
+    """A long repair's walks (the port's Home, Rest and Fetch: crew_steps.c wheel_home), made from where his wheels left
+    him (st.cur, his Done): home round the car standing there (HOME_WAY) with nothing in his hands but his tool, his
+    wait there, then out again to where he was once it has gone (FETCH_WAY); st.cur left there for his Back."""
+    done = st.cur
+    looks = [np.array([-2.0, 1.2, 0.0]), np.array([0.0, 1.0, -2.0])]
+
+    def home_walk(B):
+        if job == 'gun' and not side.near:
+            idle(B, FAR_HOME_AFTER_S, style, [np.array([0.0, 1.0, 3.0])])
+        B.walk(HOME_WAY[(job, side.near)] + [home], style.walk_speed, style.gait, end_yaw=yaw_home)
+    st.clip('Home', 'home', home_walk)
+    st.clip('Rest', 'rest', lambda B: idle(B, loop_len(style, 6.0), style, looks), loop=True)
+    st.clip('Fetch', 'fetch', lambda B: B.walk(FETCH_WAY[(job, side.near)] + [done.ground], style.walk_speed,
+                                               style.gait, end_yaw=done.yaw))
+    st.cur = done
 
 
 def make_gun(solver, style, role, side):
@@ -968,14 +1216,17 @@ def make_gun(solver, style, role, side):
     def close(B):
         t1 = kneeling(solver, style, side, 1)
         gun_ready(t1, side, 1, off=0.06)
+        # (going down, the gun hanging by his hip, then to the nut: before (the coordinator's review of 14 December
+        # 2026) in the captured man's empty hand, at his chest, then down 0.65 m onto the nut in 0.2 s)
+        by_hip = gun_by_hip(solver)
         if far:
             # (his knee down where he stands, his gun to the nut)
-            B.to(0.8, t1)
+            knee_down(B, solver, t1, by_hip, GUN_CLOSE_FAR_S)
             return
         # (a step in to the wheel and down on his knee)
         spot = side.kneel_spot(1) + np.array([side.sx * 0.35, 0.0, side.sz * 0.1])
         B.walk([spot], style.hurry_speed, style.gait, end_yaw=t1.yaw)
-        B.to(0.7, t1)
+        knee_down(B, solver, t1, by_hip, GUN_CLOSE_NEAR_S)
     st.clip('Close', 'close', close)
     pts_wait = [np.array([-1.3, 1.0, -3.4]), GT.nut(side.first), np.array([1.4, 1.5, 0.6]), GT.nut(side.first)]
     st.clip('Steady', 'steady', lambda B: idle(B, loop_len(style, 6.0), style, pts_wait, amount=0.6,
@@ -991,17 +1242,24 @@ def make_gun(solver, style, role, side):
     st.cur = screwed
 
     def move(B):
-        # (the gun drawn back off the nut towards him first, then he stands up with it)
+        # (the gun drawn back off the nut towards him first, then he stands up with it hanging by his right hip, and
+        # walks and kneels again with it there: before (the coordinator's review of 14 December 2026) it swung in his
+        # hand as he got up and walked, through the car's nose beside him)
+        by_hip = gun_by_hip(solver)
         B.act(0.2, lambda u, t, s: gun_ready(s.copy(), side, 1, off=0.08 + 0.22 * ease(u)))
-        t_up = standing(solver, style, B.cur.ground + np.array([side.sx * 0.15, 0.0, 0.0]), B.cur.yaw)
-        gun_in_right(t_up)
-        B.to(STAND_UP_S, t_up, order=KNEELING_FIRST)
+        # (the near one up a step out and towards his second wheel: before (the coordinator's review of 14 December
+        # 2026) straight up where he knelt, his shoulder under the board man's pole beside the car's nose at
+        # Brianza_JR; the far one's first old wheel rolls on that way, under his toes as he got up so)
+        towards = unit(side.kneel_spot(2) - side.kneel_spot(1)) * (UP_TOWARDS_M if side.near else 0.0)
+        t_up = standing(solver, style, B.cur.ground + np.array([side.sx * 0.15, 0.0, 0.0]) + towards, B.cur.yaw)
+        by_hip(t_up)
+        knee_up(B, solver, style, t_up, by_hip, clear_of=[side.old_pose(1)[0]])
         t2 = kneeling(solver, style, side, 2)
         gun_ready(t2, side, 2, off=0.06)
         # (along the car's side, inside the fuel man's place)
         B.walk([side.kneel_spot(2) + np.array([side.sx * 0.1, 0.0, side.sz * 0.35])], style.hurry_speed, style.gait,
-               end_yaw=t2.yaw)
-        B.to(0.6, t2)
+               end_yaw=t2.yaw, fn=lambda bb, u, s, p: by_hip(bb))
+        knee_down(B, solver, t2, by_hip, GUN_MOVE_DOWN_S)
     st.clip('Move', 'move', move)
     gun_work(st, 'Work2', 'work_second', side, 2)
     after_work2 = st.cur
@@ -1021,8 +1279,9 @@ def make_gun(solver, style, role, side):
         # his hand up as he gets up from his knee (the wheel done), then down the car's side to the rear of his
         # corner ahead of his carrier, out of its way as it leaves (crew.ini Clear, the jacks coming down): no turn
         # to the car as he pulls up there (his outside foot swung out towards the fast lane)
+        by_hip = gun_by_hip(solver)
         t_up = standing(solver, style, B.cur.ground, B.cur.yaw)
-        gun_in_right(t_up)
+        by_hip(t_up)
         t_up.hand['l'] = None
 
         def hand_up(bb, u):
@@ -1031,11 +1290,12 @@ def make_gun(solver, style, role, side):
             acts.raised_hand(bb, 'l', sh, 'open', k, rot_y(bb.yaw) @ np.array([0.0, 0, 1]),
                              rot_y(bb.yaw) @ np.array([1.0, 0, 0]))
             return bb
-        B.to(STAND_UP_S, t_up, order=KNEELING_FIRST, fn=hand_up)
+        knee_up(B, solver, style, t_up, by_hip, fn=hand_up, clear_of=[side.old_pose(2)[0]])
         B.walk([FAR_GUN_CLEAR], style.hurry_speed, style.gait)
     st.clip('Signal2', 'signal_second', signal2)
     st.clip('Done', 'done', lambda B: idle(B, loop_len(style, 5.0), style,
                                            [np.array([1.4, 1.6, 0.6]), np.array([0.0, 1.0, 3.0])]), loop=True)
+    early_home(st, solver, style, side, 'gun', side.home_gun, yaw_home)
 
     def back(B):
         # the second old wheel, lying where it fell, stood up on its tread at his left and rolled home beside him (the
@@ -1067,6 +1327,51 @@ def make_gun(solver, style, role, side):
 
 # ---- the carrier
 
+# A wheel taken from the ground or laid there: down and up again as CMU's trial 69_75 squats (mocap_work.bend_frames:
+# his feet where they stand, his back, hips and knees as captured, as deep as the wheel asks), played in the time the
+# hand-made bend took (BEND_S); his hands go onto the wheel over HANDS_ON frames before the lowest and leave it over
+# as many after it (laying it down). Before (12 December 2026) a straight blend to a crouch and back: mechanical.
+BEND_S = {'upright': 1.0, 'flat': 1.2, 'down': 1.2}
+HANDS_ON = 8
+
+
+def _bend(B, solver, kind, low, place, mark, start=None):
+    """The captured bend to a wheel (BEND_S[kind] s, his hands down to low m; start: him as the capture begins, B.cur
+    by default); place(b, k, k_low, last) puts the wheel and his hands each frame (k 0..last); mark at the lowest."""
+    last = max(8, int(round(BEND_S[kind] * FPS)) + 1) - 2
+    frames, k_low = mocap_work.bend_frames(solver, B.cur if start is None else start, low=low, dur=BEND_S[kind],
+                                           fn=lambda b, k, kl: place(b, k, kl, last) or b)
+    B.act(*as_act(frames[:k_low + 1]))
+    B.mark(mark)
+    B.act(*as_act(frames[k_low + 1:]))
+
+
+def _on_wheel(b, pos, rot, w, grip, up=0.06):
+    """The wheel at pos, rot and his hands w of the way from where the capture has them onto it."""
+    t = set_wheel(b.copy(), pos, rot, grip=grip, up=up)
+    for s in 'lr':
+        b.hand[s] = blend_limb(b.hand[s], t.hand[s], w)
+        b.grip[s] = b.grip[s] + (grip - b.grip[s]) * w
+    b.props['wheel'] = t.props['wheel']
+    return b
+
+
+def _hands_low(b, pos, rot, up=0.06):
+    """How low his hands go on a wheel at pos, rot (m above the ground)."""
+    h = hands_on_wheel(b, pos, rot, up)
+    return float(min(h['l'].pos[1], h['r'].pos[1]))
+
+
+def _empty_handed(solver, style, b):
+    """b with his hands as he stands empty-handed and nothing in them (a bend that lays a wheel down ends so)."""
+    s = standing(solver, style, b.ground, b.yaw)
+    o = b.copy()
+    for side in 'lr':
+        o.hand[side], o.grip[side] = s.hand[side], s.grip[side]
+    o.props.pop('wheel', None)
+    return o
+
+
 def pick_up_upright(B, solver, style, pos, rot):
     """To a wheel standing on its tread: in front of its face (the nearer one), bent down with his back straight, his
     hands at its sides, and up with it in front of him. Returns the way its axle lies along his facing (+1 or -1: a
@@ -1080,19 +1385,16 @@ def pick_up_upright(B, solver, style, pos, rot):
         B.walk(round_wheel(s0.ground, spot, pos, rot) + [spot], style.hurry_speed, style.gait, end_yaw=yaw)
     elif abs(wrap_angle(yaw - s0.yaw)) > PIVOT_FROM:
         B.pivot(yaw)   # (a big turn to it on the spot first, step by step: never on a planted foot as he goes down)
-    t0 = crouch(solver, spot, yaw, **PICK_CROUCH)
-    set_wheel(t0, pos, rot, grip=0.9, up=PICK_HANDS_UP)
-    B.to(0.45, t0)
-    B.mark('pick')
     t_up = standing(solver, style, spot, yaw)
     (pc, rc), _h = held(t_up, -face, spin_of(rot))
-    set_wheel(t_up, pc, rc, grip=0.9)
 
-    def lift(bb, u):
-        k = ease(u)
-        return set_wheel(bb, lerp(pos, pc, k) + UP * MOUNT_LIFT * math.sin(math.pi * k), slerp(rot, rc, k), grip=0.9,
-                         up=lerp(PICK_HANDS_UP, 0.06, k))
-    B.to(0.55, t_up, fn=lift)
+    def place(b, k, kl, last):
+        if k <= kl:
+            return _on_wheel(b, pos, rot, window(k, kl - HANDS_ON, kl), 0.9, up=PICK_HANDS_UP)
+        u = ease((k - kl) / max(1, last - kl))
+        return _on_wheel(b, lerp(pos, pc, u) + UP * MOUNT_LIFT * math.sin(math.pi * u), slerp(rot, rc, u), 1.0, 0.9,
+                         up=lerp(PICK_HANDS_UP, 0.06, u))
+    _bend(B, solver, 'upright', _hands_low(B.cur, pos, rot, PICK_HANDS_UP), place, 'pick')
     return -face
 
 
@@ -1108,18 +1410,15 @@ def pick_up_flat(B, solver, style, pos, rot):
         B.walk(round_wheel(s0.ground, spot, pos, rot) + [spot], style.hurry_speed, style.gait, end_yaw=yaw)
     elif abs(wrap_angle(yaw - s0.yaw)) > PIVOT_FROM:
         B.pivot(yaw)
-    t0 = crouch(solver, spot, yaw, **PICK_CROUCH)
-    set_wheel(t0, pos, rot, grip=0.9)
-    B.to(0.5, t0)
-    B.mark('pick')
     t_up = standing(solver, style, spot, yaw)
     (pc, rc), _h = held(t_up, 1.0, 0.0)
-    set_wheel(t_up, pc, rc, grip=0.9)
 
-    def lift(bb, u):
-        k = ease(u)
-        return set_wheel(bb, lerp(pos, pc, k) + UP * 0.10 * math.sin(math.pi * k), slerp(rot, rc, k), grip=0.9)
-    B.to(0.7, t_up, fn=lift)
+    def place(b, k, kl, last):
+        if k <= kl:
+            return _on_wheel(b, pos, rot, window(k, kl - HANDS_ON, kl), 0.9)
+        u = ease((k - kl) / max(1, last - kl))
+        return _on_wheel(b, lerp(pos, pc, u) + UP * 0.10 * math.sin(math.pi * u), slerp(rot, rc, u), 1.0, 0.9)
+    _bend(B, solver, 'flat', _hands_low(B.cur, pos, rot), place, 'pick')
     return 1.0
 
 
@@ -1128,17 +1427,13 @@ def put_down_flat(B, solver, style, pos, rot):
     as he stands up."""
     s0 = B.cur
     p0, r0 = s0.props['wheel']
-    t1 = crouch(solver, s0.ground, s0.yaw, **PICK_CROUCH)
-    set_wheel(t1, pos, rot, grip=0.85)
 
-    def down(bb, u):
-        k = ease(u)
-        return set_wheel(bb, lerp(p0, pos, k) + UP * 0.06 * math.sin(math.pi * k), slerp(r0, rot, k), grip=0.85)
-    B.to(0.7, t1, fn=down)
-    B.mark('put')
-    t2 = standing(solver, style, s0.ground, s0.yaw)
-    t2.props['wheel'] = (pos, rot)
-    B.to(0.5, t2)
+    def place(b, k, kl, last):
+        if k <= kl:
+            u = ease(k / max(1, kl))
+            return _on_wheel(b, lerp(p0, pos, u) + UP * 0.06 * math.sin(math.pi * u), slerp(r0, rot, u), 1.0, 0.85)
+        return _on_wheel(b, pos, rot, 1.0 - window(k, kl, kl + HANDS_ON), 0.85)
+    _bend(B, solver, 'down', _hands_low(s0, pos, rot), place, 'put', start=_empty_handed(solver, style, s0))
 
 
 def carry_to(B, style, spot, yaw, speed=None, sign=1.0):
@@ -1154,6 +1449,47 @@ def carry_to(B, style, spot, yaw, speed=None, sign=1.0):
         bb.lean -= 0.07
         return bb
     B.walk(pts, speed or style.hurry_speed * 0.9, style.gait, end_yaw=yaw, fn=fn)
+
+
+def bent_by(solver, style, s0):
+    """Man s0 bent over the wheel standing where it is in front of him (s0's props), his hands flat on its top: a new
+    pose (wheel_by's, the wheel left where it stands)."""
+    pos, rot = s0.props['wheel']
+    to = pos - s0.ground
+    to[1] = 0.0
+    fwd = unit(to)
+    t1 = standing(solver, style, s0.ground, s0.yaw)
+    t1.props['wheel'] = (pos, rot)
+    t1.hand['l'], t1.hand['r'] = on_top(pos, fwd, np.array([fwd[2], 0.0, -fwd[0]]))
+    t1.grip['l'] = t1.grip['r'] = BY_GRIP
+    t1.lean += BY_LEAN
+    t1.hips = t1.hips + UP * -BY_KNEES
+    return t1
+
+
+STEADY_BY_IN_S = 0.6   # s: bent down to the wheel by its hub (and back up at the loop's end)
+
+
+def steady_by(B, solver, style, side):
+    """The carrier waiting by his second wheel (stood by its hub) while his gun man takes the old one off: he bends
+    over it, his hands on its top, his weight shifting, his look going from the gun at the hub to the old wheel coming
+    off and back to the first wheel; up again at the loop's end (its start). Before (the coordinator's review of 14
+    December 2026): he stood stiff by it, his head up towards nothing."""
+    s0 = B.cur
+    bent = bent_by(solver, style, s0)
+    dur = loop_len(style, 5.0)
+    hub = GT.hub(side.second)
+    looks = [hub, hub + np.array([side.sx * 0.6, -0.2, 0.0]), GT.hub(side.first), hub]
+
+    def fn(b, t):
+        w = smooth(t / STEADY_BY_IN_S) * smooth((dur - t) / STEADY_BY_IN_S)
+        o = blend_body(b, bent, w)
+        acts.breathe(o, t, loop=dur, amount=0.7)
+        acts.sway(o, t, loop=dur, amount=style.sway * 0.8, period=dur / max(1, round(dur / 4.0)))
+        acts.glance(o, t, looks, dur, hold=0.6)
+        return turned_to_look(o)
+    B.idle = True
+    B.hold(dur, fn)
 
 
 BY_HANDS = 0.30   # radians: each hand from the top of the wheel he waits with, round its tread
@@ -1385,9 +1721,9 @@ def make_carrier(solver, style, role, side):
     st.clip('After', 'after_first', lambda B: idle(B, loop_len(style, 4.0), style, [GT.hub(side.first)]), loop=True)
     st.cur = mounted
 
-    def to_second(B):
+    def to_second(B, within=None):
         """To the second wheel's new one standing by its hub where his gun man stood it (Move after the first one's
-        mount, Pickup when the first was not changed), outside his gun man's way."""
+        mount, Pickup when the first was not changed), outside his gun man's way; the far one's within its time."""
         B.cur.props['wheel'] = _STOOD[(side.key, 2)]
         spot = side.stand_by[2]
         face = facing(spot, GT.hub(side.second))
@@ -1398,8 +1734,9 @@ def make_carrier(solver, style, role, side):
             # towards the fast lane as a turn made pulling up would)
             B.walk(side.second_way + [spot], style.hurry_speed, style.gait)
             B.pivot(face)
+            B.within(within)
         B.mark('pick')
-    st.clip('Move', 'move', to_second)
+    st.clip('Move', 'move', lambda B: to_second(B, FAR_MOVE_S))
     st.marks['pick_n2_move'] = st.marks.pop('pick')
     wait_second = st.cur
     # the first not changed: its new wheel stood where its old one would rest, then the second one's taken (Pickup)
@@ -1417,12 +1754,10 @@ def make_carrier(solver, style, role, side):
     st.clip('Putaway', 'putaway', putaway)
     st.marks.pop('pick', None)
     st.marks['put_n1'] = st.marks.pop('put')
-    st.clip('Pickup', 'pickup', to_second)
+    st.clip('Pickup', 'pickup', lambda B: to_second(B, FAR_PICKUP_S))
     st.marks['pick_n2_pickup'] = st.marks.pop('pick')
     st.cur = wait_second
-    st.clip('Steady2', 'steady_second', lambda B: idle(B, loop_len(style, 5.0), style,
-                                                       [GT.hub(side.second), np.array([-1.3, 0.5, -5.4])],
-                                                       amount=0.7), loop=True)
+    st.clip('Steady2', 'steady_second', lambda B: steady_by(B, solver, style, side), loop=True)
     free.append(free_after(solver, side, 2, mount(st, 'Mount2', 'mount_second', side, 2, solver, style)))
     st.marks['on_n2'], st.marks['off_n2'] = st.marks.pop('on'), st.marks.pop('off')
     if far:
@@ -1435,8 +1770,10 @@ def make_carrier(solver, style, role, side):
             if FAR_TYRE_GO_S - B.t > 0.05:
                 idle(B, FAR_TYRE_GO_S - B.t, style, [GT.hub(side.second), FAR_GUN_CLEAR + np.array([0.0, 1.2, 0.0])])
             B.walk([FAR_TYRE_CLEAR], style.hurry_speed, style.gait)
+            B.within(FAR_CLEAR_S)
         st.clip('Signal2', 'clear_second', clear_second)
     st.clip('Done', 'done', lambda B: idle(B, loop_len(style, 5.0), style, [np.array([1.4, 1.6, 0.6])]), loop=True)
+    early_home(st, solver, style, side, 'tyres', side.home_tyres, yaw_home)
 
     def back(B):
         # (the car gone: the far one round the car's side of the old front wheel to the old rear one, before his gun

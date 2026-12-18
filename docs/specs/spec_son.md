@@ -293,7 +293,7 @@ The clock is that of the session (`dbl_9D5C80`, stopped in pause).
 - **The return to the monitor, the Escape menu**: the stop of all the sound (`sub_54A620`, §16, §18) stops each stream, the spotter's included (its list emptied). The queue of events stays.
 - **Leaving the track** (`Sound::Post`, `sub_54B4F0`, called by the track's end `sub_4646D0` before the main menu): `sub_54FE10` destroys the spotter's stream, frees its events and sets the queue to 0; the script is read again at the next track's load (`Sound::Init`, `sub_54B260` → `sub_550360`). Nothing of the queue or of the phrase being said goes from one track to the next.
 - Port (23 November 2026): `spotter_stream_stopped` (the playing's remaining files dropped at each stop of the stream by `sound_stop_all` and `sound_track_unload`), `spotter_post` (the queue emptied when the track is left; the port keeps the script it read). Before, the port kept the end of the phrase: going back to the menu while the spotter spoke made him speak again at the next race (the user). Test (PC, a window, `race drive log track=Brianza_JR rfm=SRGrandPrix05.rfm veh=ble_01.veh opponents=9 nopad cmd=Toggle_AI_Control@3 spotlog escmenu=91.0,0.3,2 redrive=5`, Restart Race chosen in the Escape menu during the lap time): before, files 2 to 6 of `PlayerLaptime` played after the restart; after, "the stream stopped, 5 files of the event dropped".
-- Only the triggers below request events: `GreenFlag`, `Pending…`, `Caution…`, `PitsOpen…`, `CautionEnd…`, `PlayerLuckyDog`, `PlayerLaptime` and the phrases of the spotter, always without the "forced" flag (the flag exists only for the plugins). `CheckeredFlag` is requested by nothing.
+- Only the triggers below request events: `GreenFlag`, `Pending…`, `Caution…`, `PitsOpen…`, `CautionEnd…`, `PlayerLuckyDog`, `PlayerLaptime` and the phrases of the spotter, always without the "forced" flag (the flag exists only for the plugins). `CheckeredFlag` is requested by nothing. `GreenFlag`'s three requests, none at a standing start's green, and the spotter in every view: §20.2.
 
 ### 10.6 Lap times (`sub_551480`)
 
@@ -417,7 +417,7 @@ The game plays its voices through Miles in 2D (`AIL_set_sample_volume_levels`, n
   - otherwise: point and angles of the main view, level 1;
   - the level goes to method 22 of the sound object (+0x58 → `sub_54A090`, field +0xA4); the point, the orientation and the speed to method 8 (`sub_548990` → `sub_5480A0`).
 - `ListenerVol` multiplies the level of **each voice**: `sub_547DB0` (attenuation of a voice) returns (1/x + (1/x³ − 1/x)·Shape) × gain × volume × `ListenerVol`, and without attenuation (x < 1) gain × volume × `ListenerVol`.
-- `ListenerPos` goes through the same path as the position of the camera: same frame as the `Position` line of the CAM file. No installed CAM file writes it.
+- `ListenerPos` goes through the same path as the position of the camera: same frame as the `Position` line of the CAM file (the caller negates the point, §20.1). No installed CAM file writes it.
 
 ### 15.2 Body scraping of the AIs — H
 
@@ -516,3 +516,24 @@ Not ported:
 - The network's upgrade codes, the multiplayer path of §19.3 (the port has no multiplayer; what the game sends:
   `spec_physique_inventaire` §3.6).
 - default.sfx's other settings written into the first vehicle's object alone (§12: every bank takes them).
+
+## 20. The trackside cameras' listener and the spotter in every view (14 December 2026, public issue 11, copy `p2_issue11`) [H]
+
+### 20.1 The listener's point of a track camera
+
+- The camera manager's frame (`sub_43C7B0`) asks the current camera for its point (method 8: `sub_43FFD0` for a `TrackingCam`, `sub_43DBE0` for a `StaticCam`) and **negates it** before it gives it to the sound object (method +32, `sub_548990` → `sub_5480A0`: the listener's point at +108), whether the point is the camera's `ListenerPos` or its stored position. A camera keeps its `Position` line as the file writes it, the world point negated (the `TrackingCam`'s aim, `sub_440530`, adds the target, the `PositionOffset` and that stored position): the listener is therefore the camera's place in the world, and a set `ListenerPos` is in the same frame as `Position`, its world point the negation of the three values written.
+- The level is method 9's `ListenerVol` (`sub_43FFF0`, `sub_43DC00`), which multiplies every voice (§15.1); the velocity is §15.1's. Nothing else of the camera enters a voice's level: the attenuation by distance is §2.3's (the `.sfx`'s range, ambient distance and shape), the same in every view.
+- The two readers (`sub_440050` for a `TrackingCam`, `sub_43DC30` for a `StaticCam`) know these keys, compared without case: `Position`, `Orientation`, `Fov`, `Color`, `ClipPlanes`, `LODMultiplier`, `Size`, `Center`, `MipmapLODBias`, `Flags1`, `Flags2`, `Clear`, `ActivationLocation`, `ActivationRadius`, `ListenerPos`, `ListenerVol`, `Groups`; a `TrackingCam` also `TrackingRate`, `PositionOffset`, `MovementRate` and `MovementPath` (its control points). The constructors (`sub_43FEE0`, `sub_43DB20`) set `ListenerPos` to −3.4028235·10³⁸ (unset) and `ListenerVol` to 1.
+- `SoundName`, `SoundParams` and `RainVol`, lines of rFactor 2's cameras that the `.cam` files converted from it keep (`SoundParams=(1.000,1,15)` in every camera of the installed C1 and Bryce_Canyon, for instance), are not in `rFactor.exe`: none of the three names is in it, in any case, in ASCII or UTF-16, and the readers pass over a line they do not know. They change nothing in the game's sound.
+- The camera set's reader (`sub_435410`) keeps up to 128 `TrackingCam`s and up to 128 `StaticCam`s, each list on its own, in file order: a camera of a kind past its 128th is passed over and the file read on.
+
+### 20.2 The spotter in every view
+
+- The sound's frame (`sub_54AFC0`) runs the spotter's frame (`sub_54F1E0`: the cars around, `sub_550B90`, then the queue's playing, `sub_54F0C0`) at every frame, whatever the camera, at the monitor and in pause as well. The spotter's stream has its own level (the stream class of `off_6E0454`: a file appended plays at the file's volume times the stream's, `sub_548440`; the stream's level is set only by the settings' slider, `sub_548640` through `sub_54E960` and `sub_4C8810`). Nothing reads the camera to quiet it: the game's spotter speaks in a trackside view as in the cockpit.
+- `GreenFlag` is requested in three places only, each time with the message "Green Flag!": the yellow cycle's state 0 when the phase is not already 5, and its state 6, the restart (`sub_488180`, `spec_drapeaux_joueur` §3.11); the rolling start's green (`sub_488900` phase 3, when the start is rolling or fast rolling, `dword_9D4B3C` = 2). The green of a standing start (`sub_488900` phase 4: the lights going out, `sub_4843A0`, `sub_487B50`, `sub_486D90`, `sub_464AE0`(5)) requests no comment and shows no message (`spec_seances` §3.2). With a standing start the game's spotter says nothing at the green, in any view.
+
+### 20.3 State of the port (14 December 2026)
+
+Corrected (public issue 11): `race_start.c` `go_green` requested `GreenFlag` at every race's green, the lights going out of a standing start included, so that the port's spotter said "Green, green" where the game's says nothing; it now asks it with "Green Flag!" only, at the green of a rolling or fast rolling start (the restart's, state 6 in `race_stewards.c`, is unchanged). `race_cameras.c` `load_track_cams` negated `Position`, `ActivationLocation` and the control points but not a set `ListenerPos`, which put the listener at the camera's point mirrored through the track's origin, far from every car; a set `ListenerPos` is now negated as `Position`. As the game: `SoundName`, `SoundParams` and `RainVol` are not read, and the spotter plays in every view.
+
+Not changed: the port's table of track cameras keeps 128 cameras of both kinds together (`TRACK_CAMS`), where the game keeps 128 of each kind; a file with more than 128 cameras in all, of which some are `StaticCam`s after the 128th, loses cameras the game keeps (installed: RallyWorld's Targa_Florio layouts, 208 `TrackingCam`s and 25 `StaticCam`s). In the roadmap.

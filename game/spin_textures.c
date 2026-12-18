@@ -515,7 +515,7 @@ unsigned upload_named(const char *name, int frame, const TexUse *use, int tiled)
     if (g_survey_fn) {
         /* The survey: the first of its file names the window has (the order below), none read. */
         char where[PATH_CAP + 140], asked[96];
-        for (pass = (frame >= 0 && frame < 100) ? 0 : 1; pass < 2; pass++) {
+        for (pass = frame >= 0 ? 0 : 1; pass < 2; pass++) {
             char stem[80], files[2][224];
             int n;
             if (pass == 0) snprintf(stem, sizeof(stem), "%s%02d", base, frame);
@@ -528,7 +528,7 @@ unsigned upload_named(const char *name, int frame, const TexUse *use, int tiled)
                 }
             }
         }
-        snprintf(asked, sizeof(asked), frame >= 0 && frame < 100 ? "%s (image %d)" : "%s", name, frame);
+        snprintf(asked, sizeof(asked), frame >= 0 ? "%s (image %d)" : "%s", name, frame);
         survey_note(SPIN_SURVEY_TEX, asked, 0);
         return 0;
     }
@@ -537,7 +537,7 @@ unsigned upload_named(const char *name, int frame, const TexUse *use, int tiled)
     if ((tex = cached_tex(key)) != 0) {
         return tex;
     }
-    for (pass = (frame >= 0 && frame < 100) ? 0 : 1; pass < 2; pass++) {
+    for (pass = frame >= 0 ? 0 : 1; pass < 2; pass++) {
         char stem[80];
         char files[2][224];
         int n;
@@ -686,7 +686,7 @@ void tex_kind_mesh(const GmtMesh *mesh, int drawn) {
         if (seen) continue;
         if (drawn) {
             RMat r;
-            shader_resolve(&mesh->materials[mt], &r);
+            shader_resolve(&mesh->materials[mt], SHADER_MODEL, &r);
             tex_kind_material(&mesh->materials[mt], r.level);
         } else {
             tex_kind_material(&mesh->materials[mt], mesh->materials[mt].level);
@@ -903,8 +903,8 @@ static unsigned upload_stage(const GmtStage *st, int file) {
         str_copy(ext, sizeof(ext), dot);
         *dot = 0;
     }
-    if (file >= 0 && file < 100) {
-        /* a stage with several images: its files <name>NN (spec_objets_etat 3.1) */
+    if (file >= 0) {
+        /* a stage with several images: its files <name>NN, two digits at least (spec_objets_etat 3.1) */
         char stem[80];
         snprintf(stem, sizeof(stem), "%s%02d", base, file);
         str_copy(base, sizeof(base), stem);
@@ -1016,7 +1016,7 @@ unsigned want_stage(const GmtStage *st, int cube, int file) {
     int i;
     if (!st->texture[0] || strcasecmp(st->texture, "MATH") == 0) return 0;
     stage_key(st->texture, cube, key, sizeof(key), base, sizeof(base), 0, 0);
-    if (!cube && file >= 0 && file < 100) {
+    if (!cube && file >= 0) {
         snprintf(key, sizeof(key), "m:%s%02d#s", base, file);
         str_tolower(key);
     }
@@ -1211,7 +1211,7 @@ int estimate_textures(int first, uint64_t sum[4]) {
         snprintf(key, sizeof(key), "m:%s#%d", base, g_pend[p].frame);
         str_tolower(key);
         if (known_tex(key) || est_seen(key)) continue;
-        for (pass = (g_pend[p].frame >= 0 && g_pend[p].frame < 100) ? 0 : 1; pass < 2 && !found; pass++) {
+        for (pass = g_pend[p].frame >= 0 ? 0 : 1; pass < 2 && !found; pass++) {
             char stem[80], files[2][224];
             int t, m;
             if (pass == 0) snprintf(stem, sizeof(stem), "%s%02d", base, g_pend[p].frame);

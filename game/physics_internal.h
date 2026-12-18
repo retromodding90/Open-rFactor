@@ -322,6 +322,7 @@ typedef struct Wheel {
     double tz[3], tc, wear_acc;
     preal phi;
     preal t_fz, t_d, t_u, gamma, t_mus;
+    preal t_sx; /* player: the longitudinal slip of the last evaluation over max(V, MinSpeed), > 0 braking */
     preal wet;       /* player: the track's wetness under the wheel at the last evaluation (spec_annexes_physique 6.5) */
     /* ~Aquaplaning (the port's): the standing water under the wheel (mm; the player's at the last evaluation, the AI's at
        its last pass), the share of its load left on the ground, the critical speed (m/s, 0 without water over the
@@ -885,6 +886,10 @@ typedef struct Car {
     Damage dmg;
     int def; /* its vehicle definition (g_defs), selected with the state */
     int mb;  /* the player's car built on the multibody model (spec_multicorps; g_mb) */
+    /* The model of this car (physics_multibody.c mb_of): 0 none, 1 the player's (g_mb), 2 and above one of the AI cars'
+       models (g_mb_models). ai_full: an AI car on the player's model (docs/AI_PLAYER_PHYSICS.md), a car
+       of the player's kind that is not the human's: no aid, no force feedback, no message to the driver. */
+    int mb_id, ai_full;
     int pl_car; /* the player's car driven by the AI (phys_player_to_ai): the player's for the damage's rules */
     /* The player's object: the full model's whole-car CG less the object's own CG, car space, at its last switch to the
        AI (phys_player_to_ai): its frame stands that far from the full model's (the way back, phys_player_from_ai). */
@@ -1193,7 +1198,13 @@ typedef struct MbTri {
 } MbTri;
 
 typedef struct MbCar {
-    int on;                        /* built for the player's car */
+    int on;                        /* built for its car */
+    int id;                        /* its car's mb_id (2 and above: an AI car's model; a slot's 2048 uses apart) */
+    int in_call;                   /* inside a call of its car (mb_call): the Car's CG is the body's */
+    /* the Car's own feelers while the model's are in the Car (mb_call) */
+    float keep_pf[FEELER_MAX][3], keep_rmax, keep_d[3];
+    unsigned keep_on;
+    int keep_wing;
     int built_gen;                 /* phys generation it was built for */
     MbSys s;
     int body, tank, axle;
@@ -1352,6 +1363,8 @@ extern float g_heat_mult[2];
 extern HubRule g_hub;
 extern int g_aqua;
 extern int g_slick;
+extern int g_cold_slick;
+extern float g_slick_film;
 extern int g_dry;
 extern float g_ai_wline;
 extern int g_mb_call;
@@ -1477,7 +1490,20 @@ float slip_curve(const Curve *c, float s, float sp);
 preal slip_curve_pl(const Curve *c, preal s, preal sp);
 int slick_ground(const TrackTerrain *ter);
 void slick_wet(const Tyre *ty, float v, float *lat, float *lon);
+/* ~Slicks In The Wet: the road's water under a wheel of wetness w, as a share of the road's texture (0..1): the deeper
+   of the wetness's own water (w) and the rain's sheet flow (g_slick_film; PORTING "Slicks in the wet (port choice)").
+   The rule, written once: the tyres read it here, the AI's tables and weather stops through phys_slick_water. */
+static inline preal slick_water(preal w) {
+    preal film = (preal)g_slick_film;
+    return w > film ? (w < PR(1.0) ? w : PR(1.0)) : film;
+}
 void load_tyres(const char *path);
+/* The AI tyre's grip fraction at a use u (combined slip over peak slip): 1 up to the peak, the peak over the slip past
+   it (spec_ai_physics 2.4). The rule, written once: the AI tyre keeps it, and the controller reads it the same for a car
+   on the player's model (phys_wheel_grip), whose own g means another thing (spec_pneu_joueur 3.9). */
+static inline float ai_grip_fraction(float u) {
+    return u > 1.0f ? 1.0f / u : 1.0f;
+}
 
 /* physics_assembly.c: building a car from its definition and its setup. */
 extern const char *const k_corner_sec[4];
@@ -1508,6 +1534,8 @@ void feel_note(const SpinFeelShape *s, const FeelInfo *fi, unsigned flags);
 extern char g_track_name[96];
 
 /* physics_tyres.c: the player's tyre. */
+double tyre_cold_share(const Tyre *ty, double game, double below);
+float tyre_ai_cold(const Tyre *ty);
 void tyre_mount(Car *c, int mask);
 void tyre_consts(Car *c, int i);
 preal tyre_rate_at(const Car *c, int i, preal p);
@@ -1713,7 +1741,7 @@ void mb_sync_out(Car *c);
 void mb_wheel_speeds(const Car *c, int i, preal *vf, preal *v3);
 void mb_wheels(const Car *c, float steer[4], float offset[4][3]);
 void mb_body_cg(Car *c);
-void mb_body_cg_of(float cg[3]);
+void mb_body_cg_of(const Car *c, float cg[3]);
 preal mb_body_mass_of(const Car *c);
 void mb_whole_cg(const Car *c, float l[3]);
 preal mb_whole_cg_z(const Car *c);
@@ -1728,19 +1756,39 @@ void tab_reset(void); /* the A/B of the tyres on two threads (phys_set_tyre_lane
 void wheel40(const Car *c, int i, float hub[3]);
 void mb_step(Car *c, const PhysInput *in, const PhysInput *req, preal h0, preal throttle, preal brake, int direct);
 extern MbCar g_mb;
+/* The models of the AI cars on the player's model (physics_ai_full.c makes and frees them): by mb_id less 2. */
+extern MbCar **g_mb_models;
+extern int g_mb_made, g_mb_freed; /* the journal's line: as many freed as made at a session's end */
+extern int g_mb_room;              /* the slots of g_mb_models */
+extern unsigned short *g_mb_gen;   /* each slot's generation (the id's high bits) */
+MbCar *mb_of(const Car *c);
+int mb_on(const Car *c);
+/* physics_ai_full.c: the AI cars on the player's model (docs/AI_PLAYER_PHYSICS.md). */
+int full_passes(float dt);
+void ai_full_prepare(Car *c, float u, float nu);
+void full_step_pedals(const Car *c, PhysInput *in);
+void full_move(Car *c, const PhysInput *in, float dt, float v0[3]);
+void full_call_end(Car *c, float dt, const float v0[3]);
+void ai_torque_now(Car *c, float omega);
+void full_keep(void);
+void full_restore(void);
+extern float g_full_v0[3];
+extern PhysStepHook g_step_hook;
+/* The force feedback's and the pad's detail of a step: the human's car only (an AI car's model would feed them). */
+#define FFB_CAR(c) (FFB_DETAIL && (c)->mb_id == 1)
 void mbr3(const mbreal a[3], float o[3]);
 void mb_repose(Car *c);
 void aqua_eval(const Car *c, int i, float y, float v, Aqua *o);
 float aqua_ai_wet(const Tyre *ty, float w);
 float ai_wet_ratio(const Tyre *ty, float from, float to);
-float slick_ai_ratio(const Tyre *ty, float w, float v);
+float slick_ai_ratio(const Tyre *ty, float w, float x, float v);
 preal ground_grip(const TrackTerrain *ter, preal w);
 preal wet_lookup(const float *lat, preal d);
 void wheel_wetness(Car *c);
 void tyre_lanes_begin(void);
 void tyre_lanes_again(void);
 void tyre_lanes_end(void);
-int kin_carrier(int carrier, const int *wheels, const double *dy, int nw, double len_out[4], double axis_out[4][3], double q_out[6]);
+int kin_carrier(const Car *c, int carrier, const int *wheels, const double *dy, int nw, double len_out[4], double axis_out[4][3], double q_out[6]);
 int driven_grip_at_least(const Car *c, float thresh);
 
 /* physics_damage.c: the damage of a car. */

@@ -389,21 +389,24 @@ static int same_reaction(const PartReaction *a, const PartReaction *b) {
     return memcmp(&x, &y, sizeof(x)) == 0;
 }
 
-int particles_add(const PartReaction *rx) {
+/* A new reaction at the list's end (-1: the list is full). */
+static int append_reaction(const PartReaction *rx) {
     Pool *pl;
-    PartReaction r;
-    int i;
-    if (!rx) return -1;
-    r = *rx;
-    /* Compare without the padding's luck: the struct is zeroed by particles_parse before it is filled. */
-    for (i = 0; i < g_rx_n; i++) {
-        if (same_reaction(&g_rx[i].rx, &r)) return i;
-    }
     if (g_rx_n >= RX_MAX) return -1;
     pl = &g_rx[g_rx_n];
     memset(pl, 0, sizeof(*pl));
-    pl->rx = r;
+    pl->rx = *rx;
     return g_rx_n++;
+}
+
+int particles_add(const PartReaction *rx) {
+    int i;
+    if (!rx) return -1;
+    /* Compare without the padding's luck: the struct is zeroed by particles_parse before it is filled. */
+    for (i = 0; i < g_rx_n; i++) {
+        if (same_reaction(&g_rx[i].rx, rx)) return i;
+    }
+    return append_reaction(rx);
 }
 
 static int g_declare_own;
@@ -412,6 +415,19 @@ void particles_declare_own(const char *text) {
     g_declare_own = 1;
     particles_declare(text, -1);
     g_declare_own = 0;
+}
+
+int particles_add_own(const PartReaction *rx) {
+    int i, id;
+    if (!rx) return -1;
+    /* The same reaction declared twice by the track is one; a reaction of the game's is never taken over (its draws
+       stay the game's). */
+    for (i = 0; i < g_rx_n; i++) {
+        if (g_rx[i].own && same_reaction(&g_rx[i].rx, rx)) return i;
+    }
+    id = append_reaction(rx);
+    if (id >= 0) g_rx[id].own = 1;
+    return id;
 }
 
 void particles_declare(const char *text, int block) {
@@ -962,7 +978,8 @@ void particles_smoke(int id, double t, const float p[3], const float v[3], float
     memcpy(q->p, p, sizeof(q->p));
     memcpy(q->v, v, sizeof(q->v));
     q->tag = tag;
-    q->a0 = (190.0f + 64.0f * particles_u()) * intensity;
+    /* (a reaction the port added draws from its own sequence: a track's placed effect, track_fx.h) */
+    q->a0 = (190.0f + 64.0f * (pl->own ? own_u() : particles_u())) * intensity;
     if (track_height(p[0], p[2], p[1] + 0.25f, &gy, nr)) {
         if (nr[1] < 0)
             for (k = 0; k < 3; k++) nr[k] = -nr[k];

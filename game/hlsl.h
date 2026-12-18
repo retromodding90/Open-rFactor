@@ -30,6 +30,7 @@ typedef struct ShDef {
        (applied when the level is set); 0 without the line. */
     uint8_t saddr[8];
     int vs_omni;            /* the vertex shader's constants have OmniLight: the engine writes the omni registers */
+    int index;              /* its place in shaders.c's table of blocks (a mod's program, its ModProg) */
 } ShDef;
 
 /* shaders.c */

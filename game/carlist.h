@@ -36,3 +36,7 @@ typedef struct CarList {
 /* The list read from the game's catalogue and series (apps.c): 1 done. */
 int carlist_build(CarList *l);
 void carlist_free(CarList *l);
+/* Each vehicle of the catalogue whose model is the GEN (full path), with the VehiclesDir (full path) its files are
+   looked for under, as the list finds it: each() gives 0 to stop there. 1 when no vehicle stopped it, 0 without a
+   catalogue too. */
+int carlist_gen_vehicles(const char *gen, int (*each)(const char *veh, const char *vdir, void *ctx), void *ctx);

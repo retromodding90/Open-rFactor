@@ -100,11 +100,19 @@ int utf8_put(unsigned cp, char *out) {
 }
 
 ThemeFont *themefont_load(const char *path) {
-    ThemeFont *f;
     uint8_t *data = 0;
     size_t size = 0;
+    if (!read_file(path, &data, &size)) {
+        free(data);
+        return 0;
+    }
+    return themefont_load_data(data, size);
+}
+
+ThemeFont *themefont_load_data(uint8_t *data, size_t size) {
+    ThemeFont *f;
     int offset;
-    if (!read_file(path, &data, &size) || size < 12) {
+    if (!data || size < 12) {
         free(data);
         return 0;
     }

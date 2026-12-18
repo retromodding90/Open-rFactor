@@ -49,6 +49,8 @@
 #include "stepin.h"
 #include "studio.h"
 #include "track.h"
+#include "track_fx.h"
+#include "track_motion.h"
 #include "vec3.h"
 #include "vfx.h"
 #include "water.h"
@@ -676,6 +678,34 @@ static void fx_remote_pass(float dt, double t) {
     }
 }
 
+/* The cars the track's grass leans away from (~Grass Pushed By Cars, track_motion.h), each frame when a material asks
+   for them: the nearest to the eye, GFX_MOTION_CARS at most. */
+static void fx_motion_cars(void) {
+    float pos[GFX_MOTION_CARS][3], d2[GFX_MOTION_CARS], p[3], rot[9];
+    int n = 0, i, k, ai_n = ai_count();
+    if (!motion_wants_cars() || !g_view_valid) return;
+    for (i = -1; i < ai_n; i++) {
+        float d;
+        if (i < 0 && !(g_driving || rp_on())) continue;
+        if (i >= 0 && (!ai_present(i) || car_ai_parked(i))) continue;
+        if (i < 0) player_shown(p, rot);
+        else car_ai_pose(i, p, rot);
+        d = (p[0] - g_view_eye[0]) * (p[0] - g_view_eye[0]) + (p[2] - g_view_eye[2]) * (p[2] - g_view_eye[2]);
+        /* kept in order of distance: the farthest out when all are taken */
+        for (k = n < GFX_MOTION_CARS ? n++ : GFX_MOTION_CARS; k > 0 && d2[k - 1] > d; k--) {
+            if (k < GFX_MOTION_CARS) {
+                d2[k] = d2[k - 1];
+                memcpy(pos[k], pos[k - 1], sizeof(pos[k]));
+            }
+        }
+        if (k < GFX_MOTION_CARS) {
+            d2[k] = d;
+            memcpy(pos[k], p, sizeof(pos[k]));
+        }
+    }
+    motion_cars((const float(*)[3])pos, n);
+}
+
 /* Every frame (spec_effets 8.1): each car on the track lays its skids (the player while driving or replayed, the AI
    cars present and out of their garage); then the effects are aged and their vertices written once for both views. */
 void fx_frame(float dt, double t) {
@@ -699,6 +729,9 @@ void fx_frame(float dt, double t) {
         vfx_skids(1 + i, contact, half, t);
     }
     fx_flow_cars();
+    fx_motion_cars();
+    /* the track's placed effects (~Track Effects, track_fx.h), before the effects are aged */
+    if (g_view_valid) trackfx_frame(dt, t, g_view_eye);
     if (g_view_valid) {
         /* The view's axes (those of its view matrix): forward, right = up x forward, up = forward x right. */
         float f[3], r[3], u[3], l;

@@ -16,6 +16,7 @@
 #include "rfm.h"
 #include "sky.h"
 #include "splash.h"
+#include "track_motion.h"
 
 
 #include <ctype.h>
@@ -51,9 +52,9 @@ void shaders_log(const char *text) {
 
 /* Every block the GFX files define, in the order the game reads them: the game keeps them in a list without a bound
    (the engine's shader list); a big mod's ShadersDir holds more than the core MAS's 120 (rFactor Shift Street Ultimate
-   Renewed: 468 in 18 GFX). The table grows only while the files are read (shaders_init): the pointers handed out
-   afterwards stay valid. */
-static ShDef *g_defs;
+   Renewed: 468 in 18 GFX). Each block is allocated on its own, so that the pointers handed out stay valid when the table
+   grows: at the start (shaders_init) and when a track's own GFX files are read (shaders_track_gfx). */
+static ShDef **g_defs;
 static int g_def_count, g_def_cap;
 static int g_level = 3;     /* the level kept: 1 DX7, 2 DX8, 3 DX9 (from Config.ini's ShaderLevel, display.h) */
 /* Test word "coreasmod" (autotest.txt): the core blocks drawn by their own shaders through the mods' path (hlsl.c,
@@ -84,9 +85,26 @@ static int g_core_open;
 const ShDef *shader_def(const char *name) {
     int i;
     for (i = 0; i < g_def_count; i++) {
-        if (strcasecmp(g_defs[i].name, name) == 0) return &g_defs[i];
+        if (strcasecmp(g_defs[i]->name, name) == 0) return g_defs[i];
     }
     return 0;
+}
+
+/* A new block at the table's end, zeroed but for its place; 0 without the memory. */
+static ShDef *def_add(void) {
+    ShDef *d;
+    if (g_def_count >= g_def_cap) {
+        int cap = g_def_cap ? g_def_cap * 2 : 256;
+        ShDef **grown = realloc(g_defs, (size_t)cap * sizeof(*grown));
+        if (!grown) return 0;
+        g_defs = grown;
+        g_def_cap = cap;
+    }
+    d = calloc(1, sizeof(*d));
+    if (!d) return 0;
+    d->index = g_def_count;
+    g_defs[g_def_count++] = d;
+    return d;
 }
 
 /* Internal shaders of the exe (spec 1.4): known without a GFX block. */
@@ -106,15 +124,22 @@ static int created(const ShDef *d) {
     return d && d->level >= 0 && d->level <= g_level - 1;
 }
 
+/* The port's own shader names (its track animations, PORTING "Track animations of the port"), known with their
+   choice: L2TerrainT0T1T2T3 (~Terrain Detail Blend), a DX9 name, created as the game creates its DX9 blocks
+   (ShaderLevel 3). Unknown otherwise, as to the game: the material falls to its lower level. */
+static int port_name(const char *name) {
+    return g_level >= 3 && port_on(PORT_TERRAIN_DETAIL_BLEND) && strcasecmp(name, "L2TerrainT0T1T2T3") == 0;
+}
+
 static int known(const char *name) {
-    return name[0] && (internal_name(name) || created(shader_def(name)));
+    return name[0] && (internal_name(name) || port_name(name) || created(shader_def(name)));
 }
 
 const ShDef *shader_entry_owner(const char *entry, int pixel) {
     int i;
     if (!entry || !entry[0]) return 0;
     for (i = 0; i < g_def_count; i++) {
-        const ShDef *d = &g_defs[i];
+        const ShDef *d = g_defs[i];
         if (created(d) && strcmp(pixel ? d->ps_entry : d->vs_entry, entry) == 0 && (pixel ? d->ps_file[0] : d->vs_file[0])) return d;
     }
     return 0;
@@ -156,15 +181,8 @@ static void gfx_parse(const char *text, int core) {
             stage = 0;
             pass = -1;
             if (!shader_def(v)) {
-                if (g_def_count >= g_def_cap) {
-                    int cap = g_def_cap ? g_def_cap * 2 : 256;
-                    ShDef *grown = realloc(g_defs, (size_t)cap * sizeof(ShDef));
-                    if (!grown) continue;
-                    g_defs = grown;
-                    g_def_cap = cap;
-                }
-                cur = &g_defs[g_def_count++];
-                memset(cur, 0, sizeof(*cur));
+                cur = def_add();
+                if (!cur) continue;
                 str_copy(cur->name, sizeof(cur->name), v);
                 cur->core = core;
                 cur->level = -1;
@@ -285,6 +303,25 @@ static void gfx_parse(const char *text, int core) {
     }
 }
 
+/* One GFX file's bytes parsed (gfx_parse), then let go of. */
+static void gfx_parse_data(uint8_t *data, size_t size, int core) {
+    char *text = xmalloc(size + 1);
+    memcpy(text, data, size);
+    text[size] = 0;
+    gfx_parse(text, core);
+    free(text);
+    free(data);
+}
+
+/* The blocks from `first` on given an empty list of Defines where their stage has no Define line. */
+static void defs_complete(int first) {
+    int i;
+    for (i = first; i < g_def_count; i++) {
+        if (!g_defs[i]->vs_defs) g_defs[i]->vs_defs = xstrdup("");
+        if (!g_defs[i]->ps_defs) g_defs[i]->ps_defs = xstrdup("");
+    }
+}
+
 /* A file the shaders read (a GFX, a block's File=), found as the game's file opener finds it (spec_shaders_restes 2,
    point 11): the name as written, sub-folders and either separator included (an SRPL block's
    "SRPL_ShaderPack/L25/SRPL_L25_TERRAIN01.VSH"), below the game's folder, then below the search path the shader load
@@ -298,7 +335,7 @@ int shaders_read_file(const char *name, uint8_t **out, size_t *size) {
 }
 
 static void prog_reset(void);
-static void mod_programs(void);
+static void mod_programs(int first);
 
 void shaders_init(const char *root) {
     char rel[128], path[PATH_CAP];
@@ -330,14 +367,7 @@ void shaders_init(const char *root) {
             size_t size = 0;
             if (!str_ends_ci(e, ".gfx")) continue;
             /* The file the folder lists, opened by its name as every shader file. */
-            if (shaders_read_file(e, &data, &size)) {
-                char *text = xmalloc(size + 1);
-                memcpy(text, data, size);
-                text[size] = 0;
-                gfx_parse(text, 0);
-                free(text);
-                free(data);
-            }
+            if (shaders_read_file(e, &data, &size)) gfx_parse_data(data, size, 0);
         }
     }
     if (g_shaders_dir[0] && find_ci(g_shaders_dir, "coreshaders.mas", path, sizeof(path)) && mas_index_open(&g_core, path)) {
@@ -348,30 +378,19 @@ void shaders_init(const char *root) {
             if (!str_ends_ci(g_core.entries[i].name, ".gfx")) continue;
             /* A member's name, opened as every shader file: a loose file of that name below the game's folder or
                ShadersDir comes first. */
-            if (shaders_read_file(g_core.entries[i].name, &data, &size)) {
-                char *text = xmalloc(size + 1);
-                memcpy(text, data, size);
-                text[size] = 0;
-                gfx_parse(text, 1);
-                free(text);
-                free(data);
-            }
+            if (shaders_read_file(g_core.entries[i].name, &data, &size)) gfx_parse_data(data, size, 1);
         }
     }
     free(names);
-    for (i = 0; i < g_def_count; i++) {
-        /* A stage without Define lines: an empty list. */
-        if (!g_defs[i].vs_defs) g_defs[i].vs_defs = xstrdup("");
-        if (!g_defs[i].ps_defs) g_defs[i].ps_defs = xstrdup("");
-    }
+    defs_complete(0);
     prog_reset();
-    mod_programs();
+    mod_programs(0);
     /* coreshaders.mas stays indexed; its file is opened again by a later read. */
     if (g_core_open) mas_index_close(&g_core);
     {
         char line[160];
         int mods = 0;
-        for (i = 0; i < g_def_count; i++) mods += !g_defs[i].core;
+        for (i = 0; i < g_def_count; i++) mods += !g_defs[i]->core;
         snprintf(line, sizeof(line), "shaders: ShaderLevel %d, %d shaders (%d from mod GFX), dir %s", g_level, g_def_count, mods,
                  g_shaders_dir[0] ? g_shaders_dir : "(none)");
         shaders_log(line);
@@ -380,6 +399,33 @@ void shaders_init(const char *root) {
         gfx_prog_limits(line, sizeof(line));
         shaders_log(line);
     }
+}
+
+/* The GFX files beside a track's SCN (port choice ~Track Folder Shaders, port.h): their blocks read after ShadersDir's
+   and the core's, a name already known keeping its block (the first block of a name wins, as above), and their mod
+   shaders compiled now, at the track's load; they stay until the series' shaders are let go of
+   (shaders_series_reset). Without such a file nothing changes. */
+void shaders_track_gfx(const char *scn_dir) {
+    char *names = 0, path[PATH_CAP];
+    int i, n, first = g_def_count;
+    const char *e;
+    if (!g_inited || !scn_dir || !scn_dir[0] || !port_on(PORT_TRACK_FOLDER_SHADERS)) return;
+    n = dir_list(scn_dir, &names);
+    for (i = 0, e = names; i < n; i++, e += strlen(e) + 1) {
+        uint8_t *data = 0;
+        size_t size = 0;
+        int before = g_def_count;
+        char line[PATH_CAP + 96];
+        if (!str_ends_ci(e, ".gfx") || !resolve_from(scn_dir, e, path, sizeof(path)) || !read_file(path, &data, &size))
+            continue;
+        gfx_parse_data(data, size, 0);
+        snprintf(line, sizeof(line), "shaders: %s beside the track's scene: %d shaders added", e, g_def_count - before);
+        shaders_log(line);
+    }
+    free(names);
+    if (g_def_count == first) return;
+    defs_complete(first);
+    mod_programs(first);
 }
 
 /* ---- the level a material is drawn with (spec 1.3) ---- */
@@ -793,6 +839,8 @@ static void feat_from_name(const char *shader, int level, ShFeat *f) {
     }
     if (has(body, "lerpt1vertexalpha")) {
         set_combo(f, level == 0 ? "w" : "v");
+    } else if (port_name(shader)) {
+        set_combo(f, "x");
     } else {
         combo_of_name(strstr(body, "t0"), c, sizeof(c));
         set_combo(f, c);
@@ -950,6 +998,11 @@ static void combo_expr(Body *b, const GfxProgDesc *k, const char *c0) {
         else if (*c == 'a') body(b, "(t0 + t1 * vCol.a)");
         else if (*c == 'u') body(b, "(t0 * (t1 * vCol.a))");
         else if (*c == 'm') body(b, "float4(t0.rgb * lerp(t1.rgb, float3(1.0, 1.0, 1.0), fAmb.a), t0.a)");
+        /* the port's terrain (L2TerrainT0T1T2T3): the base map's colour times twice the detail its alpha picks, t1 at
+           0, t2 at 0.5, t3 at 1, blended between them; opaque */
+        else if (*c == 'x')
+            body(b, "float4(t0.rgb * lerp(lerp(t1.rgb, t2.rgb, saturate(t0.a * 2.0)), t3.rgb, "
+                    "saturate(t0.a * 2.0 - 1.0)) * 2.0, 1.0)");
         else if (*c == '+' || *c == '*') body(b, " %c ", *c);
         else body(b, "%c", *c);
     }
@@ -1208,8 +1261,10 @@ typedef GfxProgDesc ProgKey;
 typedef struct Prog {
     ProgKey key;
     GfxProg *gp;           /* the backend's program */
+    int holder;            /* the first entry that draws with that program (shader_program_of) */
     int ok;
     unsigned serial;       /* frame whose uniforms it holds */
+    float push;            /* the depth push its frame's projection was given with (shader_depth_push) */
     int unit[RS_COUNT];    /* texture unit of each sampler: its rank among the declared ones */
     HlslShader *mod;       /* a mod's shader: its constants, filled by register */
 } Prog;
@@ -1250,14 +1305,15 @@ typedef struct ModProg {
     uint8_t tried, why;
 } ModProg;
 static ModProg *g_mod;
+static int g_mod_count; /* the blocks g_mod has room for */
 
 static GfxProg *mod_program(int def) {
     ModProg *mp;
-    if (def < 0 || def >= g_def_count || !g_mod) return 0;
+    if (def < 0 || def >= g_mod_count) return 0;
     mp = &g_mod[def];
     if (!mp->tried) {
         mp->tried = 1;
-        mp->shader = hlsl_read(&g_defs[def]);
+        mp->shader = hlsl_read(g_defs[def]);
         mp->why = (uint8_t)(mp->shader ? 9 : 2 + hlsl_read_why());
         mp->prog = mp->shader ? gfx_prog_make_mod(mp->shader) : 0;
         if (mp->prog) mp->why = 1;
@@ -1270,17 +1326,25 @@ static GfxProg *mod_program(int def) {
 }
 
 /* Every mod shader is compiled when the shaders are read (its result in shaders.txt), so that no compile happens in
-   a session and a refused one downgrades from the first material that names it. */
-static void mod_programs(void) {
+   a session and a refused one downgrades from the first material that names it: the blocks from `first` on (the
+   start's, or those a track's own GFX files added). */
+static void mod_programs(int first) {
     int i;
-    free(g_mod);
-    g_mod = g_def_count > 0 ? calloc((size_t)g_def_count, sizeof(ModProg)) : 0;
-    for (i = 0; i < g_def_count; i++) {
-        if (!g_defs[i].core && created(&g_defs[i]) && (g_defs[i].vs_hlsl || g_defs[i].vs_asm) && (g_defs[i].ps_hlsl || g_defs[i].ps_asm)) {
+    if (g_def_count > g_mod_count) {
+        ModProg *grown = realloc(g_mod, (size_t)g_def_count * sizeof(ModProg));
+        if (grown) {
+            memset(grown + g_mod_count, 0, (size_t)(g_def_count - g_mod_count) * sizeof(ModProg));
+            g_mod = grown;
+            g_mod_count = g_def_count;
+        }
+    }
+    for (i = first; i < g_def_count; i++) {
+        const ShDef *d = g_defs[i];
+        if (!d->core && created(d) && (d->vs_hlsl || d->vs_asm) && (d->ps_hlsl || d->ps_asm)) {
             char line[160];
             GfxProg *m = mod_program(i);
-            snprintf(line, sizeof(line), "shaders: mod %s (%s / %s, ShaderDowngrade %s): %s", g_defs[i].name, g_defs[i].vs_file,
-                     g_defs[i].ps_file, g_defs[i].down[0] ? g_defs[i].down : "-", m ? "compiled" : "refused, the game's downgrade applies");
+            snprintf(line, sizeof(line), "shaders: mod %s (%s / %s, ShaderDowngrade %s): %s", d->name, d->vs_file, d->ps_file,
+                     d->down[0] ? d->down : "-", m ? "compiled" : "refused, the game's downgrade applies");
             shaders_log(line);
         }
     }
@@ -1325,6 +1389,8 @@ static int program_for(const ProgKey *key, const char *what) {
         p->ok = p->gp != 0;
         shader_prog_units(key, p->unit);
     }
+    for (p->holder = 0; p->holder < g_prog_count && g_progs[p->holder].gp != p->gp; p->holder++) {
+    }
     us = thread_now_us() - t0;
     g_compile_us += us;
     gfx_prog_use(0);
@@ -1365,7 +1431,7 @@ static int shader_needs_t1(const GfxProgFeat *f) {
 
 /* The diffuse map n (1..3) is read by the formula. */
 static int shader_reads_t(const GfxProgFeat *f, int n) {
-    if (f->lerp2) return 1;
+    if (f->lerp2 || strchr(f->combo, 'x')) return 1; /* the port's terrain blends its three details */
     if (n == 1 && shader_needs_t1(f)) return 1;
     return strchr(f->combo, '0' + n) != 0;
 }
@@ -1501,6 +1567,7 @@ static void resolve_states(const GmtMaterial *m, RMat *r) {
     r->night = strstr(up, "NIGHT_") != 0;
     r->prog_omni = -1;
     r->prog_skin = -1;
+    r->motion_id = -1;
 }
 
 /* Alpha test: a chroma stage in the level, reference of the level's first stage, ">=" (spec 6.2). */
@@ -1529,7 +1596,7 @@ static void key_family(const GmtMaterial *m, int level, const char *name, const 
     memset(key, 0, sizeof(*key));
     key->mod = -1;
     if (def && created(def) && (!def->core || core_as_mod(def->name)) && (def->vs_hlsl || def->vs_asm) && (def->ps_hlsl || def->ps_asm))
-        key->mod = (int16_t)(def - g_defs);
+        key->mod = (int16_t)def->index;
     features_of(name, lv, &key->f);
     if (key->f.light == 1 && key->f.vspec && key->f.spec != 2 && !fixed_specular(m, level)) key->f.vspec = 0;
 }
@@ -1609,6 +1676,34 @@ static void key_vertex(const RMat *r, ProgKey *key) {
     }
 }
 
+/* A track's material that moves (track_motion.h): its program's motion and one more uv pair, its motion pair; not a
+   mod's program, nor a layout of four pairs already (it then stays still). */
+static void key_motion(const GmtMaterial *m, RMat *r, ProgKey *key) {
+    int id = -1, kind = motion_of(m->name, &id);
+    r->motion = 0;
+    r->motion_id = -1;
+    if (kind == MOTION_NONE || key->mod >= 0 || key->uv_sets >= 4) return;
+    key->f.motion = (uint8_t)kind;
+    key->uv_sets++;
+    r->motion = (uint8_t)kind;
+    r->motion_id = (int16_t)id;
+}
+
+/* A track's lightmaps (the port's choice PORT_SHADOW_LIGHTMAPS, GfxProgFeat.lightmaps): the maps the combination
+   multiplies in (their digit next to a '*') read at another uv pair than the base map. */
+static uint8_t lightmap_bits(const ProgKey *key) {
+    const char *c = key->f.combo;
+    unsigned bits = 0;
+    int i;
+    if (!port_on(PORT_SHADOW_LIGHTMAPS) || key->f.lerp2) return 0;
+    for (i = 0; c[i]; i++) {
+        int t = c[i] - '0';
+        if (t < RS_T1 || t > RS_T3 || key->uv[t] < 0 || key->uv[t] == key->uv[RS_T0]) continue;
+        if ((i > 0 && c[i - 1] == '*') || c[i + 1] == '*') bits |= 1u << t;
+    }
+    return (uint8_t)bits;
+}
+
 /* The block's SamplerState, copied by the game into the level's stages when the block has a pixel shader (levels 1 and
    2): the Clamp and Mirror ones (a mod's program reads them, shader_bind_lit). */
 static void resolve_samplers(const ShDef *def, RMat *r) {
@@ -1660,7 +1755,7 @@ static void resolve_stage_bias(const GmtMaterial *m, RMat *r) {
 
 static void material_prepare(const RMat *r);
 
-void shader_resolve(const GmtMaterial *m, RMat *r) {
+void shader_resolve(const GmtMaterial *m, int on, RMat *r) {
     int level = m->level, chain;
     const char *name;
     ProgKey key;
@@ -1684,6 +1779,8 @@ void shader_resolve(const GmtMaterial *m, RMat *r) {
         key_maps(r, &key);
         key_map_cap(&key);
         key_vertex(r, &key);
+        if (on == SHADER_TRACK) key.f.lightmaps = lightmap_bits(&key);
+        if (on == SHADER_TRACK) key_motion(m, r, &key);
         snprintf(what, sizeof(what), "%s (%s)", name, m->name);
         r->prog = program_for(&key, what);
         r->uv_sets = key.uv_sets;
@@ -1699,6 +1796,8 @@ void shader_resolve(const GmtMaterial *m, RMat *r) {
         stages_of(m, r->level, 0, 0, r);
         r->uv_sets = (uint8_t)(stage_uv(r, RS_T0) + 1);
         r->tangents = 0;
+        r->motion = 0;
+        r->motion_id = -1;
     }
     r->base_uv = (uint8_t)stage_uv(r, RS_T0);
     if (r->base_uv >= r->uv_sets) r->base_uv = 0;
@@ -1729,7 +1828,7 @@ static const char *survey_why(int level, const char *name, int *mask) {
         return "File=asm / File=hlsl";
     }
     if (!d->core || core_as_mod(d->name)) {
-        switch (g_mod ? g_mod[d - g_defs].why : 0) {
+        switch (d->index < g_mod_count ? g_mod[d->index].why : 0) {
         case 1:
             *mask |= SV_PROG_FAILED;
             return "mod, compiled, its program not made";
@@ -1796,32 +1895,6 @@ const char *shader_drawn_name(const GmtMaterial *m, const RMat *r) {
     return drawn_name(m, r->level);
 }
 
-/* ---- vertices ---- */
-
-/* Vertex layouts. On the Vita a program reads the packed one: position (12 bytes), normal as three signed bytes and a
-   pad (4), colour (4), the uv pairs as floats (the ground's run to ~900), tangent and binormal as signed bytes (4
-   each). The basic program (no program of its own), and every program where the port's choice PORT_PACKED_VERTICES
-   is off (the PC: the game's floats), read floats: position, normal (12), colour, uv pairs, tangent and binormal (12
-   each). The choice is read once. */
-static int g_pack = -1;
-
-static int packed(const RMat *r) {
-    if (g_pack < 0) g_pack = port_value(PORT_PACKED_VERTICES) >= 0.5f;
-    return r->prog >= 0 && g_pack;
-}
-
-static int uv_at(const RMat *r) {
-    return packed(r) ? 20 : 28;
-}
-
-int rvert_stride(const RMat *r) {
-    return uv_at(r) + 8 * r->uv_sets + (r->tangents ? (packed(r) ? 8 : 24) : 0);
-}
-
-int rvert_base_uv(const RMat *r) {
-    return uv_at(r) + 8 * (r->base_uv < r->uv_sets ? r->base_uv : 0);
-}
-
 int shader_bound(void) {
     return g_bound >= 0;
 }
@@ -1833,80 +1906,8 @@ int shader_caster_cut(const RMat *r, int *uv) {
     p = &g_progs[r->prog];
     s = p->key.uv[RS_T0];
     if (p->mod || p->key.mod >= 0 || s < 0 || s >= 4 || s >= r->uv_sets) return 0;
-    *uv = uv_at(r) + 8 * s;
+    *uv = rvert_uv0_at(r) + 8 * s;
     return 1;
-}
-
-int rvert_color_at(const RMat *r) {
-    return packed(r) ? 16 : 24;
-}
-
-int rvert_uv0_at(const RMat *r) {
-    return uv_at(r);
-}
-
-static int8_t snorm8(float v) {
-    float x = v * 127.0f;
-    if (x > 127.0f) x = 127.0f;
-    if (x < -127.0f) x = -127.0f;
-    return (int8_t)(x < 0 ? x - 0.5f : x + 0.5f);
-}
-
-static void pack3(uint8_t *dst, float x, float y, float z) {
-    int8_t v[4];
-    float l = sqrtf(x * x + y * y + z * z);
-    if (l > 1e-8f) {
-        x /= l;
-        y /= l;
-        z /= l;
-    }
-    v[0] = snorm8(x);
-    v[1] = snorm8(y);
-    v[2] = snorm8(z);
-    v[3] = 0;
-    memcpy(dst, v, 4);
-}
-
-void rvert_write(const GmtPrim *p, const RMat *r, const float *off, uint8_t *dst) {
-    int stride = rvert_stride(r), v, k, pk = packed(r), at = uv_at(r);
-    for (v = 0; v < p->vcount; v++, dst += stride) {
-        const float *s = p->verts + (size_t)v * 8;
-        float *f = (float *)dst;
-        uint32_t c = p->colors ? p->colors[(size_t)v * 2] : 0xFFFFFFFFu;
-        f[0] = s[0] - (off ? off[0] : 0);
-        f[1] = s[1] - (off ? off[1] : 0);
-        f[2] = s[2] - (off ? off[2] : 0);
-        if (pk) {
-            pack3(dst + 12, s[3], s[4], s[5]);
-            memcpy(dst + 16, &c, 4);
-        } else {
-            f[3] = s[3];
-            f[4] = s[4];
-            f[5] = s[5];
-            memcpy(dst + 24, &c, 4);
-        }
-        f = (float *)(dst + at);
-        for (k = 0; k < r->uv_sets; k++) {
-            if (p->uv4) {
-                f[k * 2] = p->uv4[(size_t)v * 8 + (size_t)k * 2];
-                f[k * 2 + 1] = p->uv4[(size_t)v * 8 + (size_t)k * 2 + 1];
-            } else {
-                f[k * 2] = s[6];
-                f[k * 2 + 1] = s[7];
-            }
-        }
-        if (r->tangents) {
-            uint8_t *t = dst + at + 8 * r->uv_sets;
-            const float *b = p->bump ? p->bump + (size_t)v * 6 : 0;
-            if (pk) {
-                pack3(t, b ? b[0] : 1, b ? b[1] : 0, b ? b[2] : 0);
-                pack3(t + 4, b ? b[3] : 0, b ? b[4] : 1, b ? b[5] : 0);
-            } else {
-                static const float k_tb[6] = {1, 0, 0, 0, 1, 0};
-                memcpy(t, b ? b : k_tb, 6 * sizeof(float));
-            }
-        }
-    }
 }
 
 /* ---- drawing ---- */
@@ -2184,6 +2185,29 @@ void shader_road_draw(int on) {
     g_road_draw = on != 0;
 }
 
+/* ~Depth Push (PORTING "Large scenes"): the track's material bound next has its depth taken (1 + k) times farther. */
+static float g_depth_push;
+
+void shader_depth_push(float k) {
+    g_depth_push = k > 0.0f && port_on(PORT_DEPTH_PUSH) ? k : 0.0f;
+}
+
+/* The view's frame for a program, pushed: a perspective view's depth is A + B / d (B: the projection's [3][2]);
+   B / (1 + k) gives a point the depth of one (1 + k) times farther, its place, light and fog kept. Parallel: none. */
+static void prog_frame(Prog *p) {
+    GfxFrameParams fp;
+    if (p->serial == g_serial && p->push == g_depth_push) return;
+    p->serial = g_serial;
+    p->push = g_depth_push;
+    fp = g_fp;
+    if (g_depth_push > 0.0f && fp.proj[11] != 0.0f) fp.proj[14] /= 1.0f + g_depth_push;
+    gfx_prog_frame(p->gp, &fp);
+}
+
+int shader_program_of(int prog) {
+    return prog >= 0 && prog < g_prog_count && g_progs[prog].ok ? g_progs[prog].holder : -1;
+}
+
 int shader_bind_lit(const RMat *r, const unsigned tex[RS_COUNT], const float tint[4], int bright, int omni, const OmniList *list) {
     Prog *p;
     int t, j, n = 0, units[16], prog = g_bind_skin ? r->prog_skin : r->prog, lit = !g_bind_skin && shader_omni_used(r, omni, list ? list->n : 0);
@@ -2218,11 +2242,9 @@ int shader_bind_lit(const RMat *r, const unsigned tex[RS_COUNT], const float tin
         hlsl_omni(p->gp, p->mod->def, omni, list && list->n > 0 ? list : 0);
     } else {
         GfxMatParams m;
+        float mo[GFX_MOTION_ROWS][4]; /* a moving material's rows (m.mo), written only for it */
         memset(&m, 0, sizeof(m));
-        if (p->serial != g_serial) {
-            gfx_prog_frame(p->gp, &g_fp);
-            p->serial = g_serial;
-        }
+        prog_frame(p);
         shader_light_block(r, &g_frame, bright, m.amb, m.dif, m.spc);
         if (port_on(PORT_DIRECTIONAL_LIGHT) || port_on(PORT_AMBIENT_OCCLUSION)) shader_light_scene_part(r, &g_frame, bright, m.amb, m.la);
         m.kk = r->k;
@@ -2233,6 +2255,10 @@ int shader_bind_lit(const RMat *r, const unsigned tex[RS_COUNT], const float tin
         if (lit) omni_params(list, &m);
         m.car = g_car_draw && !g_bind_skin ? 1.0f : 0.0f;
         m.road = g_road_draw && !g_bind_skin ? 1.0f : 0.0f;
+        if (p->key.f.motion) {
+            motion_rows(r->motion_id, g_frame.view, mo);
+            m.mo = (const float(*)[4])mo;
+        }
         gfx_prog_material(p->gp, &m);
     }
     for (t = 0; t < RS_COUNT; t++) {
@@ -2306,7 +2332,7 @@ static void layout_of(const RMat *r, size_t base, int pk, GfxLayout *l) {
 
 /* The same followed by the joints and their weights (a program with skin: shader_arrays_skin). */
 static void layout_skin_of(const RMat *r, size_t base, GfxLayout *l) {
-    layout_of(r, base, packed(r), l);
+    layout_of(r, base, rvert_packed(r), l);
     l->off[9] = base + (size_t)l->stride;
     l->off[10] = l->off[9] + 4;
     l->stride += 8;
@@ -2322,7 +2348,7 @@ static void material_prepare(const RMat *r) {
     GfxLayout l;
     int src = r->blend ? gfx_blend_from_file(r->src) : 0, dst = r->blend ? gfx_blend_from_file(r->dst) : 0, pj;
     if (r->prog < 0 || r->prog >= g_prog_count || !g_progs[r->prog].ok) return;
-    layout_of(r, 0, packed(r), &l);
+    layout_of(r, 0, rvert_packed(r), &l);
     if (!gfx_prog_prepare(g_progs[r->prog].gp, &l, r->blend != 0, src, dst)) return;
     if (r->prog_omni >= 0 && r->prog_omni < g_prog_count && g_progs[r->prog_omni].ok)
         gfx_prog_prepare(g_progs[r->prog_omni].gp, &l, r->blend != 0, src, dst);
@@ -2338,7 +2364,7 @@ static void material_prepare(const RMat *r) {
 void shader_arrays(const RMat *r, size_t base) {
     GfxLayout l;
     if (g_bound < 0) return;
-    layout_of(r, base, packed(r), &l);
+    layout_of(r, base, rvert_packed(r), &l);
     gfx_prog_arrays(g_progs[g_bound].gp, &l);
 }
 
@@ -2572,7 +2598,8 @@ int shader_proj_bind(const RMat *r, unsigned base, unsigned spec, int gloss, uns
     unsigned maps[3];
     float bias[3];
     Prog *p;
-    if (i < 0) return 0;
+    /* A material that moves (track_motion.h) takes no projection: drawn again still, it would float off it. */
+    if (i < 0 || r->motion) return 0;
     if (!g_map_white) {
         g_map_white = gfx_prog_default_map(GFX_MAP_WHITE);
         g_map_flat = gfx_prog_default_map(GFX_MAP_FLAT);
@@ -2777,7 +2804,7 @@ void shader_sky_dome_prepare(int kind, const RMat *r) {
     GfxLayout l;
     int i = sky_program(kind);
     if (i < 0) return;
-    layout_of(r, 0, packed(r), &l);
+    layout_of(r, 0, rvert_packed(r), &l);
     gfx_prog_prepare(g_progs[i].gp, &l, 0, 0, 0);
 }
 
@@ -2872,20 +2899,20 @@ void shaders_series_reset(char *out, size_t cap) {
     g_prog_count = 0;
     g_prog_fail = 0;
     g_compile_us = 0;
-    if (g_mod) {
-        for (i = 0; i < g_def_count; i++) {
-            if (g_mod[i].prog) {
-                gfx_prog_free(g_mod[i].prog);
-                mods++;
-            }
-            hlsl_free(g_mod[i].shader);
+    for (i = 0; i < g_mod_count; i++) {
+        if (g_mod[i].prog) {
+            gfx_prog_free(g_mod[i].prog);
+            mods++;
         }
-        free(g_mod);
-        g_mod = 0;
+        hlsl_free(g_mod[i].shader);
     }
+    free(g_mod);
+    g_mod = 0;
+    g_mod_count = 0;
     for (i = 0; i < g_def_count; i++) {
-        free(g_defs[i].vs_defs);
-        free(g_defs[i].ps_defs);
+        free(g_defs[i]->vs_defs);
+        free(g_defs[i]->ps_defs);
+        free(g_defs[i]);
     }
     free(g_defs);
     g_defs = 0;

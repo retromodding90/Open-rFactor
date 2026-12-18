@@ -396,13 +396,12 @@ void netdl_host_close(void) {
     memset(&H, 0, sizeof(H));
 }
 
-/* A path of the server's own files relative to its game folder ('/' between the parts), 0 when it is not under it. */
+/* A path of the server's own files relative to its game folder, made plain ('/' between the parts, no empty, "." or
+   ".." part: a car's "SearchPath=<VEHDIR>\Rhez\2005Rhez\" makes "GameData/Vehicles//Rhez/2005Rhez//Rhez.mas", which
+   the list's check refuses), 0 when it is not under it. */
 static int rel_of(const char *full, char *out, size_t cap) {
-    size_t rl = strlen(H.root), i, n = 0;
-    if (strncasecmp(full, H.root, rl) != 0 || (full[rl] != '/' && full[rl] != '\\')) return 0;
-    for (i = rl + 1; full[i] && n + 1 < cap; i++) out[n++] = full[i] == '\\' ? '/' : full[i];
-    out[n] = 0;
-    return full[i] == 0;
+    const char *rest = path_under(full, H.root);
+    return rest && path_tidy(rest, out, cap);
 }
 
 /* A manifest entry's file on the server: the game's folder and its path; the server's replay (REPLAYFILE) is the file the

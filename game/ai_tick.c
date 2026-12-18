@@ -289,7 +289,7 @@ void ai_test_drylog(int on) {
     g_dry_log = on;
 }
 
-static void dry_line_out(const char *line, size_t n) {
+static void reloc_line_out(const char *line, size_t n) {
     if (n >= 400) n = 399;
     if (g_reloc_len + n + 2 > sizeof(g_reloc_buf)) return;
     memcpy(g_reloc_buf + g_reloc_len, line, n);
@@ -309,7 +309,7 @@ static void dry_note(Bot *b, int car, const WaterDryWheel dw[4], const float cel
         n = (size_t)snprintf(line, sizeof(line), "drylap: t=%.2f %s%d lap %d last %.3f wline %.3f w_on %.3f compound %s", g_ai_clock, car == 0 ? "player" : "ai",
                              car == 0 ? 0 : car - 1, b->laps, b->last_lap, b->wline, weather_wet_on(),
                              v && v->cmp && b->compound >= 0 && b->compound < v->ncmp ? v->cmp[b->compound].name : "?");
-        dry_line_out(line, n);
+        reloc_line_out(line, n);
     }
     if ((car > 4 && car != 0) || car < 0 || !dw) return;
     if (g_ai_clock >= b->dry_log_t && g_ai_clock < b->dry_log_t + 1.0f) return;
@@ -341,6 +341,73 @@ static void dry_note(Bot *b, int car, const WaterDryWheel dw[4], const float cel
     g_reloc_len += n;
     g_reloc_buf[g_reloc_len++] = '\n';
     g_reloc_buf[g_reloc_len] = 0;
+}
+
+/* Test word "heatlog": per car (0 the player's, 1 + i the AI's) the lap it is on and its tyres' sums over it so far,
+   weighted by the time: each wheel's tread (its three zones' mean), carcass and grip Phi on the player's tyre, the
+   share of the grip the warm-up gives on the AI tyre. */
+typedef struct HeatLap {
+    int seen, laps;
+    double t, tread[4], carcass[4], grip[4];
+} HeatLap;
+static int g_heat_log;
+static HeatLap g_heat[GAME_SLOTS + 1];
+
+void ai_test_heatlog(int on) {
+    g_heat_log = on;
+    memset(g_heat, 0, sizeof(g_heat));
+}
+
+/* The lap's line: its time ("-" none: the player's car under the AI, its laps in the results), its compound's optimum,
+   then each wheel (LF RF LR RR): on the player's tyre the tread's and the carcass's means over the lap, the tread's
+   zones at the line and the grip Phi's mean; on the AI tyre the warm-up Theta at the line and the grip's warm-up
+   share's mean. */
+static void heat_line(int car, const HeatLap *h, float last_lap, const PhysTyreHeat *now, int player_tyre) {
+    static const char *const wheel[4] = {"LF", "RF", "LR", "RR"};
+    char line[400], last[16] = "-";
+    double t = h->t > 0 ? h->t : 1.0;
+    size_t n;
+    int k;
+    if (last_lap > 0) snprintf(last, sizeof(last), "%.3f", last_lap);
+    n = (size_t)snprintf(line, sizeof(line), "heatlap: t=%.1f %s%d lap %d last %s opt %.0f/%.0f %s", g_ai_clock,
+                         car == 0 ? "player" : "ai", car == 0 ? 0 : car - 1, h->laps, last, now->opt[0], now->opt[2],
+                         player_tyre ? "tread,carcass,zones,phi" : "theta,warm");
+    for (k = 0; k < 4 && n < sizeof(line); k++) {
+        const float *z = now->tread[k];
+        if (player_tyre)
+            n += (size_t)snprintf(line + n, sizeof(line) - n, " | %s %.1f %.1f %.0f/%.0f/%.0f %.3f", wheel[k],
+                                  h->tread[k] / t, h->carcass[k] / t, z[0], z[1], z[2], h->grip[k] / t);
+        else
+            n += (size_t)snprintf(line + n, sizeof(line) - n, " | %s %.3f %.3f", wheel[k], now->theta[k],
+                                  h->grip[k] / t);
+    }
+    reloc_line_out(line, n < sizeof(line) ? n : sizeof(line) - 1);
+}
+
+/* The loaded car's tyres for dt more of its lap: at a new lap count, the line of the lap before it, its sums anew. */
+static void heat_note(int car, int laps, float last_lap, float dt) {
+    HeatLap *h;
+    PhysTyreHeat now;
+    int k, player_tyre;
+    if (car < 0 || car > GAME_SLOTS) return;
+    h = &g_heat[car];
+    player_tyre = phys_tyre_heat(&now);
+    if (h->seen && laps != h->laps) heat_line(car, h, last_lap, &now, player_tyre);
+    if (!h->seen || laps != h->laps) {
+        memset(h, 0, sizeof(*h));
+        h->seen = 1;
+        h->laps = laps;
+    }
+    h->t += dt;
+    for (k = 0; k < 4; k++) {
+        h->tread[k] += dt * (now.tread[k][0] + now.tread[k][1] + now.tread[k][2]) / 3.0;
+        h->carcass[k] += dt * now.carcass[k];
+        h->grip[k] += dt * (player_tyre ? now.phi[k] : now.warm[k]);
+    }
+}
+
+void ai_test_heat_player(int laps, float last_lap, float dt) {
+    if (g_heat_log) heat_note(0, laps, last_lap, dt);
 }
 
 static void dry_wheels(Bot *b, int car, float dt) {
@@ -390,6 +457,12 @@ void ai_set_remote(int index, int on) {
     Bot *b;
     if (index < 0 || index >= g_count) return;
     b = &g_bot[index];
+    if (on && !b->remote) {
+        /* Shown from now on: this machine's AI no longer drives it (docs/MULTIPLAYER.md, "The AI the server
+           chooses"). */
+        ai_plugin_remove(b);
+        plant_shown(b);
+    }
     b->remote = on != 0;
     b->rm_hidden = b->remote;
     b->rm_parts = 0x3FFFFu;
@@ -475,7 +548,21 @@ int ai_fx_places(int index, float places[25][3], float rim_r[4], float engine_at
     return phys_fx_places(g_bot[index].car, places, rim_r, engine_at);
 }
 
-int ai_take_remote(int index, const PhysInner *in) {
+/* A remote car's pose and velocities as its source gives them, on the bot and on its car when it has one (loaded by
+   the caller). */
+static void remote_pose_put(Bot *b, const AiRemote *r) {
+    memcpy(b->pos, r->pos, sizeof(b->pos));
+    memcpy(b->rot, r->rot, sizeof(b->rot));
+    memcpy(b->vel, r->vel, sizeof(b->vel));
+    b->yaw = sim_atan2f(b->rot[6], b->rot[8]);
+    b->speed = sqrtf(r->vel[0] * r->vel[0] + r->vel[1] * r->vel[1] + r->vel[2] * r->vel[2]);
+    if (!b->car) return;
+    phys_set_motion(r->pos, r->rot, r->vel, r->w);
+    phys_ref_point(b->front_z, b->ref);
+    phys_cg_world(b->cgw);
+}
+
+int ai_take_remote(int index, const PhysInner *in, const AiRemote *at) {
     Bot *b;
     void *keep;
     int ok = 0;
@@ -484,15 +571,33 @@ int ai_take_remote(int index, const PhysInner *in) {
     ai_set_remote(index, 0);
     b->rm_hidden = 0;
     b->rm_st_due = 0;
+    /* Driven here from now: its CrashRecovery as a car's first drive (spec_replacements 2.2: no pose recorded yet, no
+       run of checks), never the pose of a time this machine drove it before it was shown from elsewhere. */
+    b->safe_ok = 0;
+    b->fail_n = 0;
+    b->flip_t = 0;
     if (b->car) {
         keep = xmalloc((size_t)g_bytes);
         phys_state_save(keep);
         phys_state_load(b->car);
-        ok = phys_ai_resume_moving(b->gear, in);
-        phys_state_save(b->car);
+        if (at) {
+            remote_pose_put(b, at);
+            reacquire(b);
+        }
+        /* ~AI Player Physics in the session: on the player's model, where it was shown (an AI body as before when its
+           PM gives no car the model can run, and for the safety car). */
+        if (g_ai_full && b != sc_bot() && plant_taken(b)) {
+            ok = phys_full_take_moving(b->pos, b->rot, b->vel, in);
+            phys_state_save(b->car);
+            pull_car(b);
+        } else {
+            ok = phys_ai_resume_moving(b->gear, in);
+            phys_state_save(b->car);
+        }
         phys_state_load(keep);
         free(keep);
     }
+    ai_plugin_add(b);
     return ok;
 }
 
@@ -558,6 +663,22 @@ void ai_set_grid_number(int index, int gnum) {
     if (index >= 0 && index < g_count && gnum >= 0 && gnum <= GAME_SLOTS) g_bot[index].gnum = gnum;
 }
 
+/* A remote car's driving as its machine sent it: its steering command, its front wheels' angle (the steering times the
+   lock the replay takes without one: race_replay.c rp_wheels), its wheels' turn and its suspension. */
+void remote_driving(Bot *b, const AiRemote *r, float dt) {
+    int k;
+    b->cmd.steer = r->steer;
+    for (k = 0; k < 4; k++) {
+        b->wsteer[k] = k < 2 ? r->steer * 0.35f : 0;
+        if (dt > 0) b->wroll[k] += r->wheel[k] * dt;
+        b->wspin[k] = r->wheel[k];
+        b->woff[k][0] = b->woff[k][2] = 0;
+        b->woff[k][1] = r->susp[k];
+    }
+    b->steer = b->wsteer[0];
+    b->roll = b->wroll[0];
+}
+
 /* A remote car's tick: its shown state from the remote source at the tick's clock, set on its car (its contacts read it
    there), its wheels and dashboard as its machine sent them, its waypoint found again from where it is shown, and the
    line crossings its own machine made (the game's: the machine that drives a car makes its crossings, spec_multijoueur
@@ -581,39 +702,22 @@ static void remote_tick(Bot *b, float dt, double clock, int release) {
     b->rm_collide = r.collide;
     b->rm_fade = r.fade;
     b->rm_parts = r.parts;
-    memcpy(b->pos, r.pos, sizeof(b->pos));
-    memcpy(b->rot, r.rot, sizeof(b->rot));
-    memcpy(b->vel, r.vel, sizeof(b->vel));
     memcpy(b->show_v, r.cvel, sizeof(b->show_v));
     memcpy(b->show_w, r.cw, sizeof(b->show_w));
     memset(b->pl_shift, 0, sizeof(b->pl_shift));
-    b->yaw = sim_atan2f(b->rot[6], b->rot[8]);
-    b->speed = sqrtf(r.vel[0] * r.vel[0] + r.vel[1] * r.vel[1] + r.vel[2] * r.vel[2]);
     b->rpm = r.rpm;
     b->gear = r.gear;
     b->brake = r.brake;
     b->thr_out = r.throttle;
-    b->cmd.steer = r.steer;
     b->cmd.throttle = r.throttle;
     b->cmd.brake = r.brake;
-    /* The front wheels' angle: the steering times the lock the replay takes without one (race_replay.c rp_wheels). */
-    for (k = 0; k < 4; k++) {
-        b->wsteer[k] = k < 2 ? r.steer * 0.35f : 0;
-        if (dt > 0) b->wroll[k] += r.wheel[k] * dt;
-        b->wspin[k] = r.wheel[k];
-        b->woff[k][0] = b->woff[k][2] = 0;
-        b->woff[k][1] = r.susp[k];
-    }
-    b->steer = b->wsteer[0];
-    b->roll = b->wroll[0];
+    remote_driving(b, &r, dt);
     b->state = r.in_pits ? ST_PIT : ST_TRACK;
     b->branch = r.in_pits ? b->branch : 0;
+    if (b->car) phys_state_use(b->car);
+    remote_pose_put(b, &r);
     if (b->car) {
         PhysSound ps;
-        phys_state_use(b->car);
-        phys_set_motion(r.pos, r.rot, r.vel, r.w);
-        phys_ref_point(b->front_z, b->ref);
-        phys_cg_world(b->cgw);
         /* What its sounds read (ai_sound): its gearbox from the wheels' spins and the throttle its machine sent, as the
            game's remote car (control type 2) and replayed car share it (spec_son 3.5, 4.4). Sound only. */
         phys_sound_remote(r.wheel, r.throttle, &ps);
@@ -1169,6 +1273,9 @@ static int control_parked(CarControl *ctl, const TickArgs *tick) {
     }
     if (ctl->parked || !b->car || !g_hold || !(tick->dt > 0)) {
         if (ctl->parked) b->speed = 0;
+        /* The safety car waiting at its place: its steering command is 0 at every tick, as the game gives a car that
+           waits (no pass of it runs here: its steering wheel alone reads the command). */
+        if (ctl->parked && ctl->is_sc) b->cmd.steer = 0;
         /* A car that finished the race, put away: 15 s later its driver has left it (bot_removal's rule for a car
            that stands still; a parked car's physics is not run). */
         if (ctl->parked && b->finished && !b->driver_out && tick->dt > 0 && b->car) {
@@ -1663,6 +1770,7 @@ static void pass_marks(CarPass *pass, const TickArgs *tick) {
     }
     if (water_surface_present()) dry_wheels(b, pass->is_sc ? -1 : pass->is_pl ? 0 : 1 + pass->i, tick->dt);
     else if (g_dry_log) dry_note(b, pass->is_sc ? -1 : pass->is_pl ? 0 : 1 + pass->i, 0, 0, 0);
+    if (g_heat_log && !pass->is_sc) heat_note(pass->is_pl ? 0 : 1 + pass->i, b->laps, b->last_lap, tick->dt);
     if (pass->is_pl) g_pl_trig |= b->trig_met;
     {
         /* Its passes' strongest record, for its hit sound (spec_contact 16.10). */
@@ -2016,6 +2124,7 @@ void ai_tick(float dt, int release, float pit_vp, double clock_s, const float pl
     tick.dt = dt;
     tick.release = release;
     tick.clock_s = clock_s;
+    ai_plugin_tick(clock_s);
     tick.clock = (float)clock_s;
     tick.player_speed = player_speed;
     tick.sec_due = 0;

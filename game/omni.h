@@ -18,7 +18,7 @@
 /* A list of lights for an object (indices into the scene's lights, in the order the game gives them). */
 typedef struct OmniList {
     int n;
-    short id[OMNI_LIST];
+    int id[OMNI_LIST];
 } OmniList;
 
 /* Light types of the SCN (spec 1.1). */
@@ -42,15 +42,20 @@ int omni_live(void);
 /* Changes whenever a light goes on or off (lists made from the state of before are made again). */
 unsigned omni_epoch(void);
 
+/* The index the lights near a place are found with (the plan's cells, the night lamps by name), made once the scene's
+   lights are all read (the track's load, before its meshes): without it each search looks at every light, with the
+   same answers. Read only afterwards, by any thread; a light added or taken out drops it. */
+void omni_index(void);
 /* The game's list for a mesh's sphere (world space, spec 2.2): the lights on whose sphere (range) touches it, in the
-   scene's order; more than 6: the 6 nearest its centre (a Moveable light 1e6 further, squared). */
+   scene's order; more than 6: the 6 nearest its centre (a Moveable light 1e6 further, squared). The main thread's. */
 void omni_list_for(const float c[3], float r, OmniList *out);
-/* The lights whose sphere touches it whatever their state (a mesh that does not move): their indices, in the scene's
-   order, up to cap; the count found (it may exceed cap). */
-int omni_candidates(const float c[3], float r, short *ids, int cap);
+/* The lights whose sphere touches it whatever their state (a mesh that does not move): their indices, all of them, in
+   the scene's order, into *ids (grown as needed, the caller's to free); the count, -1 short of room. Any thread once
+   the index is made. */
+int omni_candidates(const float c[3], float r, int **ids, int *cap);
 /* The game's list of such a mesh for the lights on now: its candidates (all of them, in order) narrowed as
-   omni_list_for does. */
-void omni_list_from(const short *cand, int n, const float c[3], OmniList *out);
+   omni_list_for does. The main thread's. */
+void omni_list_from(const int *cand, int n, const float c[3], OmniList *out);
 
 /* The view about to be drawn (GL column-major): the lights in its eye space, for omni_params. */
 void omni_view(const float view[16]);
@@ -65,7 +70,8 @@ void omni_session_start(float threshold);
 /* A step of the time of day: t the session's clock (s), bright the sun's brightness of the step before (|directional
    colour|, 0..sqrt 3). */
 void omni_night_step(double t, float bright);
-/* The light an instance NIGHTLIGHT<suffix>GLOW shows (its lamp), -1 for any other name (without case). */
+/* The light an instance NIGHTLIGHT<suffix>GLOW shows (its lamp: the first of that name), -1 for any other name
+   (without case). Any thread once the index is made. */
 int omni_glow_lamp(const char *instance);
 /* 1 while the light is on (a glow is shown with its lamp). */
 int omni_on(int light);

@@ -9,6 +9,8 @@
    files the game writes, UserData/LOG/HAT). Nothing of the machine: track.c gives the triangles and asks. */
 #pragma once
 
+#include "jobs.h"
+
 #include <stddef.h>
 #include <stdint.h>
 
@@ -65,11 +67,13 @@ typedef struct Hat {
    block has Dry 0 is left out, as in the game). planes: 0 the game's ground; 1 (port, when memory is short or for a
    comparison) the triangles the game keeps, as they are, each one carrying its plane (no smoothing, no cut: a flat
    ground), Sink and the flags as for the game's. check: when not 0, receives the array of the HatCheck of the triangles
-   (hat_check_free). alloc: the caller's allocator (0: malloc; the blocks are freed with free). Returns 0 when memory
-   runs short (nothing is left allocated). */
+   (hat_check_free). alloc: the caller's allocator (0: malloc; the blocks are freed with free). jobs: the threads the
+   smoothing and the overlaps are spread over (port, ~Ground Build Workers; 0 the calling thread alone; jobs.h: every
+   call from the thread that made the pool): the same ground to the byte whatever they are. Returns 0 when memory runs
+   short (nothing is left allocated). */
 typedef void *(*HatAlloc)(size_t bytes);
 int hat_build(Hat *hat, const HatIn *in, int n, const float *dry, const float *sink, int ter_count, int planes, HatCheck **check,
-              HatAlloc alloc);
+              HatAlloc alloc, Jobs *jobs);
 void hat_free(Hat *hat);
 /* The bytes the ground keeps (triangles, corners, cells). */
 size_t hat_bytes(const Hat *hat);
@@ -90,6 +94,14 @@ int hat_read(Hat *hat, HatIo in, void *ctx, HatAlloc alloc);
    height; tests counts the triangles looked at. Reads the ground only. */
 int hat_query(const Hat *hat, double x, double y, double z, double up, int hint, int keep_flagged, const unsigned char *pit_on, double *h,
               unsigned *tests);
+/* hat_query's two parts, for a query over several grounds (the scene's and the regions loaded while driving,
+   track_drive.c): hat_hint_kept, 1 when the triangle hint is kept as hat_query keeps it (its height in *h);
+   hat_query_cells, the search of the cells under (x, z) for a surface nearer y than *best (which it lowers), 1 + the
+   triangle found or 0. hat_query is the first, else the second from the largest best. */
+int hat_hint_kept(const Hat *hat, double x, double y, double z, double up, int hint, int keep_flagged,
+                  const unsigned char *pit_on, double *h);
+int hat_query_cells(const Hat *hat, double x, double y, double z, double up, const unsigned char *pit_on, double *best,
+                    double *h, unsigned *tests);
 /* The surface's normal at (x, z) in a triangle: (-dh/dx, 1, -dh/dz), normed (the game computes it with x and z
    rounded to float). */
 void hat_normal(const HatTri *t, double x, double z, float n[3]);

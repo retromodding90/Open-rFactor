@@ -12,7 +12,8 @@
  * is never read for anything but what race.c gives in CrewView, and nothing is written back: the service, its durations
  * and the jacks stay the game's, except with ~Pit Crew Sets The Minimum Stop (port.h, crew_min_stop below): then the
  * service waits for the men's gestures, the one place where the set's clips reach the simulation, through the times
- * race.c and ai.c give their stops. Without a set, or with the choice at 0, nothing changes.
+ * race.c and ai.c give their stops. Without a set nothing changes; the choice at 0 changes only the picture (the game's
+ * crew drawn, the stops as long: crew_drawn_level).
  *
  * Content: the installed sets (the first by name, and the first of each car kind, crew.ini [Set] Kind: Open, Closed,
  * Stock), each loaded once at the track's load and shared by every instance (skeleton, meshes, materials, clips);
@@ -39,6 +40,11 @@
    apart from 8 m ahead of the mark to 8 m behind it (a car and its crew, a lollipop man turned ahead of the nose), at a
    man's hips, farther than any set's post reaches. */
 #define CREW_FRONT_N 65
+/* The other cars standing by a stall (CrewView.other, race_capture.c crew_view_others): this many at most, the nearest,
+   within CREW_OTHERS_REACH_M of the stall's mark along its centre line and CREW_OTHERS_ACROSS_M across it. */
+#define CREW_OTHERS 4
+#define CREW_OTHERS_REACH_M 14.0f
+#define CREW_OTHERS_ACROSS_M 4.0f
 #define CREW_FRONT_FROM 8.0f
 #define CREW_FRONT_STEP 0.25f
 #define CREW_FRONT_HIGH 1.0f
@@ -121,6 +127,7 @@ typedef struct CrewView {
        middle of its wheelbase), and their middle (weighted by depth, from front_mid, model axes, z back). */
     int dent_ends;
     float dent_mid[2][3];
+    int dent_car; /* the car's draw id (spin_body_dents, spin_body_near; CREW_NO_DENTS: the minimum stop's view) */
     float mid_z; /* the middle of its wheelbase on its model (z back): the ends' split */
     float scr[12], scr_span[4], scr_h[CREW_SCR_N * CREW_SCR_N];
     float scr_side; /* the body's half width by the glass's low edge (model frame), m; < 0 unknown */
@@ -162,19 +169,30 @@ typedef struct CrewView {
        half the distance from the stall's mark to the next stall's of its row ahead and behind, m; <= 0 none within
        reach. No man nor anything he lays down goes past them from his car's middle (the neighbours' boxes). */
     float box_ahead, box_behind;
+    /* The other cars by the stall without a crew at work round them (the port's measure each frame, race_capture.c
+       crew_view_others: the safety car parked in the lane, a car standing there whose crew is not out): each its
+       model's placement in the world (column-major) and its model's box. No man nor anything he holds goes into them
+       (the clips' ways stay clear of where such a car stands by: the nose's crew's within 3 m of the car's front, the
+       stall's; the men crossing ahead kept short of it, crew_frame.c ahead_room), the journal says any frame into one
+       (crew_bodies.c standing_contacts). The cars whose crew is out are their crews' (Inst). Before (the author's
+       review of 12 December 2026): with the safety car parked ahead of the author's stall, beyond any stall of its
+       row, the old nose's man worked on its body and carried his piece over it. */
+    int nother;
+    float other_m[CREW_OTHERS][16], other_lo[CREW_OTHERS][3], other_hi[CREW_OTHERS][3];
 } CrewView;
 
 /* ~Pit Crew Sets The Minimum Stop (port.h): the stop never shorter than the crew's gestures. The simulation gives the
    service as the game times it (its start, release, each wheel's lifted window, the fuel's flow) and the crew's call;
-   the set of the car's kind gives the times its men's work needs at the speed the set plays it (an open-wheel set's:
-   ~Pit Crew Open-Wheel Pace): each changed wheel's man from the service's start (or his arrival from the garage)
-   through his close and his work, within his wheel's lifted window; the fuel man plugged before the flow and out after
-   it; the lollipop up once the work is done; a set with TyresAfterFuel (the GT stop) has the jacks' law itself wait
-   until the fuel man's nozzle is out, the air-jack man's lance is in and, for a repair of the suspension, the corner
-   men are clear of the front wheels (crew_jobs.c jobs_lift_ready). Out: each wheel's jacks held up until (never before
-   the game's drop), the jacks' law's delay, the flow's start (never before the game's) and the release (never before
-   the game's). Reads only the sets' clip lengths, fixed from the track's load: callable from the simulation's step. 0
-   when no set is loaded or the choice is off (the times left as they are). */
+   the set of the car's kind (the pack's; offline a set of Mods/PitCrew with StopLength=Gestures, with the pack's men
+   lent to it: crew_mods.c crew_min_stop_set) gives the times its men's work needs at the speed the set plays it (an
+   open-wheel set's: ~Pit Crew Open-Wheel Pace): each changed wheel's man from the service's start (or his arrival from
+   the garage) through his close and his work, within his wheel's lifted window; the fuel man plugged before the flow
+   and out after it; the lollipop up once the work is done; a set with TyresAfterFuel (the GT stop) has the jacks' law
+   itself wait until the fuel man's nozzle is out, the air-jack man's lance is in and, for a repair of the suspension,
+   the corner men are clear of the front wheels (crew_jobs.c jobs_lift_ready). Out: each wheel's jacks held up until
+   (never before the game's drop), the jacks' law's delay, the flow's start (never before the game's) and the release
+   (never before the game's). Reads only the sets' clip lengths, fixed from the track's load: callable from the
+   simulation's step. 0 when no set is loaded or the choice is off (the times left as they are). */
 typedef struct CrewStop {
     int kind;             /* the car's kind (~Pit Crew Car Kind: 1 open, 0 closed, 2 a stock car, -1 unknown): its set */
     int stopgo;           /* a stop/go served alone (the lollipop man) */
@@ -208,12 +226,30 @@ int crew_min_stop(CrewStop *s);
 int crew_idle(int slot);
 
 /* At a track's load (after the game's crew): the sets of the port's keys (~Pit Crew Set names one; else the first by name
-   and the first of each car kind), when ~Animated Pit Crew is on and the game's crew could be made (start_box:
-   STARTBOX.GMT was loaded, Pitcrew Detail 2). 1 when a set is loaded. */
+   and the first of each car kind), when the game's crew could be made (start_box: STARTBOX.GMT was loaded, Pitcrew
+   Detail 2), whatever ~Animated Pit Crew (their gestures give the stops their length). 1 when a set is loaded. */
 int crew_load(int start_box);
 void crew_unload(void);
-/* A set is loaded: the game's STARTBOX instance of the player's car is not drawn. */
+/* A set is loaded: the stops are made from it (crew_min_stop). */
 int crew_active(void);
+/* The crew drawn (docs/PORTING.md "The crew switched off, a server's forcing and the same pack online"): ~Animated Pit
+   Crew (0 the game's crew, 1 the light crew, 2 the whole crew), 2 in a network session whose server forces the crews
+   (net.h net_crews_forced). The picture only: no stop reads it. */
+int crew_drawn_level(void);
+/* A set is loaded and drawn (crew_drawn_level 1 or 2): the game's STARTBOX instance of the player's car is not drawn. */
+int crew_drawn(void);
+/* The pack of Mods/PitCrew's kind folder k (modfs.h modfs_pit_crew: GT, F1, NASCAR) as a network session compares it:
+   its name, its set's [Set] Version= and its print (SHA-256: an archive's bytes; a folder's files under the folder of
+   its crew.ini, by their names relative to it in byte order, each its name, its size and its bytes). */
+#define CREW_PACK_NAME_MAX 31
+#define CREW_PACK_VERSION_MAX 15
+typedef struct CrewPackId {
+    char name[CREW_PACK_NAME_MAX + 1];
+    char version[CREW_PACK_VERSION_MAX + 1];
+    uint8_t print[32];
+} CrewPackId;
+/* Kind folder k's pack read now (its files hashed); 0 with none there (*out all zero). */
+int crew_pack_id(int k, CrewPackId *out);
 /* The name of the set a car of this kind takes (CrewView.kind's values; the journal), "" with no set loaded. */
 const char *crew_set_name(int kind);
 /* An instance's view for this frame (slot 0: the local player's car; CREW_SLOT_AI(i): AI car i's): its steps and its
@@ -250,7 +286,8 @@ void crew_draw(const CrewDrawCtx *ctx);
 /* The car's own wheels in the crew's hands (crew.ini WheelNode, Carry, Appear): for the wheel corner (0..3, LF RF LR RR)
    of the car of an instance, *hidden 1 when no wheel is on its hub (the old one off, the new one not on yet), and the
    places (column-major, at most 2: the old wheel, the new one) of the wheel's centre frame in the world, as hubw gives
-   it on the car: where the wheel is drawn this frame. 0 places: the wheel as the car draws it. ground[k]: the place's
+   it on the car: where the wheel is drawn this frame (a wheel the car lost: its new one on its hub too, drawn from
+   the car's hidden wheel). 0 places: the wheel as the car draws it. ground[k]: the place's
    lift (the clips' wheel's lowest point above the stall's ground, m) and the weight (0..1) of the real ground under it:
    the caller sets the wheel's centre at that weight to the track's height there + the real wheel's own extent down
    (its radius and half width along its axle) + the lift; 1 for a wheel resting on the ground. */
@@ -296,20 +333,35 @@ void crew_test_ground(int on);
 /* Test word "crewlift" (autotest.txt): every 0.1 s of a service the car's four hubs' heights in the journal (the jacks'
    lift as the crew sees it: an air-jack set lifts the whole car as one). */
 void crew_test_lift(int on);
+/* Test word "crewmove" (autotest.txt): the crews' instances' table moved to a new block at each slot it grows by (an AI
+   car's first stop with a higher slot), its old block filled and kept until the track's crews go, so that a pointer
+   kept into it from one frame to the next reads the filling (manual "Pit crews from the Mods folder"). */
+void crew_test_move(int on);
 /* Test word "crewposes" (port tool): the player's crew's bones written each frame of the service to
    <port dir>/crew_poses.bin, for the anatomy's figures of what the game draws (tools/pitcrew/check.py --poses). */
 void crew_test_poses(int on);
+/* Test word "crewholdoff" (port tool): the men's hands left where the clips and the port's other moves put them, off
+   what they hold (crew_hold.c), its measure still in the journal: the hands' figures before their reach. */
+void crew_test_hold(int off);
 /* Port tool (test word "crewcam=", main_cmdtest.c): a view of the man of the role named of the crew of slot ("stall":
    its mark, facing the stall's front), cam: from az degrees round from his front (towards his left, or his right when
    the car's middle is on his left), dist metres from his hips, h metres over the ground, the view's point moved ahead
    metres along his front (eye and target in the world); solo: he is drawn alone from then on (every crew's other men
-   hidden); 0 when he is not drawn. */
+   hidden); 0 when he is not drawn. A role named "role/l" or "role/r": the view's point his left or right hand's fist (h
+   metres over it, less 0.1), the views of the hands on what they hold; "role/h": his head's middle (the view of where
+   he looks). */
 int crew_test_view(int slot, const char *role, const float cam[4], int solo, float eye[3], float target[3]);
 /* Port tool (the men's sheets, main_cmdtest.c): whether the line from eye to at (world) of a view of the crew of slot
    is clear of its car (its model's box, but for the line's last 0.45 m) and of the fuel trolley drawn, and the eye out
    of its garage (on the lane's side of the garage's front) or inside it within its ends and no deeper than at or 1 m
    past its front (its walls inside are not the track's collision faces); 1 without that crew. */
 int crew_test_view_clear(int slot, const float eye[3], const float at[3]);
+/* Port tool (the men's sheets, main_cmdtest.c): whether a close view of a hand ("role/l", "role/r") from eye to at
+   (world: his fist) stays outside its man's body (the journal's measure of his parts: the eye 0.12 m clear of them, the
+   line clear of all but that hand's own arm), or of his head ("role/h": the line clear of all his body short of the
+   head), and of the damage crew's pieces (through_pieces: the eye alone outside them, its line may cross them: a hand
+   under the piece it holds); 1 for any other view or without his parts. */
+int crew_test_view_body(int slot, const char *role_hand, const float eye[3], const float at[3], int through_pieces);
 /* Port tool (test word "crewpics=", main.c): an instance's moments on the session's clock: t[0] the clock it last saw,
    t[1] its service's start, t[2] its release, t[3] when it went away (its men no longer shown), t[4] when it was called.
    Bit k of the result: t[k] is known. */

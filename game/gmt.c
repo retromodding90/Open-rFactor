@@ -149,6 +149,42 @@ static void read_rgba(const uint8_t *p, float out[4]) {
     for (k = 0; k < 4; k++) out[k] = read_le_float(p + k * 4);
 }
 
+/* The playback orders of the animated stages (spec_circuits 11.0), each kept once for the program's life: every copy of
+   a material (the registry's, a seen region's, a car part's) points to it, and a material stays a plain value that
+   can be copied after its mesh is freed. The file's words are file numbers; a word past 65,535 names no file and is
+   kept as 65,535. A parse on any thread may add an order: the list grows at its head by an atomic exchange, its
+   entries never move and are never changed. */
+typedef struct KeptOrder {
+    struct KeptOrder *next;
+    int n;
+    uint16_t file[];
+} KeptOrder;
+
+static KeptOrder *g_orders;
+
+static const uint16_t *order_keep(const uint8_t *words, int n) {
+    KeptOrder *mine = malloc(sizeof(KeptOrder) + (size_t)n * sizeof(uint16_t)), *k, *head;
+    int i;
+    if (!mine) return 0;
+    mine->n = n;
+    for (i = 0; i < n; i++) {
+        uint32_t w = read_le32(words + (size_t)i * 4);
+        mine->file[i] = (uint16_t)(w > 0xFFFFu ? 0xFFFFu : w);
+    }
+    head = __atomic_load_n(&g_orders, __ATOMIC_ACQUIRE);
+    for (;;) {
+        for (k = head; k; k = k->next) {
+            if (k->n == n && memcmp(k->file, mine->file, (size_t)n * sizeof(uint16_t)) == 0) {
+                free(mine);
+                return k->file;
+            }
+        }
+        mine->next = head;
+        /* Another thread may have kept one meanwhile: then head is the new list, looked through again. */
+        if (__atomic_compare_exchange_n(&g_orders, &head, mine, 0, __ATOMIC_RELEASE, __ATOMIC_ACQUIRE)) return mine->file;
+    }
+}
+
 /* Material library (spec_modeles_voiture 4.3, 4.4): name, flags, ambient / diffuse / specular / emissive colours,
    blend source and destination, specular power, three shader levels (first stage, stage count, shader name, 8 x 24
    bytes), 32 bytes, then the stages of all levels in one list. A stage: texture name, flags, mip level count, frame
@@ -193,6 +229,7 @@ static int read_materials(const uint8_t *data, size_t size, GmtMesh *mesh) {
             mat->uv_set = 0;
             mat->frame = -1;
             mat->frames = 1;
+            mat->seq = 0;
             mat->seq_count = 0;
             mat->base = -1;
         }
@@ -232,22 +269,19 @@ static int read_materials(const uint8_t *data, size_t size, GmtMesh *mesh) {
                 read_name(data, size, start, 64, st->texture, sizeof(st->texture));
                 st->flags = stage_flags;
                 st->mip_levels = (int)read_le32(data + cursor + 68);
-                st->frames = frames > 64 ? 64 : frames < 1 ? 1 : (int)frames;
+                st->frames = frames > GMT_ANIM_GUARD ? GMT_ANIM_GUARD : frames < 1 ? 1 : (int)frames;
                 st->rest_frame = -1;
             }
             cursor += 76;
             if (frames > 1) {
                 uint32_t n = read_le32(data + cursor);
-                if (n > 4096) {
+                if (n > GMT_ANIM_GUARD) {
                     return 0;
                 }
                 if (st && n > 0 && cursor + 4 + (size_t)n * 4 <= size) {
-                    uint32_t i;
-                    st->rest_frame = (int)read_le32(data + cursor + 4);
-                    for (i = 0; i < n && i < sizeof(st->seq); i++) {
-                        st->seq[i] = (uint8_t)read_le32(data + cursor + 4 + i * 4);
-                    }
-                    st->seq_count = (int)i;
+                    st->seq = order_keep(data + cursor + 4, (int)n);
+                    st->seq_count = st->seq ? (int)n : 0;
+                    st->rest_frame = st->seq ? st->seq[0] : -1;
                 }
                 if (st && cursor + 4 + (size_t)n * 4 + 8 <= size) {
                     st->anim_type = (int)read_le32(data + cursor + 4 + (size_t)n * 4);
@@ -291,7 +325,7 @@ static int read_materials(const uint8_t *data, size_t size, GmtMesh *mesh) {
                 if (st->frames > 1 && st->seq_count > 0) {
                     mat->frame = st->rest_frame;
                     mat->frames = st->frames;
-                    memcpy(mat->seq, st->seq, sizeof(mat->seq));
+                    mat->seq = st->seq;
                     mat->seq_count = st->seq_count;
                 }
                 /* 0x80 is the stage's colour key (image_stage_key): its keyed texels end with alpha 0, which the
@@ -361,6 +395,10 @@ static void *geo_alloc(size_t bytes) {
     return p ? p : mem_must(bytes, "the triangles of a game mesh (collision)");
 }
 
+void *gmt_array_alloc(size_t bytes, int triangles) {
+    return triangles ? geo_alloc(bytes) : mesh_alloc(bytes);
+}
+
 /* The triangles strip_to_list and copy_list give for a primitive, counted in the file's bytes without taking a
    block: what the file holds, whatever the heap then has room for. */
 static int strip_tris(const uint8_t *src, uint32_t count, uint32_t vc) {
@@ -389,7 +427,25 @@ static void mesh_release(void *p) {
     else free(p);
 }
 
-static uint16_t *strip_to_list(const uint8_t *src, uint32_t count, uint32_t vc, int *out_count) {
+/* A parse's arrays (vertices and indices: triangles 1): malloc's alone for a plain mesh (gmt_parse_plain, on a thread
+   of its own, which never touches the load's allocator or the heap's floor), else the load's rule above. */
+static void *take_array(const GmtMesh *mesh, size_t bytes, int triangles) {
+    if (mesh->plain) return malloc(bytes ? bytes : 1);
+    return triangles ? geo_alloc(bytes) : mesh_alloc(bytes);
+}
+
+static void release_array(const GmtMesh *mesh, void *p) {
+    if (mesh->plain) free(p);
+    else mesh_release(p);
+}
+
+/* The mesh's own triangle list is read for game geometry, and for a plain mesh of the collision (plain 1), never for
+   one drawn (plain 2, gmt_parse_full_plain). */
+static int wants_tris(const GmtMesh *mesh) {
+    return mesh->plain ? mesh->plain == 1 : g_gmt_need;
+}
+
+static uint16_t *strip_to_list(const GmtMesh *mesh, const uint8_t *src, uint32_t count, uint32_t vc, int *out_count) {
     uint16_t *list;
     uint32_t i;
     int n = 0;
@@ -397,7 +453,7 @@ static uint16_t *strip_to_list(const uint8_t *src, uint32_t count, uint32_t vc, 
         *out_count = 0;
         return 0;
     }
-    list = geo_alloc((size_t)(count - 2) * 3 * sizeof(uint16_t));
+    list = take_array(mesh, (size_t)(count - 2) * 3 * sizeof(uint16_t), 1);
     if (!list) {
         *out_count = 0;
         return 0;
@@ -422,8 +478,8 @@ static uint16_t *strip_to_list(const uint8_t *src, uint32_t count, uint32_t vc, 
     return list;
 }
 
-static uint16_t *copy_list(const uint8_t *src, uint32_t count, uint32_t vc, int *out_count) {
-    uint16_t *list = geo_alloc((size_t)count * sizeof(uint16_t));
+static uint16_t *copy_list(const GmtMesh *mesh, const uint8_t *src, uint32_t count, uint32_t vc, int *out_count) {
+    uint16_t *list = take_array(mesh, (size_t)count * sizeof(uint16_t), 1);
     uint32_t i;
     if (!list) {
         *out_count = 0;
@@ -432,7 +488,7 @@ static uint16_t *copy_list(const uint8_t *src, uint32_t count, uint32_t vc, int 
     for (i = 0; i < count; i++) {
         list[i] = (uint16_t)(src[i * 2] | (src[i * 2 + 1] << 8));
         if (list[i] >= vc) {
-            mesh_release(list);
+            release_array(mesh, list);
             *out_count = 0;
             return 0;
         }
@@ -444,28 +500,28 @@ static uint16_t *copy_list(const uint8_t *src, uint32_t count, uint32_t vc, int 
 /* The rest of each vertex for the shaders (gmt_parse_full): the four uv sets, the diffuse and specular colours of
    the position record, and the bump vectors (+0x14, tag 0x4), turned like the normal. */
 static int read_extra(const uint8_t *data, size_t size, const uint8_t *rec, uint32_t tag, size_t pos, size_t uv,
-                      const float m[16], GmtPrim *prim) {
+                      const float m[16], const GmtMesh *mesh, GmtPrim *prim) {
     size_t bump = (tag & 0x4u) && read_le32(rec + 20) ? (size_t)read_le32(rec + 20) + 4 : 0;
     size_t vc = (size_t)prim->vcount, i;
     int k;
     if (bump && bump + vc * 24 > size) {
         bump = 0;
     }
-    prim->colors = mesh_alloc(vc * 2 * sizeof(uint32_t));
+    prim->colors = take_array(mesh, vc * 2 * sizeof(uint32_t), 0);
     if (!prim->colors) return 0;
     for (i = 0; i < vc; i++) {
         prim->colors[i * 2] = read_le32(data + pos + i * 32 + 24);
         prim->colors[i * 2 + 1] = read_le32(data + pos + i * 32 + 28);
     }
     if (uv) {
-        prim->uv4 = mesh_alloc(vc * 8 * sizeof(float));
+        prim->uv4 = take_array(mesh, vc * 8 * sizeof(float), 0);
         if (!prim->uv4) return 0;
         for (i = 0; i < vc * 8; i++) {
             prim->uv4[i] = read_le_float(data + uv + i * 4);
         }
     }
     if (bump) {
-        prim->bump = mesh_alloc(vc * 6 * sizeof(float));
+        prim->bump = take_array(mesh, vc * 6 * sizeof(float), 0);
         if (!prim->bump) return 0;
         for (i = 0; i < vc * 2; i++) {
             const uint8_t *src = data + bump + i * 12;
@@ -479,12 +535,12 @@ static int read_extra(const uint8_t *data, size_t size, const uint8_t *rec, uint
 }
 
 /* A primitive the heap had no room for: what it took goes back, and its place in the mesh is free again. */
-static void prim_drop(GmtPrim *prim) {
-    mesh_release(prim->verts);
-    mesh_release(prim->indices);
-    mesh_release(prim->uv4);
-    mesh_release(prim->colors);
-    mesh_release(prim->bump);
+static void prim_drop(const GmtMesh *mesh, GmtPrim *prim) {
+    release_array(mesh, prim->verts);
+    release_array(mesh, prim->indices);
+    release_array(mesh, prim->uv4);
+    release_array(mesh, prim->colors);
+    release_array(mesh, prim->bump);
     memset(prim, 0, sizeof(*prim));
 }
 
@@ -495,7 +551,7 @@ static void read_tris(const uint8_t *data, size_t size, GmtMesh *mesh, const int
     size_t table = (size_t)read_le32(data + 0x180) + 4;
     GmtTri *t;
     if (n == 0 || n > 0x400000u || table > size || (size - table) / 32 < n) return;
-    t = geo_alloc((size_t)n * sizeof(GmtTri));
+    t = take_array(mesh, (size_t)n * sizeof(GmtTri), 1);
     if (!t) return;
     for (i = 0; i < n; i++) {
         const uint8_t *r = data + table + (size_t)i * 32;
@@ -510,7 +566,7 @@ static void read_tris(const uint8_t *data, size_t size, GmtMesh *mesh, const int
         if (v < 3) break;
     }
     if (i < n) {
-        mesh_release(t);
+        release_array(mesh, t);
         return;
     }
     mesh->tris = t;
@@ -552,21 +608,21 @@ static int prim_read(const uint8_t *data, size_t size, const uint8_t *rec, const
         uv_set = mesh->materials[prim->material].uv_set;
     }
     if (pi->tag & 0x20000000u) {
-        prim->indices = copy_list(data + pi->io, pi->ic, vc, &prim->icount);
+        prim->indices = copy_list(mesh, data + pi->io, pi->ic, vc, &prim->icount);
     } else {
-        prim->indices = strip_to_list(data + pi->io, pi->ic, vc, &prim->icount);
+        prim->indices = strip_to_list(mesh, data + pi->io, pi->ic, vc, &prim->icount);
     }
     if (!prim->indices || prim->icount < 3) {
         /* No room (the file's triangles were counted). */
-        mesh_release(prim->indices);
+        release_array(mesh, prim->indices);
         prim->indices = 0;
         mesh->lost++;
         return 0;
     }
     prim->vcount = (int)vc;
-    prim->verts = geo_alloc((size_t)vc * 8 * sizeof(float));
+    prim->verts = take_array(mesh, (size_t)vc * 8 * sizeof(float), 1);
     if (!prim->verts) {
-        prim_drop(prim);
+        prim_drop(mesh, prim);
         mesh->lost++;
         return 0;
     }
@@ -595,9 +651,9 @@ static int prim_read(const uint8_t *data, size_t size, const uint8_t *rec, const
             dst[6] = dst[7] = 0;
         }
     }
-    if (full && !read_extra(data, size, rec, pi->tag, pos, uv, m, prim)) {
-        if (!g_gmt_need) {
-            prim_drop(prim);
+    if (full && !read_extra(data, size, rec, pi->tag, pos, uv, m, mesh, prim)) {
+        if (mesh->plain || !g_gmt_need) {
+            prim_drop(mesh, prim);
             mesh->lost++;
             return 0;
         }
@@ -710,7 +766,7 @@ static int parse_reversed(const uint8_t *data, size_t size, GmtMesh *mesh, int f
     }
     mesh->prim_count = slot;
     free(it);
-    if (g_gmt_need && mesh->prim_count > 0) read_tris(data, size, mesh, at, prim_count);
+    if (wants_tris(mesh) && mesh->prim_count > 0) read_tris(data, size, mesh, at, prim_count);
     return mesh->prim_count > 0;
 }
 
@@ -789,7 +845,7 @@ static int parse_plain_owned(const uint8_t *data, size_t size, GmtMesh *mesh, in
         at[k] = mesh->prim_count;
         mesh->prim_count++;
     }
-    if (g_gmt_need && mesh->prim_count > 0) read_tris(data, size, mesh, at, prim_count);
+    if (wants_tris(mesh) && mesh->prim_count > 0) read_tris(data, size, mesh, at, prim_count);
     free(at);
     ok = mesh->prim_count > 0;
     return ok;
@@ -803,9 +859,9 @@ static int parse_plain(const uint8_t *data, size_t size, GmtMesh *mesh, int full
 static int parsed(GmtMesh *mesh, int ok) {
     if (!ok) {
         int i;
-        for (i = 0; i < mesh->prim_count; i++) prim_drop(&mesh->prims[i]);
+        for (i = 0; i < mesh->prim_count; i++) prim_drop(mesh, &mesh->prims[i]);
         mesh->prim_count = 0;
-        mesh_release(mesh->tris);
+        release_array(mesh, mesh->tris);
         mesh->tris = 0;
         mesh->tri_count = 0;
         free(mesh->prims);
@@ -817,10 +873,11 @@ static int parsed(GmtMesh *mesh, int ok) {
     return ok;
 }
 
-static int parse_any(const uint8_t *data, size_t size, GmtMesh *mesh, int full) {
+static int parse_any(const uint8_t *data, size_t size, GmtMesh *mesh, int full, int plain_mesh) {
     uint8_t *plain = 0;
     int ok;
     memset(mesh, 0, sizeof(*mesh));
+    mesh->plain = (uint8_t)plain_mesh;
     if (!data) {
         return 0;
     }
@@ -834,11 +891,19 @@ static int parse_any(const uint8_t *data, size_t size, GmtMesh *mesh, int full) 
 }
 
 int gmt_parse(const uint8_t *data, size_t size, GmtMesh *mesh) {
-    return parse_any(data, size, mesh, 0);
+    return parse_any(data, size, mesh, 0, 0);
+}
+
+int gmt_parse_plain(const uint8_t *data, size_t size, GmtMesh *mesh) {
+    return parse_any(data, size, mesh, 0, 1);
 }
 
 int gmt_parse_full(const uint8_t *data, size_t size, GmtMesh *mesh) {
-    return parse_any(data, size, mesh, 1);
+    return parse_any(data, size, mesh, 1, 0);
+}
+
+int gmt_parse_full_plain(const uint8_t *data, size_t size, GmtMesh *mesh) {
+    return parse_any(data, size, mesh, 1, 2);
 }
 
 int gmt_parse_full_owned(uint8_t *data, size_t size, GmtMesh *mesh) {
@@ -957,17 +1022,53 @@ void gmt_free(GmtMesh *mesh) {
     if (!mesh) {
         return;
     }
-    for (i = 0; i < mesh->prim_count; i++) {
-        mesh_release(mesh->prims[i].verts);
-        mesh_release(mesh->prims[i].indices);
-        mesh_release(mesh->prims[i].uv4);
-        mesh_release(mesh->prims[i].colors);
-        mesh_release(mesh->prims[i].bump);
-    }
-    mesh_release(mesh->tris);
+    for (i = 0; i < mesh->prim_count; i++) prim_drop(mesh, &mesh->prims[i]);
+    release_array(mesh, mesh->tris);
     free(mesh->prims);
     free(mesh->materials);
     memset(mesh, 0, sizeof(*mesh));
+}
+
+/* One array of a mesh copied (gmt_copy): taken as the parse takes it, 1 when it was (or there was none to copy). */
+static int copy_array(void **dst, const void *src, size_t bytes, void *(*take)(size_t)) {
+    *dst = 0;
+    if (!src || !bytes) return 1;
+    *dst = take(bytes);
+    if (!*dst) return 0;
+    memcpy(*dst, src, bytes);
+    return 1;
+}
+
+static int copy_prim(GmtPrim *d, const GmtPrim *s) {
+    size_t vc = (size_t)s->vcount;
+    *d = *s;
+    d->verts = 0, d->indices = 0, d->uv4 = 0, d->colors = 0, d->bump = 0;
+    return copy_array((void **)&d->verts, s->verts, vc * 8 * sizeof(float), geo_alloc) &&
+           copy_array((void **)&d->indices, s->indices, (size_t)s->icount * sizeof(uint16_t), geo_alloc) &&
+           copy_array((void **)&d->uv4, s->uv4, vc * 8 * sizeof(float), mesh_alloc) &&
+           copy_array((void **)&d->colors, s->colors, vc * 2 * sizeof(uint32_t), mesh_alloc) &&
+           copy_array((void **)&d->bump, s->bump, vc * 6 * sizeof(float), mesh_alloc);
+}
+
+int gmt_copy(GmtMesh *dst, const GmtMesh *src) {
+    int i, ok;
+    *dst = *src;
+    dst->prims = 0, dst->materials = 0, dst->tris = 0;
+    dst->plain = 0;
+    dst->prim_count = 0;
+    ok = copy_array((void **)&dst->materials, src->materials, (size_t)src->material_count * sizeof(GmtMaterial),
+                    malloc) &&
+         copy_array((void **)&dst->tris, src->tris, (size_t)src->tri_count * sizeof(GmtTri), geo_alloc);
+    if (ok && src->prim_count) {
+        dst->prims = calloc((size_t)src->prim_count, sizeof(GmtPrim));
+        ok = dst->prims != 0;
+    }
+    for (i = 0; ok && i < src->prim_count; i++) {
+        ok = copy_prim(&dst->prims[i], &src->prims[i]);
+        dst->prim_count = i + 1;
+    }
+    if (!ok) gmt_free(dst);
+    return ok;
 }
 
 /* ---- The wiper tool's export (gmt.h): a GMT's bytes edited in place ---- */

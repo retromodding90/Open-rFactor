@@ -54,6 +54,41 @@ static float ai_phi(int i, float load) {
     return load * ai_load_curve(ty->lat_sens, ty->long_sens, f) * grip;
 }
 
+/* ~AI Player Physics (docs/AI_PLAYER_PHYSICS.md): the controller of a car on the player's model plans on the player's
+   tyre, not the AI's. Set by the AI while it loads a vehicle of such a session (the vehicle's tables and profile, from
+   its template), and true for a car on the player's model (its own tables). Off, never set: the AI tyre as before. */
+static int g_plan_pl;
+
+void phys_ai_plan_player(int on) {
+    g_plan_pl = on != 0;
+}
+
+int phys_ai_plans_player(void) {
+    return g_plan_pl || g_car.ai_full;
+}
+
+/* A wheel's force at load F on the player's tyre (tyre_eval's Fmax without the ground, the speed and the burst): F x
+   p_ax(F) x (Dry_ax - w (Dry_ax - Wet_ax)) x Phi x S, ax the axis (0 lateral: LoadSensLat, DryLatLong[0],
+   WetLatLong[0]; 1 longitudinal: the [1]s), p_ax the wheel's load cubic (tyre_consts, held at its own load), w the
+   wetness the controller plans with (phys_ai_second, the AI's rule; 0 for a template), Phi the wheel's grip of its
+   last step (temperature, pressure, wear: tyre_after; 1 before its first, and for a template, a new tyre at its
+   optimum, as the AI's factor starts at 1), S the AI strength as the AI tables take it. No AIGripMult: an AI key. */
+static float pl_phi(int i, float load, int ax) {
+    const Car *c = &g_car;
+    const Wheel *w = &c->w[i];
+    const Tyre *ty = &c->tyre[i];
+    float wet = c->ai_full ? w->ai_wet : 0, phi = c->ai_full && w->phi > 0 ? (float)w->phi : 1.0f;
+    float dry = (float)(ax ? ty->pl_grip_long : ty->pl_grip_lat), wg = (float)(ax ? ty->pl_wet_long : ty->pl_wet_lat);
+    float mu = (float)load_cubic(w->ls[ax], (preal)(load > 0 ? load : 0));
+    return load * mu * (dry - wet * (dry - wg)) * phi * ai_skill_of(c);
+}
+
+/* The tables' force of wheel i at load F along axis ax (0 lateral, 1 longitudinal): the player's tyre when the car
+   plans on it, else the AI tyre's, the same on both axes. */
+static float cap_phi(int pl, int i, float load, int ax) {
+    return pl ? pl_phi(i, load, ax) : ai_phi(i, load);
+}
+
 static float ai_wheelbase(void) {
     const Car *c = &g_car;
     float wb = fabsf(0.5f * (c->w[2].hub[2] + c->w[3].hub[2]) - 0.5f * (c->w[0].hub[2] + c->w[1].hub[2]));
@@ -101,9 +136,9 @@ static float ai_drive_radius(void) {
    game's two loops; equal on a car whose left and right wheels are alike). */
 void phys_ai_caps_bc(float load, float *brake_f, float *lat_b, float *lat_c, float *drive_f) {
     const Car *c = &g_car;
-    float s[4], base[4], psi = 0, h = c->ai_hcg, wb = ai_wheelbase(), rho = ai_roll_front(), t, sum;
+    float s[4], base[4], psi = 0, psy = 0, h = c->ai_hcg, wb = ai_wheelbase(), rho = ai_roll_front(), t, sum;
     float tr_mean = 0.5f * (fabsf(c->track[0]) + fabsf(c->track[1]));
-    int i, it, side;
+    int i, it, side, pl = phys_ai_plans_player();
     if (load < 0) load = 0;
     for (i = 0; i < 4; i++) s[i] = c->w[i].ai_share;
     {
@@ -118,29 +153,38 @@ void phys_ai_caps_bc(float load, float *brake_f, float *lat_b, float *lat_c, flo
         if (extra < 0) extra = 0;
         for (i = 0; i < 4; i++) base[i] = s[i] * load + (i < 2 ? extra * ka : -extra * ka);
     }
-    for (i = 0; i < 4; i++) psi += 0.5f * (ai_phi(i, 0.5f * s[i] * load) + ai_phi(i, 1.5f * s[i] * load));
+    /* On the player's tyre the estimate is taken on each axis: the longitudinal one for the pitch transfer and the
+       braking and drive forces, the lateral one to start the roll transfer (the AI tyre's is one curve for both). */
+    for (i = 0; i < 4; i++) {
+        psi += 0.5f * (cap_phi(pl, i, 0.5f * s[i] * load, 1) + cap_phi(pl, i, 1.5f * s[i] * load, 1));
+    }
+    if (pl) {
+        for (i = 0; i < 4; i++) psy += 0.5f * (pl_phi(i, 0.5f * s[i] * load, 0) + pl_phi(i, 1.5f * s[i] * load, 0));
+    } else {
+        psy = psi;
+    }
     t = 0.5f * h * psi / wb;
     if (brake_f) {
         sum = 0;
-        for (i = 0; i < 4; i++) sum += ai_phi(i, base[i] + (i < 2 ? t : -t));
+        for (i = 0; i < 4; i++) sum += cap_phi(pl, i, base[i] + (i < 2 ? t : -t), 1);
         *brake_f = sum;
     }
     if (drive_f) {
         sum = 0;
         for (i = 0; i < 4; i++) {
-            if (c->w[i].driven) sum += ai_phi(i, base[i] + (i < 2 ? -t : t));
+            if (c->w[i].driven) sum += cap_phi(pl, i, base[i] + (i < 2 ? -t : t), 1);
         }
         *drive_f = sum;
     }
     for (side = 0; side < 2; side++) {
         /* side 0: C (the left wheels take the roll load), side 1: B. Each starts from the transfer of the estimate. */
-        float y = psi, sg = side ? -1.0f : 1.0f, *out = side ? lat_b : lat_c;
+        float y = psy, sg = side ? -1.0f : 1.0f, *out = side ? lat_b : lat_c;
         if (!out) continue;
         for (it = 0; it < 2; it++) {
             float tr[2], phi[4], f, r, m;
             tr[0] = tr_mean > 0.5f ? rho * y * h / tr_mean : 0;
             tr[1] = tr_mean > 0.5f ? (1.0f - rho) * y * h / tr_mean : 0;
-            for (i = 0; i < 4; i++) phi[i] = ai_phi(i, base[i] + sg * ((i & 1) ? -tr[i >> 1] : tr[i >> 1]));
+            for (i = 0; i < 4; i++) phi[i] = cap_phi(pl, i, base[i] + sg * ((i & 1) ? -tr[i >> 1] : tr[i >> 1]), 0);
             sum = phi[0] + phi[1] + phi[2] + phi[3];
             f = s[0] + s[1] > 0.01f ? (phi[0] + phi[1]) / (s[0] + s[1]) : sum;
             r = s[2] + s[3] > 0.01f ? (phi[2] + phi[3]) / (s[2] + s[3]) : sum;
@@ -175,7 +219,7 @@ void phys_wheel_contact(int *attached, int *loose) {
    wheels off the ground only): nothing of the lattice's cache or counters. The game tries the tyre's last triangle
    first (spec_ia_pneus 3.8): that changes which triangle is found, never whether one is. */
 static int mb_surface_under(Car *c, int i) {
-    MbCar *m = &g_mb;
+    MbCar *m = mb_of(c);
     const MbBody *wb = &m->s.b[m->wheel[i]];
     float cw[3], axis[3], a[3], e[3], low[3], r, p = m->grid_p[i], gy, l;
     int k;
@@ -212,7 +256,7 @@ void phys_wheel_surface(int *attached, int *none) {
         const Wheel *w = &c->w[i];
         if (c->dmg.wheel_off[i]) continue;
         r++;
-        if (mb_player(c)) {
+        if (mb_on(c)) {
             if (!w->ground && !mb_surface_under(c, i)) s++;
         } else if (c->ai_body) {
             if (!w->ground_tri) s++;
@@ -269,7 +313,7 @@ void phys_pose_angles(float ang[3]) {
 void phys_recover(const float pos[3], const float ang[3]) {
     Car *c = &g_car;
     int i;
-    if (mb_player(c)) mb_halt(c);
+    if (mb_on(c)) mb_halt(c);
     memset(c->vel, 0, sizeof(c->vel));
     memset(c->avel, 0, sizeof(c->avel));
     angles_rot(ang, c->rot);
@@ -376,7 +420,7 @@ void phys_cg_world(float out[3]) {
     float cg[3];
     int k;
     memcpy(cg, g_car.cg, sizeof(cg));
-    if (mb_player(&g_car)) mb_body_cg_of(cg);
+    if (mb_on(&g_car)) mb_body_cg_of(&g_car, cg);
     sim_to_world(g_car.rot, cg, out);
     for (k = 0; k < 3; k++) out[k] += g_car.pos[k];
 }
@@ -612,7 +656,8 @@ float phys_ai_brake_max(void) {
         const Wheel *w = &c->w[i];
         float r = w->ai_radius > 0.05f ? w->ai_radius : ai_radius_static(c, i), need;
         if (!(w->ai_brake > 1.0f)) continue;
-        need = (r * w->ai_fmax + (w->driven ? eb : 0)) / w->ai_brake;
+        /* An AI car on the player's model: its player tyre's force ceiling at its last evaluation. */
+        need = (r * (c->ai_full ? (float)w->fmax : w->ai_fmax) + (w->driven ? eb : 0)) / w->ai_brake;
         if (need > best) best = need;
     }
     if (best > 1.0f) best = 1.0f;
@@ -647,6 +692,10 @@ int phys_ai_gear(void) {
     float up;
     if (!g_loaded) return PHYS_NO_GEAR;
     if (c->shift_timer > 0) return PHYS_NO_GEAR;
+    /* An AI car on the player's model (docs/AI_PLAYER_PHYSICS.md): the player's automatic box shifts its forward gears;
+       the controller asks only out of neutral or reverse, by the gear asked for (its gear reads 0 through every
+       change of the player's box, where the object's would read the gear it leaves). */
+    if (c->ai_full) return c->shift_target <= 0 ? c->shift_target + 1 : PHYS_NO_GEAR;
     if (c->gear <= 0) return c->gear + 1;
     /* No new shift while a clutch closes after the last one (the player's driveline, or the AI launch). */
     if (c->ease_timer > 0 || c->clutch < 0.99f) return PHYS_NO_GEAR;

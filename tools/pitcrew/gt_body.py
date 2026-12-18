@@ -4,13 +4,14 @@
 three men come out when the game's repair has a piece of that end to put back (crew_jobs.c chooses them from the car's
 pieces knocked off or hanging, and draws the car's own pieces at their 'piece' node: nothing of a car is exported).
   - the old piece's man (Job=Old): with his drill he undoes its fasteners, takes it off and carries it to the garage's
-    side, comes back and drives the new one's fasteners home while the two others hold it, then takes the old one
-    home after the stop;
+    side, comes back and drives the new one's fasteners home while the two others hold it, then walks home beside
+    the old one, left where he laid it;
   - the new piece's two men (Job=New, the lead A on the car's left, B on its right): they carry it out of the garage
     between them, in step, lay it down beside the stall, lift it once the old one is off, carry it in and fit it
     (FitAt: from then the piece is on the car), hold it while it is screwed, step back.
 The corner man (Kind=Corner, one each side) works on a damaged corner's suspension with his wrench.
 """
+import copy
 import math
 
 import numpy as np
@@ -20,11 +21,15 @@ from body import Limb, hand_holding, hand_on, held_from_grip
 from car import GT
 from gait import _speed_profile
 from mocap_walk import walk_frames
-from gt_common import KNEE_HAND_UP, Story, idle, loop_len, standing
+from gt_common import GLOVE_OFF, KNEE_HAND_UP, Story, forward_of, idle, loop_len, shift_body, standing
+from gt_screen import POST as SCREEN_POST
+from gt_drill import (DRAW_LEAST, clear_of_holster, drill_at, drill_on_belt, drill_to, draw_drill, steady_hand,
+                      stow_drill)
+from gt_mend import KNEEL_GESTURES, MEND_STEP_IN, NEW_GESTURES, MendSite, kneel_ground, mend_in, mend_up
 from mathx import axis_angle, ease, forward, left_of, lerp, rot_x, rot_y, slerp, unit, window
 from motion import FPS, Builder, blend_body
 from postures import at as point_at, crouch, facing, kneel, stand
-from props import DRILL_IN_GRIP, WRENCH_IN_GRIP, WRENCH_TIP
+from props import WRENCH_IN_GRIP, WRENCH_TIP
 
 UP = np.array([0.0, 1.0, 0.0])
 MEN_APART = 0.75     # m: each of the two men this far from the piece's middle, across
@@ -35,12 +40,36 @@ FASTENER_SHUFFLE = 0.15  # of a nose's fastener's way to the side: his own shuff
 OLD_KNEES_OUT = 0.2  # his knees' aim out to his sides as he crouches at a nose (a crouch's own: 0.6)
 OLD_CROUCH_W = 0.11  # m: and his feet's width there (a crouch's own: 0.2)
 LIP_GRIP_Y = 0.07    # m: his hand's middle above a nose's lower edge as his fingers curl under it
-GLOVE_OFF = 0.045    # m: a hand flat on a face of the piece, its middle off it (the glove and the fingers' curl)
 NOSE_TOP_IN = 0.12   # m: a nose resting low: the inner hand on its top this far behind its front edge
-NOSE_END_UP = 0.35   # of its half height: and the outer one on its end this far above its middle
+# m: and the outer one on its top this far in from its end, its palm down (before (the coordinator's review of 14
+# December 2026) on the set's box's end, in the air off the drawn nose's narrower end, its fingers hanging down)
+NOSE_END_TOP_IN = 0.22
+# m: a man standing by a resting nose's end within its depth (each man by his end of it on its trestle): his hands on
+# its top this far ahead of his feet, the outer one NOSE_END_AHEAD_LESS less, within NOSE_DEPTH_KEEP of its edges
+# (before (the coordinator's review of 14 December 2026) they lay on its near half, 0.2 to 0.35 m behind his hips, the
+# outer one off its drawn top, its wrist dropped, in the air)
+NOSE_HANDS_AHEAD = 0.28
+NOSE_END_AHEAD_LESS = 0.08
+NOSE_DEPTH_KEEP = 0.08
+# m: a nose up in its men's hands: each man's outer hand under its bottom this far in from its end, half way along it
+# (the drawn car's nose narrower there than the set's box: before (the coordinator's review of 14 December 2026) that
+# hand lay on the box's end, in the air 10 to 15 cm off the real nose's side); on its way round its end's corner to
+# its end (resting low) out by NOSE_END_ROUND
+NOSE_END_IN = 0.12
+NOSE_END_ROUND = 0.08
+# of the piece's half depth from its middle towards its near edge: the inner hand under it there, and a nose's outer
+# one (within the men's reach as they carry it ahead of them: before (the coordinator's review of 14 December 2026)
+# 0.55 and 0, its arm short of them by 10 to 17 cm, its elbow turning over as the hand came onto it and off it)
+UNDER_NEAR = 0.8
+NOSE_END_NEAR = 0.5
 NOSE_FIT_DEPTH, NOSE_FIT_LEAN = 0.3, 0.55   # the nose's men as they fit it: their knees a little bent, bent over it
+# the car's tail under the wing where the rear's old piece's man mends its dents (set frame: its face the car's end,
+# clear of the wing above, the sill below and the body's rounded corners), and its fasteners' height there
+DENTS_TAIL = ((-0.80, 0.30, GT.tail_z), (0.80, 0.95, GT.tail_z + 0.25))
+DENTS_FASTENER_Y = 0.70
 CARRY_HANDS_Y = 0.72  # m: his hands under the old piece he carries home (his arms down: never a squat as he walks)
-DRILL_BIT = np.array([0.0, 0.075, 0.19])   # the drill's bit in its frame (prop_meshes.py drill)
+NOSE_ARRIVE_Y = 0.80  # m: a nose's middle as its men come to the car with it (lowered from its carrying height)
+CARRY_DOWN_SHARE = 0.35  # of their way: lowered over its last part
 
 
 # s: the nose's crew lets the far side's gun man and carrier cross the stall ahead of the car first (their ways from
@@ -48,6 +77,10 @@ DRILL_BIT = np.array([0.0, 0.075, 0.19])   # the drill's bit in its frame (prop_
 LET_PASS_S = 2.5
 OLD_PASS_S = 3.5    # s: and the old nose's man, who runs to his place beyond the carrier's line, that much longer
 BACK_AFTER_S = 2.2       # s: the rear wing's old piece man lets its new piece's men go home first
+# s: the old piece's man's Back (from where he waits at the car's end to beside his old one in the garage, a look at it
+# there), as long as it was when he took it up again and carried it home (the port's times the same: crew_jobs.c
+# body_at, the front's men home)
+OLD_BACK_S = {'Front': 7.533, 'Rear': 11.4}
 PAIR_BACK_AFTER_S = 1.2  # s: and they the air-jack man
 # the rear wing's far man's way home across behind the car (set frame): 0.95 m behind the air-jack man at the lance,
 # 0.8 m behind his way to it, on his own line into the garage
@@ -58,27 +91,20 @@ REAR_WAY_BEHIND = [np.array([0.75, 0.0, -6.3]), np.array([-1.2, 0.0, -7.0]), np.
 # car (0.7 m and more)
 REAR_STEP_BACK = {1.0: (0.25, 0.5), -1.0: (0.3, 0.65)}
 PAST_M = 0.9   # m: a new piece's man on his way home this far from the old piece's man's way to the car: past it
-# the nose's men's ways home, each on his own line across the stall (the lines they waited on, 1.5 m apart): the near
-# one's ahead of the board man (0.7 m and more), the far one's inside the windscreen man at his post (0.65 m)
-FRONT_WAY_AHEAD = {0: [np.array([0.2, 0.0, 2.0]), np.array([-0.8, 0.0, 3.45])], 1: [np.array([-1.0, 0.0, 1.95])]}
-# m: the old piece's man this far from where he worked: clear of the car's end (ClearAt); the nose's on his way out
-# past where its new one's men turn to the car (they set off then and never meet him)
+# the nose's men's ways home, each on his own line across the stall, within 3.1 m of the car's front (a car standing
+# by ahead of the stall: the safety car parked ahead of the author's, 3.5 m from its front), then up the garage's side
+# to their places: the lane-side one's beyond the other's (0.65 m and more as they go)
+FRONT_WAY_AHEAD = {0: [np.array([0.9, 0.0, 1.6]), np.array([-0.4, 0.0, 3.0]), np.array([-3.8, 0.0, 3.1]),
+                       np.array([-5.0, 0.0, 5.75])],
+                   1: [np.array([-1.3, 0.0, 1.5]), np.array([-3.9, 0.0, 2.45]), np.array([-5.2, 0.0, 4.25])]}
+# m: the old piece's man this far from where he worked: clear of the car's end (ClearAt); the nose's on his way into the
+# garage past where its new one's men come down the garage's side to cross the stall (they set off then and cross his
+# way behind him)
 OLD_CLEAR_M = {'Front': 3.5, 'Rear': 1.2}
 # s: his wait at the car once it is screwed (WaitAt to LeaveAt): the nose's lets the new one's men go first; the rear
 # wing's goes first (the far one's way home crosses his: they wait for him, AfterOld), his wait held while the air-jack
 # man walks behind the car (crew_jobs.c old_unplug)
 OLD_AFTER_SCREW_S = {'Front': 2.0, 'Rear': 1.2}
-# the new piece's men's work on it through the rest of a long repair (mend_round): a step in from where they stepped
-# back, then down at its face (their crouch's depth, each of their two rounds), no lower than their shoulders
-# MEND_SHOULDER_UP above where their hands press (a rear wing's face is at a standing man's chest: they bend at it,
-# never crouch and reach up to it from there, which their trunk's reach does not follow smoothly)
-MEND_STEP_IN = 0.30
-MEND_DEPTH = (0.45, 0.65)
-MEND_SHOULDER_UP = 0.2
-MEND_FASTENER_CLEAR = 0.2   # m: their hands this far from a fastener across the piece at least
-MEND_PLACES_APART = 0.1     # m: and their two places on its face this far apart at least
-SHOULDER_Y = 1.45   # m: a standing man's shoulders above the ground
-CROUCH_DROP = 0.52  # m: a full crouch's hips lower than standing (postures.crouch: depth 1)
 
 
 def let_pass(B, style, end, more=0.0):
@@ -101,40 +127,76 @@ class End:
         self.face = -1.0 if front else 1.0         # the men at the fit face -Z (front) or +Z (rear)
         out = hi[2] + 0.42 if front else lo[2] - 0.42
         self.fit_z = out                           # their feet's line at the fit
-        # the pair waits there, the piece laid ahead (the nose's beyond the board man's line: 0.95 m from the near one)
-        self.wait = np.array([-3.1, 0.0, 2.7 if front else -6.3])
-        self.garage = np.array([GT.garage_x - 0.2, 0.0, 2.7 if front else -6.3])
-        # where the old one is laid: inside the garage, at the back of the box (nothing of it on the car's way out)
-        # (the rear wing's 0.85 m from the far new one's place at home as he picks it up again)
-        self.old_spot = np.array([-7.4, 0.0, 5.8]) if front else np.array([-7.4, 0.0, -7.8])
+        # the pair waits there, the piece laid ahead (the nose's on the garage's side of the stall's front, nothing of
+        # theirs nearer the lane than 3.4 m from the car's middle: clear of a car standing by ahead, the safety car
+        # parked 3.5 m ahead of the author's stall; the old nose's man's way into the garage passes behind them),
+        # facing wait_yaw (the nose's down the garage's side, the way they go first with it: side by side and ahead,
+        # never sideways; before (12 December 2026) facing the car, they went down there sideways, one man caught up
+        # with the other, 0.35 m apart and their shins in each other)
+        self.wait = np.array([-4.8, 0.0, 4.4]) if front else np.array([-3.1, 0.0, -6.3])
+        self.wait_yaw = math.pi if front else math.pi / 2
+        self.garage = np.array([GT.garage_x - 0.2, 0.0, 5.0 if front else -6.3])
+        # their way to the car with it (its middle) before the fit: the nose's down the garage's side, turned there to
+        # the car and across the stall 2.7 m ahead of it past the board man (its near man 2 m), then 2.4 m ahead by
+        # the car's corner (its far man 3.1 m, the piece's end 3.4 m: before (12 December 2026) 2.4 m all along, the
+        # near man's hand into the board man, by an open-wheeler 133 mm, and the far one swung out to 3.3 m, the piece
+        # into the safety car parked ahead of the author's stall); the rear wing's round the car's corner (the far man
+        # clear of it)
+        if front:
+            self.go_way = [np.array([-4.8, 0.0, 2.75]), np.array([-2.6, 0.0, 2.7]), np.array([-1.3, 0.0, 2.4]),
+                           np.array([-0.9, 0.0, 2.3])]
+        else:
+            self.go_way = [np.array([self.centre[0] - 0.9, 0.0, self.wait[2] - self.face * 0.4])]
+        # where the old one is laid: inside the garage (nothing of it on the car's way out), the nose's at the garage's
+        # back on the near side of the new one's men's places, the rear wing's at the back of the box (0.85 m from the
+        # far new one's place at home as he picks it up again)
+        self.old_spot = np.array([-7.4, 0.0, 1.8]) if front else np.array([-7.4, 0.0, -7.8])
         # where its man waits for the car, and again once his old one is laid: on the garage's side of the car's end,
-        # out of its way in and out (the nose's ahead of the new one's men, the rear wing's behind them and the air
-        # jack's man)
+        # out of its way in and out (the nose's on the near side of the new one's men's way across the stall, the rear
+        # wing's behind them and the air jack's man)
         # (the rear wing's beyond the far one's way to the car with the next piece: 0.9 m)
-        self.old_wait = np.array([-2.6, 0.0, 5.4]) if front else np.array([-2.2, 0.0, -8.2])
+        # (the nose's at the garage's door 1.15 m ahead of the car, between it and the new one's men's way across the
+        # stall, 0.85 m from its near man: before (12 December 2026) 2.1 m ahead, on that way, they walked through him
+        # when the old one had come off on the track and he waited for them there, by an open-wheeler; then 0.6 m
+        # farther in, the near corner man came home through him there: his places are by its front wheel, 0.66 m
+        # farther ahead on the open-wheeler)
+        self.old_wait = np.array([-3.0, 0.0, 1.15]) if front else np.array([-2.2, 0.0, -8.2])
+        # (his way there from the garage: the nose's 0.8 m ahead of the screen man's post (before (the coordinator's
+        # review of 15 December 2026: main's GTPC stop, its nose come off on the track) straight through him waiting
+        # there for the car, 21 cm into him))
+        self.old_go = [SCREEN_POST + np.array([0.0, 0.0, 0.8])] if front else []
         self.old_rest = self.old_wait
         # (his ways from there to his place at the car's end and back: the rear wing's round the air jack's lance behind
         # it, 0.65 m from the new one's far man holding it as he comes and from where that one steps back to as he goes;
-        # the nose's back past the new one's men stepping away from it)
-        self.old_in = [] if front else [np.array([-0.5, 0.0, -6.7]), np.array([0.3, 0.0, -6.3])]
+        # the nose's along 2 m ahead of the car till he is past the board man's arm held out by the nose, then in to it
+        # (before, the author's review of 12 December 2026: straight there, his arm into the board man's), and back
+        # past the new one's men stepping away from it)
         if front:
-            self.old_out = [np.array([-0.5, 0.0, 2.6])]
+            self.old_in = [np.array([-3.0, 0.0, 1.95]), np.array([-1.1, 0.0, 2.0])]
+        else:
+            self.old_in = [np.array([-0.5, 0.0, -6.7]), np.array([0.3, 0.0, -6.3])]
+        if front:
+            self.old_out = [np.array([-0.4, 0.0, 1.9]), np.array([-2.9, 0.0, 2.0])]
         else:
             self.old_out = [np.array([0.35, 0.0, -5.95]), np.array([-0.5, 0.0, -6.7])]
-        # (his way to the garage with it: the nose's straight ahead of the car to his own line across the stall, the
-        # farthest ahead of all, then along it (the piece in his arms clear of the new one's men waiting); the rear
+        # (his way to the garage with it: the nose's across the stall 2 m ahead of the car, behind the new one's men
+        # waiting on the garage's side (the piece in his arms 0.5 m from theirs on the ground); the rear
         # wing's behind the air jack's lance, straight back first (never across the new one's far man's way to the
         # car: 0.37 m on the Axian, his way moved onto its wing 1.3 m further ahead), then behind where the new one's
         # men wait with the next piece: 1.25 m from the nearer)
         if front:
-            self.old_way = [np.array([-0.3, 0.0, 5.4]), np.array([-5.4, 0.0, 5.4])]
+            self.old_way = [np.array([-1.2, 0.0, 1.75]), np.array([-5.6, 0.0, 2.05])]
         else:
             self.old_way = [np.array([0.6, 0.0, -6.6]), np.array([0.2, 0.0, -7.9]), np.array([-1.6, 0.0, -8.3]),
                             np.array([-3.1, 0.0, -8.3])]
-        # his place in the garage: ahead of the new piece's two men (the nose's), behind them (the rear wing's)
-        self.old_home = np.array([-6.9, 0.0, 5.6]) if front else np.array([-6.1, 0.0, -8.1])
-        # (and his facing there with the old one in his arms: the nose's into the garage, out of the men's way home)
-        self.old_home_yaw = -math.pi / 2 if front else math.pi / 2
+        # his place in the garage: on the near side of the new piece's two men (the nose's), behind them (the rear
+        # wing's)
+        self.old_home = np.array([-6.9, 0.0, 1.85]) if front else np.array([-6.1, 0.0, -8.1])
+        # (and where he stands once home, his hands free (his Back, his walk home from the dents: Home), facing his
+        # old one laid there from 0.32 m (the coordinator's review of 15 December 2026: before, at his place in the
+        # garage, the nose's man's toes would be in it where it lies))
+        self.old_back = self.old_spot - unit(self.old_spot - self.old_rest) * (self.half[2] + 0.32)
+        self.old_back_yaw = facing(self.old_back, self.old_spot)
         # the fasteners the drill turns (set frame): the nose's along its front face, the wing's on its pillars
         if front:
             # (either side of its middle: its man drills both from where he crouches in front of it, his hands and
@@ -144,8 +206,10 @@ class End:
         else:
             self.fasteners = [np.array([x, lo[1] - 0.04, lo[2] + 0.17]) for x in (-0.34, 0.34)]
             self.drill_dir = np.array([0.0, -1.0, 0.0])
-        # how high the men carry it (its middle) and set it down
-        self.carry_y = 0.80 if front else 0.95
+        # how high the men carry it (its middle) and set it down: a nose's bottom about where their hands hang, their
+        # arms straight under its weight (before (the coordinator's review of 14 December 2026) at 0.80 m, its men
+        # walking squatted, their hips 0.5 m up and their heads 1.2 m, their hands under it at 0.55 m)
+        self.carry_y = 1.08 if front else 0.95
         self.yaw_fit = math.pi if front else 0.0
 
     def old_at(self):
@@ -156,6 +220,21 @@ class End:
 
     def fit_pose(self):
         return self.centre.copy(), np.eye(3)
+
+    def dents(self):
+        """The end as its old piece's man mends its dents, no piece to replace (MendSite, crew.ini DentsRear: the
+        port anchors him at the real car's dents there): the rear's the car's tail under the wing, its face at a
+        crouching man's hands, with a fastener of its own each side of the air jack's coupling (on the wing's face, at
+        a standing man's chest above the car's end, he pressed on the air over a real car with nothing there); the
+        front's its nose."""
+        if self.face < 0:
+            return self
+        out = copy.copy(self)
+        out.lo, out.hi = np.array(DENTS_TAIL[0]), np.array(DENTS_TAIL[1])
+        out.centre, out.half = 0.5 * (out.lo + out.hi), 0.5 * (out.hi - out.lo)
+        out.fasteners = [np.array([x, DENTS_FASTENER_Y, out.lo[2] - 0.005]) for x in (-0.30, 0.30)]
+        out.drill_dir = np.array([0.0, 0.0, 1.0])
+        return out
 
     def ground_pose(self, centre_xz, heading):
         """The piece laid on the ground, its long axis across heading (A's side +X when the pair faces the car)."""
@@ -201,14 +280,19 @@ def _resample(frames, n):
     return [frames[int(round(k * (len(frames) - 1) / (n - 1)))].copy() for k in range(n)]
 
 
-def pair_walk(BA, BB, end, centre_pts, speed, gait, end_heading, place):
+def pair_walk(BA, BB, end, centre_pts, speed, gait, end_heading, place, turn_first=False):
     """A and B walk side by side along the centre's way (each MEN_APART from it), at one pace and in step (the same
-    gait), turning to end_heading at the end; place(a, b, k) puts the piece and their hands each frame."""
+    gait), turning to end_heading at the end; place(a, b, k) puts the piece and their hands each frame. turn_first:
+    its first point a corner too (their places there across the way between where they stand and the next point:
+    the inner man's way never cut in towards the other's)."""
+    start = 0.5 * (BA.cur.ground + BB.cur.ground)
+
     def offsets(sign):
         out = []
         pts = [np.asarray(p, dtype=np.float64) for p in centre_pts]
         for i, p in enumerate(pts):
-            d = pts[min(i + 1, len(pts) - 1)] - pts[max(i - 1, 0)]
+            before = pts[i - 1] if i else (start if turn_first else pts[0])
+            d = pts[min(i + 1, len(pts) - 1)] - before
             h = math.atan2(d[0], d[2]) if i < len(pts) - 1 else end_heading
             out.append(p + end.across(h) * MEN_APART * sign)
         return out
@@ -238,18 +322,19 @@ def piece_between(end, a, b, height, ahead=None):
     return c, np.column_stack([x, UP, z])
 
 
-def hold_piece(end, man, pos, rot, sign, low=False, flat=0.0):
+def hold_piece(end, man, pos, rot, sign, low=False, flat=0.0, up=None):
     """A man's hands on his end of the piece (sign +1 A, -1 B): the outer one on its end's face (lower, carrying low;
-    a nose resting low, on the ground or on the car: on its front by that end, his arm not round the car's corner),
+    a nose resting low, on the ground or on the car: on its top near that end, his arm not round the car's corner),
     the inner one under its bottom when it is up in their hands, over its near edge onto its top when it rests low
     (no room under it), round the edge in between. flat: the outer hand opened flat on its end (0..1; as it goes
-    onto the car, whose side that end is), its fingers off the car's side."""
+    onto the car, whose side that end is), its fingers off the car's side. up: how far the hands are round its edges
+    towards its bottom (0 on its top, 1 under it; None: by its height, PIECE_LOW_Y)."""
     hw, hh, hd = end.half
     near_z = hd if end.face < 0 else -hd          # the piece's edge on the men's side
     out_z = 1.0 if near_z > 0 else -1.0           # in the piece's frame, out of its near face
-    up = window(float(pos[1]) - hh, PIECE_LOW_Y, PIECE_LOW_Y + 0.2)
+    up = window(float(pos[1]) - hh, PIECE_LOW_Y, PIECE_LOW_Y + 0.2) if up is None else up
     x_in = sign * (hw - 0.30)
-    under = pos + rot @ np.array([x_in, -hh - 0.005, near_z * 0.55])
+    under = pos + rot @ np.array([x_in, -hh - 0.005, near_z * UNDER_NEAR])
     face = pos + rot @ np.array([x_in, 0.0, near_z + out_z * 0.005])
     top = pos + rot @ np.array([x_in, hh + 0.005, near_z * 0.75])
     inner = lerp(top, face, 2.0 * up) if up < 0.5 else lerp(face, under, 2.0 * up - 1.0)
@@ -266,14 +351,26 @@ def hold_piece(end, man, pos, rot, sign, low=False, flat=0.0):
         # (a nose resting low, on the ground or on the car: its men bent over it, never squatting under it (the
         # author, 11 December 2026): the inner hand pressing on its top behind its front edge, the outer one on its
         # end high up; under it and round its end once it is up in their hands)
-        top_front = pos + rot @ np.array([x_in, hh + GLOVE_OFF, near_z - NOSE_TOP_IN])
+        z_in, z_end = near_z - out_z * NOSE_TOP_IN, near_z * 0.35
+        q = float((rot.T @ (man.ground - pos))[2])      # his feet along its depth (its frame)
+        if abs(q) < hd - NOSE_DEPTH_KEEP:
+            keep = hd - NOSE_DEPTH_KEEP
+            z_in = max(-keep, min(keep, q - out_z * NOSE_HANDS_AHEAD))
+            z_end = max(-keep, min(keep, q - out_z * (NOSE_HANDS_AHEAD - NOSE_END_AHEAD_LESS)))
+        top_front = pos + rot @ np.array([x_in, hh + GLOVE_OFF, z_in])
         inner = lerp(top_front, under, up)
         palm = unit(lerp(-UP + into * 0.1, UP, up))
         fingers = into
-        outer = lerp(outer, pos + rot @ np.array([sign * (hw + 0.005), hh * NOSE_END_UP, near_z * 0.35]), k)
-    man.hand[s_in] = hand_on(inner, fingers, palm)
-    man.hand[s_out] = hand_on(outer + side * (0.012 + 0.06 * flat), unit(lerp(into - UP * 0.2, into * 0.3 - UP, k)),
-                              -side)
+        below = pos + rot @ np.array([sign * (hw - NOSE_END_IN), -hh - 0.005, near_z * NOSE_END_NEAR])
+        on_top = pos + rot @ np.array([sign * (hw - NOSE_END_TOP_IN), hh + GLOVE_OFF, z_end])
+        outer = lerp(below, on_top, k) + side * NOSE_END_ROUND * math.sin(math.pi * k)
+        # (its palm from up under it, round the end (towards the piece), to down on its top)
+        palm_out = unit(lerp(UP, -side, 2.0 * k)) if k < 0.5 else unit(lerp(-side, -UP, 2.0 * k - 1.0))
+        man.hand[s_in] = hand_on(inner, fingers, palm)
+        man.hand[s_out] = hand_on(outer + side * (0.012 + 0.06 * flat) * k, into, palm_out)
+    else:
+        man.hand[s_in] = hand_on(inner, fingers, palm)
+        man.hand[s_out] = hand_on(outer + side * (0.012 + 0.06 * flat), unit(into - UP * 0.2), -side)
     man.grip['l'] = man.grip['r'] = 0.85
     if end.face < 0:
         # (flat on its top, his other hand's fingers along its end, low; curled under it and round its end once up)
@@ -291,67 +388,22 @@ def loaded(man, amount=1.0):
     return man
 
 
-# ---- the drill
-
-def drill_on_belt(k, body, pose, solver):
-    """The drill in its holster at his right hip when no hand holds it (a post hook)."""
-    if 'drill' in pose.pos:
-        return pose
-    rig = solver.rig
-    i = rig.index['pelvis']
-    off = np.array([-0.19, -0.05, 0.03])
-    local_p = rig.rest_rot[i].T @ off
-    local_r = rig.rest_rot[i].T @ rot_x(math.pi / 2)
-    pose.pos['drill'] = pose.pos['pelvis'] + pose.rot['pelvis'] @ local_p
-    pose.rot['drill'] = pose.rot['pelvis'] @ local_r
-    return pose
-
-
-def drill_at(man, point, direction, buzz=None, out=0.0):
-    """His right hand on the drill with its bit at point (backed off `out` metres), pointing along direction; his left
-    hand on its back."""
-    z = unit(direction)
-    y = unit(UP - z * float(np.dot(UP, z))) if abs(float(np.dot(UP, z))) < 0.9 else unit(np.cross(z, (1.0, 0, 0)))
-    x = np.cross(y, z)
-    rot = np.column_stack([x, y, z])
-    if buzz is not None:
-        rot = rot @ axis_angle((0, 0, 1), float(buzz[0]) * 0.6)
-    pos = point - z * out - rot @ DRILL_BIT
-    man.props['drill'] = (pos, rot)
-    # (held_from_grip turns a pose round: the drill in his grip gives his grip on the drill)
-    man.hand['r'] = hand_holding(pos, rot, held_from_grip(DRILL_IN_GRIP))
-    man.grip['r'] = 0.9
-    back = pos + rot @ np.array([0.0, 0.075, -0.035])
-    man.hand['l'] = hand_on(back, unit(z), unit(-y))
-    man.grip['l'] = 0.5
-    man.look = point
-    return man
-
-
-def shift_body(b, off):
-    """Body b moved along the ground by off, his feet (and a knee on the ground) with him."""
-    b.ground = b.ground + off
-    for s in 'lr':
-        f = b.foot[s]
-        if f is not None:
-            b.foot[s] = Limb(f.pos + off, None if f.pole is None else f.pole + off, f.orient,
-                             None if f.mid is None else f.mid + off)
-    return b
-
-
 def drill_fasteners(B, end, solver, style, spot, yaw, crouched, turns_dir=1.0):
-    """At each fastener in turn: the bit on it, a buzz, the next (a nose's: a shuffle sideways towards each)."""
+    """The drill drawn from its holster, then at each fastener in turn: the bit on it, a buzz, his left hand on the
+    piece beside it, the next (a nose's: a shuffle sideways towards each); the drill still in his hand at the end."""
+    draw_drill(B, solver)
     for i, f in enumerate(end.fasteners):
         t1 = crouched.copy()
         if end.face < 0:
             shift_body(t1, np.array([(f[0] - spot[0]) * FASTENER_SHUFFLE, 0.0, 0.0]))
-        drill_at(t1, f, end.drill_dir, out=0.05)
-        B.to(0.35 if i else 0.5, t1)
+        steady = steady_hand(solver, t1, end.lo, end.hi, f, end.drill_dir)
+        drill_at(t1, f, end.drill_dir, out=0.05, steady=steady)
+        drill_to(B, solver, t1, 0.35)
         s0 = B.cur
 
-        def run(u, t, s, f=f, s0=s0):
-            b = s0.copy()
-            return drill_at(b, f, end.drill_dir, buzz=acts.buzz(t) * turns_dir, out=0.05 * (1.0 - ease(min(1, u * 4))))
+        def run(u, t, s, f=f, s0=s0, steady=steady):
+            return drill_at(s0.copy(), f, end.drill_dir, buzz=acts.buzz(t) * turns_dir,
+                            out=0.05 * (1.0 - ease(min(1, u * 4))), steady=steady)
         B.act(0.55, run)
     B.mark('undone')
 
@@ -360,12 +412,15 @@ def drill_fasteners(B, end, solver, style, spot, yaw, crouched, turns_dir=1.0):
 
 def make_old(solver, style, role, end):
     yaw_home = math.pi / 2
-    home = end.old_home
-    b = standing(solver, style, home, yaw_home)
+    b = standing(solver, style, end.old_home, yaw_home)
     st = Story(solver, role, style, b)
+    st.piece_half = end.half
 
     def clip(step, suffix, fn, loop=False):
-        c = st.clip(step, suffix, fn, loop)
+        def made(B):
+            fn(B)
+            clear_of_holster(solver, B)
+        c = st.clip(step, suffix, made, loop)
         c.post.append(drill_on_belt)
         return c
 
@@ -387,7 +442,7 @@ def make_old(solver, style, role, end):
     clip('Garage', 'garage', lambda B: idle(B, loop_len(style, 6.0), style, looks), loop=True)
     def out(B):
         let_pass(B, style, end, more=OLD_PASS_S)   # (he runs: the far gun man first)
-        B.walk([end.old_wait], style.run_speed, style.gait,
+        B.walk(end.old_go + [end.old_wait], style.run_speed, style.gait,
                end_yaw=facing(end.old_wait, end.centre * np.array([1, 0, 1])))
     clip('Out', 'out', out)
     clip('Ready', 'ready', lambda B: idle(B, loop_len(style, 5.0), style, [end.centre, np.array([0.0, 1.0, -8.0])]),
@@ -409,23 +464,30 @@ def make_old(solver, style, role, end):
         B.mark('reach')   # (his Unplug's walk the same: from where he waits, old_rest)
         drill_fasteners(B, end, solver, style, at, end.yaw_fit, worker)
         # the drill back in its holster
-        t1 = worker.copy()
-        B.to(0.4, t1)
+        stow_drill(B, solver, worker.copy(), DRAW_LEAST, 0.2)
+    ready = st.cur
     clip('Go', 'undo', go)
-    # a repair of his end's dents alone (the port's Mend and Home: crew_jobs.c body_dents): his work on the car's end
-    # from where he undid the fasteners, two rounds in turn, then his walk home from there with nothing in his hands
-    # (made beside his other clips: his Plug goes on from his Go's end)
+    # a repair of his end's dents alone (the port's DentsGo, MendIn, Mend, MendUp and Home: crew_jobs.c body_dents):
+    # out from where he waits to the car's end with nothing to undo and no tool in his hands, down on his knee there,
+    # his gestures (gt_mend.py), up where he knelt, then his walk home from there with nothing in his hands (made
+    # beside his other clips: his Plug goes on from his Go's end)
     pos_fit, rot_fit = end.fit_pose()
     sg = 1.0 if float(np.dot(at - pos_fit, rot_fit[:, 0])) >= 0 else -1.0
-    clip('Mend', 'mend1', lambda B: mend_round(B, end, solver, style, sg, 0, step_in=0.0, driller=True), loop=True)
-    clip('Mend', 'mend2', lambda B: mend_round(B, end, solver, style, sg, 1, step_in=0.0, driller=True), loop=True)
-    work_end = st.cur
-
-    def home_walk(B):
-        B.to(0.6, standing(solver, style, at, end.yaw_fit))
-        B.walk(end.old_out + [home], style.walk_speed, style.gait, end_yaw=end.old_home_yaw)
-    clip('Home', 'home', home_walk)
-    st.cur = work_end
+    go_end = st.cur
+    st.cur = ready
+    kneel_at = kneel_ground(end.dents(), solver, style, at, end.yaw_fit)
+    clip('DentsGo', 'dents_go', lambda B: B.walk(end.old_in + [kneel_at], style.walk_speed, style.gait,
+                                                 end_yaw=end.yaw_fit))
+    site = MendSite(end.dents(), solver, style, st.cur, sg, 0, 0.0, drill_at, kneels=True)
+    # (his hands on the reference car's face there hold the car: the port brings them onto the real car's body)
+    on_car = (site.pos, site.rot, np.asarray(end.dents().half))
+    clip('MendIn', 'mend_in', lambda B: mend_in(B, site)).on_car = on_car
+    for name, gesture in KNEEL_GESTURES:
+        clip('Mend', name, lambda B, gesture=gesture: gesture(B, site), loop=True).on_car = on_car
+    clip('MendUp', 'mend_up', lambda B: mend_up(B, site)).on_car = on_car
+    clip('Home', 'home', lambda B: B.walk(end.old_out + [end.old_back], style.walk_speed, style.gait,
+                                          end_yaw=end.old_back_yaw))
+    st.cur = go_end
 
     def plug(B):
         # both hands on it, pulled off (OffAt), carried to the garage's side and laid there
@@ -479,39 +541,36 @@ def make_old(solver, style, role, end):
         drill_fasteners(B, end, solver, style, at, end.yaw_fit, worker, turns_dir=-1.0)
         t1 = standing(solver, style, end.old_rest, facing(end.old_rest, end.centre * np.array([1, 0, 1])))
         B.mark('screwed')
+        # (up from his crouch, the drill back in its holster on the way, then his wait there: OLD_AFTER_SCREW_S)
+        stow_drill(B, solver, standing(solver, style, at, end.yaw_fit), 0.4, 0.2)
+        B.mark('wait')
         if OLD_AFTER_SCREW_S[end.name]:
-            # (up from his crouch, then his wait there: OLD_AFTER_SCREW_S)
-            B.to(0.6, standing(solver, style, at, end.yaw_fit))
-            B.mark('wait')
             idle(B, OLD_AFTER_SCREW_S[end.name], style, [end.centre])
-        else:
-            B.mark('wait')
         B.mark('leave')
         B.walk(end.old_out + [end.old_rest], style.walk_speed, style.gait, end_yaw=t1.yaw)
     clip('Unplug', 'screw', screw)
     clip('Done', 'done', lambda B: idle(B, loop_len(style, 5.0), style, [end.centre, np.array([1.4, 1.6, 0.6])]),
          loop=True)
 
+    looks_home = [end.old_spot + UP * 0.2, end.old_spot + UP * 1.2]
+
     def back(B):
+        # home beside the old one where he laid it (it stays there: the port draws it there, crew_jobs.c end_pieces),
+        # his hands free, a look at it there; before (the coordinator's review of 15 December 2026): he squatted to
+        # it, took it up and stood squatting at his place with it in his arms through his End, the port drawing
+        # nothing there (nor anything at all when his end's piece had come off on the track)
         if end.name == 'Rear':
             # (the new wing's men leave first: they stood between him and his old one)
             idle(B, BACK_AFTER_S, style, [end.old_spot])
-        spot = end.old_spot - unit(end.old_spot - B.cur.ground) * (end.half[2] + 0.32)
-        B.walk([spot], style.walk_speed, style.gait, end_yaw=facing(spot, end.old_spot))
-        s0 = B.cur
-        pg, rg = end.ground_pose(end.old_spot, s0.yaw)
-        t1 = crouch(solver, s0.ground, s0.yaw, depth=0.8)
-        t1.props['piece'] = (pg, rg)
-        B.to(0.7, t1, fn=lambda bb, u: _lay(bb, pg, rg, pg, rg, 1.0))
+        B.walk([end.old_back], style.walk_speed, style.gait, end_yaw=end.old_back_yaw)
         B.mark('pick')
-        up = standing(solver, style, s0.ground, s0.yaw)
-        carry_old(up)
-        B.to(0.8, up, fn=lambda bb, u: _piece_lerp(bb, pg, rg, u, carry_old))
-        B.walk([home], style.walk_speed * 0.9, style.gait, end_yaw=end.old_home_yaw, fn=carry_old)
+        idle(B, OLD_BACK_S[end.name] - B.t, style, looks_home)
+        if OLD_BACK_S[end.name] - B.t > 0.5 / FPS:
+            B.hold(OLD_BACK_S[end.name] - B.t)   # (the wait's own length rounded: its last frames)
     clip('Back', 'back', back)
-    clip('End', 'end', lambda B: idle(B, loop_len(style, 5.0), style, looks), loop=True)
+    clip('End', 'end', lambda B: idle(B, loop_len(style, 5.0), style, looks_home), loop=True)
     # the moments the port reads, each in its step's clip: the old piece taken in his hands and off the car (Plug),
-    # him clear of the car's end and the piece laid down (Plug), taken up again on his way home (Back), the new one
+    # him clear of the car's end and the piece laid down (Plug), him beside it again on his way home (Back), the new one
     # screwed, his wait there and him away from the car's end (Unplug), him at the car's end (Go, Unplug:
     # crew_frame.c piece_weight)
     st.keys = ['Kind=Body', 'Piece=%s' % end.name, 'Job=Old', 'Anchor=%s' % end.name, 'Lite=0', 'StopGo=0',
@@ -573,6 +632,8 @@ def make_pair(solver, styles, roles, end):
     a0 = standing(solver, styles[0], home_c + end.across(yaw_home) * MEN_APART, yaw_home)
     b0 = standing(solver, styles[1], home_c - end.across(yaw_home) * MEN_APART, yaw_home)
     sts = [Story(solver, roles[0], styles[0], a0), Story(solver, roles[1], styles[1], b0)]
+    for st in sts:
+        st.piece_half = end.half
     tc, tr = end.ground_pose(home_c, yaw_home)
     trestle = (np.array([tc[0], 0.62, tc[2]]), tr)
     for st in sts:
@@ -595,22 +656,29 @@ def make_pair(solver, styles, roles, end):
     both('Garage', 'garage', idle2(6.0, [np.array([-2.0, 1.2, 0.0])]), loop=True)
 
     def out(BA, BB):
-        # lifted off the trestle together, carried out between them, laid down beside the stall
-        for B, s in ((BA, styles[0]), (BB, styles[1])):
-            let_pass(B, s, end)
+        # lifted off the trestle together, carried out between them, laid down beside the stall (the nose's men
+        # wait for the far side's men with their hands on their ends of it: ready_to_lift)
+        ready = end.name == 'Front'
+        for B, s, sg in ((BA, styles[0], 1.0), (BB, styles[1], -1.0)):
+            if ready:
+                ready_to_lift(B, end, solver, s, trestle, sg)
+            else:
+                let_pass(B, s, end)
         lift_and_carry(BA, BB, end, solver, styles, trestle,
-                       [end.garage + np.array([0.5, 0.0, 0.0]), end.wait], gait, yaw_home, 'out')
-        lay_down(BA, BB, end, solver, styles, end.wait, yaw_home)
+                       [end.garage + np.array([0.5, 0.0, 0.0]), end.wait], gait, end.wait_yaw, 'out', ready=ready)
+        lay_down(BA, BB, end, solver, styles, end.wait, end.wait_yaw)
     both('Out', 'out', out)
     both('Ready', 'ready', idle2(5.0, [end.centre, np.array([0.0, 1.0, -8.0])],
                                  extra=lambda bb, t: bb), loop=True)
 
     def go(BA, BB):
         # up with it, round to the car, fitted (FitAt)
-        c = end.wait
-        turn = np.array([end.centre[0] - 0.9, 0.0, c[2] - end.face * 0.4])   # (the far man clear of the car's corner)
         fit_c = np.array([0.0, 0.0, end.fit_z])
-        lift_and_carry(BA, BB, end, solver, styles, None, [turn, fit_c], gait, end.yaw_fit, 'go', fast=True)
+        # (a nose lowered towards the car's height as they come to it: before (the coordinator's review of 14 December
+        # 2026) carried at their arms' hang right to the car, the near man's head came up into the board held over
+        # its nose)
+        lift_and_carry(BA, BB, end, solver, styles, None, end.go_way + [fit_c], gait, end.yaw_fit, 'go', fast=True,
+                       turn_first=end.face < 0, down_to=NOSE_ARRIVE_Y if end.face < 0 else None)
         fit(BA, BB, end, solver, styles)
     both('Go', 'fit', go)
 
@@ -637,13 +705,15 @@ def make_pair(solver, styles, roles, end):
             B.mark('off')
     both('Unplug', 'step_back', release)
 
-    def mend(variant):
-        def fn(BA, BB):
-            for B, s, sg in ((BA, styles[0], 1.0), (BB, styles[1], -1.0)):
-                mend_round(B, end, solver, s, sg, variant if sg > 0 else 1 - variant)
-        return fn
-    both('Mend', 'mend1', mend(0), loop=True)
-    both('Mend', 'mend2', mend(1), loop=True)
+    # their work on it through the rest of a long repair (gt_mend.py): down at it once, their gestures there (the
+    # port plays each man's in his own order), up once
+    sites = [MendSite(end, solver, s, st.cur, sg, k, MEND_STEP_IN)
+             for k, (st, s, sg) in enumerate(zip(sts, styles, (1.0, -1.0)))]
+    both('MendIn', 'mend_in', lambda BA, BB: [mend_in(B, S) for B, S in zip((BA, BB), sites)])
+    for name, gesture in NEW_GESTURES:
+        both('Mend', name, lambda BA, BB, gesture=gesture: [gesture(B, S) for B, S in zip((BA, BB), sites)],
+             loop=True)
+    both('MendUp', 'mend_up', lambda BA, BB: [mend_up(B, S) for B, S in zip((BA, BB), sites)])
     both('Done', 'done', idle2(5.0, [end.centre, np.array([1.4, 1.6, 0.6])]), loop=True)
 
     def back(BA, BB):
@@ -656,7 +726,7 @@ def make_pair(solver, styles, roles, end):
                     # the car is up, ahead of the old wing's man waiting by the garage)
                     way = REAR_WAY_BEHIND + [home]
             else:
-                way = FRONT_WAY_AHEAD[i] + way
+                way = FRONT_WAY_AHEAD[i] + [home]
             n0 = len(B.frames)
             B.walk(way, s.walk_speed, s.gait, end_yaw=yaw_home)
             # (past the old piece's man's way to the car once he stays that far from it: his next round waits)
@@ -680,78 +750,6 @@ def make_pair(solver, styles, roles, end):
     return sts
 
 
-def mend_round(B, end, solver, style, sg, variant, step_in=MEND_STEP_IN, driller=False):
-    """One round of a new piece's man's work on it once it is fitted (Mend: the port plays his rounds in turn through
-    the rest of the game's repair, crew_jobs.c body_segments): from where he stepped back, a step in, down at his side
-    of the piece, his palms pressing its face home at two places and one hand along its join with the car, up again, his
-    palms on its top, a look over to his mate's side, back to where he stood (a round ends where it starts). variant:
-    his other round (the places the other way round, lower down); step_in: his step towards the piece first;
-    driller: the old piece's man on his end's dents (no drill beside him: his places as they were)."""
-    s0 = B.cur
-    pos, rot = end.fit_pose()
-    hw, hh, hd = end.half
-    near_z = hd if end.face < 0 else -hd
-    out_z = 1.0 if near_z > 0 else -1.0
-    into = rot[:, 2] * end.face
-    at = s0.ground + forward_of(end.yaw_fit) * step_in
-    # (the face's upper half: a low nose's lower edge is out of a crouching man's reach)
-    y_face = hh * (0.55 - 0.25 * variant)
-    hands_y = float((pos + rot @ np.array([0.0, y_face, near_z]))[1])
-    depth = min(MEND_DEPTH[variant], max(0.0, (SHOULDER_Y - hands_y - MEND_SHOULDER_UP) / CROUCH_DROP))
-    down = crouch(solver, at, end.yaw_fit, depth=depth)
-    down.props['piece'] = (pos, rot)
-    down.look = pos + rot @ np.array([sg * hw * 0.6, 0.0, near_z])
-    # (his inner place MEND_FASTENER_CLEAR beside the fasteners, out of the drill's way: the old piece's man drives
-    # them home meanwhile; Le Mans's Jaguar: his forearm against the drill, 24 mm)
-    inner = hw * 0.3
-    if not driller:
-        inner = min(max(inner, max(abs(float(f[0])) for f in end.fasteners) + MEND_FASTENER_CLEAR),
-                    hw - 0.26 - MEND_PLACES_APART)
-    xs = [sg * (hw - 0.26), sg * inner]
-    if variant:
-        xs.reverse()
-    s_in = 'l' if float(np.dot(pos - at, left_of(end.yaw_fit))) > 0 else 'r'
-    s_out = 'r' if s_in == 'l' else 'l'
-
-    def on_face(b, x, push=0.0):
-        p = pos + rot @ np.array([x, y_face, near_z + out_z * GLOVE_OFF]) + into * push
-        b.hand[s_in] = hand_on(p, unit(UP + into * 0.2), into)
-        b.hand[s_out] = hand_on(p + rot[:, 0] * sg * 0.14 + UP * 0.03, unit(UP + into * 0.2), into)
-        b.grip['l'] = b.grip['r'] = 0.15
-        return b
-    t1 = on_face(down.copy(), xs[0])
-    B.to(1.0, t1)
-    for i, x in enumerate(xs):
-        if i:
-            # (his hand along the join to the next place)
-            sx = xs[i - 1]
-            B.act(1.3, lambda u, t, s, sx=sx, x=x: on_face(s.copy(), lerp(sx, x, ease(u))))
-        B.act(1.1, lambda u, t, s, x=x: on_face(s.copy(), x, push=0.012 * math.sin(2.0 * math.pi * u)))
-    up_b = standing(solver, style, at, end.yaw_fit)
-    up_b.props['piece'] = (pos, rot)
-    top = pos + rot @ np.array([sg * hw * 0.5, hh + 0.005, near_z * 0.6])
-    up_b.hand[s_in] = hand_on(top + UP * GLOVE_OFF, into, -UP)
-    up_b.hand[s_out] = hand_on(top + rot[:, 0] * sg * 0.18 + UP * GLOVE_OFF, into, -UP)
-    up_b.grip['l'] = up_b.grip['r'] = 0.15
-    up_b.lean = s0.lean + 0.35
-    up_b.look = top
-    B.to(0.9, up_b)
-    B.act(1.0, lambda u, t, s: _press_top(s.copy(), s_in, s_out, 0.010 * math.sin(2.0 * math.pi * u)))
-    t3 = up_b.copy()
-    t3.look = pos + rot @ np.array([-sg * hw, 0.0, near_z])
-    B.to(0.8, t3)
-    back = s0.copy()
-    B.to(0.9, back)
-
-
-def _press_top(b, s_in, s_out, d):
-    """His palms on the piece's top pushed down by d."""
-    for s in (s_in, s_out):
-        h = b.hand[s]
-        b.hand[s] = Limb(h.pos - UP * d, h.pole, h.orient, h.mid)
-    return b
-
-
 def way_dist(p, way):
     """How far point p is from a way (its points in turn) on the ground."""
     best = math.inf
@@ -762,10 +760,6 @@ def way_dist(p, way):
     return best
 
 
-def forward_of(yaw):
-    return np.array([math.sin(yaw), 0.0, math.cos(yaw)])
-
-
 def _copy(B, Bx):
     B.frames[:] = Bx.frames
     B.events.update(Bx.events)
@@ -773,19 +767,43 @@ def _copy(B, Bx):
     B._end(Bx.frames[-1])
 
 
-def lift_and_carry(BA, BB, end, solver, styles, rest, centre_pts, gait, end_heading, label, fast=False):
-    """Both squat to the piece where it rests (rest: its pose; None: lying where they stand), lift it together, and
-    carry it along centre_pts (in step), turning to end_heading."""
+def to_lift(solver, style, s0, end, rest, sg):
+    """Man s0's pose with his hands on his end of the piece where it rests (rest: its pose), to lift it."""
+    p0, r0 = rest
+    low = rest[0][1] < 0.4
+    t1 = crouch(solver, s0.ground, s0.yaw, depth=0.8 if low else 0.3, lean=0.3) if low else \
+        standing(solver, style, s0.ground, s0.yaw)
+    # (a nose on its trestle: bent over it, his hands on its top and on its end as on the ground, never squatting with
+    # them under its bottom: the drawn nose's ends there are its wheel arches, open below; before (the coordinator's
+    # review of 14 December 2026) he squatted 2.6 s with his hands in the air under them)
+    return hold_piece(end, t1, p0, r0, sg, up=0.0 if end.face < 0 else None)
+
+
+def ready_to_lift(B, end, solver, style, rest, sg):
+    """The nose's man at the trestle, waiting for the far side's men to cross the lane ahead of the car (let_pass's
+    wait): his hands on his end of the piece at once, then breathing, his look on the lane. Before (the coordinator's
+    review of 14 December 2026): he waited upright as captured, his hands hanging onto the piece's middle."""
+    B.to(0.55, to_lift(solver, style, B.cur, end, rest, sg))
+    looks = [np.array([-2.6, 1.2, 2.8]), np.array([2.6, 1.2, 2.8])]
+
+    def fn(b, t):
+        acts.breathe(b, t, amount=0.6)
+        return acts.glance(b, t, looks, LET_PASS_S, hold=0.6)
+    B.hold(LET_PASS_S, fn)
+
+
+def lift_and_carry(BA, BB, end, solver, styles, rest, centre_pts, gait, end_heading, label, fast=False,
+                   turn_first=False, ready=False, down_to=None):
+    """Both squat to the piece where it rests (rest: its pose; None: lying where they stand; ready: their hands on it
+    already), lift it together, and carry it along centre_pts (in step: pair_walk, turn_first), turning to
+    end_heading; down_to: its middle's height at their way's end, lowered to it over its last CARRY_DOWN_SHARE."""
     if rest is None:
         rest = BA.cur.props['piece']
     p0, r0 = rest
     low = rest[0][1] < 0.4
     for B, s, sg in ((BA, styles[0], 1.0), (BB, styles[1], -1.0)):
-        s0 = B.cur
-        t1 = crouch(solver, s0.ground, s0.yaw, depth=0.8 if low else 0.3, lean=0.3) if low else \
-            standing(solver, s, s0.ground, s0.yaw)
-        hold_piece(end, t1, p0, r0, sg)
-        B.to(0.55, t1)
+        if not ready:
+            B.to(0.55, to_lift(solver, s, B.cur, end, rest, sg))
         B.mark('lift_' + label)
     hA, hB = BA.cur.copy(), BB.cur.copy()
     up = end.carry_y
@@ -793,25 +811,31 @@ def lift_and_carry(BA, BB, end, solver, styles, rest, centre_pts, gait, end_head
     def lift(u, t, s, man, sg):
         b = man.copy()
         k = ease(u)
+        # (drawn from where it rests to where they carry it, ahead of them, as it comes up: before (the coordinator's
+        # review of 14 December 2026) a nose went 0.57 m off its trestle in a frame as it left it, their hands with it)
         pos, rot = piece_between(end, hA, hB, p0[1] + (up - p0[1]) * k)
+        pos = lerp(p0, pos, k)
+        pos[1] = p0[1] + (up - p0[1]) * k
         stand_up = standing(solver, styles[0 if sg > 0 else 1], man.ground, man.yaw)
         for sd in 'lr':
             # (standing up where his feet are: they stay planted)
             stand_up.foot[sd] = Limb(man.foot[sd].pos, stand_up.foot[sd].pole, man.foot[sd].orient)
         b = blend_body(man, solver.resolve(stand_up), k) if low else b
         loaded(b, k)
-        return hold_piece(end, b, pos, slerp(r0, rot, k), sg)
+        # (a nose lifted off its trestle: his hands round its edges from its top to under it as it comes up)
+        return hold_piece(end, b, pos, slerp(r0, rot, k), sg, up=k if end.face < 0 and not low else None)
     BA.act(0.7, lambda u, t, s: lift(u, t, s, hA, 1.0))
     BB.act(0.7, lambda u, t, s: lift(u, t, s, hB, -1.0))
 
     def place(a, b, u):
-        pos, rot = piece_between(end, a, b, up)
+        k = 0.0 if down_to is None else ease(window(u, 1.0 - CARRY_DOWN_SHARE, 1.0))
+        pos, rot = piece_between(end, a, b, up + (down_to - up) * k if k else up)
         loaded(a)
         loaded(b)
         hold_piece(end, a, pos, rot, 1.0)
         hold_piece(end, b, pos, rot, -1.0)
     speed = styles[0].hurry_speed * 0.8 if fast else styles[0].walk_speed * 0.95
-    pair_walk(BA, BB, end, centre_pts, speed, gait, end_heading, place)
+    pair_walk(BA, BB, end, centre_pts, speed, gait, end_heading, place, turn_first)
 
 
 def lay_down(BA, BB, end, solver, styles, spot, heading):
@@ -876,8 +900,8 @@ CORNER_BAR = {True: (0.885, 0.30, 0.0), False: (0.866, 0.50, 0.0)}
 CORNER_GO_AFTER_S = 0.1    # s: his wait once the car stands
 # s: his quick moves at the wheel (the clock runs: the jacks wait for him, crew_min_stop): down on his knee with the
 # wrench aimed (his kneeling leg's foot first: his hips go down as it comes back under him, never all at once at the
-# end), the wrench in along its bar; out of the arch, up from his knee as a gun man gets up from his (gt_wheels.py
-# STAND_UP_S; in 0.5 s his hips rose 15 cm in a frame and his kneeling leg's foot came down sliding, 39 mm)
+# end), the wrench in along its bar; out of the arch, up from his knee in 0.65 s (in 0.5 s his hips rose 15 cm in a
+# frame and his kneeling leg's foot came down sliding, 39 mm)
 CORNER_KNEEL_S, CORNER_IN_S, CORNER_OUT_S, CORNER_UP_S = 0.6, 0.25, 0.2, 0.65
 CORNER_PUMP_S = 0.5        # s: one pull and back of his wrench on the arm's bolt
 CORNER_PUMPS = 3           # his pulls in one loop of his work (the jacks wait for one loop at least)
@@ -905,10 +929,12 @@ def make_corner(solver, style, role):
     # across the stall)
     home = np.array([GT.garage_x - 0.5, 0.0, -3.0]) if near else np.array([GT.garage_x - 1.05, 0.0, 3.65])
     # he waits beside his gun man, out of his and his carrier's way, and goes to the wheel and back round him: that one
-    # comes to it once he is clear. The far one crosses the stall last of the far side's men, on the windscreen man's
-    # line behind him, and waits inside them ahead of the nose; once done he goes up the car's far side outside the
-    # nose's crew and the windscreen man at his post (who comes down that way only once he is clear), and home along
-    # that line: never through the nose's crew, nothing of his in the car's way out
+    # comes to it once he is clear. The far one crosses the stall last of the far side's men, on his own line 2.9 m
+    # ahead of the car (beyond the windscreen man's, within 3.2 m of the car's front with his arms: clear of a car
+    # standing by ahead, the safety car parked 3.5 m ahead of the author's stall), and waits inside them ahead of the
+    # nose; once done he goes up the car's far side outside the nose's crew and the windscreen man at his post (who
+    # comes down that way only once he is clear), and home along that line: never through the nose's crew, nothing of
+    # his in the car's way out
     if near:
         # (behind the board man's post, 0.8 m from it, and off the near gun man's way out: the wheel men come out at
         # their turn, once he is done)
@@ -926,13 +952,13 @@ def make_corner(solver, style, role):
         # (1 m and more from the windscreen man at his post, and his way to the wheel 0.95 m: 0.64 m on a car whose
         # glass stands 0.3 m nearer the car's middle than the clips')
         wait = np.array([0.15, 0.0, 1.35])
-        line = [np.array([-6.5, 0.0, 4.5]), np.array([-2.6, 0.0, 4.5]), np.array([0.6, 0.0, 4.5])]
+        line = [np.array([-6.5, 0.0, 2.9]), np.array([-2.6, 0.0, 2.9]), np.array([0.6, 0.0, 2.9])]
         out_way = line + [wait]
         via = [np.array([0.6, 0.0, 0.75]), np.array([1.35, 0.0, 0.35])]
         # (at once and at a jog up the car's side ahead of the far wheel men coming out at their turn, within the box:
         # never into the fast lane of a narrow pit lane; then home at a walk along the line he came by)
-        up_side = [np.array([1.85, 0.0, 0.25]), np.array([1.85, 0.0, 1.3]), np.array([1.85, 0.0, 4.2]),
-                   np.array([1.3, 0.0, 4.75])]
+        up_side = [np.array([1.85, 0.0, 0.25]), np.array([1.85, 0.0, 1.3]), np.array([1.85, 0.0, 2.3]),
+                   np.array([1.3, 0.0, 2.9])]
         leave_way = up_side
         # (into his place from behind it, along his line to the garage's back first: the nose's far new piece man comes
         # out of his place, 0.85 m ahead of it, as he comes home; GTPC at Brianza_ItalianGP, his wrench 20 mm into him)

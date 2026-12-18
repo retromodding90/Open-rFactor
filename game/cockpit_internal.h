@@ -106,8 +106,11 @@ typedef struct Font {
 
 /* Digital readouts drawn over their background material at the pen origin, scaled; the LCD shows the MFD's pages. The
    background is a material name, compared whole (no extension taken off); the defaults name materials no installed car
-   has (spec_lcd_tableau 1.1). */
-enum { D_GEARS, D_SPEED, D_PLACE, D_LAPS, D_LCD, D_COUNT };
+   has (spec_lcd_tableau 1.1). From D_PORT on, the port's (~Full Cockpit Displays, cockpit_full.c): the fuel, and a
+   second reading of the gear, the speed and the LCD's lap time for a second screen; no default, so that only a cockpit
+   info that names its background has one. */
+enum { D_GEARS, D_SPEED, D_PLACE, D_LAPS, D_LCD, D_FUEL, D_GEARS2, D_SPEED2, D_LAPTIME2, D_COUNT };
+#define D_PORT D_FUEL
 
 /* What a display draws over its background, in order, in the face's pixels as Direct3D 9 places them (a pixel is
    sampled at its integer coordinates, spec_aiguilles 7.2): glyph quads of its font, icons of the HUD's atlas, layers of
@@ -152,6 +155,40 @@ typedef struct Digital {
 
 /* Frame (glview_frame_number + 1) each handle's material was last drawn; the cockpit camera's flag of this frame. */
 #define H_ALL (H_DIGITAL + D_COUNT)
+
+/* ~Full Cockpit Displays (port choice, cockpit_full.c; PORTING "Full cockpit displays (port choice)"): what a cockpit
+   info names beyond the game's instruments, for screens made for another game. The words a screen shows (DisplayWords:
+   the headings <prefix>FUEL, <prefix>SPEED..., before FW_HEADINGS, then the sessions' <prefix>PRACTICE...), the light
+   of the rev limit (RPMLimitLight) and two rows of lamps lit along the revs (RPMBar, RPMLight), each lamp a material
+   <prefix>NN: the two digits hold 100 names a row. Their handles follow the readouts'. */
+enum { FW_FUEL, FW_SPEED, FW_LAPTIME, FW_GEAR, FW_PRACTICE, FW_QUALIFY, FW_WARMUP, FW_RACE, FW_COUNT };
+#define FW_HEADINGS FW_PRACTICE
+enum { LAMP_BAR, LAMP_LIGHT, LAMP_ROWS };
+#define LAMP_NAMES 100
+#define H_WORD H_ALL
+#define H_LIMIT (H_WORD + FW_COUNT)
+#define H_LAMP(row, k) (H_LIMIT + 1 + (row) * LAMP_NAMES + (k))
+#define H_FULL_END H_LAMP(LAMP_ROWS, 0)
+
+/* One row of lamps: lamp k (the number its name ends with) lights from range[0] + k (range[1] - range[0]) / count
+   revs. */
+typedef struct LampRow {
+    char prefix[64];
+    int count;
+    float range[2];
+} LampRow;
+
+/* What a cockpit info gives the full displays: its rows of lamps, the words' and the limit light's materials, where the
+   fuel readout's text stands in its picture (0 left, 1 centre, 2 right), what the game's last RPM LED would show this
+   frame (the limit light shows it while the game's 32 are held off), and the materials bound (the log's report). */
+typedef struct FullDisplays {
+    LampRow row[LAMP_ROWS];
+    char words[64];
+    char limit[64];
+    int fuel_align;
+    int last_led;
+    int lamps_bound, words_bound, limit_bound;
+} FullDisplays;
 /* Textures met while the car loads, with the target bit of the first material that loaded each (spec_aiguilles 1.1). */
 #define TEX_SEEN 256
 
@@ -174,10 +211,12 @@ typedef struct CockpitSet {
     Gauge gauge[G_COUNT];
     char rpm_led[32];
     unsigned char led_on[LED_COUNT];
+    FullDisplays full;
     CockpitValues val;
     int used;
 } CockpitSet;
-#define H_SET 128
+#define H_SET 512
+_Static_assert(H_FULL_END <= H_SET, "the handles of a set fit below the next set's");
 #define COCKPIT_SETS GAME_SLOTS
 extern CockpitSet *g_cockpit_set;
 #define g_digital (g_cockpit_set->digital)
@@ -191,6 +230,7 @@ extern CockpitSet *g_cockpit_set;
 #define g_gauge (g_cockpit_set->gauge)
 #define g_rpm_led (g_cockpit_set->rpm_led)
 #define g_led_on (g_cockpit_set->led_on)
+#define g_full (g_cockpit_set->full)
 #define g_val (g_cockpit_set->val)
 
 /* ---- needles on the CPU, only where they can colour (port) ---- raster_quad_ref visits every pixel of the quad's box:
@@ -216,8 +256,10 @@ enum { PICK_NEEDLES, PICK_ITEMS, PICK_KINDS };
    pictures (cockpit_reset, a new HUD art). */
 #define INK_CACHE 512 /* a power of two: a font's glyphs and the HUD art's regions of three readouts, two places each */
 
-/* cockpit.c: the cockpit's displays. */
+/* cockpit.c: the cockpit's displays; a cockpit info's line read as KEY=value, and up to n numbers of a value. */
 extern const char *const k_prefix[G_COUNT];
+int key_value(const char *line, const char *key, char *out, size_t cap);
+int floats_of(const char *value, float *out, int n);
 extern int g_lcd_trace_on;
 extern char g_lcd_trace[1600];
 void rect_clip(int r[4], int w, int h);
@@ -226,6 +268,17 @@ int handle_set(int handle);
 int gauge_rank(const Gauge *g, int index, const char *texture);
 float gauge_max(const Gauge *g);
 int gauge_of(int handle, int *rank);
+
+/* cockpit_full.c: the full displays (~Full Cockpit Displays). full_parse reads a line of the cockpit info (1 when it is
+   one of its keys); full_bind is a material's handle in the current set, 0 none; full_frame the image a handle of the
+   full displays shows, -1 for another handle; full_leds holds the game's 32 RPM LEDs off while the cockpit has lamps of
+   its own, once they are set for the frame; full_report adds what was bound to the cockpit's report. */
+int full_on(void);
+int full_parse(const char *line);
+int full_bind(const char *material);
+int full_frame(int handle);
+void full_leds(void);
+void full_report(char *out, size_t cap);
 
 /* cockpit_displays.c: what the displays draw. */
 unsigned digital_argb(const Digital *d);

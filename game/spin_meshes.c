@@ -204,8 +204,9 @@ static const char *const k_lit_face[] = {"LCD", "SCREEN", "DISP", "MFD", "MOTEC"
 static const char *const k_lit_soft[] = {"BUTTON", "SWITCH", "BTN"};
 static const char *const k_lit_not[] = {"WIND",     "GLASS", "DIRT", "LENS",  "VISOR", "BANNER", "SURROUND",
                                         "RING",     "BEZEL", "REFL", "_REF",  "LIGHT", "ATTACH", "NAVIGAT"};
-/* The log's list of what a model's load lit (lit_report): by the cockpit info, by the model, its switches. */
-static char g_lit_names[3][480];
+/* The log's list of what a model's load lit (lit_report): by the cockpit info, by the model, its switches; then the
+   pictures ~Lit Cockpit Pictures switches (head_image_part). */
+static char g_lit_names[4][480];
 
 static int names_have(const GmtMaterial *m, const char *const *words, size_t count) {
     size_t i;
@@ -258,6 +259,11 @@ void lit_report(const char *who) {
              (double)port_value(PORT_LIT_INSTRUMENTS), g_lit_names[0][0] ? g_lit_names[0] : " none", g_lit_names[1][0] ? g_lit_names[1] : " none",
              g_lit_names[2][0] ? g_lit_names[2] : " none");
     glview_log(line);
+    if (port_on(PORT_LIT_COCKPIT_PICTURES)) {
+        snprintf(line, sizeof(line), "lit cockpit pictures%s (~Lit Cockpit Pictures):%s", who,
+                 g_lit_names[3][0] ? g_lit_names[3] : " none");
+        glview_log(line);
+    }
     memset(g_lit_names, 0, sizeof(g_lit_names));
 }
 
@@ -319,6 +325,7 @@ static void prim_part_init(const MeshAdopt *a, SpinPart *part, GmtPrim *prim, in
     part->lod_in = a->lod_in;
     part->lod_out = a->lod_out;
     part->frame_count = 0;
+    part->seq = 0;
     part->seq_count = 0;
     part->bf_at = part->bf_n = 0;
     part->vbo = part->ibo = 0;
@@ -332,8 +339,55 @@ static void prim_part_init(const MeshAdopt *a, SpinPart *part, GmtPrim *prim, in
     part->wt_blade = 0;
     part->susp = 0;
     part->spin_img = 0;
+    part->head_image = 0;
     g_pend[g_part_count].name[0] = 0;
     g_pend_slot[g_part_count] = 0;
+}
+
+/* A part whose base stage has images: their files, unless its lamp loaded them. */
+static void part_files(SpinPart *part, const GmtMaterial *m, TexUse *use) {
+    int f;
+    if (part->frame_count) return;
+    frame_room(part, m->frames);
+    for (f = 0; f < part->frame_count; f++) *part_frame(part, f) = upload_named(m->texture, f, use, 0);
+    part->seq = m->seq;
+    part->seq_count = m->seq_count;
+}
+
+/* Its animation's counter, each car with its own (spec_circuits 11, spec_objets_etat 6). */
+static void part_clock(SpinPart *part, const GmtMaterial *m, const GmtStage *st) {
+    texanim_init(&part->ta, texanim_clock(m->name, st ? st->anim_rate : 0.0f), st ? st->anim_type : 0, m->seq,
+                 m->seq_count);
+    if (part->ta.clock >= 0) {
+        /* Its rank among the model's animated parts; the cars' copies are made again with the new count. */
+        part->anim_at = (int16_t)g_m->anim_parts++;
+        free(g_m->anim);
+        g_m->anim = 0;
+        g_m->anim_slots = 0;
+    }
+}
+
+/* The car's instruments are bound to this model's materials: a race car's, an opponent's only with Load Opponent
+   Cockpits (spec_aiguilles 4.1, spec_lcd_tableau 2). */
+static int instruments_bound(void) {
+    return g_variant == VARIANT_RACE && (!g_keep_cockpit || settings_value("Load Opponent Cockpits", 1) >= 0.5f);
+}
+
+/* ~Lit Cockpit Pictures (port choice; PORTING "Lit cockpit pictures with the headlights (port choice)"). The game
+   switches with the headlights the images of the head lamps' glows only (HLGLO_DS, HLGLO_PS: image 1 lit, 0 off,
+   spec_phares 5.1) and draws no lamp's instance from the cockpit (spec_retros_cockpit 3.2). The port gives the glows'
+   rule to the pictures of the instances the game's LEDs are on (COCKPIT and the steering wheel, spec_aiguilles 5)
+   whose base stage has several images and the animation mode 0, none: the cabins' LEDs and shift lights the cockpit
+   does not drive carry the modes 5 and 6 of the lights the code sets, as the glows do (the PORTING section: the count
+   in the installed mods). None of the instruments the cockpit drives (an LED, a gauge, a readout, the mirror), with
+   the instruments bound. */
+static int head_image_part(const SpinPart *part, const GmtMaterial *m, int inst, int light) {
+    const GmtStage *st = m->base >= 0 && m->base < m->stage_count ? &m->stages[m->base] : 0;
+    if (!port_on(PORT_LIT_COCKPIT_PICTURES) || !instruments_bound() || inst < 0 || light != LIGHT_NONE || !st) return 0;
+    /* By name: the instances are classified (show, steering) after their meshes are adopted (classify_instances). */
+    if (strcasecmp(g_inst[inst].name, "COCKPIT") != 0 && strcasecmp(g_inst[inst].name, "WHEEL") != 0) return 0;
+    return m->frames > 1 && m->seq_count > 0 && st->anim_type == 0 && !part->spin_img && !part->bf_n && !part->dash &&
+           !part->frame_count;
 }
 
 /* A part's material: its texture or livery map, its blending and test, its lamps' and gauges' images, its disc glow,
@@ -369,7 +423,7 @@ static void prim_part_material(const MeshAdopt *a, SpinPart *part, int mat) {
         for (f = 0; f < part->frame_count; f++) {
             *part_frame(part, f) = upload_named(m->texture, f, &use_for[mat], 0);
         }
-        memcpy(part->seq, m->seq, sizeof(part->seq));
+        part->seq = m->seq;
         part->seq_count = m->seq_count;
         if (light == LIGHT_HEAD) lamp_glow_note(m);
     }
@@ -386,27 +440,15 @@ static void prim_part_material(const MeshAdopt *a, SpinPart *part, int mat) {
         /* A lamp too (spec_objets_etat 6): the image it shows is the entry of the playback order at the counter
            its state sets, each car with its own. */
         if (m->frames > 1 && m->seq_count > 0 && (light != LIGHT_NONE || moves || spin)) {
-            int f;
             if (!part->frame_count && spin && !moves) {
                 spin_frames(part, m, tread, &use_for[mat]);
-                memcpy(part->seq, m->seq, sizeof(part->seq));
+                part->seq = m->seq;
                 part->seq_count = m->seq_count;
-            } else if (!part->frame_count) {
-                frame_room(part, m->frames);
-                for (f = 0; f < part->frame_count; f++) *part_frame(part, f) = upload_named(m->texture, f, &use_for[mat], 0);
-                memcpy(part->seq, m->seq, sizeof(part->seq));
-                part->seq_count = m->seq_count;
+            } else {
+                part_files(part, m, &use_for[mat]);
             }
             part->spin_img = (uint8_t)(spin ? (tread ? 2 : 1) : 0);
-            texanim_init(&part->ta, texanim_clock(m->name, st ? st->anim_rate : 0.0f), st ? st->anim_type : 0, m->seq,
-                         m->seq_count);
-            if (part->ta.clock >= 0) {
-                /* Its rank among the model's animated parts; the cars' copies are made again with the new count. */
-                part->anim_at = (int16_t)g_m->anim_parts++;
-                free(g_m->anim);
-                g_m->anim = 0;
-                g_m->anim_slots = 0;
-            }
+            part_clock(part, m, st);
         }
     }
     if (disc_glow_material(m)) {
@@ -429,7 +471,7 @@ static void prim_part_material(const MeshAdopt *a, SpinPart *part, int mat) {
        (spec_aiguilles 4.1, spec_lcd_tableau 2: unbound, its dials keep the file's picture). */
     if (g_variant == VARIANT_RACE && m->base >= 0 && m->base < m->stage_count && cockpit_mirror_stage(&m->stages[m->base])) {
         part->dash = cockpit_bind_mirror();
-    } else if (g_variant == VARIANT_RACE && (!g_keep_cockpit || settings_value("Load Opponent Cockpits", 1) >= 0.5f)) {
+    } else if (instruments_bound()) {
         CockpitIo io = {cockpit_load, cockpit_read, 0};
         /* The render-target bit of the first stage of the level drawn (gmt.c keeps the stage flags). */
         int target = m->base >= 0 && m->base < m->stage_count && (m->stages[m->base].flags & GMT_STAGE_TARGET) != 0;
@@ -446,6 +488,12 @@ static void prim_part_material(const MeshAdopt *a, SpinPart *part, int mat) {
         part->lit = lit_class(part, m, cockpit_names(m->name, m->texture));
     } else if (g_variant == VARIANT_RACE) {
         part->lit = lit_class(part, m, 0);
+    }
+    if (head_image_part(part, m, inst, light)) {
+        part->head_image = 1;
+        part_files(part, m, &use_for[mat]);
+        part_clock(part, m, &m->stages[m->base]);
+        lit_note(3, m->name);
     }
 }
 

@@ -173,10 +173,11 @@ static void cat02(const float rgb[3], float lms[3]) {
 }
 
 /* The scene's lights in the picture's scale (sky_post_frame): the ambient, the clear sun, a white card under the
-   ambient alone, facing the sun, on level ground (the scene's white), and an 18 % grey card there (its sRGB value
-   0.4614 times the light: the game's shading). */
+   ambient alone, facing the sun, on level ground (the scene's white), an 18 % grey card there (its sRGB value 0.4614
+   times the light: the game's shading), and a white card facing the clear sun (the most the natural light gives a
+   surface: the clouds' map may let the sun through whole where the camera's share is low). */
 typedef struct PostLights {
-    float amb[3], sun[3], white[3], grey[3];
+    float amb[3], sun[3], white[3], grey[3], white_sun[3];
 } PostLights;
 
 /* The pictures, the centre (the last drawn) first: each one's rectangle, its projection's terms, its eye's axes in the
@@ -214,6 +215,7 @@ static void post_lights(PostLights *l, float h, float share) {
         l->sun[k] = pic_lin(g_sky.sun_clear[k]);
         l->white[k] = pic_lin(w);
         l->grey[k] = pic_lin(0.4614f * fminf(w, 1.0f));
+        l->white_sun[k] = pic_lin(g_sky.amb_now[k] + g_sky.sun_clear[k]);
     }
 }
 
@@ -316,18 +318,28 @@ void sky_post_test_frame(float dt) {
     g_post.test_dt = dt;
 }
 
+void sky_post_test_log(float every) {
+    g_post.test_log = every > 0.0f ? every : 0.0f;
+}
+
 /* The exposure: the scene's 18 % grey card under its light (the ambient and the sun on level ground), the game's law
-   of adaptation (lights.c: the picture as the light's power 1 - a), the pupil's range (2 to 8 mm: four stops) and its
-   times (it closes in about 1 s, opens in about 5 s: time constants of a third of those), the frame's time. Returns
-   the scene's light (lux). */
+   of adaptation (lights.c: the picture as the light's power 1 - a), the pupil's range (2 to 8 mm: two stops, only to
+   brighten; the exposure never under 0, the game's picture: docs/PORTING.md "The exposure that only brightens") and
+   its times (it closes in about 1 s, opens in about 5 s: time constants of a third of those), the measure's bound (a
+   white card facing the clear sun under the scene's ambient: what passes it is a light, not a surface), the frame's
+   time. Returns the scene's light (lux). */
 static float post_exposure(GfxPost *p, const PostLights *l) {
-    float adapt = 0.0f, lux = lights_scene_lux(&adapt);
+    float adapt = 0.0f, lux = lights_scene_lux(&adapt), dl[8];
     uint64_t now;
+    sky_dir_light_info(dl);
     p->expo_target = log2f(fmaxf(light_luminance(l->grey), 1e-7f));
     p->expo_k = adapt;
     p->expo_range = 2.0f;
     p->expo_bright = 1.0f / 3.0f;
     p->expo_dark = 5.0f / 3.0f;
+    /* (with ~Directional Light a face turned to the sun may pass the game's white: the larger of the two) */
+    p->expo_white = fmaxf(light_luminance(l->white_sun), dl[7]);
+    p->expo_log = g_post.test_log;
     now = prof_now();
     p->dt = g_post.t_prev && now > g_post.t_prev ? (float)((double)(now - g_post.t_prev) * 1e-6) : 0.0f;
     if (p->dt > 1.0f) p->dt = 0.0f;

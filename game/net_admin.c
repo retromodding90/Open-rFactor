@@ -11,11 +11,12 @@
 #include "common.h"
 #include "dedicated.h"
 #include "fsutil.h"
+#include "hex.h"
 #include "lang.h"
 #include "net_internal.h"
 #include "netaddr.h"
 #include "netauth.h"
-#include "netfind.h"
+#include "netmet.h"
 #include "netreplay.h"
 #include "physics.h"
 #include "plat.h"
@@ -30,7 +31,6 @@
 #include <string.h>
 #include <strings.h>
 
-static void hex_text(const uint8_t *b, int n, char *out);
 
 static double g_quick_t;
 
@@ -80,7 +80,7 @@ static int command_local(const char *text) {
     }
     if (strcasecmp(text, "/mykey") == 0) {
         /* step 5 (the port's): this machine's player key, for a server's admin_keys.txt (its public half only) */
-        const uint8_t *key = netfind_player_key();
+        const uint8_t *key = netmet_player_key();
         char hx[65];
         if (!key || bytes_all_zero(key, 32)) {
             show(port_tr("No player key on this machine."));
@@ -263,27 +263,6 @@ static void command_batch(const char *name, Peer *from) {
 
 AKey g_akey[AKEY_MAX];
 int g_akey_n, g_akey_file;
-
-static int hex_bytes(const char *h, uint8_t *out, int n) {
-    int k;
-    for (k = 0; k < 2 * n; k++) {
-        int c = h[k], v = c >= '0' && c <= '9' ? c - '0' : c >= 'a' && c <= 'f' ? c - 'a' + 10 : c >= 'A' && c <= 'F' ? c - 'A' + 10 : -1;
-        if (v < 0) return 0;
-        if (k & 1) out[k / 2] = (uint8_t)(out[k / 2] | v);
-        else out[k / 2] = (uint8_t)(v << 4);
-    }
-    return 1;
-}
-
-static void hex_text(const uint8_t *b, int n, char *out) {
-    static const char d[] = "0123456789abcdef";
-    int k;
-    for (k = 0; k < n; k++) {
-        out[2 * k] = d[b[k] >> 4];
-        out[2 * k + 1] = d[b[k] & 15];
-    }
-    out[2 * n] = 0;
-}
 
 /* admin_keys.txt read at the server's opening (its lines bounded: 32 keys, 16 KiB). */
 void akeys_load(void) {
@@ -547,7 +526,7 @@ static int admin_key_set(const char *text, Peer *from) {
     for (k = 0; g_peer && k < NET_PEERS; k++)
         if (g_peer[k].on && !g_peer[k].closing && strcasecmp(g_peer[k].name, who) == 0) pe = &g_peer[k];
     if (pe && !bytes_all_zero(pe->pkey, 32)) key = pe->pkey;
-    else if (!pe && strcasecmp(slot_name(g_host_own), who) == 0) key = netfind_player_key();
+    else if (!pe && strcasecmp(slot_name(g_host_own), who) == 0) key = netmet_player_key();
     if (!key || bytes_all_zero(key, 32)) {
         snprintf(line, sizeof(line), port_tr("%s has no player key proved here."), who);
         reply(from, line);

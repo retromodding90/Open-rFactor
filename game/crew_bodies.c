@@ -30,6 +30,7 @@
 #define PLANT_UP_M 0.03f   /* m: a foot's ball this low over his ground is down on it (feet_slide) */
 #define PLANT_GAP_S 0.1f   /* s: a man not measured for this long comes down afresh (feet_slide) */
 #define BOX_SAMPLES 7       /* points along a capsule measured against a box or a wheel */
+#define PIECE_R_M 0.05f     /* m: a piece's skin round the points it is measured at (piece_points) */
 
 const char *const k_body_bones[BODY_BONES] = {
     "pelvis", "spine_02", "spine_03", "head", "upperarm_l", "upperarm_r", "lowerarm_l", "lowerarm_r", "hand_l",
@@ -261,6 +262,21 @@ void bodies_man(Inst *in, int r, Man *m) {
     m->parts_on = 1;
 }
 
+float bodies_line_into(const Man *m, const float a[3], const float b[3], float r, int hand) {
+    Capsule q;
+    float most = -1e9f;
+    int i;
+    if (!m->parts_on) return most;
+    v3_copy(q.a, a);
+    v3_copy(q.b, b);
+    q.ra = q.rb = r;
+    for (i = 0; i < BODY_PARTS; i++) {
+        if (hand >= 0 && (i == BP_FOREARM_L + hand || i == BP_HAND_L + hand)) continue;
+        most = maxf(most, capsules_depth(&m->part[i], &q));
+    }
+    return most;
+}
+
 /* ---- the tallies ---- */
 
 static void body_hit(BodyHit *h, float depth, float t, int pa, int pb, int sa, int sb) {
@@ -373,16 +389,21 @@ static void crew_contacts(Inst *in, Seg segs[][SEGS], const int *nseg) {
     }
 }
 
+/* A car's model's box (lo, hi) placed by m as a shape, and its middle. */
+static void box_of(const float m[16], const float lo[3], const float hi[3], BoxShape *car, float mid[3]) {
+    float size[3], c3[3];
+    v3_lerp(c3, lo, hi, 0.5f);
+    v3_sub(size, hi, lo);
+    v3_scale(car->half, size, 0.5f);
+    memcpy(car->m, m, sizeof(car->m));
+    v3_point(mid, m, c3);
+    v3_copy(car->m + 12, mid);
+}
+
 /* A crew's car's box as drawn (0: unknown). */
 static int car_shape(const Inst *o, BoxShape *car, float mid[3]) {
-    float size[3], c3[3];
     if (!o->v.box_ok) return 0;
-    v3_lerp(c3, o->v.box_lo, o->v.box_hi, 0.5f);
-    v3_sub(size, o->v.box_hi, o->v.box_lo);
-    v3_scale(car->half, size, 0.5f);
-    memcpy(car->m, o->v.car_m, sizeof(car->m));
-    v3_point(mid, o->v.car_m, c3);
-    v3_copy(car->m + 12, mid);
+    box_of(o->v.car_m, o->v.box_lo, o->v.box_hi, car, mid);
     return 1;
 }
 
@@ -407,19 +428,44 @@ static void to_set(const SetMap *m, const float w[3], float q[3]) {
     for (k = 0; k < 3; k++) v3_mad(q, q, m->ax[k], w[k]);
 }
 
+/* Another crew's wheels off their hubs (o's: a mate's, or the crew it completes) into this crew's men: the wheel a set
+   of Mods/PitCrew lays down before the car comes in is in the lent men's way as much as in its own men's. */
+static void other_wheels(Inst *in, const Inst *o, Seg segs[][SEGS], const int *nseg) {
+    BodyChecks *c = &in->chk.body;
+    float now = in->v.now;
+    int a, k, pa;
+    for (k = 0; k < OBJS; k++) {
+        WheelShape w;
+        if (!wheel_shape(o, k, &w)) continue;
+        for (a = 0; a < g_set.nroles; a++) {
+            const Man *ma = &in->man[a];
+            BodyHit *h = &c->other_wheel_by[a];
+            float d;
+            if (!ma->on || !ma->parts_on) continue;
+            d = man_into(ma, wheel_shape_distance, &w, w.c, hypotf(w.r, w.hw), &pa);
+            if (d <= BODY_TOUCH_M) continue;
+            body_hit(h, d, now, pa, k, man_step(segs, nseg, a, now), o->ohold[k]);
+            if (h->t != now || h->depth != d) continue;
+            c->other_wheel_set[a] = (short)o->set;
+            hit_place(in, h, now, w.c, ma->centre);
+        }
+    }
+}
+
 /* Against the other crews: each man of this one into a man of another, or into another crew's car (its box as
-   drawn). */
+   drawn); a mate's men (crew.c crew_set: the pack's men completing a set of Mods/PitCrew) are another crew of the same
+   car, their car this crew's own. */
 static void other_contacts(Inst *in, Seg segs[][SEGS], const int *nseg) {
     BodyChecks *c = &in->chk.body;
     float now = in->v.now;
     int i, a, b, pa, pb;
-    for (i = 0; i < g_ninst; i++) {
-        const Inst *o = &g_inst[i];
+    for (i = 0; i < 2 * g_ninst; i++) {
+        const Inst *o = inst_at(i / 2, i % 2);
         BoxShape car;
         float mid[3];
         int has_car;
-        if (o == in || !o->live || !o->posed) continue;
-        has_car = car_shape(o, &car, mid);
+        if (!o || o == in || !o->live || !o->posed) continue;
+        has_car = inst_car(o) != inst_car(in) && car_shape(o, &car, mid);
         for (a = 0; a < g_set.nroles; a++) {
             const Man *ma = &in->man[a];
             if (!ma->on || !ma->parts_on) continue;
@@ -433,14 +479,125 @@ static void other_contacts(Inst *in, Seg segs[][SEGS], const int *nseg) {
                     c->other_car_at[0] = q[0];
                     c->other_car_at[1] = q[2];
                 }
-                if (d > BODY_TOUCH_M) body_hit(&c->other_car, d, now, pa, i, man_step(segs, nseg, a, now), a);
+                if (d > BODY_TOUCH_M) body_hit(&c->other_car, d, now, pa, i / 2, man_step(segs, nseg, a, now), a);
             }
             for (b = 0; b < ROLES_MAX; b++) {
                 const Man *mb = &o->man[b];
                 float d;
                 if (!mb->on || !mb->parts_on) continue;
                 d = men_depth(ma, mb, &pa, &pb);
-                if (d > BODY_TOUCH_M) body_hit(&c->other_men, d, now, pa, pb, a, b);
+                if (d <= BODY_TOUCH_M) continue;
+                body_hit(&c->other_men, d, now, pa, pb, a, b);
+                body_hit(&c->other_by[a], d, now, pa, pb, man_step(segs, nseg, a, now), b);
+                if (c->other_by[a].t != now || c->other_by[a].depth != d) continue;
+                c->other_set[a] = (short)o->set;
+                hit_place(in, &c->other_by[a], now, ma->centre, mb->centre);
+            }
+        }
+        other_wheels(in, o, segs, nseg);
+    }
+}
+
+/* A piece off the car as drawn (JobStop.piece i) at points across and along it in the world (its front, middle and
+   back; across the car's middle: at its middle and towards each side of the car's body, its whole width): their count
+   (0: not one of the car's pieces measured, CrewView.piece). */
+static int piece_points(const Inst *in, int i, float out[9][3]) {
+    const CrewPiece *p = &in->job.piece[i];
+    const CrewView *v = &in->v;
+    float hw, q[3];
+    int k, a, b, j, n = 0;
+    for (k = 0; k < v->npiece && v->piece[k].bit != p->bit; k++) {}
+    if (k >= v->npiece) return 0;
+    hw = v->piece[k].side || !v->box_ok ? 0.0f : 0.4f * (v->box_hi[0] - v->box_lo[0]);
+    for (a = -1; a <= 1; a++) {
+        for (b = 0; b < 3; b++) {
+            q[0] = v->front_mid[0] + v->piece[k].mid[0] + (float)a * hw;
+            q[1] = v->front_mid[1] + v->piece[k].mid[1];
+            q[2] = v->front_mid[2] + (b == 0 ? v->piece[k].lo_z : b == 1 ? v->piece[k].mid[2] : v->piece[k].hi_z);
+            for (j = 0; j < 3; j++)
+                out[n][j] = p->pos[j] + p->rot[j] * q[0] + p->rot[3 + j] * q[1] + p->rot[6 + j] * q[2];
+            n++;
+        }
+    }
+    return n;
+}
+
+/* How deep a tool's box goes into a shape at its corners and middle (> 0 into it). */
+static float tool_into(const BodyTool *t, const BoxShape *car) {
+    float best = -1e9f, w[3];
+    int c, k;
+    for (c = 0; c < 9; c++) {
+        v3_copy(w, t->m + 12);
+        for (k = 0; c < 8 && k < 3; k++) v3_mad(w, w, t->m + k * 4, ((c >> k) & 1) ? t->half[k] : -t->half[k]);
+        best = maxf(best, -box_shape_distance(car, w));
+    }
+    return best;
+}
+
+/* Against the cars standing by without a crew at work round them (CrewView.other: the safety car parked, a car whose
+   crew is not out): each man's body, his tools as drawn and the pieces off the car into one of them (the author's rule:
+   a man never touches another car than his own, nor does what he carries pass over it). */
+/* Where a hit's car was (its span across and along this set: Body.by_span) when the hit was the deepest: this
+   frame's. */
+static void hit_span(BodyHit *h, float now, const float span[4]) {
+    int i;
+    if (h->t != now) return;
+    for (i = 0; i < 4; i++) h->at_cm[i] = (short)lrintf(maxf(-32000.0f, minf(32000.0f, span[i] * 100.0f)));
+}
+
+static void standing_contacts(Inst *in, Seg segs[][SEGS], const int *nseg) {
+    BodyChecks *c = &in->chk.body;
+    float now = in->v.now, pts[9][3], q[3];
+    int k, a, i, p, pa, n;
+    SetMap map;
+    set_map(in, &map);
+    c->by_n = in->v.nother;
+    for (k = 0; k < in->v.nother; k++) {
+        BoxShape car;
+        float mid[3], reach, *span = c->by_span[k];
+        box_of(in->v.other_m[k], in->v.other_lo[k], in->v.other_hi[k], &car, mid);
+        reach = v3_len(car.half);
+        span[0] = span[2] = 1e9f;
+        span[1] = span[3] = -1e9f;
+        for (i = 0; i < 8; i++) {
+            float w[3];
+            v3_copy(w, mid);
+            for (p = 0; p < 3; p++) v3_mad(w, w, car.m + p * 4, ((i >> p) & 1) ? car.half[p] : -car.half[p]);
+            to_set(&map, w, q);
+            span[0] = minf(span[0], q[0]), span[1] = maxf(span[1], q[0]);
+            span[2] = minf(span[2], q[2]), span[3] = maxf(span[3], q[2]);
+            if (!(i & 2)) {
+                /* (the bottom's corners: its up axis the second) */
+                c->by_corner[k][(i & 1) * 2 + (i >> 2) * 4] = q[0];
+                c->by_corner[k][(i & 1) * 2 + (i >> 2) * 4 + 1] = q[2];
+            }
+        }
+        for (a = 0; a < g_set.nroles; a++) {
+            const Man *ma = &in->man[a];
+            float d;
+            if (!ma->on || !ma->parts_on) continue;
+            d = man_into(ma, box_shape_distance, &car, mid, reach, &pa);
+            if (d > BODY_TOUCH_M) {
+                body_hit(&c->by_car[a], d, now, pa, k, man_step(segs, nseg, a, now), -1);
+                hit_span(&c->by_car[a], now, span);
+            }
+        }
+        for (i = 0; i < in->ntool_now; i++) {
+            const BodyTool *t = &in->tool_now[i];
+            float d = tool_into(t, &car);
+            if (d > BODY_TOUCH_M) {
+                body_hit(&c->by_car[t->role], d, now, BODY_PARTS + t->box, k, man_step(segs, nseg, t->role, now), -1);
+                hit_span(&c->by_car[t->role], now, span);
+            }
+        }
+        for (i = 0; i < in->job.npiece; i++) {
+            float d = -1e9f;
+            if ((in->job.on_car >> i) & 1u) continue;
+            n = piece_points(in, i, pts);
+            for (p = 0; p < n; p++) d = maxf(d, PIECE_R_M - box_shape_distance(&car, pts[p]));
+            if (d > BODY_TOUCH_M) {
+                body_hit(&c->by_piece, d, now, in->job.piece[i].bit, k, -1, -1);
+                hit_span(&c->by_piece, now, span);
             }
         }
     }
@@ -485,10 +642,10 @@ static void car_sweep(Inst *in, const BoxShape *car, int k) {
 static void neighbour_sweeps(Inst *in) {
     int i;
     for (i = 0; i < g_ninst; i++) {
-        const Inst *o = &g_inst[i];
+        const Inst *o = inst_at(i, 0);
         BoxShape car;
         float mid[3], along;
-        if (o == in || !o->live || o->v.started || !car_shape(o, &car, mid)) continue;
+        if (!o || inst_car(o) == inst_car(in) || !o->live || o->v.started || !car_shape(o, &car, mid)) continue;
         if (car_from_stall(o, &car, &along) <= SWEEP_NB_M && along < 0.0f) car_sweep(in, &car, 1);
     }
 }
@@ -567,6 +724,51 @@ int crew_box_limits(const Inst *in, float lim[3], float car_ends[2]) {
     car_ends[0] = mid + 0.5f * (v->box_hi[2] - v->box_lo[2]);
     car_ends[1] = mid - 0.5f * (v->box_hi[2] - v->box_lo[2]);
     return 1;
+}
+
+/* The cars standing by ahead of this crew's car (CrewView.other: a car whose box lies wholly ahead of this car's
+   front, front, and reaches across within the box's lane-side edge lim0): each one's box's 8 corners on the ground
+   of the set (x, z); their count. */
+int crew_others_ahead(const Inst *in, float front, float lim0, float pts[CREW_OTHERS][8][2]) {
+    int k, i, p, n = 0;
+    SetMap map;
+    set_map(in, &map);
+    for (k = 0; k < in->v.nother && k < CREW_OTHERS; k++) {
+        BoxShape car;
+        float mid[3], q[3], zmin = 1e9f, xmin = 1e9f;
+        box_of(in->v.other_m[k], in->v.other_lo[k], in->v.other_hi[k], &car, mid);
+        for (i = 0; i < 8; i++) {
+            float w[3];
+            v3_copy(w, mid);
+            for (p = 0; p < 3; p++) v3_mad(w, w, car.m + p * 4, ((i >> p) & 1) ? car.half[p] : -car.half[p]);
+            to_set(&map, w, q);
+            pts[n][i][0] = q[0];
+            pts[n][i][1] = q[2];
+            zmin = minf(zmin, q[2]), xmin = minf(xmin, q[0]);
+        }
+        if (zmin > front && xmin < lim0) n++;
+    }
+    return n;
+}
+
+/* The nearest along the set's z a car's ground (its corners, crew_others_ahead) comes over x0..x1 across: its outline's
+   near side there (the lowest of the lines between any two of its corners, those lines filling it); 1e9 none. */
+float crew_footprint_near(const float pts[8][2], float x0, float x1) {
+    float best = 1e9f;
+    int i, j;
+    for (i = 0; i < 8; i++) {
+        for (j = i; j < 8; j++) {
+            float xa = pts[i][0], za = pts[i][1], xb = pts[j][0], zb = pts[j][1];
+            float lo = maxf(x0, minf(xa, xb)), hi = minf(x1, maxf(xa, xb));
+            if (lo > hi) continue;
+            if (fabsf(xb - xa) < 1e-4f) {
+                best = minf(best, minf(za, zb));
+                continue;
+            }
+            best = minf(best, minf(za + (zb - za) * (lo - xa) / (xb - xa), za + (zb - za) * (hi - xa) / (xb - xa)));
+        }
+    }
+    return best;
 }
 
 /* Port tool (journal): man r's anchor moved by his box's limits this frame (keep_in_box), that far (m), by limit side
@@ -661,6 +863,7 @@ void bodies_frame(Inst *in, int slot, Seg segs[][SEGS], const int *nseg) {
     if (!JOURNAL(slot) || !g_set.body_ok) return;
     crew_contacts(in, segs, nseg);
     other_contacts(in, segs, nseg);
+    standing_contacts(in, segs, nseg);
     own_car_contacts(in, segs, nseg);
     box_contacts(in, segs, nseg);
     feet_slide(in, segs, nseg);
@@ -669,7 +872,7 @@ void bodies_frame(Inst *in, int slot, Seg segs[][SEGS], const int *nseg) {
 
 /* ---- the journal ---- */
 
-static const char *step_name(int s) {
+const char *step_name(int s) {
     return s >= 0 && s < S_STEPS ? k_step[s] : "-";
 }
 
@@ -734,6 +937,36 @@ static void say_objects(int slot, const BodyChecks *c) {
                  "and %.2f,%.2f)", slot, what, g_set.role[l[k].a].name, k_part[h->pa], step_name(h->sa),
                  h->depth * 1000.0f, h->t, h->n, h->at_cm[0] * 0.01f, h->at_cm[1] * 0.01f, h->at_cm[2] * 0.01f,
                  h->at_cm[3] * 0.01f);
+    }
+}
+
+/* Into the cars standing by (standing_contacts): their places, then each man's frames and the pieces'. */
+static void say_standing(int slot, const BodyChecks *c) {
+    int a, k, n = 0;
+    for (a = 0; a < g_set.nroles; a++) n += c->by_car[a].n;
+    crew_say("pitcrew: crew %d bodies: into a car standing by without a crew of its own: %d frames of a man, %d of a "
+             "piece (cars by the stall at the last frame: %d)", slot, n, c->by_piece.n, c->by_n);
+    for (k = 0; k < c->by_n; k++) {
+        const float *q = c->by_corner[k];
+        crew_say("pitcrew: crew %d bodies:   car %d: %.2f to %.2f m across, %.2f to %.2f m along this set (its corners "
+                 "%.2f,%.2f %.2f,%.2f %.2f,%.2f %.2f,%.2f)", slot, k, c->by_span[k][0], c->by_span[k][1],
+                 c->by_span[k][2], c->by_span[k][3], q[0], q[1], q[2], q[3], q[4], q[5], q[6], q[7]);
+    }
+    for (a = 0; a < g_set.nroles; a++) {
+        const BodyHit *h = &c->by_car[a];
+        if (!h->n) continue;
+        crew_say("pitcrew: crew %d bodies:   %s (%s%s, %s) %.0f mm into car %d at t=%.2f, %d frames (the car then "
+                 "%.2f to %.2f across, %.2f to %.2f along)", slot, g_set.role[a].name,
+                 h->pa < BODY_PARTS ? k_part[h->pa] : "tool ",
+                 h->pa < BODY_PARTS ? "" : g_set.tools[h->pa - BODY_PARTS].mesh,
+                 step_name(h->sa), h->depth * 1000.0f, h->pb, h->t, h->n, h->at_cm[0] * 0.01f, h->at_cm[1] * 0.01f,
+                 h->at_cm[2] * 0.01f, h->at_cm[3] * 0.01f);
+    }
+    if (c->by_piece.n) {
+        const BodyHit *h = &c->by_piece;
+        crew_say("pitcrew: crew %d bodies:   piece (part %d) %.0f mm into car %d at t=%.2f, %d frames (the car then "
+                 "%.2f to %.2f across, %.2f to %.2f along)", slot, h->pa, h->depth * 1000.0f, h->pb, h->t, h->n,
+                 h->at_cm[0] * 0.01f, h->at_cm[1] * 0.01f, h->at_cm[2] * 0.01f, h->at_cm[3] * 0.01f);
     }
 }
 
@@ -836,6 +1069,41 @@ static void say_sweep(int slot, const BodyChecks *c) {
     }
 }
 
+/* Each man of this crew into another crew's men: his frames and the deepest (with a mate's men, crew.c crew_set: whose
+   place troubles whom). */
+static void say_other_men(int slot, const BodyChecks *c) {
+    int a;
+    for (a = 0; a < g_set.nroles; a++) {
+        const BodyHit *h = &c->other_by[a];
+        if (!h->n) continue;
+        crew_say("pitcrew: crew %d bodies:   %s (%s, %s) into another crew's %s (%s) %.0f mm at t=%.2f, %d frames "
+                 "(set frame %.2f,%.2f and %.2f,%.2f)", slot, g_set.role[a].name, k_part[h->pa], step_name(h->sa),
+                 g_crew_sets[c->other_set[a]].role[h->sb].name, k_part[h->pb], h->depth * 1000.0f, h->t, h->n,
+                 h->at_cm[0] * 0.01f, h->at_cm[1] * 0.01f, h->at_cm[2] * 0.01f, h->at_cm[3] * 0.01f);
+    }
+}
+
+/* Another crew's wheels into this crew's men, man by man: said only when one did (a stop without any keeps its
+   journal as it was). */
+static void say_other_wheels(int slot, const BodyChecks *c) {
+    int a, frames = 0;
+    for (a = 0; a < g_set.nroles; a++) frames += c->other_wheel_by[a].n;
+    if (!frames) return;
+    crew_say("pitcrew: crew %d bodies: another crew's wheel into a man: %d frames", slot, frames);
+    for (a = 0; a < g_set.nroles; a++) {
+        const BodyHit *h = &c->other_wheel_by[a];
+        char what[96];
+        if (!h->n) continue;
+        snprintf(what, sizeof(what), "another crew's %s %s wheel%s%s", h->pb < 4 ? "old" : "new", k_wn[h->pb & 3],
+                 h->sb >= 0 ? " in the hands of its " : " resting",
+                 h->sb >= 0 ? g_crew_sets[c->other_wheel_set[a]].role[h->sb].name : "");
+        crew_say("pitcrew: crew %d bodies:   %s into %s (%s, %s) %.0f mm at t=%.2f, %d frames "
+                 "(set frame %.2f,%.2f and %.2f,%.2f)", slot, what, g_set.role[a].name, k_part[h->pa], step_name(h->sa),
+                 h->depth * 1000.0f, h->t, h->n, h->at_cm[0] * 0.01f, h->at_cm[1] * 0.01f, h->at_cm[2] * 0.01f,
+                 h->at_cm[3] * 0.01f);
+    }
+}
+
 void bodies_report(Inst *in, int slot) {
     const BodyChecks *c = &in->chk.body;
     if (!g_set.body_ok) {
@@ -848,9 +1116,11 @@ void bodies_report(Inst *in, int slot) {
         crew_say("pitcrew: crew %d bodies: into another crew's man: %d frames (deepest %.0f mm: %s's %s at t=%.2f)",
                  slot, c->other_men.n, c->other_men.depth * 1000.0f, g_set.role[c->other_men.sa].name,
                  k_part[c->other_men.pa], c->other_men.t);
+        say_other_men(slot, c);
     } else {
         crew_say("pitcrew: crew %d bodies: into another crew's man: none", slot);
     }
+    say_other_wheels(slot, c);
     if (c->other_car.n) {
         const Inst *o = inst_of(c->other_car.pb, 0);
         float t = c->other_car.t;
@@ -865,6 +1135,7 @@ void bodies_report(Inst *in, int slot) {
     } else {
         crew_say("pitcrew: crew %d bodies: into another crew's car: none", slot);
     }
+    say_standing(slot, c);
     say_box(slot, in, c);
     say_slide(slot, c);
     say_own_car(slot, c);

@@ -68,7 +68,8 @@ void sky_light_parts(float amb_back[3], float *sun_seen, float *area_sun, float 
    sun toward L (world, unit), its weight on (0 the game's light: the choice off, the sun under the horizon; 1 at 4.6
    degrees up), the sun's factor in linear light, the sky's cube (rgb; w 1). sky_dir_light_info: the last one's
    ambient factor, sun factor, the cube up, its walls' mean, down (luminance), the overcast's share, the sky's share of
-   level ground's light (the journal's "light:" line). */
+   level ground's light (the journal's "light:" line), the luminance of a white surface facing the sun and the
+   brightest of the sky's directions in linear light (0 with the choice off or the sun under the horizon). */
 void sky_dir_light(const float L[3], const float amb[3], const float sun[3], float *on, float sunk[3], float cube[6][4]);
 void sky_dir_light_info(float out[8]);
 /* At each update of the hour (render side). */
@@ -166,6 +167,9 @@ size_t sky_picture_program_text(char *out, size_t cap);
    N/60 s instead of the real time between them (the same pictures in two runs: tools/perf_bench.py --shots); 0 the
    real time. */
 void sky_post_test_frame(float dt);
+/* The test word "expolog=S" (port tool, docs/PORTING.md "The exposure's journal"): the backend writes a line of the
+   exposure and of what its measure counted every S seconds of the eye's clock in log.txt; 0 none. */
+void sky_post_test_log(float every);
 /* The port's rain in the air (~Rain Streaks): sky_rain_streaks_on, the choice on and the machine able (or not tried
    yet: the game's drops are then not drawn, particles.c); sky_rain_draw, after a view's blended buckets (its depth
    tested): streaks on four cylinders about the eye along the drops' way, lit by the scene's ambient and sun, in its fog

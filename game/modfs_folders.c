@@ -7,8 +7,8 @@
 /* ---- a folder of Mods read as an archive (~Mod Folders; modfs.h) ---- */
 
 /* Open-rFactor's own folders in Mods, never a mod: Set aside (what the launcher moved away: the archives it converted,
-   the folders it packed, the mods it tidied), Downloading (the downloads' parts, netdl.c), the showrooms', the
-   servers' copies and the categories (modplace.h: their mods are read in them). */
+   the folders it packed, the mods it tidied), Downloading (the downloads' parts, netdl.c), the showrooms', the pit
+   crews', the servers' copies and the categories (modplace.h: their mods are read in them). */
 const char *own_folder(const char *name) {
     if (name[0] == '.') return "a folder whose name starts with a dot (a version control's, the system's)";
     if (mod_is_category(name)) {
@@ -17,6 +17,10 @@ const char *own_folder(const char *name) {
     if (name_fs_cmp(name, "Set aside") == 0) return "the launcher's folder of what it set aside";
     if (name_fs_cmp(name, "Downloading") == 0) return "the downloads' folder of their parts";
     if (name_fs_cmp(name, "Showrooms") == 0) return "the showrooms' folder (a pack there is a showroom only, the one ~Showroom names)";
+    if (name_fs_cmp(name, MODFS_PIT_CREW) == 0)
+        return "the pit crews' folder (a pack in its GT, F1 or NASCAR folder is a crew set only: modfs_pit_crew)";
+    if (name_fs_cmp(name, MODFS_WIDGETS) == 0)
+        return "the HUD widgets' folder (a pack there is a widget only: modfs_widget)";
     if (name_fs_cmp(name, MODFS_SERVERS) == 0)
         return "the servers' copies (an archive there is read only in a session of the server whose archive it is: modfs_session)";
     return 0;

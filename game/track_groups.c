@@ -619,7 +619,8 @@ int scg_times(const Batch *b) {
 
 /* A lot this view does not draw: VisGroups outside the run's mask, or its group not drawn. */
 int lot_off(const Batch *b) {
-    return (b->vis & ~g_track_run_mask) || !scg_times(b);
+    /* A region loaded at the load that a shown seen region hides (track_view.c) is off too. */
+    return (b->vis & ~g_track_run_mask) || !scg_times(b) || (b->region && load_region_hidden(b->region));
 }
 typedef struct RmapMap {
     int type, size;

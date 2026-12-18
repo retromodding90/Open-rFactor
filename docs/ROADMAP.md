@@ -175,6 +175,54 @@ player's waypoint step, which the port does not run: the running order places hi
 traffic sees him in the pit lane since 23 November 2026, as the game's: manual, "AI: the human player in the pit
 lane").
 
+## The AI on the player's physics (a contributor's port choice)
+
+Labels: AI, port feature
+
+`~AI Player Physics`, hotak92's (Martino Cesaratto) since 15 December 2026: each AI car on the player's full physics
+(manual: [AI_PLAYER_PHYSICS.md](AI_PLAYER_PHYSICS.md)). Off by default, the launcher's switch turns it on (the project
+author's decision of 18 December 2026); the races and the cost below are those of its sections "The races measured"
+and "Cost".
+
+### The AI on the player's physics: its race against the game's AI
+
+Measured on 15 December 2026 (five laps, seeds 1 and 2, the player's car handed to the game's AI at 2 s). As merged, the
+AI cars lapped 8 to 35 s slower than the game's AI and 7 to 9 of the 9 2007 BMWs retired "Engine" at Montreal: the
+stock controller read the player's tyre's g as the AI tyre's grip (the throttle held at 0.65 to 0.83 on the straights)
+and kept its pedals on wheels past their peak (fronts locked from 61 m/s, cars off the road left at the limiter). With
+both corrected (`docs/AI_PLAYER_PHYSICS.md`, "What the stock controller reads", "The pedals held at the tyres' peak")
+they lap 2 to 3 % slower than the game's AI: Montreal 79.0 to 80.0 s at best against 77.0 to 77.1 (the real game
+77.03), Brianza_JR 55.5 to 55.8 against 54.3 to 54.8, Mills_Long 79.0 to 79.7 against 75.7 to 76.7, a 2003 GT field at
+Monza 107.53 (GT) and 115.19 (N-GT) against 105.63 and 113.73 (the real race's fastest laps 1:45.649 and 1:51.840), at
+Barcelona 104.01 and 109.76 against 103.26 and 109.23 (1:45.081 and 1:49.504); no "Engine" from the controller, all
+the GT field at the flag. What is left: the spins in traffic at Mills_Long (32 and 62 against 7 and 4) and in the
+rain; the brakings (the player's brakes fade at the temperatures the stock AI reaches, 1,140 to 1,490 deg C at
+Montreal, and under the time-scaled failure rate the 2007 BMW's front discs wear through in four laps: nothing opens a
+hot car's ducts); the stops (the controller's reads of the AI object's damage and warm-up not mapped).
+
+### The AI on the player's physics: its cost on the steps' thread
+
+Measured on 15 December 2026: 0.07 ms more per car per 1/60 s of race on an i9-13900KS (12 to 14 µs a car a step of
+1/360 s: the player's tyre 40 to 45 %, the multibody solver 30 to 33 %), all on the steps' thread; about 0.12 ms
+predicted on a ROG Ally X (2.4 ms a frame of 60 with 20 AI cars, 4.8 with 40, 7.6 with 63). No part of it can be taken
+away with the race the same to the byte: it is the human's own physics, once per car. The ways to lower it, none done:
+- **Step the full cars on the steps' workers**: each car's step is independent of the others' within a tick (the
+  collisions come after), as the AI objects' already are (`phys_ai_ahead`); the model's state (`g_car`, the call's
+  statics that `full_keep` / `full_restore` save) must become each car's own first. The cost on the steps' thread
+  divided by about the workers plus one (2 workers: 40 cars from 2.9 ms to about 1 ms on the i9); the race the same to
+  the byte at any number of workers, as now. The largest work, and the only way that keeps every car equal.
+- **A highest number of cars on the full model** (an option, for example 20): the cost bounded (1.4 ms on the i9, 2.4
+  on the Ally X), the race the same to the byte for a given number, but the field mixes two physics: the cars past the
+  number are on the AI object, faster in the measures above. Which cars (the grid's first, a class) changes the race.
+- **The full model near the player only** (within some hundreds of metres, or on screen): the cost of the cars around
+  the player only, but a car changes physics as it comes and goes (a jump in its grip, its speed, its line), the race
+  depends on where the player is and on the screen (a replay or a camera change would give another race), and the cars
+  far away race on the AI object. Not recommended for a race: it is neither equal nor repeatable.
+- **The default by the graphics preset or the processor's cores**: none of its cost is the graphics card's (the same at
+  High and at Very low), so a preset does not fit it; the number of cores neither, while the cars run on one thread.
+  The steps' thread's own speed does: on the Ally X the frame's processor time stays under the graphics card's with up
+  to 40 cars at High (manual, "Cost").
+
 ## Pit lane
 
 Labels: pit lane
@@ -436,6 +484,20 @@ as the port draws them under a theme: a theme draws neither yet (a theme can clo
 the gears, the rev limit, the torque curve). The wheelbase, the tracks, the tyres' radius and the gear ratios need the
 suspension's, the tyres' and the gear files' readers outside a session, cached by car: none does it yet (low priority).
 
+## HUD widgets (a port feature)
+
+Labels: code, ui
+
+The driving HUD's parts moved, resized and turned off with the mouse, and widgets written in Lua (`~HUD Widgets`;
+manual "HUD widgets (port choice)"; [MODDING_WIDGETS.md](MODDING_WIDGETS.md)). The system and five example widgets are
+done (see "Done"). What is left:
+
+### The panel on the PS Vita and with a pad
+
+The PS Vita keeps the layout and runs the Lua widgets, but has no panel: its front touch is one of the player's
+controls, so a finger on it cannot also move widgets. A way that takes nothing from the controls (a mode of its own
+entered from the pause menu, the rear touch) is to be chosen and written; the same for a PC played with a pad.
+
 ## Code and content
 
 Labels: code
@@ -640,7 +702,7 @@ horn does not sound; the monitor can be paused after the green and even before i
 "Suspended" ("Suspendu", picture of a practice); the limiter never switches off by itself, but with the Autopit aid the
 AI drives the car in the pit lane only and, out of it, gives it back to the player with the limiter switched off.
 
-### A MAS not found: the game stops reading the scene
+### A MAS or a mesh the game cannot load: the game stops reading the scene
 
 Read on 7 December 2026 (manual, "The scene's window without a bound, and its keys as the game reads them";
 `spec_shared.md` §2.2): when a `MASFile=` line of a scene (a car's GEN, a track's SCN) names an archive the game cannot
@@ -650,6 +712,25 @@ the scene without that archive (the log names it, one line a car). To do: what t
 model, a track that does not load, a box), seen in the real game with a GEN or SCN whose `MASFile` names a missing
 archive, then the same in the port. Also left there: `Instance=` and a few other keys of a GEN are still found anywhere
 in the line (`spin_gen.c` `parse_gen`); `MASFile` and `MeshFile` are read as the game (`gen_key`).
+
+The same holds for a mesh (read on 16 December 2026, `spec_modeles_voiture.md` §3.4, "A mesh that cannot be loaded"): a
+`MeshFile` the game cannot load (not found, another GMT version, a short file, its material library failing) fails its
+instance and every instance above it, and the scene's reading stops; for a car the game then loads the multiplayer's
+stand-in (`MultiplayerVehicle.SCN`'s `TEMPNETVEH`). The port passes over the one mesh. The installation's cars it touches
+(`carsurvey`, 16 December 2026; manual, "What each cause of partsurvey is against the game"): RallyWorld 4.0 Raid's 16
+Samurai liveries (their VEH name an upgrade file that does not exist, so `<SPOTSON>` names a mesh not found) and the
+historic GT's pace car (its two archives missing), 17 cars; 3 cars with a `MASFile` not found. In both cases the game
+shows less than the port; a change would make these cars lose their model in the port too: to be decided by the author,
+after the same file is seen in the real game.
+
+### More than 128 track cameras: the game's two lists of 128
+
+Read on 14 December 2026 (`spec_son` §20.1): the game's camera set keeps up to 128 `TrackingCam`s and up to 128
+`StaticCam`s, each list on its own (`sub_435410`). The port's table (`race_internal.h` `TRACK_CAMS`, `race_cameras.c`
+`parse_cams`) keeps 128 cameras of both kinds together, in file order: a `.cam` with more than 128 cameras in all loses
+the `StaticCam`s the game keeps after the 128th (installed: RallyWorld's three Targa_Florio layouts, 208 `TrackingCam`s
+then 25 `StaticCam`s; the game passes over a camera of a kind past its 128th and reads on). To do: the two lists as
+the game's, the choice of the trackside camera measured on Targa_Florio before and after.
 
 ## Menus
 
@@ -743,8 +824,9 @@ author's tester: the LISEZMOI of the test package).
 
 Done on 1 December 2026 (MULTIPLAYER.md, "Step 4: what is built", "Step 4: the rest", "Step 4: the rendezvous", "Step
 4: IPv6" and "Step 4: Windows' firewall"; the manual's "The Internet list (step 4)", "Multiplayer: the rest of steps 3
-and 4" and "Multiplayer: the connection without setting anything"; "Done" below). What remains: the trial between two
-Internet lines (the author and his friend: the LISEZMOI of the test package).
+and 4" and "Multiplayer: the connection without setting anything"; "Done" below); since 13 December 2026 through the
+project's own list server (MULTIPLAYER.md, "The list server"; the manual's "Multiplayer: the list server"). What
+remains: the list server on its real machine, then the trial between two Internet lines (the author and his friend).
 
 Done when (kept): a server behind an ordinary home router appears in another line's list and that player joins it
 (tried on the loopback through simulated NATs; the Internet's trial is the author's).
@@ -755,8 +837,7 @@ Labels: multiplayer
 
 The downloads' speed is done (2 December 2026, "Done" below); what remains of the author's list (MULTIPLAYER.md, "The
 downloads' speed", "What remains"): the pieces of one archive asked in parallel to every player of the session who has
-it (a link between two clients, introduced by the server and punched as in step 4), then to nodes of the DHT that
-announce it under its SHA-256; a server's archives named in its answer to the list and a download made from the list
+it (a link between two clients, introduced by the server and punched as in step 4); a server's archives named in its answer to the list and a download made from the list
 before joining (a connection for the files only); a probe of the path's MTU (segments of 1400 bytes, back to 1152 at a
 black hole).
 
@@ -790,14 +871,14 @@ profile; whether the Vita's float physics of its own car is felt against a PC's 
 Vita's honest windows judged equal by a PC server's float copy of the physics (MULTIPLAYER.md, "Cheating: what
 remains").
 
-### Multiplayer later: incremental mod updates and BitTorrent
+### Multiplayer later: incremental mod updates
 
 Labels: later
 
 What remains: MULTIPLAYER.md's "Later". Each archive's manifest of members (path, size, SHA-256), the client fetching
 only the new and changed members and rebuilding its archive locally (unchanged members copied raw, the old archive kept
-until the new one is checked by the port's reader); a solid 7z converted to zip once; distribution by BitTorrent by
-hash as an option. The same security rules as step 3.
+until the new one is checked by the port's reader); a solid 7z converted to zip once. The same security rules as
+step 3.
 
 Done when: a server with a newer version of a mod a client has sends only the changed members, the client's rebuilt
 archive equals the server's member for member, and an interrupted update leaves the old archive usable.
@@ -944,6 +1025,14 @@ cars, and the sun drying the track (port choices)"; "Done" below). Remain:
   tyres';
 - the user's look and feel: a drying race at Brianza_JR and Sardian Heights from the cockpit and the TV cameras, the
   dry line's place, width and timing, and the shade drying later; the AI's back to its dry tyres in a long race.
+
+### Cold slicks: what remains
+
+The cold slicks' grip is done (manual, "Cold slicks (port choice)"; "Done" below). Remain:
+- the heating: measured with the test word `heatlog` (manual, "Cold slicks (port choice)"): the game's tread is steady
+  after one to three laps, as a real slick's; a GT mod's N-GT right fronts settle 13 to 21 °C under the optimum
+  and its rears up to 42 °C over it (the mod's TBC and setups); the author decides;
+- the user's feel: a GT mod's first laps from the garage on cold tyres.
 
 ### The AI in the rain: the puddles and the wetter patches ahead (not measured)
 
@@ -1194,6 +1283,37 @@ the sounds' file, the TBC) and where (the copy's own folder or a mod's folder of
 modules it takes before it (the steering, the sounds, the physics, the liveries, each a `CarToolModule` of Car Tool's
 own files, closed since 5 December 2026: `cartool.exe`).
 
+### Car Tool: a Track Tool
+
+Labels: PC, tools
+
+A module of Car Tool that makes a track for rFactor without writing its files by hand, from a modder's own models and
+a height grid: what `docs/MODDING_TRACKS.md` describes, done by the tool. To decide with the author first: its pages,
+which parts come first, and whether it edits an existing track or only makes new ones. Its parts, and what each would
+reuse:
+
+- **Import models** (glTF, OBJ) into GMT files in a MAS, with a few material templates (diffuse, alpha-tested, road,
+  detail, blended for markings) and their LODs imported or made: the engine's glTF reader (`cgltf`, the pit crew's) and
+  GMT reader (`gmt.c`) to show them; a GMT and a MAS writer are new.
+- **Place and repeat objects**: a brush, a row along a road, a random scatter on the ground, written as instances with
+  `Pos`, `Orient` and `Scale` sharing one file a model (`~Instance Scale`, `~Shared Mesh Files`); the studio and its
+  picking come from the wipers' module (`wipertool.c`).
+- **Trace roads**: splines made into a road's mesh with its uv, its edges and its markings (blended, lifted a few
+  centimetres: no shadow, no collision).
+- **Terrain from a height grid** (a 16-bit picture): the port's height grids (`~Height Grids`, `track_hgt.c`, the
+  format in the manual's "Large scenes" section), a colour map and a detail material.
+- **Generate the layout**: the AIW (the path, its widths, a racing line smoothed within the edges, the pit lane, the
+  grid, the garages, `FuelUse`), the timing triggers (`XFINISH`, `XSECTOR1`, `XSECTOR2`, `XPITIN`, `XPITOUT`), the TV
+  cameras, the GDB: the rules a converter already follows (`docs/MODDING_TRACKS.md`, "The layout"); `track_aiw.c` reads
+  the result back to check it.
+- **Set by itself what modders get wrong**: collision (solid parts only, never foliage), shadows (markings blended),
+  LOD ranges, the 65,535 vertices of a GMT part, the pose after the `MeshFile` lines, the regions of a large scene
+  (`StreamRegion=`, a full and a light version) and the lots merged at the load (`~Merge LOD Lots`).
+- **Try it**: a race on the track from the tool, the port's test words (`race drive`, `viewworld=` for a view from
+  above, `shots=`).
+- **Export** into one zip of `Mods\Locations`, its MAS files stored, the way the wipers' Export writes a zip of `Mods`
+  (`game/wiperexport.h`, `platforms/pc/shared/orf_wiperarc.c`, `orf_ownarc.c`), then read back in full.
+
 ## Project and documentation
 
 Labels: project
@@ -1211,6 +1331,175 @@ the version the build uses, checked by its SHA-256 as the other dependencies are
 ## Done
 
 Items closed since the roadmap was written, with where their evidence is, so that no one opens them again.
+
+- **The AI on the player's physics off by default** (18 December 2026, the author's decision; manual
+  [AI_PLAYER_PHYSICS.md](AI_PLAYER_PHYSICS.md), "The choice"). `~AI Player Physics` is 0 on the PC as on the Vita
+  (`game/port.c`, the one place): a new copy, rfpc without any setting, the server a player hosts and the dedicated
+  server without a line in its profile run the original game's AI, and the launcher's switch on the Advanced page,
+  unticked by default, turns it on; the Dedicated page shows the machine's value. A line the player wrote stays his;
+  the launcher never wrote the value it had by default, so a copy without the line goes back to the original AI. No
+  release had it on.
+- **Every image of an animated map, and the port's track animations** (18 December 2026; spec_circuits 11.0; the
+  manual's "Animated maps of a region read while driving" and "Track animations of the port"). An animated map plays
+  every one of its images and its whole order, as the game does (no bound: stock Lienz's water plays its 60 images, the
+  port played 16), in the regions read while driving too, and the sun's cascades no longer step the maps (the flags
+  played some five times too fast with the shadows on). The port's own choices, read from lines of a track's scene
+  the game ignores: trees and grass that sway in the weather's wind (`~Foliage Wind`) and lie down around the cars
+  (`~Grass Pushed By Cars`), waving flags (`~Waving Flags`), smoke and spray placed by the track (`~Track Effects`), a
+  ground of three details blended at each texel (`~Terrain Detail Blend`), and maps that play by the clock for
+  traffic lights (`~Timed Texture Animations`); a track without these lines draws the same pictures.
+- **The field cars of a server taken over, the dedicated server's default series** (18 December 2026; protocol 27
+  unchanged; MULTIPLAYER.md, "The field cars of a server taken over" and "The server's list: plain paths"). A machine
+  that takes the server over on the AI's model starts each car's collision segments where the car is, as every
+  placement does: no first pass swept from its place on the grid across the track (a car thrown at 125 to 315 m/s). A
+  car hidden there at the take-over (a lone backup takes the server 10 s after its last word) is taken from its latest
+  state, on the road, not from its last shown pose under it, and its CrashRecovery starts afresh (main: 286 to 656
+  relocations every 0.12 s; now 0). The server names its files by their plain path before the check, as the game
+  resolves one: the default series' Rhez (`SearchPath=<VEHDIR>\Rhez\2005Rhez\`) is offered, and the dedicated server
+  on `SRGrandPrix05` takes players again.
+- **HUD widgets** (17 December 2026, the author's wish, as Assetto Corsa's apps; `~HUD Widgets`; the manual's "HUD
+  widgets (port choice)"; [MODDING_WIDGETS.md](MODDING_WIDGETS.md)). While driving, every part of the game's HUD (the
+  stats bar, the tachometer, the MFD, the icons, the message centre, the Automap, Show Seating, the virtual mirrors) is
+  moved, resized and turned off with the mouse from a panel at the screen's right edge, its layout kept per profile; a
+  part never moved is drawn as the game draws it, to the pixel. Widgets written in Lua (the menu themes' sandbox, each
+  with its own memory and time; one in error or too slow stops alone) come with the program (a track map, a relative,
+  the pedals, the tyres, a delta to the best lap) or from `Mods/Widgets`, never online.
+- **The animated crew switched off, forced online, the same pack** (17 December 2026, the author's decision; protocol
+  27; MULTIPLAYER.md, "The pit crews online"; the manual's "The crew switched off, a server's forcing and the same pack
+  online"). The launcher's "Animated pit crew" (Graphics, ticked by default) takes the animated crew away entirely, the
+  game's still crew in its place, and every stop lasts as long (the stops made from the whole crew whatever is drawn).
+  A server, the host on the creation page or the dedicated server on the launcher's Dedicated page, may show the crews
+  on every machine (`~MP Force Pit Crews`). A server names its crew packs of `Mods/PitCrew` (name, version, print) and
+  refuses a player whose packs are not its own: "The server has another pit crew pack: update Open-rFactor.".
+- **Online, the server decides the AI** (17 December 2026, the author's words; protocol 26; MULTIPLAYER.md, "The AI the
+  server chooses"; the manual's "Multiplayer: the AI the server chooses"). The server, the host who plays or the
+  dedicated server, runs its session's AI cars on the player's physics as its own `~AI Player Physics` says, and every
+  machine of the session with it; a migration keeps it; the server list's foot line and the chat say it; the dedicated
+  server reads it in its profile (the launcher's Dedicated page) and on its command line. The AI's plugin loads on the
+  machine that drives the AI only, never on a client. A car that changes hands online is made again on the player's
+  model, or given back to the AI's object, at its pose (a crash of the first take-over found and corrected on the way).
+  The launcher's sentence "Online, the server decides." in its 26 languages. Tried with the stock cars and a mod's (GTPC
+  offline, Sports Car Challenge online), on a game-hosted and a dedicated server.
+- **The compound's own tyre, a port's choice** (16 December 2026, the author's choice after the item below; manual,
+  "Compound tyre meshes (port choice)"; `spec_modeles_voiture` §3.10). The mods made for RFE's tyre plugin write in
+  each wheel one tyre per compound, those the game never draws raised by 10000 in their `LODIn`: what the GENs and the
+  plugin's public manuals show of it is in the specification, with what stays supposed (the plugin's code not read).
+  `~Compound Tyre Meshes` (PC and Vita, hidden from the launcher) draws the tyre of the compound mounted on each wheel,
+  the player's, each AI car's and the safety car's, and changes it at a stop: WEC 2024-25's hypercars have their tyres
+  (36 cars), Shift Street's F1 2014 to 2016 show the prime, intermediate and wet tyres once mounted (5
+  cars); no other car changes (`carsurvey` before and after). Shift Street's F1 2013 hides its other compounds by
+  another convention (`<COMPOUNDn>` tokens), not covered.
+- **Tyres missing from WEC 2024-25's Aston Martin Valkyrie: the game's own LOD** (16 December 2026, the author's report;
+  manual, "What each cause of partsurvey is against the game"). The tyres of the car's four wheel instances, one for
+  each compound, are written `LODIn=(10000.00) LODOut=(600.0)`, a range the game's LOD never enters: the game draws the
+  rims and no tyre, as the port does. Such mods were made for a third-party tyre plugin of the real game (RFE's) that
+  shows the compound's own tyre; what it does is in no specification, so the port does not invent it. 36 cars of the
+  WEC series' hypercars are made so. `carsurvey` now counts such parts (`lod_never`); every other cause of its census
+  was checked against the game's rules: the port loses no visible part the game draws. One gap of the port found on the
+  way, corrected: in the driver's own cockpit the port drew a mesh written `LODIn=(0.0) LODOut=(0.0)`, which the game
+  draws at no distance (Shift Street's Evo VIII's exterior steering wheel over its cockpit's; 13 cars).
+- **A car's body hidden by a line without `MeshFile`** (16 December 2026, the author's report: Shift Street's Bugatti
+  Veyron Grand Sport missing many parts on track; manual, "A car's instance line without MeshFile: its keys read
+  whole"). A GEN line naming a mesh and its keys without the `MeshFile=` key holds `Render=False` inside its first key:
+  the port took it for the instance's `Render=` and hid the car's whole root block (its body, windows, lamps, seats,
+  mirrors). `Render=` and `Visible=` are now read as the game reads every key, whole. `carsurvey` counts what became of
+  every race model's meshes (`tools/carsurvey_parts.py`): one car of the installation had the defect, none has it now.
+- **Pit crews from the Mods folder** (16 December 2026, the author's wish; manual, "Pit crews from the Mods folder";
+  [MODS.md](MODS.md), "Pit crews"). A crew set dropped as a folder or a zip into `Mods/PitCrew/GT`, `F1` or `NASCAR`
+  takes the place of the port's own set of its kind; `[Set] Complete=` says which families of the port's men complete
+  it (the men it lacks, or named ones in place of its own). A broken set is said in the journal and the port's own
+  crew serves; a stop's length never changes with a mod set (the minimum stop reads the port's set alone). Without a
+  set there, the race and the crew's journal as before, to the byte.
+- **Cold slicks** (15 December 2026, the author's decision; the port's choice `~Cold Slick Grip`, 1 on the PC and the
+  Vita; manual, "Cold slicks (port choice)"). The game's grip law is flat near the optimum: a slick lost 0.6 % at 10 °C
+  under it and 6 % at 50 °C under. Now a slick (`compound_slick`) under the optimum of its own TBC loses 0.19 % of its
+  grip a degree, the slope of published race slick curves, carried on down to the cold tyre by the author's choice
+  (13 % at 20 °C under an optimum of 90 °C), never less than the game's; the player's tyre and the AI's, the heating
+  unchanged. Not in the launcher, as the other choices that change the race. What is left: the heating (measured, for
+  the author to decide).
+- **The AI on the player's physics and the AI plugin point** (15 December 2026, hotak92's contribution, Martino
+  Cesaratto, public discussion 10, MPL-2.0; manuals [AI_PLAYER_PHYSICS.md](AI_PLAYER_PHYSICS.md) and
+  [AI_PLUGIN.md](AI_PLUGIN.md)). `~AI Player Physics` runs each AI car on the player's full physics, off by default (the
+  item of 18 December 2026), off in a network session, never on the Vita; the race the same to the byte at 0, 2 and 8
+  workers, the choice off the same as before to the byte. An external AI library (C ABI version 2) can drive the cars:
+  only a library the player named by its whole path in his own profile, never one of a mod or one a server sends, never
+  online. The switch in the launcher's Advanced page, in the 26 languages. What is left: the two items of "The AI on the
+  player's physics".
+- **Trackside cameras: the spotter at a standing start, a `ListenerPos` set** (14 December 2026, public issue 11;
+  manual, "The spotter at a standing start's green and a trackside camera's ListenerPos (the game's rule)"; `spec_son`
+  §20). The port's spotter said `GreenFlag` ("Green, green") at a standing start's lights out, in every view; the
+  game asks it only at a rolling start's green and at a restart. A `ListenerPos` a `.cam` sets is now negated as its
+  `Position`, as the game's camera manager does. `SoundParams`, a line of rFactor 2's cameras, is read by neither the
+  game nor the port.
+- **Which `RealFeelPlugin.ini` Real Feel reads** (14 December 2026, the user's decision; manual, "Force feedback: Real
+  Feel", point 8; PC manual §56.9). The file at the root of a mod's archive was read for every series (the archives
+  show their files under the game's folder), and its series' one even before the player's own: a mod's `MinSpeed=0`
+  kept the fade off everywhere. Now the player's file at the root of his game's folder first, for every car; else the
+  one of the chosen series' mod, only while it is chosen; else the plugin's values. The log names which.
+- **Real Feel faded in under its `MinSpeed`** (14 December 2026, a player's request; manual, "Force feedback: Real
+  Feel", point 7; PC manual §56.8). `MinSpeed`, which the plugin reads and leaves unused, is in km/h. A port choice, on
+  by default, makes Real Feel's share grow smoothly from nothing at rest to its own at `MinSpeed` (10 km/h without a
+  file), the game's force taking the rest. The jolts at a walking pace came from the rack force Real Feel reads: each
+  frame's steering move is a peak of it at low speed, which its reading of one step in four turns into a rattle; at rest
+  it falls from 0.36 to 0.02 of the range a frame. From `MinSpeed` up the plugin's force to the bit; the switch in the
+  launcher, in the 26 languages.
+- **The online list through our own list server** (13 December 2026; MULTIPLAYER.md, "The list server"; the manual's
+  "Multiplayer: the list server"; protocol 25). The Internet list used BitTorrent's DHT, whose unknown machines an
+  antivirus takes for Trojans, even for a player alone. The DHT is gone from the code; a list server of the project's
+  own names the servers, brings two machines behind their routers together and makes the Hosting Test, as the matchmaker
+  rFactor had; it is never on the way of a race, which goes on when it stops. Its address is in a signed file of the
+  site. Nothing is sent nor asked before the player opens the Internet list, creates a server or presses Hosting Test:
+  the log's last line says so. On the loopback, behind two simulated routers: the server shown half a second after the
+  list opens (2.4 s before), in the session 2.9 s after JOIN. What remains: the real machine and two real lines.
+- **Wipers on two arms** (13 December 2026, the author's wish; manual, "A wiper on two arms"). A box in Car Tool's wiper
+  tool, "Double arm: the blade does not turn": the tool finds the two arms, the second pivot and the blade by itself,
+  shows them in three colours and lets a click correct them. The blade keeps its direction and stays on the windscreen,
+  the rain is wiped where the rubber goes: the Porsches 904 and 906, the Ferrari 330 P, the Fiat-Abarths' two blades
+  and their bar. A wiper file holds any number of blades up to 64, no longer 8, and the cockpits' blades are drawn on
+  both sides.
+- **Windscreens without a drop** (13 December 2026, seen while setting the wipers of a historic mod; manual, "A wiper on
+  two arms"). 49 of its car models had a dry windscreen in the rain: the car's collision mesh, never drawn, was taken
+  for a roof. The port's own wiper no longer hangs in the mirror either.
+- **The textures missing in some mods' cockpits** (13 December 2026, seen by a player in a WEC 2024-2025 mod; manual, "A
+  second map multiplied over the first"). In the Corvette Z06 GT3.R and 17 other cars of that mod, the dashboard, the
+  steering wheel, the seat and the roll cage were a plain pale grey in the shade: the port took the cars' colour maps
+  for a track's painted shadows and made them white where the sun does not reach. A car's maps are now always drawn as
+  the game draws them, and so are the tracks' (the ground's colours of Bryce Canyon, the pit boxes of Le Mans).
+- **A car placed elsewhere no longer spins in a replay** (13 December 2026; manual, "A car placed elsewhere in a
+  replay"). In the instant replay the safety car turned a full turn on itself for 2 s after being put in front of the
+  field. The replay now takes every car's own velocity and spin, joins two samples as the game does (a car placed
+  elsewhere jumps there) and looks at each sample once when it thins them: a car is replayed ten times closer to the
+  road it drove.
+- **The safety car's steering wheel turns** (13 December 2026; manual, "The safety car's steering wheel turns"). It stayed
+  straight; the game turns it by the safety car's steering command, as an AI car's. The port now draws it, records it
+  and sends it to the clients.
+- **The safety car stands on the road** (13 December 2026, seen while working on the two entries below; manual, "The
+  safety car's wheels follow its suspension"). It was drawn 13 to 21 cm too high, its shadow with it: the drawing added
+  the height of its origin over its tyres to a place that already holds it. It is drawn at its place, like an AI car.
+- **No safety car with an empty `SafetyCar` line; its place on a track without one** (13 December 2026, public issue 9;
+  manual, "An empty SafetyCar line, a track without [AUX] 1"). `SafetyCar = ""` in an rFm: none, in any session (a port choice, the game
+  takes the first car of the mod's list). On a track whose AIW has no `[AUX]` 1 it stands at the world's origin, as in
+  the game, no longer at the pit exit; called out, it starts from the end of the pit lane.
+- **The steering wheel no longer floats in front of the nose** (13 December 2026, public issue 8; manual, "A steering
+  wheel drawn at a tyre's place"). A part of a mod's car drawn after a tyre with another entry of the same shader
+  block took the tyre's matrix: a straight steering wheel (the AI in the pit lane, the safety car), a car's seats and
+  trims beside its turning wipers.
+- **A car exported with its wipers keeps its body** (12 December 2026, seen while working on the entry below; manual,
+  "A blade made of faces of several meshes"). The Export put its new meshes into the GEN's folder, where the game
+  does not look when no `SearchPath` of the GEN names it: the car lost its body in a race. They now go where each car
+  that draws the GEN finds them, the tool checks it before it exports, and a car exported before is repaired by Undo,
+  Save and Export.
+- **The rain wiped after the Export too** (12 December 2026, the author's report; manual, "A blade made of faces of
+  several meshes"). A wiper cut out of a car's mesh, then exported into the mod, turned without wiping: the triangles
+  the Export empties no longer count in the blade's measure. The cars already exported wipe without another Export.
+- **A wiper made of faces of several meshes** (12 December 2026, the author's wish; manual, "A blade made of faces of
+  several meshes"). In Car Tool's wipers, Ctrl+click and Shift+click add faces and pieces of any mesh to a blade, 16
+  meshes at most; the wiper file, the race, the rain and the Export into the mod turn them as one. A face chosen on a
+  car whose pieces the deformation cuts is now the file's own face.
+- **A wiper's start and end swapped** (12 December 2026, the author's wish; manual, "A sweep's start and end, either way
+  round"). In Car Tool's wipers, **Swap start and end** makes a blade start from the other end of its sweep; the two
+  ends are named on the glass; the angles take a second value below the first, in the panel and in the wiper file. The
+  Export gives rFactor 1 the same start.
 
 - **The water on the track the same at every Track Detail** (11 December 2026, the author's notes of 7 December 2026;
   manual, "Standing water, puddles and aquaplaning (port choices)", its roofs). `~Rain Shelter`'s roofs and
@@ -2298,19 +2587,11 @@ Items closed since the roadmap was written, with where their evidence is, so tha
   the Subaru WRX GDC, the Toyota Supra MK4), RallyWorld's Focus ST from 2 to 0, the stock game unchanged. Also: the
   upgrade marks write `//` in a race model, a token defined twice takes both values, and the 360 Modena's parts after
   its steering wheel are the root's, as the user saw.
-- **Multiplayer: the DHT made reliable** (2 December 2026, the author's trial with a friend: the server's address found,
-  its announces and the friend's rendezvous deposit kept by one node or none; MULTIPLAYER.md, "The DHT made reliable";
-  the manual's "Multiplayer: the DHT made reliable"; protocol 12): lookups that keep 48 candidates and drop the failed
-  ones first, late answers taken, spares for the announces refused; every store read back and announced again in 90 s
-  until 4 nodes hold it; the server's rendezvous keys watched at their 12 closest nodes every 2 s; BEP 42 by a clear
-  majority, once; the strangers of the DHT left out (a server's own address under its key, given by a node that does not
-  give it for every key); BEP 44's signed records, the players who met remembering each other (their keys, their last
-  addresses, a server opening its router's way towards them); a server shown within seconds from its signed record
-  (BEP 44, tied to its address) before it answers, the rendezvous begun with the list; the node started at the main menu
-  (`~DHT At Start`), its cache refreshed; a join through a router of two public addresses. Tried on the loopback, 10 trials each (a DHT with
-  the real one's faults, the author's box, a line of two addresses): `main` joined 1 of 10, this change 10 of 10, the
-  server shown in 2.4 s (median; 6.1 s at worst), in the session 2.5 s after JOIN. What remains: the trial between the two
-  lines.
+- **Multiplayer: the DHT made reliable** (2 December 2026, the author's trial with a friend; MULTIPLAYER.md, "The DHT
+  made reliable"; the manual's "Multiplayer: the DHT made reliable"; protocol 12; its code gone with the DHT on 13
+  December 2026): the stores read back and made again, the strangers left out, signed records; what stays: the players
+  who met remembering each other, the list's kept port, a join through a router of two public addresses. On the loopback
+  1 join of 10 before, 10 of 10 after.
 
 - **Tone mapping: Gran Turismo 7's curve** (2 December 2026, the user's request; the PC manual's "Tone mapping (port
   choice)"; port choice `~Tone Mapping`, PC 1, Vita 0): the 3D world drawn into an R11G11B10F picture where the real
@@ -2335,9 +2616,8 @@ Items closed since the roadmap was written, with where their evidence is, so tha
 - **Multiplayer: the connection without setting anything** (1 December 2026, the author's request: play with a friend,
   each at home, no port to forward, no address to type, his box refusing UPnP; MULTIPLAYER.md, "Step 4: the
   rendezvous", "Step 4: IPv6", "Step 4: Windows' firewall"; the manual's "Multiplayer: the connection without setting
-  anything"): the rendezvous through the DHT without a third player (`~DHT Rendezvous`: the client's address announced
-  under the server's key, the server reading it and both sending at once, for the list and the join; the ways' order
-  said in the log and the list; `~NAT Keepalive`); IPv6 on the PC (`~IPv6`: the sockets in both families, BEP 32, a
+  anything"): the rendezvous without a third player (both sending at once, for the list and the join; the ways' order
+  said in the log and the list; `~NAT Keepalive`); IPv6 on the PC (`~IPv6`: the sockets in both families, a
   server listed once, IPv6 first, the IPv6 firewall's pinholes by PCP or UPnP, the Hosting Test per family; protocol
   10); the launcher's rule in Windows' firewall for the copy's `rfpc.exe` (one confirmation, removed with the copy). Tried
   on the loopback: the list reached by the rendezvous in 4.5 s, the session entered 2.9 s after JOIN, in IPv4 and in
@@ -2383,17 +2663,14 @@ Items closed since the roadmap was written, with where their evidence is, so tha
   punching through a port node, the list's sorts; mod downloads on by default** (1 December 2026, the project author's
   request after a race with a friend: "the list must fill by itself"; MULTIPLAYER.md, "Step 4: what is built" and "Step 4:
   the inventory"; the manual's "The Internet list (step 4)" and "The downloads"; `spec_multijoueur` §3.2, §3.3, §10.5
-  read in the executable): the port's own DHT node (`netdht.c`, BEP 5) on every server and player, its caches of nodes
-  and of servers seen, the public bootstrap nodes at a first start only; a server announced under a shard of its
-  version's key and under the key of every version, again every 15 minutes; the list's lookups, the servers seen, the
-  LAN and the favourites at once, `Concurrent Server Updates` at a time (on a local DHT of 60 nodes 20 to 150 ms apart:
-  the first server shown in 270 ms at a first start, 1 ms from the caches); the router asked by PCP, NAT-PMP or UPnP IGD
-  (the default gateway only; `netgate.c`; the creation page's box, ticked by default), its ports given back at the
-  server's end; the game's Hosting Test made by another port node; introducers and hole punching, their failures said in
-  the list; the sorts by the game's toggle, Stop, the status texts, the platforms a server takes, another version's
-  servers shown with their version; protocol 8; `~Mod Downloads` (the author's addition), and a fault of step 3 fixed
-  (the first join closed the music's file handle, which later closed a download's archive). Tried on 127.0.0.1 only:
-  `tools/netdht` (a local DHT), `tools/natsim.py` (NATs and routers), `tools/netfuzz`'s new targets.
+  read in the executable): the port's own DHT node on every server and player (removed on 13 December 2026); the
+  servers seen, the LAN and the favourites at once, `Concurrent Server Updates` at a time; the router asked by PCP,
+  NAT-PMP or UPnP IGD (the default gateway only; `netgate.c`; the creation page's box, ticked by default), its ports
+  given back at the server's end; the game's Hosting Test; introducers and hole punching, their failures said in the
+  list; the sorts by the game's toggle, Stop, the status texts, the platforms a server takes, another version's servers
+  shown with their version; protocol 8; `~Mod Downloads` (the author's addition), and a fault of step 3 fixed (the first
+  join closed the music's file handle, which later closed a download's archive). Tried on 127.0.0.1 only:
+  `tools/natsim.py` (NATs and routers), `tools/netfuzz`'s new targets.
 
 - **The multiplayer, step 3: two defects of step 2, a server of another version in the list, the passwords, the
   downloads and their allow-list** (1 December 2026, the project author's request; MULTIPLAYER.md, "Step 3: what is

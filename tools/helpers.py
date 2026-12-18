@@ -7,6 +7,7 @@ its path (`python -I` leaves the script's own folder out):
     import helpers  # noqa: E402
 """
 import hashlib
+import re
 
 # The copyright line each file of the engine carries after its SPDX line (NOTICE): the tools that write a source file
 # write it too.
@@ -19,6 +20,12 @@ def percentile(values, fraction):
         return 0.0
     ordered = sorted(values)
     return ordered[min(len(ordered) - 1, int(fraction * (len(ordered) - 1) + 0.5))]
+
+
+def list_keys(text):
+    """The public keys of game/listkeys.h (its text) that check the list servers' file: both, or an empty list."""
+    keys = [re.search(r'^#define LISTFILE_KEY_%s "([0-9a-f]{64})"\s*$' % which, text, re.M) for which in ("MAIN", "BACKUP")]
+    return [k.group(1) for k in keys] if all(keys) and keys[0].group(1) != keys[1].group(1) else []
 
 
 def file_sha256(path):

@@ -91,6 +91,21 @@ static void worker(void *arg) {
     }
 }
 
+Jobs *jobs_create_for_load(const char *name, int workers) {
+    Jobs *j;
+    if (workers < 0) {
+        workers = thread_core_count() - 1;
+        if (workers > 15) workers = 15;
+    }
+    if (workers <= 0) return 0;
+    j = jobs_create(name, workers, THREAD_CORE_ANY, 256 * 1024);
+    if (j && jobs_workers(j) == 0) {
+        jobs_free(j);
+        j = 0;
+    }
+    return j;
+}
+
 Jobs *jobs_create(const char *name, int workers, int first_core, int stack_bytes) {
     Jobs *j = xmalloc(sizeof(Jobs));
     int cores = thread_core_count(), k;

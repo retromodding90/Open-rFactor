@@ -124,6 +124,7 @@ typedef struct SkyPost {
     float ghost[GFX_POST_GHOSTS][4];
     uint64_t t_prev;
     float test_dt;
+    float test_log; /* the exposure's journal: a line every test_log seconds (sky_post_test_log), 0 none */
     int said, said_grade, said_light;
 } SkyPost;
 

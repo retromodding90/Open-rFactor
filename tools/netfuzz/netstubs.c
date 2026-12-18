@@ -1,19 +1,11 @@
 /* SPDX-License-Identifier: MPL-2.0 */
 /* Copyright (c) 2026 retromodding90 and the Open-rFactor contributors */
 /* What netfuzz's targets of step 4 link against without the platform: game/netgate.c's sockets (never called by its
-   readers, which are all the fuzz reaches) and common.c's str_copy. */
+   readers, which are all the fuzz reaches); common.c is the game's, built as for the harness (no platform behind it). */
 #include "plat.h"
+#include "port.h"
 
 #include <string.h>
-
-void str_copy(char *dst, size_t dst_size, const char *src) {
-    size_t n;
-    if (!dst || !dst_size) return;
-    n = src ? strlen(src) : 0;
-    if (n >= dst_size) n = dst_size - 1;
-    if (n) memcpy(dst, src, n);
-    dst[n] = 0;
-}
 
 int plat_udp_open(const PlatAddr *at, int flags) {
     (void)at;
@@ -84,4 +76,10 @@ int plat_tcp_recv(int h, void *buf, int cap) {
 
 void plat_tcp_close(int h) {
     (void)h;
+}
+
+/* (common.c's only choice: the rain tyre's name in the menus' language) */
+int port_on(PortChoice c) {
+    (void)c;
+    return 0;
 }

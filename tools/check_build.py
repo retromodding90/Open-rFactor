@@ -13,10 +13,10 @@ RFV_DEFINITIONS_RESIM), and the physics harness (tools/simtest) compiles and lin
 the PC's definitions; the multibody's written-out solver is what its script gives (tools/gen_mbody_unrolled.py --check);
 and no figure of the code's readability is above its reference (tools/code_quality.py --check). It runs nothing: running
 needs an rFactor 1 installation. bink.c needs FFmpeg's headers (--ffmpeg-include, a configured FFmpeg build folder and
-its source); without them it is skipped. The menu themes' files (theme.c, theme_api.c) need Lua's headers (--lua: Lua
-5.4.8's src folder, cmake/lua.cmake; by default the PC build's fetched copy, build/pc/release/_deps/lua-src/src, when it
-is there); without them they are skipped. build_id.h, which the Vita and PC builds generate, is replaced by a stand-in.
-Used by .github/workflows/build-check.yml.
+its source); without them it is skipped. The files that use Lua (LUA_FILES: the menu themes', the Lua boxes', the HUD
+widgets') need Lua's headers (--lua: Lua 5.4.8's src folder, cmake/lua.cmake; by default the PC build's fetched copy,
+build/pc/release/_deps/lua-src/src, when it is there); without them they are skipped. build_id.h, which the Vita and
+PC builds generate, is replaced by a stand-in. Used by .github/workflows/build-check.yml.
 """
 import argparse
 import os
@@ -28,6 +28,8 @@ import tempfile
 
 HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SRC = os.path.join(HERE, "game")
+LUA_FILES = ("theme.c", "theme_api.c", "theme_gfx.c", "luabox.c", "hudwidgets.c", "hudwidgets_panel.c",
+             "hudwidgets_lua.c")
 FLAGS = ["-std=gnu11", "-Wall", "-Wno-format-truncation", "-ffp-contract=off", "-O1"]
 
 
@@ -105,7 +107,7 @@ def main(argv):
             if os.path.basename(src) == "bink.c" and not a.ffmpeg_include:
                 skipped.append("bink.c (no FFmpeg headers)")
                 continue
-            if os.path.basename(src) in ("theme.c", "theme_api.c") and not lua_ok:
+            if os.path.basename(src) in LUA_FILES and not lua_ok:
                 skipped.append("%s (no Lua headers: --lua)" % os.path.basename(src))
                 continue
             code, log = zig(target + FLAGS + inc + ["-c", src, "-o", os.path.join(tmp, "x.o")])

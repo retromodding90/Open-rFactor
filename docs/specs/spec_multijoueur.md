@@ -1434,12 +1434,13 @@ services (sign-on, registration, ranks as a join condition, posted results, `rac
 Updates** (news, banner, message of the day), the **lobby chat** (an IRC room) and the **buddy list**, the **voice
 chat** (Miles sound codecs), the networking plugins (`NetCommUtilPlugin.dll`, `RaceCastPlugin.dll`), and the
 **HotPacket** wire protocol itself. The services are closed; the port's servers speak the port's own protocol
-(`docs/MULTIPLAYER.md`). The port's Internet list (step 4) finds its servers in BitTorrent's DHT, without any service of
-its own, and makes the Hosting Test with another node of the port. Since 1 December 2026 a server behind a router that
-lets nobody in is reached by a rendezvous in the DHT itself and hole punching (no third player, no relay), in IPv4 and in
-IPv6, and the launcher gives the copy's program its rule in Windows' firewall (`docs/MULTIPLAYER.md`, "Step 4: the
-rendezvous", "Step 4: IPv6", "Step 4: Windows' firewall"): the game's matchmaker had none of it (its servers were
-reachable or not, its firewall test said which). The lobby chat's pages (`MPLOBBY_MINI_CHAT`, `MPLOBBY_CHAT`, the
+(`docs/MULTIPLAYER.md`). The port's Internet list and its Hosting Test are made by a list server of the project's own,
+as the game's were by ISI's (`docs/MULTIPLAYER.md`, "The list server", 13 December 2026); a player may write another one
+in `Multiplayer.ini` by the game's own keys (§1.1), ISI's closed name being left out. A server behind a router that lets
+nobody in is reached by a rendezvous and hole punching (no third player, no relay), in IPv4 and in IPv6, and the
+launcher gives the copy's program its rule in Windows' firewall (`docs/MULTIPLAYER.md`, "Step 4: the rendezvous", "Step
+4: IPv6", "Step 4: Windows' firewall"): the game's matchmaker had none of it (its servers were reachable or not, its
+firewall test said which). The lobby chat's pages (`MPLOBBY_MINI_CHAT`, `MPLOBBY_CHAT`, the
 `… IRC` monitors) are left out with the buttons that open them; since 2 December 2026 a page's own button that opens
 one (`JOIN FAILURE PAGE`'s Back, §3.5) opens the page without the chat, `MPLOBBY`.
 

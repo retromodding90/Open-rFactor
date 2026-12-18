@@ -107,6 +107,7 @@ set(RFV_SOURCES_COMMON
   ${RFV_SRC_DIR}/physics_state.c
   ${RFV_SRC_DIR}/physics_ai_control.c
   ${RFV_SRC_DIR}/physics_ai_caps.c
+  ${RFV_SRC_DIR}/physics_ai_full.c
   ${RFV_SRC_DIR}/physics_resim.c
   ${RFV_SRC_DIR}/upfile.c
   ${RFV_SRC_DIR}/mbody.c
@@ -124,6 +125,7 @@ set(RFV_SOURCES_COMMON
   ${RFV_SRC_DIR}/ai_lines.c
   ${RFV_SRC_DIR}/ai_perf.c
   ${RFV_SRC_DIR}/ai_pits.c
+  ${RFV_SRC_DIR}/ai_plugin.c
   ${RFV_SRC_DIR}/ai_player.c
   ${RFV_SRC_DIR}/ai_reactions.c
   ${RFV_SRC_DIR}/ai_steps.c
@@ -143,6 +145,7 @@ set(RFV_SOURCES_COMMON
   ${RFV_SRC_DIR}/ffbrec.c
   ${RFV_SRC_DIR}/steerfile.c
   ${RFV_SRC_DIR}/steering.c
+  ${RFV_SRC_DIR}/wiperarm.c
   ${RFV_SRC_DIR}/wiperfile.c
   ${RFV_SRC_DIR}/carlist.c
   ${RFV_SRC_DIR}/cartree.c
@@ -201,8 +204,9 @@ set(RFV_SOURCES_COMMON
   ${RFV_SRC_DIR}/netarc.c
   ${RFV_SRC_DIR}/netsvm.c
   ${RFV_SRC_DIR}/porttext.c
-  ${RFV_SRC_DIR}/netdht.c
-  ${RFV_SRC_DIR}/netfind.c
+  ${RFV_SRC_DIR}/listproto.c
+  ${RFV_SRC_DIR}/listclient.c
+  ${RFV_SRC_DIR}/netmet.c
   ${RFV_SRC_DIR}/netgate.c
   ${RFV_SRC_DIR}/netproto.c
   ${RFV_SRC_DIR}/netrel.c
@@ -214,8 +218,14 @@ set(RFV_SOURCES_COMMON
   ${RFV_SRC_DIR}/net_admin.c
   ${RFV_SRC_DIR}/net_cars.c
   ${RFV_SRC_DIR}/net_client.c
+  ${RFV_SRC_DIR}/net_crews.c
   ${RFV_SRC_DIR}/net_frame.c
   ${RFV_SRC_DIR}/net_internet.c
+  ${RFV_SRC_DIR}/net_list.c
+  ${RFV_SRC_DIR}/net_listserver.c
+  ${RFV_SRC_DIR}/net_listfile.c
+  ${RFV_SRC_DIR}/listfile.c
+  ${RFV_SRC_DIR}/signedtext.c
   ${RFV_SRC_DIR}/net_migrate.c
   ${RFV_SRC_DIR}/net_race.c
   ${RFV_SRC_DIR}/net_ready.c
@@ -224,12 +234,18 @@ set(RFV_SOURCES_COMMON
   ${RFV_SRC_DIR}/net_swap.c
   ${RFV_SRC_DIR}/studio.c
   ${RFV_SRC_DIR}/hud.c
+  ${RFV_SRC_DIR}/hudwidgets.c
+  ${RFV_SRC_DIR}/hudwidgets_panel.c
+  ${RFV_SRC_DIR}/hudwidgets_lua.c
+  ${RFV_SRC_DIR}/hudwidgets_text.c
   ${RFV_SRC_DIR}/sndfmt.c
   ${RFV_SRC_DIR}/audio.c
   ${RFV_SRC_DIR}/sound.c
   ${RFV_SRC_DIR}/spotter.c
   ${RFV_SRC_DIR}/theme.c
   ${RFV_SRC_DIR}/theme_api.c
+  ${RFV_SRC_DIR}/theme_gfx.c
+  ${RFV_SRC_DIR}/luabox.c
   ${RFV_SRC_DIR}/themefont.c
   ${RFV_SRC_DIR}/themestore.c
   ${RFV_SRC_DIR}/third_party/stb_truetype.c
@@ -274,6 +290,7 @@ set(RFV_SOURCES_COMMON
   ${RFV_SRC_DIR}/texcache.c
   ${RFV_SRC_DIR}/glview.c
   ${RFV_SRC_DIR}/shaders.c
+  ${RFV_SRC_DIR}/shader_vertices.c
   ${RFV_SRC_DIR}/asm.c
   ${RFV_SRC_DIR}/hlsl.c
   ${RFV_SRC_DIR}/particles.c
@@ -282,6 +299,7 @@ set(RFV_SOURCES_COMMON
   ${RFV_SRC_DIR}/omni.c
   ${RFV_SRC_DIR}/cockpit.c
   ${RFV_SRC_DIR}/cockpit_displays.c
+  ${RFV_SRC_DIR}/cockpit_full.c
   ${RFV_SRC_DIR}/cockpit_raster.c
   ${RFV_SRC_DIR}/texanim.c
   ${RFV_SRC_DIR}/pylon.c
@@ -291,8 +309,16 @@ set(RFV_SOURCES_COMMON
   ${RFV_SRC_DIR}/kiosk.c
   ${RFV_SRC_DIR}/track.c
   ${RFV_SRC_DIR}/track_scn.c
+  ${RFV_SRC_DIR}/track_hgt.c
+  ${RFV_SRC_DIR}/track_stream.c
   ${RFV_SRC_DIR}/track_textures.c
   ${RFV_SRC_DIR}/track_build.c
+  ${RFV_SRC_DIR}/track_drive.c
+  ${RFV_SRC_DIR}/track_regions.c
+  ${RFV_SRC_DIR}/track_view.c
+  ${RFV_SRC_DIR}/track_motion.c
+  ${RFV_SRC_DIR}/track_fx.c
+  ${RFV_SRC_DIR}/track_cache.c
   ${RFV_SRC_DIR}/track_gdb.c
   ${RFV_SRC_DIR}/track_water.c
   ${RFV_SRC_DIR}/track_ground.c
@@ -301,6 +327,7 @@ set(RFV_SOURCES_COMMON
   ${RFV_SRC_DIR}/track_pits.c
   ${RFV_SRC_DIR}/track_survey.c
   ${RFV_SRC_DIR}/track_draw.c
+  ${RFV_SRC_DIR}/track_cells.c
   ${RFV_SRC_DIR}/track_sun.c
   ${RFV_SRC_DIR}/track_wet.c
   ${RFV_SRC_DIR}/track_sky.c
@@ -322,9 +349,11 @@ set(RFV_SOURCES_COMMON
   ${RFV_SRC_DIR}/spin_load.c
   ${RFV_SRC_DIR}/spin_draw.c
   ${RFV_SRC_DIR}/spin_car.c
+  ${RFV_SRC_DIR}/spin_wiperarm.c
   ${RFV_SRC_DIR}/spin_wipers.c
   ${RFV_SRC_DIR}/crew.c
   ${RFV_SRC_DIR}/crew_load.c
+  ${RFV_SRC_DIR}/crew_mods.c
   ${RFV_SRC_DIR}/crew_bodies.c
   ${RFV_SRC_DIR}/crew_colours.c
   ${RFV_SRC_DIR}/crew_rope.c
@@ -335,6 +364,7 @@ set(RFV_SOURCES_COMMON
   ${RFV_SRC_DIR}/crew_frame.c
   ${RFV_SRC_DIR}/crew_early_end.c
   ${RFV_SRC_DIR}/crew_jobs.c
+  ${RFV_SRC_DIR}/crew_hold.c
   ${RFV_SRC_DIR}/crew_checks.c
   ${RFV_SRC_DIR}/crewtrolley.c
   ${RFV_SRC_DIR}/crewhose.c
@@ -452,6 +482,7 @@ set(RFV_NET_IDENTITY
   ${RFV_SRC_DIR}/physics_state.c
   ${RFV_SRC_DIR}/physics_ai_control.c
   ${RFV_SRC_DIR}/physics_ai_caps.c
+  ${RFV_SRC_DIR}/physics_ai_full.c
   ${RFV_SRC_DIR}/physics_resim.c
   ${RFV_SRC_DIR}/physics_harness.c
   ${RFV_SRC_DIR}/mbody.c
@@ -485,6 +516,7 @@ set(RFV_NET_IDENTITY
   ${RFV_SRC_DIR}/ai_lines.c
   ${RFV_SRC_DIR}/ai_perf.c
   ${RFV_SRC_DIR}/ai_pits.c
+  ${RFV_SRC_DIR}/ai_plugin.c
   ${RFV_SRC_DIR}/ai_player.c
   ${RFV_SRC_DIR}/ai_reactions.c
   ${RFV_SRC_DIR}/ai_steps.c
@@ -494,6 +526,8 @@ set(RFV_NET_IDENTITY
   ${RFV_SRC_DIR}/ai_yellow.c
   ${RFV_SRC_DIR}/ai.h
   ${RFV_SRC_DIR}/ai_internal.h
+  ${RFV_SRC_DIR}/ai_plugin.h
+  ${RFV_SRC_DIR}/ai_plugin_abi.h
   ${RFV_SRC_DIR}/race.c
   ${RFV_SRC_DIR}/race_cameras.c
   ${RFV_SRC_DIR}/race_replay.c
@@ -512,8 +546,14 @@ set(RFV_NET_IDENTITY
   ${RFV_SRC_DIR}/race_internal.h
   ${RFV_SRC_DIR}/track.c
   ${RFV_SRC_DIR}/track_scn.c
+  ${RFV_SRC_DIR}/track_hgt.c
+  ${RFV_SRC_DIR}/track_stream.c
   ${RFV_SRC_DIR}/track_textures.c
   ${RFV_SRC_DIR}/track_build.c
+  ${RFV_SRC_DIR}/track_drive.c
+  ${RFV_SRC_DIR}/track_regions.c
+  ${RFV_SRC_DIR}/track_view.c
+  ${RFV_SRC_DIR}/track_cache.c
   ${RFV_SRC_DIR}/track_gdb.c
   ${RFV_SRC_DIR}/track_water.c
   ${RFV_SRC_DIR}/track_ground.c
@@ -522,6 +562,7 @@ set(RFV_NET_IDENTITY
   ${RFV_SRC_DIR}/track_pits.c
   ${RFV_SRC_DIR}/track_survey.c
   ${RFV_SRC_DIR}/track_draw.c
+  ${RFV_SRC_DIR}/track_cells.c
   ${RFV_SRC_DIR}/track_sun.c
   ${RFV_SRC_DIR}/track_wet.c
   ${RFV_SRC_DIR}/track_sky.c

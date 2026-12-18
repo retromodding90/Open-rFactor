@@ -493,11 +493,11 @@ void stall_wait_lap(Bot *b, int f) {
 #define WX_MARGIN 1.0f
 
 /* The AI grip of compound k of vehicle v at the wetness w (spec_ia_pneus 3.4, without the track's common factor); with
-   ~Slicks In The Wet a slick's at the speed spd (m/s, the car's lap's mean speed: wx_speed), as its tyre and its tables
-   take it (phys_slick_table_ratio). */
+   ~Slicks In The Wet a slick's at the speed spd (m/s, the car's lap's mean speed: wx_speed) and the road's water at w,
+   as its tyre and its tables take it (phys_slick_table_ratio). */
 static float wx_grip(const AiVeh *v, int k, float w, float spd) {
     float g = v->cmp[k].d + (v->cmp[k].h - v->cmp[k].d) * w;
-    if (v->cmp[k].sw && w > 0) g *= phys_slick_table_ratio(w, v->cmp[k].sw_g, v->cmp[k].sw_s, spd);
+    if (v->cmp[k].sw && w > 0) g *= phys_slick_table_ratio(w, phys_slick_water(w), v->cmp[k].sw_g, v->cmp[k].sw_s, spd);
     return g;
 }
 

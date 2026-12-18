@@ -21,6 +21,10 @@ void ai_start(int player_grid, int on_grid);
 /* A session without the local player's car (the kiosk, [AUTOLAUNCH] QuickRace; the game's player flag at 0): set before
    ai_start; no grid slot, garage or search-grid cell for the player, and the field's count is the AI's alone. */
 void ai_set_no_player(int on);
+/* ~AI Player Physics (port.h, docs/AI_PLAYER_PHYSICS.md): set before ai_start, 1 when the session's AI cars (the safety
+   car excepted) run on the player's physics (phys_full_make at their planting); race.c gives the player's choice
+   offline, the session's online (its server's: docs/MULTIPLAYER.md, "The AI the server chooses"). */
+void ai_set_full_physics(int on);
 /* Autocalibrate AI Mode (spec_petits_systemes 2): race.c's hook for what the learning says (what: 1 started, 2 a lap
    off the tolerance (value: the lap's error), 3 deactivated, 4 successful (value: the error), 5 the reply to "status"
    (value: the tolerance), 6 the reply to "finish"; for the test log, 7 the file written and 8 the car's lap); the chat's
@@ -52,8 +56,10 @@ void ai_weekend_begin(void);
 /* The race grid from the qualifying: grid_of_slot[s] is the 0-based grid slot of vehicle slot s (0 the player, 1 + n
    the AI entries), -1 unknown; n entries. Read by every later ai_start of the weekend. */
 void ai_set_grid(const int *grid_of_slot, int n);
-/* Add AI: the next opponent of the draw joins the session in its pit's garage; its index, -1 when the field is full. */
+/* Add AI: the next opponent of the draw joins the session in its pit's garage; its index, -1 when the field is full.
+   ai_add_remote: the same entry as a remote car (online: another machine drives it), planted as one (ai_set_remote). */
 int ai_add(void);
+int ai_add_remote(void);
 /* Boot: the car leaves the session (parked, out of the order and the drawing); its entry stays out of the weekend. */
 void ai_boot(int index);
 /* 0 for a car taken out by Boot; the cars still in the session. */
@@ -169,7 +175,8 @@ void ai_set_sc_cross_hook(void (*hook)(int line, double crossing));
 void ai_set_formwatch(void (*hook)(const char *line));
 /* The share of a contact's impulse a remote car cuts (1 - its fade; 0 for every other car). */
 float ai_rival_fade_cut(int index);
-/* A field car becomes (on) or stops being a remote car; 1 when it is one. */
+/* A field car becomes (on) or stops being a remote car; 1 when it is one. A car that becomes one leaves the AI's
+   plugin and, on the player's model (~AI Player Physics), goes back to the AI's object at its pose (plant_shown). */
 void ai_set_remote(int index, int on);
 int ai_remote(int index);
 /* A remote car hidden now (no state younger than Extrapolation Time). */
@@ -182,9 +189,12 @@ int ai_fx_places(int index, float places[25][3], float rim_r[4], float engine_at
 float ai_top_speed(int index);
 /* Step 5 (the port's: the server's migration, a departed driver's car the AI holds): a remote car driven by this
    machine's AI from now, from the state its latest messages gave it (its pose, velocities and lane; its wheels rolling,
-   the gear it showed, phys_ai_resume_moving), in (may be 0) the inner state its machine last sent. 1 done. */
+   the gear it showed, phys_ai_resume_moving), in (may be 0) the inner state its machine last sent; at (may be 0) the
+   pose and velocities it is taken from instead (its pos, rot, vel and w: a hidden car's latest state). With ~AI Player
+   Physics in the session it is made again on the player's model, posed in motion there (plant_taken,
+   phys_full_take_moving). Its CrashRecovery starts afresh. Told to the AI's plugin. 1 done. */
 struct PhysInner;
-int ai_take_remote(int index, const struct PhysInner *in);
+int ai_take_remote(int index, const struct PhysInner *in, const AiRemote *at);
 /* A field car's inner state (fuel, tyres' wear, damage, engine life: its AI body's) and its gear, for the server's
    backup. */
 int ai_net_inner_get(int index, struct PhysInner *out);
@@ -476,6 +486,9 @@ void ai_test_part(int index, float j, const float at[3], const float dir[3]);
 int ai_vehicle_line(int v, char *out, size_t cap);
 /* The pose the steps read between ticks (the port's carry by the last tick's move). */
 void ai_pose(int index, float pos[3], float rot[9]);
+/* The places of every car the AI moves at the pose the steps read (ai_pose): its cars, the player's car while it
+   drives it, the safety car while it is in the session; their count, at most cap. */
+int ai_places(float (*out)[3], int cap);
 /* A car's place at that pose: its 40 Hz object's position (its CG), what the readers of a car's place take (lap
    distances, flags, steward); index -1 the player's car while the AI drives it. */
 void ai_point(int index, float out[3]);
@@ -486,6 +499,11 @@ void ai_point(int index, float out[3]);
 void ai_pose_shown(int index, float pos[3], float rot[9]);
 int ai_sc_pose_shown(float pos[3], float rot[9]);
 void ai_player_pose_shown(float pos[3], float rot[9]);
+/* A car's motion as the replay's recorder and the multiplayer sample it (spec_replay 3.1): the state of its last tick
+   carried to the end of the steps by its velocity and spin, that velocity (its origin's, world) and that spin (its own
+   axes), both 0 for a car just placed or standing in its garage, on the grid or at its stall: AI car index (a remote
+   car's as its machine sent them), -1 the safety car. 0 when there is none. */
+int ai_motion(int index, float pos[3], float rot[9], float vel[3], float spin[3]);
 /* Test word "camlog" (race.c): a car's state of its last tick (index -1: the player's car while the AI drives it), its
    spin carried to the drawing (show_w) and the time since that tick; 0 when there is none. Reads only. */
 int ai_tick_state(int index, float rot[9], float w[3], float *since);
@@ -499,6 +517,12 @@ void ai_test_lanelog(int on);
 void ai_test_exitpush(float gap);
 /* Test word "drylog" (port tool, ~Dry Line): the wetness each wheel of the first AI cars reads, once a second ("dry:"). */
 void ai_test_drylog(int on);
+/* Test word "heatlog" (port tool, PORTING "Cold slicks (port choice)"): each car's tyres over each of its laps, one
+   line "heatlap:" in the relocations' journal as it starts the next (ai_tick.c). ai_test_heat_player: the human's car
+   after each of his steps (race.c), the car loaded; the AI's cars and the player's under the AI after their passes.
+   Read only: nothing of the simulation reads what it keeps. */
+void ai_test_heatlog(int on);
+void ai_test_heat_player(int laps, float last_lap, float dt);
 /* Test word "aifuelat=T,L" ("aifuelat=T,L,mates": only the AI cars of the player's pit): at the session's clock T every
    such AI car's tank set to L litres, once a session; the autotest text is given, 0 none. */
 void ai_test_fuel_at(const char *text);
@@ -581,7 +605,8 @@ int ai_driver_out(int index);
 int ai_in_garage(int index);
 /* Front steer, radians, from the solver. */
 float ai_steer(int index);
-/* Steering command of the last AI tick, -1 left .. 1 right (what turns its steering wheel). */
+/* Steering command of the last AI tick, -1 left .. 1 right (what turns its steering wheel); a remote car's as its
+   machine sent it; index -1: the safety car (0 while it waits at its place). */
 float ai_steer_input(int index);
 /* Brake pedal 0..1 from the last step. Brake lights use this, not the player's pedal. */
 float ai_brake(int index);
@@ -591,6 +616,9 @@ void ai_wheels(int index, float steer[4], float roll[4], float offset[4][3]);
 /* Each wheel's spin (rad/s) and the image of its TREAD materials at the car's last tick (spec_objets_etat 2, 3): the
    car's on the four wheels, each wheel's own with ~Tread Per Wheel (port.h); index -1: the safety car. */
 void ai_wheel_spin(int index, float spin[4], int tread[4]);
+/* Each wheel's mounted compound at the car's last tick, its rank in the car's TBC (~Compound Tyre Meshes, port.h); -1:
+   the safety car. */
+void ai_wheel_compounds(int index, int compound[4]);
 /* Its discs' temperatures (each wheel its axle's, deg C) at its last tick, for their glow (spec_objets_etat 7); -1: the
    safety car. */
 void ai_disc_temps(int index, float t[4]);

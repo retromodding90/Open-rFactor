@@ -5,6 +5,7 @@
    player leaves; and the log. The rest of the program's frame is in the main_*.c files (main_internal.h). */
 
 #include "ai.h"
+#include "ai_plugin.h"
 
 #include "apps.h"
 #include "cartool.h"
@@ -21,6 +22,7 @@
 #include "garage.h"
 #include "glview.h"
 #include "hud.h"
+#include "hudwidgets.h"
 #include "inputtest.h"
 #include "intro.h"
 #include "kiosk.h"
@@ -299,6 +301,18 @@ static void mods_folder_make(const char *root, const char *sub, const char *what
     log_line(line);
 }
 
+/* The pit crews' folder, Mods/PitCrew, and its kinds' (modfs.h modfs_pit_crew: a set dropped into one replaces the
+   port's own crew of that kind). */
+static void pit_crew_folders_make(const char *root) {
+    char sub[64];
+    int k;
+    mods_folder_make(root, MODFS_PIT_CREW, "the pit crews' folder: a crew set goes into its GT, F1 or NASCAR folder");
+    for (k = 0; k < MODFS_CREW_KINDS; k++) {
+        snprintf(sub, sizeof(sub), "%s/%s", MODFS_PIT_CREW, modfs_crew_kind(k));
+        mods_folder_make(root, sub, "a kind's crew: a zip or a folder holding a crew.ini replaces the port's own");
+    }
+}
+
 /* The mod archives and folders of the game's Mods folder, mounted before any file of the game is read (modfs.h). */
 static void mods_start(const char *root) {
     /* The mod archives of the game's Mods folder (port choice ~Mod Archives, modfs.h), mounted before any file of the
@@ -309,11 +323,13 @@ static void mods_start(const char *root) {
     /* The folders of Mods read as mods offline only (~Mod Folders, modfs.h modfs_set_folders): the dedicated server
        reads the archives alone, the player's game takes them away in the multiplayer (mods_online). */
     modfs_set_folders(!port_on(PORT_MOD_FOLDERS) ? -1 : ded_on() ? 0 : 1);
-    /* The showrooms' folder, Mods/Showrooms (modfs.h modfs_showroom), and the categories, Mods/Series and
-       Mods/Locations (modplace.h), made where the port writes in the game's folder: an Open-rFactor copy, the Vita's
-       folder (plat_own_root is the game's folder itself); never in the player's own installation. */
+    /* The showrooms' folder, Mods/Showrooms (modfs.h modfs_showroom), the pit crews' (modfs_pit_crew), and the
+       categories, Mods/Series and Mods/Locations (modplace.h), made where the port writes in the game's folder: an
+       Open-rFactor copy, the Vita's folder (plat_own_root is the game's folder itself); never in the player's own
+       installation. */
     if (root[0] && strcmp(plat_own_root(root), root) == 0) {
         mods_folder_make(root, "Showrooms", "the showrooms' folder: a pack there is a showroom, ~Showroom picks it");
+        pit_crew_folders_make(root);
         mods_folder_make(root, MOD_SERIES, "a category: the mods that bring a series or cars");
         mods_folder_make(root, MOD_LOCATIONS, "a category: the mods that bring tracks only");
     }
@@ -582,6 +598,7 @@ static void controls_and_sound_start(ProgramState *state) {
     controls_set_log(log_line);
     ffb_set_log(log_line);
     steering_set_log(log_line);
+    ai_plugin_set_log(log_line);
     controls_load(state->root);
     if (!ded_on()) {
         /* Config.ini's [AUTOLAUNCH] (the kiosk, spec_petits_systemes 9). */
@@ -867,11 +884,12 @@ static void driving_frame(ProgramState *state, FrameInput *frame) {
         theme_drive_frame();
     }
     driving_tests(state);
-    /* The system's cursor: hidden in the car, shown while its Escape box is open (spec_pc_video 9.3). */
+    /* The system's cursor: hidden in the car, shown while its Escape box is open (spec_pc_video 9.3), and while the
+       mouse moves the HUD's widgets (hudwidgets.h). */
     {
         int box = race_driving() && race_exit_menu(labels, 4, &sel);
         /* the wiper tool draws its own pointer over the car */
-        display_cursor_show(box && !cartool_on());
+        display_cursor_show((box || hudw_pointer()) && !cartool_on());
     }
 }
 
@@ -953,8 +971,8 @@ static void menus_pointer(ProgramState *state, FrameInput *frame) {
 static void menus_boxes(ProgramState *state, FrameInput *frame) {
     if (mpcreate_page() && !frame->typing && netdl_client_state() != NETDL_ASK) {
         /* the creation page's boxes (step 4): a click on one is theirs */
-        int click = ((frame->touching && !state->prev_touch) || frame->nt_tap || ((frame->ptr_buttons & ~state->prev_ptr) & PLAT_MOUSE_LEFT)) && state->cursor_y >= k_cb_y &&
-                    state->cursor_y < k_cb_y + 40 && state->cursor_x >= k_cb_x && state->cursor_x < k_cb_x + 560;
+        int click = ((frame->touching && !state->prev_touch) || frame->nt_tap || ((frame->ptr_buttons & ~state->prev_ptr) & PLAT_MOUSE_LEFT)) &&
+                    mpcreate_box_at(state->cursor_x, state->cursor_y);
         g_cb_click = click;
         if (click) frame->cross = 0;
     }
@@ -1784,6 +1802,8 @@ static void request_load_track(ProgramState *state) {
     /* A folder of Mods (a mod being edited): its files as they are now, a MAS's directory checked again
        (modfs.h modfs_folders_fresh). */
     modfs_folders_fresh();
+    /* Mods/Widgets read again offline (hudwidgets.h hudw_mods_fresh): a widget's pack added since the last mount. */
+    hudw_mods_fresh(state->root);
     apps_frame();
     /* The weekend's opponents first (DynMan::Init: the draw, or the season's entries). */
     apps_weekend_field();
@@ -2229,6 +2249,11 @@ int main(void) {
     net_shutdown();
     apps_exit_save();
     race_unload();
+    {
+        /* ~AI Player Physics: the models made and freed over the run (as many freed as made). */
+        char note[256];
+        if (phys_full_note(note, sizeof(note))) log_line(note);
+    }
     sound_shutdown();
     ui_shutdown();
     movie_set_library(0);

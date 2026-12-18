@@ -100,6 +100,29 @@ int g_stall_missed;
 PhysAidProbe g_aprobe;
 #endif
 
+/* The transmission's aids of an AI car on the player's model (physics_ai_full.c) in the levels lv, as the call's
+   (aids_read) and each step's (aids_pass) are held: its controller asks no gear, so the player's automatic box with the
+   auto clutch, Auto Lift and Auto Blip, whatever the human's keys; its vehicle's own gearbox (its HDV's SemiAutomatic,
+   shift times, lift and blip) does the rest. Less what its external driver takes over (the step hook's latch, its last
+   answer, PHYS_TAKE_* in physics.h): the automatic box, Auto Lift and Auto Blip step aside for a driver that asks the
+   gears, the auto clutch stays unless the driver works the clutch too; without the latch the car keeps the automatic
+   aids. */
+static void aids_full_box(int *lv, int takes) {
+    lv[PHYS_AID_SHIFT] = 3;
+    lv[PHYS_AID_CLUTCH] = 1;
+    lv[PHYS_AID_LIFT] = lv[PHYS_AID_BLIP] = 1;
+    if (takes & PHYS_TAKE_GEAR) {
+        lv[PHYS_AID_SHIFT] = 0;
+        lv[PHYS_AID_LIFT] = lv[PHYS_AID_BLIP] = 0;
+        if (takes & PHYS_TAKE_CLUTCH) lv[PHYS_AID_CLUTCH] = 0;
+    }
+}
+
+/* What the external driver takes over for the loaded car (the step hook's latch, PHYS_TAKE_*): 0 without a hook. */
+static int step_takes(void) {
+    return g_step_hook.aids ? g_step_hook.aids(g_step_hook.ctx, g_car.mb_id) : 0;
+}
+
 /* The car's aid levels for this call (spec_aides 1.1, 1.2): each PLR key (the game's default when it is missing) held
    to its range, which in single player is also the session's cap (Multiplayer.ini "Allowed ..." tops: 3 2 2 3 1 1 1
    3 2 1 1 1 1); Stability Control or Brake Help force ABS to 2, the automatic box the auto clutch, and with the auto
@@ -121,6 +144,7 @@ void aids_read(int direct) {
             if (a != PHYS_AID_SHIFT && a != PHYS_AID_CLUTCH && a != PHYS_AID_LIFT && a != PHYS_AID_BLIP) lv[a] = 0;
         }
     }
+    if (direct == 2) aids_full_box(lv, step_takes());
     if (lv[PHYS_AID_STABILITY] || lv[PHYS_AID_BRAKING]) lv[PHYS_AID_ABS] = 2;
     if (lv[PHYS_AID_SHIFT]) lv[PHYS_AID_CLUTCH] = 1;
     if (lv[PHYS_AID_CLUTCH]) {
@@ -155,6 +179,11 @@ void aids_pass(int autopit) {
         g_run[PHYS_AID_SPIN] = 2;
         g_run[PHYS_AID_LIFT] = g_run[PHYS_AID_BLIP] = 1;
     }
+    /* An AI car on the player's model: the transmission's aids of the step follow its external driver's latch of the
+       step, read again here, not only the levels of the call's start: a driver that takes the gears or gives them back
+       within a call, or fails in it, has the box step aside or return at that step. The levels of the call (g_aid: the
+       weight the aids put in the tank) stay those of its start. */
+    if (g_car.ai_full) aids_full_box(g_run, step_takes());
     g_call_shift_mode = g_run[PHYS_AID_SHIFT];
     g_call_auto_clutch = g_run[PHYS_AID_CLUTCH] != 0;
     g_call_liftblip = g_call_auto_clutch ? g_run[PHYS_AID_LIFT] | (g_run[PHYS_AID_BLIP] << 1) : 0;
@@ -623,7 +652,7 @@ preal trans_controls(Car *c, const PhysInput *req, preal driver, preal g, preal 
     /* A test word's request (the port's), filtered the same way. */
     if (!seq && req && req->shift) seq = seq_filters(c, req->shift > 0 ? 1 : -1, mode, 1);
     /* The launch control armed at the step's start drops it (spec_annexes_physique 3.2). */
-    if (g_lc_drop) seq = 0;
+    if (g_lc_drop && !c->ai_full) seq = 0;
     /* Automatic box: not on a pass with a sequential request, nor within Manual Shift Override Time of a manual one. In
        reverse only Auto Reverse runs: the throttle pedal (which brakes there) held over 1 s x pedal goes back to
        neutral. In neutral, Auto Reverse first: the brake pedal over 0.1 under 1 m/s, held over 1 s x pedal, puts
@@ -667,8 +696,8 @@ preal trans_controls(Car *c, const PhysInput *req, preal driver, preal g, preal 
     /* Hold Clutch On Start (spec_aides 9.4): with the auto clutch and the automatic box, the key at 1, the clutch held
        out through a race's start lights and the 0.33 s after a standing start's green (the session says when). */
     if (g_call_auto_clutch && mode && g_hold_key && g_ctx.start_hold) t->c = PR(1.0);
-    /* ArcadeSupport's hold (spec_petits_systemes 1): the clutch held out, whatever the aids. */
-    if (g_ctx.arcade_hold) t->c = PR(1.0);
+    /* ArcadeSupport's hold (spec_petits_systemes 1): the clutch held out, whatever the aids (the human's car only). */
+    if (g_ctx.arcade_hold && !c->ai_full) t->c = PR(1.0);
     /* The shift in progress (spec 4.5). r* = rho / n x the driven speeds summed, the product the locks give the shaft. */
     t->cs = 0;
     shift_in_progress(c, we, h, &g);

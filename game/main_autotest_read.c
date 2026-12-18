@@ -112,7 +112,9 @@ static void autotest_read_pit_crew_ai_words(const char *text) {
     crew_test_journal(strstr(text, "crewposeall") ? 2 : strstr(text, "crewlogall") != 0);
     crew_test_ground(strstr(text, "crewground") != 0);
     crew_test_lift(strstr(text, "crewlift") != 0);
+    crew_test_move(strstr(text, "crewmove") != 0);
     crew_test_poses(strstr(text, "crewposes") != 0);
+    crew_test_hold(strstr(text, "crewholdoff") != 0);
     {
         /* "actorlivery=NAME,SLOT" (port tool): the game's crew's or lane worker's material NAME taken as the generic one of
            SLOT (pitbody, pithelmet, lollipop, refueler...): no installed STARTBOX.GMT has a generic material, so that the
@@ -360,6 +362,7 @@ static void autotest_read_survey_words(const char *text) {
     }
     g_matsurvey = strstr(text, "matsurvey") != 0;
     g_partsurvey = strstr(text, "partsurvey") != 0;
+    apps_survey_part_list(strstr(text, "partlist") != 0);
     {
         const char *t = strstr(text, "partsurvey=");
         int k = 0;
@@ -386,10 +389,11 @@ static void autotest_read_survey_words(const char *text) {
     }
 }
 
-/* The test words that drive: walldrive, geardrive, mppilot, ffbdrive, wallthrottle, pitdrive, conehit, the hubs,
+/* The test words that drive: walldrive, roam, geardrive, mppilot, ffbdrive, wallthrottle, pitdrive, conehit, the hubs,
    camfix, gearlog, the mirrors, leadlap, the HUD's and the replays' tests, and the simulation's workers. */
 static void autotest_read_drive_test_words(const char *text) {
     g_walldrive = strstr(text, "walldrive") != 0;
+    g_roam = strstr(text, "roam") != 0;
     g_geardrive = strstr(text, "geardrive") != 0;
     {
         const char *t = strstr(text, "mppilot=");
@@ -413,7 +417,7 @@ static void autotest_read_drive_test_words(const char *text) {
         if (t) sscanf(t + 9, "%f,%f,%f", &g_pitdrive_back, &g_pitdrive_side, &g_pitdrive_goal);
         g_pitdrive_stopgo = t && strstr(text, "pitstopgo");
         t = strstr(text, "fuelat=");
-        if (t) sscanf(t + 7, "%f,%f", &g_fuelat_t, &g_fuelat_l);
+        if (t) sscanf(t + 7, "%f,%f,%f", &g_fuelat_t, &g_fuelat_l, &g_fuelat_t2);
         t = strstr(text, "lanefollow=");
         if (t) sscanf(t + 11, "%f,%f,%f", &g_lf_back, &g_lf_gap, &g_lf_entry);
         t = strstr(text, "putwp=");
@@ -458,6 +462,7 @@ static void autotest_read_drive_test_words(const char *text) {
             g_pspan.quit = strstr(text, "perfquit") != 0;
         }
         track_test_sun_read(strstr(text, "sunread=0") == 0);
+        track_test_scene_cache(strstr(text, "scenecachefail") != 0, strstr(text, "scenecachedamage") != 0);
     }
     g_gearlog = strstr(text, "gearlog") != 0;
     g_mirroradj = strstr(text, "mirroradj") != 0;
@@ -495,6 +500,10 @@ static void autotest_read_drive_test_words(const char *text) {
         /* "walks=N": the AI's braking walks ahead on the workers (~AI Walk Ahead): 0 none. */
         t = strstr(text, "walks=");
         if (t) settings_test_value("~AI Walk Ahead", (float)atoi(t + 6));
+        /* "aiphysics=N": ~AI Player Physics for the run (docs/AI_PLAYER_PHYSICS.md): 1 the AI cars on the player's
+           physics, 0 the game's. */
+        t = strstr(text, "aiphysics=");
+        if (t) settings_test_value("~AI Player Physics", (float)atoi(t + 10));
         /* "opponents=N": the AI cars of the run's race weekend (QUICK Opponents, set before the track loads), held to the
            series' Max Opponents and the field's capacity (ai_opponents_max: the game's 103, the console's ~Max
            Opponents) as the menus' count is. */
@@ -711,6 +720,8 @@ static void autotest_read_check_words(const char *text) {
     /* "drylog" (~Dry Line): the wetness each wheel of the first AI cars reads, once a second ("dry:" lines, ai.h). */
     ai_test_drylog(strstr(text, "drylog") != 0);
     race_test_drylog(strstr(text, "drylog") != 0);
+    /* "heatlog": each car's tyres over each of its laps, the treads, carcasses and grip ("heatlap:" lines, ai.h). */
+    ai_test_heatlog(strstr(text, "heatlog") != 0);
     /* "aifuelat=T,L[,mates]": the AI cars' tanks set at T (ai.h; two cars of one stall). */
     ai_test_fuel_at(text);
     /* "mechlog": each change of an AI car's mechanical state with its cause ("mech:" lines, ai.h). */
@@ -718,6 +729,9 @@ static void autotest_read_check_words(const char *text) {
     /* "nopieces" (tests, any machine): the track's batches drawn whole, as with the word of vita3k.txt (the captures of
        a run with and without the pieces, PORTING "Cockpit view, mirror, GPU…", point 5). */
     if (strstr(text, "nopieces")) glview_compat_add("nopieces");
+    /* "cellcheck" (tests, any machine): each view's lots its draw cells leave out tested as the walks test them
+       (track_cells.c, PORTING "The draw cells"). */
+    if (strstr(text, "cellcheck")) glview_compat_add("cellcheck");
     /* "glcheck" (the Vita's vitaGL backend): the GL error of each entry, charged to the entry before ("glcheck:" lines,
        PORTING "Triangle explosion in Vita3K", GL error 0x500). */
     if (strstr(text, "glcheck")) glview_compat_add("glcheck");
@@ -929,6 +943,10 @@ static void autotest_read_weather_words(const char *text) {
                 sky_test(c, k, g_sky_from > 0 ? 0 : s, az);
             }
         }
+        /* "expolog=S" (port tool, docs/PORTING.md "The exposure's journal"): a line of ~Auto Exposure's exposure and of
+           what its measure counted every S seconds. */
+        t = strstr(text, "expolog=");
+        if (t) sky_post_test_log((float)atof(t + 8));
         /* "look=P,H" (port tool): every view raised by P degrees and turned by H (the sky's pictures). */
         t = strstr(text, "look=");
         if (t && (t == text || t[-1] <= ' ')) {
@@ -1043,11 +1061,14 @@ static void autotest_read_option_words(const char *text) {
             g_limitdrive_slot = ld && strchr(ld, ',') && strchr(ld, ',') < ld + 16 ? atoi(strchr(ld, ',') + 1) : 0;
         }
         /* The script has no clutch pedal: the auto clutch for this run (the profile keeps its own). */
-        if (g_fxdrive || g_walldrive || g_geardrive || g_ffbdrive || g_pitdrive_back >= 0 || g_lf_back >= 0 || g_limitdrive > 0 || g_mppilot > 0)
+        if (g_fxdrive || g_walldrive || g_roam || g_geardrive || g_ffbdrive || g_pitdrive_back >= 0 || g_lf_back >= 0 ||
+            g_limitdrive > 0 || g_mppilot > 0)
             settings_test_value("Auto Clutch", 1);
         /* limitdrive: the throttle control aid at its highest for the run (no wheelspin at the launch on cold tyres; it lets
            go once the wheels grip, before the limiter's speed). */
-        if (g_limitdrive > 0 || g_geardrive || g_mppilot > 0) settings_test_value("Throttle Control", 3);
+        if (g_limitdrive > 0 || g_geardrive || g_mppilot > 0 || g_roam) settings_test_value("Throttle Control", 3);
+        /* roam: the automatic box for the run (up and down). */
+        if (g_roam) settings_test_value("Shift Mode", 3);
         /* The replay's test needs a recording: Record Replays for this run (the profile keeps its own); "recreplays"
            (port tool, the animated crew's stop with the monitor's instant replay between: "A stop that ends early") the
            same. */

@@ -9,6 +9,7 @@
 #include "display.h"
 #include "fsutil.h"
 #include "glview.h"
+#include "hudwidgets.h"
 #include "image.h"
 #include "lang.h"
 #include "physics.h"
@@ -53,6 +54,7 @@ static uint8_t *g_art_px[HUD_ART_COUNT];
 static int g_art_w[HUD_ART_COUNT], g_art_h[HUD_ART_COUNT];
 static unsigned g_art_serial;
 static int g_loaded, g_needle_tried;
+static int g_shown; /* the last frame drew the HUD's parts (hud_shown) */
 /* RFACTOR_LOGO.TGA of rFHUD.mas (Logo Seconds, spec_affichage_restes 6), read at its first picture. */
 static GlTex g_logo;
 static int g_logo_tried;
@@ -63,6 +65,10 @@ static int g_have_mas, g_have_font_mas;
 
 /* HUD zone (spec_hud 2) and the text scales. */
 static float g_zx, g_zy, g_zw, g_zh, g_bsx = 1.0f, g_bsy = 1.0f, g_fsx = 1.0f, g_fsy = 1.0f;
+/* The screen's zone (zone()); the zone above is the part's being drawn (part_use): the screen's, or its widget's when
+   the player moved it (hudwidgets.h), g_k its size of the game's (1 at the game's place). */
+static HudwZone g_base;
+static float g_k = 1.0f;
 
 /* MFD state (spec_hud 6). */
 static int g_page;
@@ -206,6 +212,54 @@ static float icon_draw(int code, float x, float y, float sx, float sy, unsigned 
     glview_draw_sub(f->tex, x + 0.5f, y + 0.5f, f->cell_w * sx, f->cell_h * sy, u0, v0, u0 + (float)(f->cell_w - 1) / (float)f->tex_w,
                     v0 + (float)(f->cell_h - 1) / (float)f->tex_h, ARGB(argb));
     return floorf(f->width[g] * sx + 0.5f);
+}
+
+int hud_icon(int code, float x, float y, float h, unsigned rgba) {
+    const HudFont *f = &g_icons;
+    int g = code - 32;
+    float s, u0, v0;
+    if (!f->tex || g < 0 || g >= f->glyphs || f->cell_h < 3) return 0;
+    s = h / (float)(f->cell_h - 2);
+    u0 = (float)((g % f->cols) * f->cell_w + 1) / (float)f->tex_w;
+    v0 = (float)((g / f->cols) * f->cell_h + 1) / (float)f->tex_h;
+    glview_draw_sub(f->tex, x, y, f->cell_w * s, f->cell_h * s, u0, v0, u0 + (float)(f->cell_w - 1) / (float)f->tex_w,
+                    v0 + (float)(f->cell_h - 1) / (float)f->tex_h, rgba);
+    return 1;
+}
+
+float hud_font_text(int icons, float x, float y, float h, unsigned rgba, const char *bytes, int draw) {
+    const HudFont *f = icons ? &g_icons : &g_font;
+    float s, w = 0;
+    if (!f->tex || f->cell_h < 3 || h <= 0 || !bytes) return 0;
+    s = h / (float)f->cell_h;
+    if (!icons) {
+        unsigned argb = (rgba & 0xFF00FF00u) | ((rgba & 0xFFu) << 16) | ((rgba >> 16) & 0xFFu);
+        if (draw) text_draw(f, x, y, s, s, argb, bytes);
+        return text_w(f, bytes, s);
+    }
+    for (; *bytes; bytes++) {
+        int g = (unsigned char)*bytes - 32;
+        if (g < 0 || g >= f->glyphs) continue;
+        if (draw) hud_icon((unsigned char)*bytes, x + w, y, h * (float)(f->cell_h - 2) / (float)f->cell_h, rgba);
+        w += floorf(f->width[g] * s + 0.5f);
+    }
+    return w;
+}
+
+/* The zone of a part (hudwidgets.h): 0 when the player turned it off. */
+static int part_zone(HudWidgetPart part, const float box[4], HudwZone *z) {
+    return hudw_part(part, &g_base, box, z);
+}
+
+/* The part's zone in use (the screen's: g_base), the text's base scale with it. */
+static void part_use(const HudwZone *z) {
+    g_zx = z->x;
+    g_zy = z->y;
+    g_zw = z->w;
+    g_zh = z->h;
+    g_bsx = g_zw / 1024.0f;
+    g_bsy = g_zh / 768.0f;
+    g_k = g_zh / g_base.h;
 }
 
 static float zx(float fx) {
@@ -357,6 +411,8 @@ int hud_load(const char *root, const char *track_dir, const MasLibrary *ui_lib) 
     g_mfd_forced = 0;
     g_stand_off = 0;
     g_loaded = g_atlas.tex != 0 && g_font.tex != 0;
+    /* the player's layout of the widgets, read again for this session (its profile may have changed) */
+    hudw_session();
     return g_loaded;
 }
 
@@ -501,7 +557,7 @@ void hud_message(const char *text, int level) {
     hud_message_keyed(0, text, level);
 }
 
-static void draw_messages(float dt) {
+static void draw_messages(void) {
     int i, shown = g_msg_n < 4 ? g_msg_n : 4;
     if (shown <= 0) return;
     /* The box: the dark fill, then the blue frame, both from the atlas. */
@@ -512,7 +568,11 @@ static void draw_messages(float dt) {
         float y = zy(0.857f) + (float)i * (float)(int)(0.022f * g_zh) - 0.5f * (float)(g_font.cell_h - 2) * g_bsy;
         text_draw(&g_font, zx(0.006f), y, g_bsx, g_bsy, g_msg[i].color, g_msg[i].text);
     }
-    /* Only the lines shown count their time down. */
+}
+
+/* Only the lines the centre shows count their time down (drawn or not: its widget turned off). */
+static void messages_tick(float dt) {
+    int i, shown = g_msg_n < 4 ? g_msg_n : 4;
     for (i = shown - 1; i >= 0; i--) {
         g_msg[i].t -= dt;
         if (g_msg[i].t <= 0) msg_drop(i);
@@ -870,14 +930,18 @@ static void temp_text(char *out, size_t cap, float c) {
     else snprintf(out, cap, "%d", (int)floorf(c + 0.5f));
 }
 
+void hud_fuel_amount(char *out, size_t cap, float litres) {
+    if (settings_value("Measurement Units", 0) > 0.5f) snprintf(out, cap, "%.1f", litres * 0.26417205f);
+    else snprintf(out, cap, "%ld", lrintf(litres));
+}
+
 /* Fuel as "litres/laps". */
 static void fuel_text(char *out, size_t cap, const RaceHud *h) {
     float f = phys_fuel();
-    char laps[16];
-    if (h->fuel_k > 0) snprintf(laps, sizeof(laps), "/%d", (int)(f * h->fuel_k));
-    else str_copy(laps, sizeof(laps), "/-");
-    if (settings_value("Measurement Units", 0) > 0.5f) snprintf(out, cap, "%.1f%s", f * 0.26417205f, laps);
-    else snprintf(out, cap, "%ld%s", lrintf(f), laps);
+    char amount[24];
+    hud_fuel_amount(amount, sizeof(amount), f);
+    if (h->fuel_k > 0) snprintf(out, cap, "%s/%d", amount, (int)(f * h->fuel_k));
+    else snprintf(out, cap, "%s/-", amount);
 }
 
 /* Page 3, Vehicle status (spec_hud 7.3, spec_lcd_tableau 4.4): FUEL only when the watched car is the player's; the
@@ -1431,8 +1495,9 @@ static void tachometer(const RaceHud *h) {
 
 static void icons(const RaceHud *h) {
     int mode = (int)settings_value("Display Icons", 2), list[16], n = 0, k, flags;
-    float sx = 1.5f * g_bsx, sy = 1.5f * g_bsy, x = zx(0.01f), y = zy(0.015f);
+    float sx, sy, x, y;
     char text[64];
+    HudwZone z;
     if (mode <= 0 || !g_icons.tex) return;
     flags = race_flags(text, sizeof(text));
     /* The watched car's blue flag: the port raises it for the player's car. */
@@ -1460,7 +1525,19 @@ static void icons(const RaceHud *h) {
         if (h->fuel_low) list[n++] = 98;
         if (h->pit_state >= 1 && h->pit_state <= 3) list[n++] = 140;
     }
+    {
+        /* its widget's box: a row of six icons */
+        float cell_w = 1.5f * (float)g_icons.cell_w / 1024.0f, cell_h = 1.5f * (float)g_icons.cell_h / 768.0f;
+        float box[4] = {0.01f, 0.015f, 6.0f * cell_w, cell_h};
+        if (!part_zone(HUDW_ICONS, box, &z)) return;
+    }
+    part_use(&z);
+    sx = 1.5f * g_bsx;
+    sy = 1.5f * g_bsy;
+    x = zx(0.01f);
+    y = zy(0.015f);
     for (k = 0; k < n; k++) x += icon_draw(list[k], x, y, sx, sy, 0xFFFFFFFFu);
+    part_use(&g_base);
 }
 
 /* ---------- Automap (spec_hud 11): the lap as a line with a numbered dot per car ---------- */
@@ -1471,20 +1548,21 @@ static void icons(const RaceHud *h) {
 static void map_dot(int glyph, float frac, float line_y, unsigned rgb) {
     const HudFont *f = &g_icons;
     int g = glyph - 32;
-    float cx, w, h, u0, v0;
+    /* (the dots keep their size whatever the zone; a widget resized scales them) */
+    float cx, w, h, u0, v0, s = 0.7f * g_k, inv = 1.4285715f / g_k;
     long px, py;
     if (!f->tex || g < 0 || g >= f->glyphs) return;
     if (frac < 0) frac = 0;
     if (frac > 1.0f) frac = 1.0f;
-    w = (float)(int)(0.7f * (float)f->width[g]);
-    h = (float)(int)(0.7f * (float)(f->cell_h - 2));
+    w = (float)(int)(s * (float)f->width[g]);
+    h = (float)(int)(s * (float)(f->cell_h - 2));
     cx = g_zx + 0.018f * g_zw + frac * (0.546f * g_zw);
-    px = lrintf((cx - w * 0.5f) * 1.4285715f);
-    py = lrintf((line_y - h * 0.57f) * 1.4285715f);
+    px = lrintf((cx - w * 0.5f) * inv);
+    py = lrintf((line_y - h * 0.57f) * inv);
     u0 = (float)((g % f->cols) * f->cell_w + 1) / (float)f->tex_w;
     v0 = (float)((g / f->cols) * f->cell_h + 1) / (float)f->tex_h;
     /* The game's colours have no alpha: the glyph is drawn without blending, the port draws it opaque. */
-    glview_draw_sub(f->tex, ((float)px + 0.5f) * 0.7f, ((float)py + 0.5f) * 0.7f, f->cell_w * 0.7f, f->cell_h * 0.7f, u0, v0,
+    glview_draw_sub(f->tex, ((float)px + 0.5f) * s, ((float)py + 0.5f) * s, f->cell_w * s, f->cell_h * s, u0, v0,
                     u0 + (float)(f->cell_w - 1) / (float)f->tex_w, v0 + (float)(f->cell_h - 1) / (float)f->tex_h, ARGB(0xFF000000u | rgb));
 }
 
@@ -1499,9 +1577,18 @@ static void map_dot(int glyph, float frac, float line_y, unsigned rgb) {
 static void automap(const RaceHud *h) {
     const RaceStanding *st;
     int me, n = standings(&st, &me), k, bits = (int)settings_value("Automap", 3);
-    float L = track_lap_length(), line_y = zy(0.976f);
+    float L = track_lap_length(), line_y;
     AiScore sc;
+    HudwZone z;
     if (!(bits & (h->session == 7 ? 1 : 2)) || settings_value("HUD Race Stats", 1) < 0.5f || L < 1.0f || !g_icons.tex) return;
+    {
+        /* its widget's box: the line, a dot's height over and under it and the pit lane's offsets */
+        float dot = 0.7f * (float)(g_icons.cell_h - 2) / g_base.h;
+        float box[4] = {0.010f, 0.971f - dot, 0.562f, 0.01f + 2.0f * dot};
+        if (!part_zone(HUDW_AUTOMAP, box, &z)) return;
+    }
+    part_use(&z);
+    line_y = zy(0.976f);
     glview_rect(zx(0.018f), line_y, zx(0.564f) - zx(0.018f), 1.0f, RGBA8(255, 255, 255, 255));
     for (k = n - 1; k >= 0; k--) {
         float d = 0;
@@ -1517,6 +1604,7 @@ static void automap(const RaceHud *h) {
         map_dot(k < 55 ? 33 + k : 90, d / L, line_y + (float)race_map_lane(st[k].player ? -1 : st[k].ai) * 0.005f * g_zh, col);
     }
     if (ai_sc_score(&sc)) map_dot(91, sc.dist / L, line_y + (float)race_map_lane(-2) * 0.005f * g_zh, h->follow == -2 ? 0xE0E060u : 0x909090u);
+    part_use(&g_base);
 }
 /* ---------- the frame ---------- */
 
@@ -1531,6 +1619,10 @@ static void zone(float screen_w, float screen_h) {
     g_zx = (float)z.x;
     g_bsx = g_zw / 1024.0f;
     g_bsy = g_zh / 768.0f;
+    g_base.x = g_zx;
+    g_base.y = g_zy;
+    g_base.w = g_zw;
+    g_base.h = g_zh;
 }
 
 /* A text of the menus' kind on the help bar (spec_pc_video 9.1): at a fraction of the zone, its measured width taken
@@ -1728,9 +1820,16 @@ static void follow_mark_draw(float screen_w, float screen_h) {
    yellow for a driver's seat, red for this machine's own; on the network "STATUS: " and this machine's role (Driver,
    Passenger, Spectator) at (0, 106), yellow, in the font 0 at half that scale. */
 static void seating_draw(void) {
+    /* its widget's box: the four seats and the status line under them */
+    static const float k_box[4] = {0.0f, 50.0f / 600.0f, 200.0f / 800.0f, 76.0f / 600.0f};
     int count, own, role, i;
-    float sx = g_zw / 800.0f, sy = g_zh / 600.0f;
+    float sx, sy;
+    HudwZone z;
     if (net_option("Show Seating", 0) < 0.5f || !((int)settings_value("Display Vehicle Labels", 2) & (net_active() ? 2 : 1))) return;
+    if (!part_zone(HUDW_SEATING, k_box, &z)) return;
+    part_use(&z);
+    sx = g_zw / 800.0f;
+    sy = g_zh / 600.0f;
     race_seating(&count, &own, &role);
     for (i = 0; i < 4; i++) {
         unsigned c = i >= count ? 0xFF444444u : 0xFFFFFF00u;
@@ -1744,6 +1843,7 @@ static void seating_draw(void) {
                  lang_tr(role == 3 ? "Driver" : role == 2 ? "Passenger" : role == 1 ? "Steward" : "Spectator"));
         text_draw(f, zx(0), zy(106.0f / 600.0f), 0.5f * sx, 0.5f * sy, 0xFFFFFF00u, text);
     }
+    part_use(&g_base);
 }
 
 /* Logo Seconds (spec_affichage_restes 6): with the replay's bars wholly open, for the first N seconds of the session's
@@ -1772,12 +1872,70 @@ static void logo(float screen_h) {
     glview_draw_sub(g_logo.tex, m + 0.5f, m + 0.5f, (float)s, (float)s, 0.0f, 0.0f, 1.0f, 1.0f, 0xFFFFFFFFu);
 }
 
+/* The stats bar, the tachometer and the MFD (spec_hud 5, 6): their backgrounds, then the three parts, each in its
+   widget's zone. */
+static void parts_draw(const RaceHud *h, const PhysProbe *pr) {
+    static const float k_stats[4] = {0.002f, 0.89f, 0.618f, 0.107f}, k_mfd[4] = {0.766f, 0.775f, 0.231f, 0.222f};
+    float dial = 0.164f * (g_zh / g_zw) * 1.3333334f, k_tach[4] = {0.682f - 0.5f * dial, 0.77f, dial, 0.232f};
+    HudwZone zs, zt, zm;
+    int stats = settings_value("HUD Race Stats", 1) > 0.5f && part_zone(HUDW_STATS, k_stats, &zs);
+    int tach = settings_value("HUD Tachometer", 1) > 0.5f && part_zone(HUDW_TACH, k_tach, &zt);
+    int mfd = mfd_shown() && part_zone(HUDW_MFD, k_mfd, &zm);
+    if (stats) {
+        part_use(&zs);
+        zone_quad(0.002f, 0.89f, 0.618f, 0.107f, 0, 146, 494, 210, C_DARK);
+    }
+    if (tach) {
+        /* A round dial whatever the screen: its width follows the height. */
+        float th = 0.232f, tw;
+        part_use(&zt);
+        tw = 0.164f * (g_zh / g_zw) * 1.3333334f;
+        zone_quad(0.682f - 0.5f * tw, 0.77f, tw, th, 0, 0, 131, 135, C_LIGHT);
+    }
+    if (mfd) {
+        part_use(&zm);
+        if (g_page == 2 || g_page == 3 || g_page == 4)
+            zone_quad(0.767f, 0.775f, 0.23f, 0.222f, 4, 216, 149, 323, C_DARK);
+        else zone_quad(0.767f, 0.845f, 0.23f, 0.153f, 4, 216, 149, 323, C_DARK);
+        /* Page 3's background 0x100: the pit page's, then the atlas's silhouette, page unavailable too. */
+        if (g_page == 3) zone_quad(0.766f, 0.788f, 0.15f, 0.196f, 0, 384, 128, 512, C_LIGHT);
+    }
+    if (stats) {
+        part_use(&zs);
+        stats_bar(h);
+    }
+    if (tach) {
+        part_use(&zt);
+        tachometer(h);
+    }
+    if (mfd) {
+        int na = g_page >= 2 && g_page <= 5 && page_unavailable(h);
+        part_use(&zm);
+        switch (na ? -1 : g_page) {
+        case -1: unavailable_text(g_page); break;
+        case 0: page_standard(h); break;
+        case 1: page_standings(h); break;
+        case 2: page_pit(); break;
+        case 3: page_status(h, pr); break;
+        case 4: page_aids(); break;
+        case 5: page_extra(); break;
+        default: page_race(h); break;
+        }
+    }
+    part_use(&g_base);
+}
+
+int hud_shown(void) {
+    return g_shown;
+}
+
 void hud_frame(const HudInput *in, float dt, int visible, float screen_w, float screen_h) {
     /* The zone is worked out again whenever the screen changes size (a window on a PC). */
     static float zone_w, zone_h;
     RaceHud h;
     PhysProbe pr;
     logo(screen_h);
+    g_shown = g_loaded && visible && !race_instant_active();
     if (race_instant_active()) {
         if (g_loaded && (zone_w != screen_w || zone_h != screen_h)) {
             zone(screen_w, screen_h);
@@ -1818,38 +1976,17 @@ void hud_frame(const HudInput *in, float dt, int visible, float screen_w, float 
     seating_draw();
     /* Icons first; then, while the camera shows the HUD, the backgrounds and the three parts. */
     icons(&h);
-    if (visible) {
-        int stats = settings_value("HUD Race Stats", 1) > 0.5f, tach = settings_value("HUD Tachometer", 1) > 0.5f;
-        int mfd = mfd_shown();
-        if (stats) zone_quad(0.002f, 0.89f, 0.618f, 0.107f, 0, 146, 494, 210, C_DARK);
-        if (tach) {
-            /* A round dial whatever the screen: its width follows the height. */
-            float th = 0.232f, tw = 0.164f * (g_zh / g_zw) * 1.3333334f;
-            zone_quad(0.682f - 0.5f * tw, 0.77f, tw, th, 0, 0, 131, 135, C_LIGHT);
+    if (visible) parts_draw(&h, &pr);
+    {
+        static const float k_box[4] = {0.0f, 0.84f, 0.44f, 0.10f};
+        HudwZone z;
+        if (part_zone(HUDW_MESSAGES, k_box, &z)) {
+            part_use(&z);
+            draw_messages();
+            part_use(&g_base);
         }
-        if (mfd) {
-            if (g_page == 2 || g_page == 3 || g_page == 4) zone_quad(0.767f, 0.775f, 0.23f, 0.222f, 4, 216, 149, 323, C_DARK);
-            else zone_quad(0.767f, 0.845f, 0.23f, 0.153f, 4, 216, 149, 323, C_DARK);
-            /* Page 3's background 0x100: the pit page's, then the atlas's silhouette, page unavailable too. */
-            if (g_page == 3) zone_quad(0.766f, 0.788f, 0.15f, 0.196f, 0, 384, 128, 512, C_LIGHT);
-        }
-        if (stats) stats_bar(&h);
-        if (tach) tachometer(&h);
-        if (mfd) {
-            int na = g_page >= 2 && g_page <= 5 && page_unavailable(&h);
-            switch (na ? -1 : g_page) {
-            case -1: unavailable_text(g_page); break;
-            case 0: page_standard(&h); break;
-            case 1: page_standings(&h); break;
-            case 2: page_pit(); break;
-            case 3: page_status(&h, &pr); break;
-            case 4: page_aids(); break;
-            case 5: page_extra(); break;
-            default: page_race(&h); break;
-            }
-        }
+        messages_tick(dt);
     }
-    draw_messages(dt);
     automap(&h);
     {
         /* Port tool "rmapshow": the reflection mappers' maps, a row each at the top left (faces +x, -x, +y, -y, +z, -z). */

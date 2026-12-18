@@ -63,8 +63,8 @@ it reads.
 
 The physics reads the port's choices of `game/port.h` that change the simulation (`~Hub Damage`): the harness links
 `port.c` and runs the PC's column; `HUB=0` sets `~Hub Damage` to the game's rule, `SLICK=0`
-`~Slicks In The Wet` (the `aqua` mode's shallow water shows it), `HUBLOG=1` prints each wheel's bend
-and hub after `collide`.
+`~Slicks In The Wet` (the `aqua` mode's shallow water shows it), `COLD=0` `~Cold Slick Grip` (the `tyre` mode's grip
+at 20 and 60 C shows it), `HUBLOG=1` prints each wheel's bend and hub after `collide`.
 
 ## Your reference baseline
 

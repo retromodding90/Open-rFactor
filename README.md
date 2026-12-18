@@ -86,6 +86,7 @@ exactly as it is. The main ones, all on by default on PC:
 | Weather that changes during a session, storms with lightning and thunder, rain on every track | `~Variable Weather`, `~Weather Sounds`, `~Rain On Every Track` |
 | Rain you can see: streaks in the air, a dark and glossy track that mirrors the scene, splashes, the spray the wheels throw along each car's path, drops on your visor or windscreen, headlights glowing in the rain | `~Rain Streaks`, `~Wet Track Look`, `~Wet Reflections`, `~Rain Splashes`, `~Spray Drops`, `~Raindrops On Screen`, `~Rain Visibility`, `~Headlights In Rain` |
 | Water that gathers in the dips, puddles, dry ground under roofs, aquaplaning, slicks that struggle in the wet, AI cars that pit for rain tyres | `~Standing Water`, `~Puddles`, `~Rain Shelter`, `~Aquaplaning`, `~Slicks In The Wet`, `~AI Weather Tyre Stops` |
+| Slicks that grip less until they are warm, as real race tyres do: the first laps need care | `~Cold Slick Grip` |
 | Wings and panels that bend, hang and tear off in the wind, hubs knocked out of line, dents on the AI cars too | `~Soft Pieces`, `~Part Half Torn Off`, `~Part Torn Off By The Air`, `~Hub Damage`, `~Deform AI Cars` |
 | Night races where your headlights really light the road and the dials glow in the cockpit | `~Beam Light`, `~Beam In Air`, `~Lit Instruments` |
 | A pit crew that jacks the car up, changes the wheels and refuels it, for you and for every AI car | `~Animated Pit Crew`, `~AI Pit Crews` |
@@ -197,6 +198,7 @@ empty `PitCrewDir=` brings back the game's still crew.
 | [docs/MODS.md](docs/MODS.md) | for players: mods as archives in the game's `Mods` folder |
 | [docs/MODDING_RAIN_TYRES.md](docs/MODDING_RAIN_TYRES.md) | for modders: rain tyres the port recognises |
 | [docs/MODDING_STEERING.md](docs/MODDING_STEERING.md) | for modders: a car's steering wheel rotation and power steering |
+| [docs/AI_PLUGIN.md](docs/AI_PLUGIN.md) | for developers: the AI's plugin point, where a program outside the engine receives the AI cars' state |
 | [docs/CONTRIBUTING.md](docs/CONTRIBUTING.md) | how to help, and the rules the code follows |
 | [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) | the libraries we use, and their licences |
 
@@ -212,7 +214,7 @@ empty `PitCrewDir=` brings back the game's still crew.
 | `packs/steering/` | each of rFactor's own cars' steering wheel rotation and power steering, from the real cars they stand for (`packs/steering/README.md`) |
 | `packs/wheels/` | the steering wheel bases the port recognises and what their makers publish: torque, rotation, drive (`packs/wheels/README.md`) |
 | `docs/` | the manuals and the specifications |
-| `tools/` | the physics test bench, the build check, the smoke run, analysis scripts, the telemetry plugin for the real game |
+| `tools/` | the physics test bench, the build check, the smoke run, analysis scripts, the telemetry plugin for the real game, the example of the AI's plugin point |
 
 The code's own map, family by family: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 
@@ -278,6 +280,9 @@ MPL: their author keeps every right to them (each picture is named in
 - **Rain and thunder** (`packs/weather/`): recorded by retromodding90, MPL-2.0.
 - **The cars' steering** (`packs/steering/`): figures of the real cars, cited from the pages its README lists.
 - **The wheel bases** (`packs/wheels/`): their makers' figures and USB identities, cited from the pages its README lists.
+- **The AI on the player's physics and the AI plugin point** (`~AI Player Physics`,
+  [docs/AI_PLAYER_PHYSICS.md](docs/AI_PLAYER_PHYSICS.md), [docs/AI_PLUGIN.md](docs/AI_PLUGIN.md)): by Martino Cesaratto
+  (hotak92), MPL-2.0 ([discussion #10](https://github.com/retromodding90/Open-rFactor/discussions/10)).
 - **Logo and screenshots**: retromodding90 (the screenshots come from the trailer of the port, and from a PS Vita).
 - **Libraries**: FFmpeg, SDL3, zlib, Lua, glslang, cgltf, dr_mp3, stb_truetype, Monocypher, the LZMA SDK, musl's
   mathematics and DirectXTex's block compression, each under its licence

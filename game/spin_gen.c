@@ -82,19 +82,6 @@ unsigned visgroup_load_mask(void) {
     return ~31u | k_detail[d];
 }
 
-/* Visible= / Render= on a MeshFile line: only TRUE draws that mesh (spec_modeles_voiture 3.3, 3.4). */
-static int render_off(const char *line) {
-    static const char *const k_keys[] = {"RENDER=", "VISIBLE="};
-    int k;
-    for (k = 0; k < 2; k++) {
-        const char *p = strstr(line, k_keys[k]);
-        if (p && strncmp(p + strlen(k_keys[k]), "TRUE", 4) != 0) {
-            return 1;
-        }
-    }
-    return 0;
-}
-
 static int find_def(const TokenDef *defs, int count, const char *name) {
     int i;
     for (i = 0; i < count; i++) {
@@ -380,6 +367,21 @@ static const char *gen_key(const char *line, const char *key) {
     }
 }
 
+/* KEY's value on a GEN line, the key found as the game's scene reader finds it (gen_key), or 0. */
+static const char *gen_value(const char *line, const char *key) {
+    const char *k = gen_key(line, key);
+    if (!k) return 0;
+    k += strlen(key) + 1;
+    return k + strspn(k, " ");
+}
+
+/* Whether a Render= or Visible= key (gen_key: a whole key) says other than TRUE: a MeshFile line's mesh is not drawn
+   (spec_modeles_voiture 3.3, 3.4). */
+static int render_off(const char *line) {
+    const char *render = gen_value(line, "RENDER"), *visible = gen_value(line, "VISIBLE");
+    return (render && strncmp(render, "TRUE", 4) != 0) || (visible && strncmp(visible, "TRUE", 4) != 0);
+}
+
 /* SearchPath= and MASFile= of an expanded, normalized line, kept in order: the keys as the game reads them (gen_key;
    SearchPath= the line's first key whatever its '=' count). */
 void gen_dir_line(const char *line, GenDirs *list) {
@@ -415,6 +417,18 @@ void gen_dir_line(const char *line, GenDirs *list) {
             dirs[*dir_count].kind = 'M';
             (*dir_count)++;
         }
+    }
+}
+
+void gen_dirs(const char *text, const GenCtx *ctx, GenDirs *dirs) {
+    const char *cursor = text;
+    while (*cursor) {
+        char raw[256], norm[256], line[320];
+        cursor = next_line(cursor, raw, sizeof(raw));
+        if (!normalize_line(raw, norm, sizeof(norm))) continue;
+        if (ctx) expand_gen_line(norm, ctx, line, sizeof(line));
+        else str_copy(line, sizeof(line), norm);
+        gen_dir_line(line, dirs);
     }
 }
 
@@ -616,18 +630,21 @@ static void gen_instance_line(GenParse *gp, int top, const char *line, const cha
     }
     /* Render= on the instance's own line (its branch of the lines without MeshFile): other than TRUE, the
        instance's flag 0x40000, its meshes not drawn wherever the line stands (the view's test reads it at each
-       frame), its children drawn; TRUE clears it. Visible= is a MeshFile line's only. No installed vehicle GEN
-       has it on an instance line (2 642 files; the scenes do: track.c). */
+       frame), its children drawn; TRUE clears it. Visible= is a MeshFile line's only. The key is read as the
+       game's reader reads every key (gen_key): on a line that is a mesh's name and its keys without "MeshFile=",
+       the line's first key is the name with "Render", which is none (manual, "A car's instance line without
+       MeshFile: its keys read whole"). */
     if (!mesh) {
-        const char *rk = strstr(line, "RENDER=");
+        const char *rk = gen_value(line, "RENDER");
         if (rk) {
             int i;
-            gp->unrend[gp->depth - 1] = strncmp(rk + 7, "TRUE", 4) != 0;
+            gp->unrend[gp->depth - 1] = strncmp(rk, "TRUE", 4) != 0;
             for (i = 0; gp->unrend[gp->depth - 1] && i < list->n; i++) {
                 /* Its meshes met before the line: kept for the feelers only, as a hidden mesh is below. */
                 if (list->v[i].inst != top || list->v[i].feel_only || list->v[i].reg_only) continue;
                 /* (the game keeps them undrawn: their materials stay registered) */
                 list->v[i].reg = 1;
+                list->v[i].hide = MESH_OFF_INST;
                 if (g_variant == VARIANT_RACE && feel_role(top) >= 0) list->v[i].feel_only = 1;
                 else list->v[i].reg_only = 1;
             }
@@ -656,7 +673,10 @@ static int gen_switched_off(MeshReqs *list, const char *mesh, const char *norm, 
     if (off) {
         /* Loaded and switched off: its materials are registered all the same. */
         MeshReq *r = gen_mesh_req(list, mesh, norm, line, top);
-        if (r) r->reg = r->reg_only = 1;
+        if (r) {
+            r->reg = r->reg_only = 1;
+            r->hide = MESH_SWITCHED;
+        }
         return 1;
     }
     return 0;
@@ -682,17 +702,33 @@ static void gen_shadow_mesh(const GenParse *gp, int top, const char *line, const
     /* Kept by the game, so registered: a mesh not drawn (Render=, Visible=, its instance's Render=); a
        ShadowObject when its shadow is made or it is CollTarget (else thrown away, its materials with it:
        spec_modeles_voiture 3.4). */
-    int keep = render_off(line) || (gp->depth > 0 && gp->unrend[gp->depth - 1]) || made || strstr(line, "COLLTARGET=TRUE") != 0;
+    MeshHide hide = render_off(line) ? MESH_OFF_LINE
+                    : gp->depth > 0 && gp->unrend[gp->depth - 1] ? MESH_OFF_INST
+                                                                 : MESH_SHADOW;
+    int keep = hide != MESH_SHADOW || made || strstr(line, "COLLTARGET=TRUE") != 0;
     if (made || (g_variant == VARIANT_RACE && top >= 0 && feel_role(top) >= 0)) {
         MeshReq *r = gen_mesh_req(list, mesh, norm, line, top);
         if (r) {
             r->feel_only = 1;
             r->reg = (unsigned char)keep;
+            r->hide = (unsigned char)hide;
         }
     } else if (keep) {
         MeshReq *r = gen_mesh_req(list, mesh, norm, line, top);
-        if (r) r->reg = r->reg_only = 1;
+        if (r) {
+            r->reg = r->reg_only = 1;
+            r->hide = (unsigned char)hide;
+        }
     }
+}
+
+/* partsurvey: a line holding "MeshFile=" that loads no mesh by the game's key rule (gen_key): a token written before
+   the key made a key of another name, or the key has no value. Noted with its first words and its instance. */
+static void ps_no_mesh(const char *line, int top) {
+    char what[72], more[40];
+    snprintf(what, sizeof(what), "%.60s", line + strspn(line, " "));
+    snprintf(more, sizeof(more), "(%s)", top >= 0 ? g_inst[top].name : "-");
+    ps_add(PS_NO_MESH, what, more);
 }
 
 void parse_gen(const char *text, const GenCtx *ctx, MeshReqs *list, GenDirs *dirs) {
@@ -759,6 +795,7 @@ void parse_gen(const char *text, const GenCtx *ctx, MeshReqs *list, GenDirs *dir
         /* The MeshFile key as the game reads it (gen_key): a line whose key an unknown token made another one loads no
            mesh, and is read as an instance's line without one. */
         mesh = gen_key(line, "MESHFILE");
+        if (!mesh && g_ps_on && strstr(line, "MESHFILE=")) ps_no_mesh(line, top);
         if (gp.depth > 0 && top >= 0) gen_instance_line(&gp, top, line, mesh, list);
         if (!mesh || (gp.depth > 0 && gp.skip[gp.depth - 1])) {
             continue;
@@ -969,15 +1006,8 @@ void clear_model(void) {
     memset(g_m->susp_conn, 0, sizeof(g_m->susp_conn));
     g_m->mesh_serial = 0;
     g_glow_n = 0;
-    memset(g_m->wiper, 0, sizeof(g_m->wiper));
-    memset(g_m->wiper_pivot_ok, 0, sizeof(g_m->wiper_pivot_ok));
-    memset(g_m->wiper_axis, 0, sizeof(g_m->wiper_axis));
-    memset(g_m->wiper_delay, 0, sizeof(g_m->wiper_delay));
-    memset(g_m->wiper_wait, 0, sizeof(g_m->wiper_wait));
-    memset(g_m->wiper_pm_on, 0, sizeof(g_m->wiper_pm_on));
-    for (i = 0; i < WSLOTS; i++) g_m->wiper_axis[i][1] = 1.0f;
-    free(g_m->wf);
-    g_m->wf = 0;
-    g_m->wf_on = g_m->wf_src = g_m->wf_own = 0;
+    wslots_none();
+    wslots_room(WSLOTS_GAME);
+    wf_drop();
 }
 LampGlow g_glow[8];

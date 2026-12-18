@@ -197,11 +197,12 @@ void tyre_eval(const Car *c, int i, preal sx, preal sy, preal fz, preal v, preal
     }
     fh = ft + lam * (fl - ft);
     if (g_slick && w->wet > 0 && ty->slick && slick_ground(w->terrain)) {
-        /* ~Slicks In The Wet: the slick's wet grip at its speed (slick_wet), blended in by the wetness as the game's */
+        /* ~Slicks In The Wet: the slick's wet grip at its speed (slick_wet), blended in by the road's water */
         float wl, wg;
+        preal x = slick_water(w->wet);
         slick_wet(ty, (float)v, &wl, &wg);
-        mut = load_cubic(w->ls[0], fz) * (ty->pl_grip_lat * sec - w->wet * (ty->pl_grip_lat - (preal)wl));
-        mul = load_cubic(w->ls[1], fz) * (ty->pl_grip_long * sec - w->wet * (ty->pl_grip_long - (preal)wg));
+        mut = load_cubic(w->ls[0], fz) * (ty->pl_grip_lat * sec - x * (ty->pl_grip_lat - (preal)wl));
+        mul = load_cubic(w->ls[1], fz) * (ty->pl_grip_long * sec - x * (ty->pl_grip_long - (preal)wg));
     } else {
         mut = load_cubic(w->ls[0], fz) * (ty->pl_grip_lat * sec - w->wet * (ty->pl_grip_lat - ty->pl_wet_lat));
         mul = load_cubic(w->ls[1], fz) * (ty->pl_grip_long * sec - w->wet * (ty->pl_grip_long - ty->pl_wet_long));
@@ -236,7 +237,7 @@ void tyre_idle(Wheel *w) {
     w->fmax = 0;
     w->vc = 0;
     w->lat_force = 0;
-    w->t_fz = w->t_d = w->t_u = 0;
+    w->t_fz = w->t_d = w->t_u = w->t_sx = 0;
     w->t_mus = PR(1.0);
     w->pa_on = 0;
 }
@@ -259,6 +260,36 @@ static preal wear_grip_pl(const Tyre *ty, preal wear) {
     return ty->pl_wear_curve[n] + (x - (preal)n) * (ty->pl_wear_curve[n + 1] - ty->pl_wear_curve[n]);
 }
 
+/* ~Cold Slick Grip (port.h; PORTING "Cold slicks (port choice)"): the grip a race slick loses a kelvin under its
+   optimum, the slope of West and Limebeer's slick (2022, Vehicle System Dynamics 60(1), fig. 2a: 0.9993 at 88 C, 0.9073
+   at 40 C), the 1 % at 5 degrees under the peak Pat Symonds gives (Autosport, 8 December 2024). */
+#define COLD_SLICK_LOSS 0.0019
+
+/* The share of its grip a tyre keeps from ~Cold Slick Grip `below` kelvins under its optimum, the game's grip from the
+   temperature alone being `game` there (1 - g^2 / 2 with the temperature's term g alone: spec_pneu_joueur 4.7,
+   spec_ia_pneus 3.3). A slick, the choice on, keeps 1 - COLD_SLICK_LOSS below when that is the lower, so that its
+   temperature alone gives min(the game's grip, 1 - COLD_SLICK_LOSS below); any other tyre, or the choice off, keeps
+   the game's (1). A factor on the game's grip: the pressure's term and the wear act as in the game, and a pressure off
+   its optimum does not steepen the slope. The rule, written once: the player's tyre (tyre_after) and the AI's cold
+   grip (tyre_ai_cold) read it. */
+double tyre_cold_share(const Tyre *ty, double game, double below) {
+    double rule;
+    if (!g_cold_slick || !ty->slick || !(below > 0) || !(game > 0)) return 1.0;
+    rule = 1.0 - COLD_SLICK_LOSS * below;
+    if (rule < 0) rule = 0;
+    return rule < game ? rule / game : 1.0;
+}
+
+/* The AI tyre's cold grip Theta0 = 1 - 0.5 [GripTempPress[0] (Topt - Tstart) / (Topt + 273.16)]^2 (spec_ia_pneus 3.3),
+   times ~Cold Slick Grip's share (tyre_cold_share): the tyres fitted (tyre_mount) and the sets the weather stops weigh
+   (phys_compound_ai_grip). */
+float tyre_ai_cold(const Tyre *ty) {
+    float g = 0, cold;
+    if (ty->opt_temp > -273.0f) g = ty->grip_tp[0] * (ty->opt_temp - ty->start_temp) / (ty->opt_temp + 273.16f);
+    cold = 1.0f - 0.5f * g * g;
+    return (float)(cold * tyre_cold_share(ty, cold, (double)ty->opt_temp - ty->start_temp));
+}
+
 /* Mounting tyres (the wheels of mask; spec_pneu_joueur 2, spec_reglages D.2): tread new, curve grip 1, no burst, the
    tyre fresh (start temperature, the garage pressure read now). R = M_t x PlayerTireWear x 3.2 WearRate x K (K from
    tyre_consts), where M_t is the Tire Wear Multiplier read now (0 = off, n = n times): a change of the option counts
@@ -277,15 +308,11 @@ void tyre_mount(Car *c, int mask) {
         w->wear_r = mt * g_track_tire_wear * ty->pl_wear_rate * w->wear_k;
         c->dmg.flat[i] = 0;
         tyre_fresh(c, i);
-        /* The AI tyre (spec_ia_pneus 3.1, 3.3): AIWear x AITireWear, cold (warm-up 0) and its cold grip
-           1 - 0.5 [GripTempPress[0] (Topt - Tstart) / (Topt + 273.16)]^2; the grip factor stays 1 until the next
-           once-a-second update. */
+        /* The AI tyre (spec_ia_pneus 3.1, 3.3): AIWear x AITireWear, cold (warm-up 0) and its cold grip (tyre_ai_cold);
+           the grip factor stays 1 until the next once-a-second update. */
         w->ai_wear_r = ty->ai_wear * g_ai_tire_wear;
         w->ai_theta = 0;
-        {
-            float g = ty->opt_temp > -273.0f ? ty->grip_tp[0] * (ty->opt_temp - ty->start_temp) / (ty->opt_temp + 273.16f) : 0;
-            w->ai_theta0 = 1.0f - 0.5f * g * g;
-        }
+        w->ai_theta0 = tyre_ai_cold(ty);
         w->ai_gf = 1.0f;
         w->ai_wet = 0;
     }
@@ -308,6 +335,11 @@ void phys_ai_second(float dt) {
     /* ~Dry Line: the wetness its wheels met over its last lap's length (ai.c), in place of the whole path's */
     if (g_ai_wline >= 0.0f) wet = g_ai_wline;
     int i;
+    /* ~AI Player Physics: a car on the player's model keeps only the wetness its controller plans with (pl_phi, by the
+       AI's rule above); its fuel, wear and grip are the player's (after_pass) */
+    if (c->ai_full) {
+        for (i = 0; i < 4; i++) c->w[i].ai_wet = wet;
+    }
     if (!c->ai_body) return;
     /* The fuel first: the tank loses dt x the engine's speed (rad/s) x FuelConsumption x the Fuel Consumption
        Multiplier x the pedal of the last pass (ai_thr_fuel) x (1 + the boost's step x BoostEffects[1]) x (1 + the
@@ -440,6 +472,20 @@ void phys_ai_tyres(float wear[4], float grip[4], float warm[4], float pit[4]) {
     }
 }
 
+int phys_tyre_heat(PhysTyreHeat *out) {
+    int i, k;
+    for (i = 0; i < 4; i++) {
+        const Wheel *w = &g_car.w[i];
+        for (k = 0; k < 3; k++) out->tread[i][k] = (float)(w->tz[k] - PL_KELVIN);
+        out->carcass[i] = (float)(w->tc - PL_KELVIN);
+        out->phi[i] = (float)w->phi;
+        out->opt[i] = g_car.tyre[i].opt_temp;
+        out->theta[i] = w->ai_theta;
+        out->warm[i] = w->ai_theta < 1.0f ? w->ai_theta0 + (1.0f - w->ai_theta0) * w->ai_theta : 1.0f;
+    }
+    return !g_car.ai_body;
+}
+
 /* The player's tyre after each step of h = 1/360 s (spec_pneu_joueur 4, spec_reglages D.3), from the step's evaluation
    (load Fz, deflection d, demand u, camber, ground grip mus) and the wheel's spin and 3D hub speed v3 at the step's end:
    - heat: rolling |omega| H0 m d (d > 0), sliding sigma Fz mus^2 H1 m K (Fz > 0), sigma = 1 - sqrt(min(u, 1));
@@ -453,8 +499,9 @@ void phys_ai_tyres(float wear[4], float grip[4], float warm[4], float pit[4]) {
    - wear dW = h R (Tm / Topt)^2 (4 + |c| + |p|) / 6 sigma Fz mus^2 M (Tm the zones' mean, M the material's Wear): at 0
      the tyre bursts; so does one past Topt (1 + 1 / GripTempPress[1]); then the wear curve's grip WG;
    - Phi = (1 - g^2 / 2) WG, g = min(1, GripTempPress[0 or 1] |Tm - Topt| / Topt + GripTempPress[2] |P - Popt| / Popt),
-     the wheel's grip in Fmax from the next step. A burst tyre (wear, overheating or an impact) has the game's burst
-     effects from then on (tyre_ratio, tyre_rate_at, tyre_eval). */
+     the wheel's grip in Fmax from the next step; under the optimum, times ~Cold Slick Grip's share for a slick
+     (tyre_cold_share). A burst tyre (wear, overheating or an impact) has the game's burst effects from then on
+     (tyre_ratio, tyre_rate_at, tyre_eval). */
 void tyre_after(Car *c, int i, preal h, preal v3) {
     Wheel *w = &c->w[i];
     const Tyre *ty = &c->tyre[i];
@@ -465,7 +512,7 @@ void tyre_after(Car *c, int i, preal h, preal v3) {
     double popt = (double)ty->pl_opt_press[1] * fz + ty->pl_opt_press[0];
     double cc = ty->pl_heat_distrib[0] > 0 ? sim_fmax(-1.0, sim_fmin(1.0, w->gamma / ty->pl_heat_distrib[0])) : 0;
     double pp = ty->pl_heat_distrib[1] > 0 ? sim_fmax(-1.0, sim_fmin(1.0, (popt - w->pressure) / ty->pl_heat_distrib[1])) : 0;
-    double wz[3], heat, phx = 1.0 + g_wx.rain + w->wet, kap, air, tc0 = w->tc, tm, gphi, p;
+    double wz[3], heat, phx = 1.0 + g_wx.rain + w->wet, kap, air, tc0 = w->tc, tm, gphi, p, cold = 1.0;
     preal wg;
     int k;
     heat = (d > 0 ? fabs((double)w->pl_omega) * w->heat[0] * d : 0) + sigma * fz * mus2 * w->heat[1];
@@ -505,10 +552,14 @@ void tyre_after(Car *c, int i, preal h, preal v3) {
 #endif
     w->wear_grip = (float)wg;
     if (ty->pl_grip_tp[1] > 0 && tm > topt * (1.0 + 1.0 / ty->pl_grip_tp[1])) c->dmg.flat[i] = 1;
-    gphi = (tm >= topt ? (tm - topt) * ty->pl_grip_tp[1] : (topt - tm) * ty->pl_grip_tp[0]) * inv;
+    if (tm >= topt) gphi = (tm - topt) * ty->pl_grip_tp[1] * inv;
+    else {
+        gphi = (topt - tm) * ty->pl_grip_tp[0] * inv;
+        cold = tyre_cold_share(ty, 1.0 - 0.5 * (gphi < 1.0 ? gphi * gphi : 1.0), inv > 0 ? topt - tm : 0);
+    }
     if (popt != 0) gphi += ty->pl_grip_tp[2] * fabs(p - popt) / popt;
     if (gphi > 1.0) gphi = 1.0;
-    w->phi = (preal)((1.0 - 0.5 * gphi * gphi) * wg);
+    w->phi = (preal)((1.0 - 0.5 * gphi * gphi) * wg * cold);
     w->tread_temp = (preal)(tm - KELVIN);
     w->air_temp = (preal)(w->tc - KELVIN);
 }

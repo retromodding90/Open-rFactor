@@ -19,6 +19,9 @@ typedef struct Jobs Jobs;
    thread_core_count() (first_core THREAD_CORE_ANY: none bound, the system places them), with stack_bytes of stack
    each. 0 when the system refuses. */
 Jobs *jobs_create(const char *name, int workers, int first_core, int stack_bytes);
+/* A pool for a load's work, as a port choice sizes it (~Texture Encode Workers, ~Ground Build Workers): `workers` < 0
+   the machine's cores but one (15 at most), 0 none; 0 when there is no worker to give (the caller alone). */
+Jobs *jobs_create_for_load(const char *name, int workers);
 /* Runs fn(arg, item) for item 0 .. count-1 over the workers and the calling thread, the items taken as the threads
    come; returns once all are done. */
 void jobs_run(Jobs *jobs, void (*fn)(void *arg, int item), void *arg, int count);

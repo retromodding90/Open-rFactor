@@ -250,6 +250,14 @@ void gfx_buf_free(unsigned *buf);
    gfx_buf_storage the same without binding it (the memory counts of the cars' loads). */
 const void *gfx_buf_peek(int kind, unsigned buf);
 const void *gfx_buf_storage(unsigned buf);
+/* The copy the backend keeps of a buffer's bytes to fill it again on a device made again after a loss (the PC, as
+   the game's engine keeps its geometry for a Reset), and gfx_buf_copy_bytes its size; 0 when it keeps none (the Vita:
+   vitaGL's buffer is the only copy, and never lost). gfx_buf_drop_copy: the caller keeps the bytes elsewhere from now
+   on (the scene cache, track_cache.c), the backend lets go of its copy; after a loss the buffer is not drawn until
+   gfx_buf_data fills it again (gfx_targets_epoch moves), and no copy is kept then either. */
+const void *gfx_buf_copy(unsigned buf);
+size_t gfx_buf_copy_bytes(unsigned buf);
+void gfx_buf_drop_copy(unsigned buf);
 /* A block of GPU memory the CPU writes (uncached), 0 when none can hold it (logged; counted by the budget, glview.h);
    gfx_block_new the same without the budget's check nor count. The buffer takes it as its storage, without a copy
    (buf 0: the buffer bound now). */
@@ -427,6 +435,14 @@ typedef struct GfxProgFeat {
        (~Sky Cloud Definition 2 or 4, sky_picture.c) laid on the dome: drawn as 1, the pixel reads its direction's
        sky in T0 (bilinear) where 1 marches. */
     uint8_t sky;
+    uint8_t lightmaps; /* a track's lightmaps (~Dynamic Shadows Fade Lightmaps): the maps, bit t for Tt, that fade toward
+                          white where the sun is hidden. Never a car's: what is painted on a car turns with it and holds no
+                          shadow of the sun; its second map is often its colour over a baked occlusion */
+    /* A track's material that moves (the port's track animations, track_motion.h; never the game's): 1 it sways in
+       the wind and leans away from the cars (~Foliage Wind, ~Grass Pushed By Cars), 2 it waves (~Waving Flags). The
+       vertex's last uv pair is its motion pair (weight, phase), the block's rows mo its motion (GfxMatParams.mo); the
+       position is moved in eye space before the projection. */
+    uint8_t motion;
 } GfxProgFeat;
 
 /* What a program is made for: the features, the uv pair each sampler reads (-1 unused), the vertex layout (uv pairs,
@@ -529,6 +545,10 @@ typedef struct GfxFrameParams {
    car: 1 when the draw is a car's (~Rain Car Shelter: its surfaces take the rain only where the cars' cover map,
    GfxSunShadow.cover, has nothing over them, and never the ground's standing water), 0 any other draw. */
 #define GFX_OMNI_MAX 6
+/* The motion's rows (GfxMatParams.mo): the wind and the time, the up axis and the wind's strength, the material's
+   numbers, then up to 8 cars' places (track_motion.h). */
+#define GFX_MOTION_CARS 8
+#define GFX_MOTION_ROWS 11 /* 3 + GFX_MOTION_CARS (a number: the programs' text writes it) */
 typedef struct GfxMatParams {
     float amb[4], dif[4], spc[4];
     float kk, ref, kz;
@@ -543,6 +563,9 @@ typedef struct GfxMatParams {
        being the material's own glow (emissive, a backlit instrument's least): the part ~Directional Light turns by the
        surface's direction (GfxSceneLight) and ~Ambient Occlusion darkens; a = 1. 0 for an unlit material. */
     float la[4];
+    /* A program that moves its vertices (GfxProgFeat.motion; track_motion.h motion_rows): its GFX_MOTION_ROWS rows,
+       eye space; 0 for any other. Kept apart: the block is cleared at every bind, no larger than without them. */
+    const float (*mo)[4];
 } GfxMatParams;
 void gfx_prog_frame(GfxProg *p, const GfxFrameParams *f);
 void gfx_prog_material(GfxProg *p, const GfxMatParams *m);
@@ -715,7 +738,7 @@ typedef struct GfxRainCar {
     /* ~Rain Wipers: its wipers (rainfx.h RainWiper; none where r1 is 0), each: its turn's centre and r0; its axis and
        r1; the blade's way at the sweep's start and the sweep; its phase (0..1), its cycle (s; negative: the game's even
        speed), how long it has stood parked (s), the glass's reach off its plane (m); then wp[32 + k]: wiper k's blade's
-       line off its centre (x, m: rainfx.h RainWiper off), 0 0 0 */
+       line off its centre, or a jointed blade's arm (rainfx.h rainfx_wiper_line) */
     float wp[40][4];    /* up to 8 (rainfx.h RAIN_WIPERS) */
 } GfxRainCar;
 void gfx_rain_car(const GfxRainCar *car);
@@ -775,7 +798,8 @@ typedef struct GfxRainGlass {
        the sweep's start and the sweep; its angle at the last frame and now (from the sweep's start, rad), the blade's
        half width, the glass's reach off its plane (m) */
     float wipe[8][4][4];  /* up to 8 (rainfx.h RAIN_WIPERS) */
-    float wipe_line[8][4]; /* each one's blade's line off its centre (x, m: rainfx.h RainWiper off), 0 0 0 */
+    float wipe_line[8][4]; /* each one's blade's line off its centre, or a jointed blade's arm (rainfx.h
+                              rainfx_wiper_line) */
     int nwipe;
     int wipe_moving;      /* one of them turned since the last frame */
 } GfxRainGlass;
@@ -981,8 +1005,16 @@ typedef struct GfxPost {
     float ghost[GFX_POST_GHOSTS][4];        /* each ghost: its centre's factor, radius (rad), its radiance per irradiance
                                                into the lens (1/sr), channel (0 red, 1 green, 2 blue) */
     float expo_target;                      /* log2 of the mean the picture is to have (the scene's 18 % grey) */
-    float expo_k, expo_range;               /* the share of the difference the eye takes back, its bound (EV either way) */
+    float expo_k, expo_range;               /* the share of the difference the eye takes back, its bound (EV: the
+                                               exposure only brightens, never under 0, the game's picture) */
     float expo_bright, expo_dark;           /* the adaptation's time constants toward the light and the dark (s) */
+    float expo_white;                       /* the luminance of a white card facing the sun under the scene's natural
+                                               light (its ambient and its clear sun): the brightest a surface that light
+                                               lights can be, the game shading in clamped values (with ~Directional
+                                               Light, its own white facing the sun when larger); the measure leaves out
+                                               what passes it (a light, not a surface) */
+    float expo_log;                         /* port tool (the test word expolog=S): a line of the exposure's journal
+                                               every S seconds of the eye's clock in log.txt, 0 none */
     float dt;                               /* the frame's time (s) */
     float cat[3], chroma;                   /* the grade: CAT02's cone gains (the surfaces'), the colourfulness's factor */
     GfxGradeIn gin;                         /* the colour grading's inputs (every frame with the effects) */

@@ -5,6 +5,7 @@
    (checked against the files it writes, tools/hatcheck.py). */
 #include "hat.h"
 #include "hash.h"
+#include "jobs.h"
 
 #include <stdlib.h>
 #include <string.h>
@@ -785,12 +786,43 @@ static void node_smooth(List *l, const int *adj, int ni) {
     N->h16 = sum + N->h4;
 }
 
+/* ---------- the build's threads (port: ~Ground Build Workers) ----------
+
+   A step whose items each write only their own result (a node's smoothed height, the flags of the triangles that
+   overlap) runs in pieces of HAT_PIECE items over the build's threads: the ground is the same to the byte whatever
+   they are (PORTING "The ground built on several threads"). A step whose item reads what the one before left (the
+   groups' kinds: a fit that fails leaves the surface before) stays in its order. */
+#define HAT_PIECE 4096
+
+static void hat_pieces(Jobs *jobs, void (*fn)(void *arg, int piece), void *arg, int items) {
+    jobs_run(jobs, fn, arg, (items + HAT_PIECE - 1) / HAT_PIECE);
+}
+
+static int piece_end(int piece, int items) {
+    return items - piece * HAT_PIECE > HAT_PIECE ? (piece + 1) * HAT_PIECE : items;
+}
+
+typedef struct SmoothJob {
+    List *l;
+    const int *adj;
+} SmoothJob;
+
+/* A piece of the nodes smoothed: each reads its neighbours' first heights (h4) and writes its own h16 alone. */
+static void smooth_piece(void *arg, int piece) {
+    const SmoothJob *job = arg;
+    int i, end = piece_end(piece, job->l->nn);
+    for (i = piece * HAT_PIECE; i < end; i++) node_smooth(job->l, job->adj, i);
+}
+
 /* The smoothing of a list: every node's height; then a middle's is the mean of that and of the mean of its side's two
    smoothed corners. 0 without memory. */
-static int list_smooth(List *l) {
+static int list_smooth(List *l, Jobs *jobs) {
     int *adj = list_adjacency(l), i;
+    SmoothJob job;
     if (!adj) return 0;
-    for (i = 0; i < l->nn; i++) node_smooth(l, adj, i);
+    job.l = l;
+    job.adj = adj;
+    hat_pieces(jobs, smooth_piece, &job, l->nn);
     mem_put(l->mem, adj);
     for (i = 0; i < l->n; i++) {
         const int *n = l->r[i].n;
@@ -1161,9 +1193,33 @@ static void rec_box(const List *l, const Rec *r, Box *b) {
 }
 
 /* The flag of every triangle of the final list. 0 without memory. */
-static int list_flags(List *l) {
+typedef struct FlagJob {
+    List *l;
+    const Box *bx;
+} FlagJob;
+
+/* A piece of the boxes in their order along x: each one against the boxes after it that start within it; two
+   triangles whose boxes cross and that overlap both flagged (a flag only ever set: the same flags in any order). */
+static void flag_piece(void *arg, int piece) {
+    const FlagJob *job = arg;
+    List *l = job->l;
+    const Box *bx = job->bx;
+    int i, j, end = piece_end(piece, l->n);
+    for (i = piece * HAT_PIECE; i < end; i++) {
+        for (j = i + 1; j < l->n; j++) {
+            if (bx[i].x1 < bx[j].x0) break;
+            if (bx[j].z0 < bx[i].z1 && bx[j].z1 > bx[i].z0 && tris_overlap(l, &l->r[bx[i].tri], &l->r[bx[j].tri])) {
+                __atomic_store_n(&l->r[bx[i].tri].flag, 1, __ATOMIC_RELAXED);
+                __atomic_store_n(&l->r[bx[j].tri].flag, 1, __ATOMIC_RELAXED);
+            }
+        }
+    }
+}
+
+static int list_flags(List *l, Jobs *jobs) {
     Box *bx = mem_get(l->mem, (size_t)(l->n + 1) * sizeof(Box));
-    int i, j;
+    FlagJob job;
+    int i;
     if (!bx) return 0;
     for (i = 0; i < l->n; i++) {
         l->r[i].flag = 0;
@@ -1171,15 +1227,9 @@ static int list_flags(List *l) {
         bx[i].tri = i;
     }
     qsort(bx, (size_t)l->n, sizeof(Box), box_cmp);
-    for (i = 0; i < l->n; i++) {
-        for (j = i + 1; j < l->n; j++) {
-            if (bx[i].x1 < bx[j].x0) break;
-            if (bx[j].z0 < bx[i].z1 && bx[j].z1 > bx[i].z0 && tris_overlap(l, &l->r[bx[i].tri], &l->r[bx[j].tri])) {
-                l->r[bx[i].tri].flag = 1;
-                l->r[bx[j].tri].flag = 1;
-            }
-        }
-    }
+    job.l = l;
+    job.bx = bx;
+    hat_pieces(jobs, flag_piece, &job, l->n);
     mem_put(l->mem, bx);
     return 1;
 }
@@ -1334,6 +1384,7 @@ typedef struct HatBuild {
     int *remap;
     Fin *fin;
     HatCheck *chk;
+    Jobs *jobs; /* the build's threads (hat_build's jobs) */
 } HatBuild;
 
 /* The scene's triangles of the ground into the first list (0: out of memory). */
@@ -1381,7 +1432,7 @@ static int hat_smooth_and_cut(Hat *hat, HatBuild *build) {
     int i, k, groups, nfin = 0;
     double q[6] = {0, 0, 0, 0, 0, 0};
     /* The first smoothing, then every triangle cut in four at the middles of its sides. */
-    if (!list_smooth(&build->a)) return 0;
+    if (!list_smooth(&build->a, build->jobs)) return 0;
     if (!list_reserve(&build->s, 4 * build->a.n, build->a.nn + build->a.nn / 16 + 64,
                       6 * build->a.n + build->a.n / 2 + 64))
         return 0;
@@ -1397,7 +1448,7 @@ static int hat_smooth_and_cut(Hat *hat, HatBuild *build) {
     groups = build->a.n;
     list_free(&build->a);
     list_seal(&build->s);
-    if (!list_smooth(&build->s)) return 0;
+    if (!list_smooth(&build->s, build->jobs)) return 0;
     build->kind = mem_get(&build->mem, (size_t)groups + 1);
     if (!build->kind) return 0;
     for (i = 0; i < groups; i++) {
@@ -1488,7 +1539,7 @@ static int hat_final_corners(Hat *hat, HatBuild *build) {
             hat->removed++;
         }
     }
-    if (!list_flags(&build->f)) return 0;
+    if (!list_flags(&build->f, build->jobs)) return 0;
     /* The corners, each node once, in the order the triangles first name them (hat.h: the sides and the boxes are
        worked out from them). */
     build->remap = mem_get(&build->mem, (size_t)(build->f.nn + 1) * sizeof(int));
@@ -1575,11 +1626,12 @@ static int hat_build_steps(Hat *hat, HatBuild *build, const HatIn *in, int n, co
 }
 
 int hat_build(Hat *hat, const HatIn *in, int n, const float *dry, const float *sink, int ter_count, int planes, HatCheck **check,
-              HatAlloc alloc) {
+              HatAlloc alloc, Jobs *jobs) {
     HatBuild build;
     int ok;
     memset(&build, 0, sizeof(build));
     build.mem.alloc = alloc;
+    build.jobs = jobs;
     build.a.mem = build.s.mem = build.f.mem = &build.mem;
     memset(hat, 0, sizeof(*hat));
     if (check) *check = 0;
@@ -1752,18 +1804,31 @@ static inline int tri_try(const Hat *hat, const HatTri *t, double x, double y, d
     return 1;
 }
 
+int hat_hint_kept(const Hat *hat, double x, double y, double z, double up, int hint, int keep_flagged,
+                  const unsigned char *pit_on, double *h) {
+    double best = (double)1e37f;
+    const HatTri *t;
+    if (!hat->tri || !hat->start || hint <= 0 || hint > hat->count) return 0;
+    t = &hat->tri[hint - 1];
+    if (!keep_flagged && t->flag) return 0;
+    if (pit_on && t->pit && !pit_on[t->pit]) return 0;
+    return tri_try(hat, t, x, y, z, up, &best, h);
+}
+
 int hat_query(const Hat *hat, double x, double y, double z, double up, int hint, int keep_flagged, const unsigned char *pit_on, double *h,
               unsigned *tests) {
     double best = (double)1e37f;
+    if (hat_hint_kept(hat, x, y, z, up, hint, keep_flagged, pit_on, h)) return hint;
+    return hat_query_cells(hat, x, y, z, up, pit_on, &best, h, tests);
+}
+
+int hat_query_cells(const Hat *hat, double x, double y, double z, double up, const unsigned char *pit_on, double *best,
+                    double *h, unsigned *tests) {
     int found = 0, cx, cz, c, k;
     float xf = (float)x, zf = (float)z, scale;
     uint16_t qx, qz;
     const uint16_t *q;
     if (!hat->tri || !hat->start) return 0;
-    if (hint > 0 && hint <= hat->count) {
-        const HatTri *t = &hat->tri[hint - 1];
-        if ((keep_flagged || !t->flag) && !(pit_on && t->pit && !pit_on[t->pit]) && tri_try(hat, t, x, y, z, up, &best, h)) return hint;
-    }
     cx = (int)((xf - hat->x0) / hat->cell);
     cz = (int)((zf - hat->z0) / hat->cell);
     if (cx < 0 || cz < 0 || cx >= hat->w || cz >= hat->h) return 0;
@@ -1788,7 +1853,7 @@ int hat_query(const Hat *hat, double x, double y, double z, double up, int hint,
             tri_box(hat->vxz + 2 * t->v[0], hat->vxz + 2 * t->v[1], hat->vxz + 2 * t->v[2], b);
             if (xf < b[0] || xf > b[1] || zf < b[2] || zf > b[3]) continue;
         }
-        if (tri_try(hat, t, x, y, z, up, &best, h)) found = hat->items[k] + 1;
+        if (tri_try(hat, t, x, y, z, up, best, h)) found = hat->items[k] + 1;
     }
     return found;
 }

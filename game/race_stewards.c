@@ -176,6 +176,13 @@ static float incident_weight(const AiIncident *o, float since, int race, float v
     return c;
 }
 
+/* Full-course cautions: Flag Rules 2 and a safety car in the session, which leads the queue, counts the caution's laps
+   and frees the track when it goes in. Without one (an rFm whose SafetyCar line is empty), an incident's local yellow
+   only, as with Flag Rules under 2. */
+int cautions_on(void) {
+    return flag_rules() >= 2 && (ai_sc_bits() & 1);
+}
+
 void caution_start(void) {
     int k;
     const char *ev;
@@ -205,7 +212,7 @@ static void incidents(int race, int oval) {
     afo = settings_value("Adjust Frozen Order", 1.0f);
     if (afo > 2.0f) afo = 2.0f;
     spin = scoring(oval ? "SpinOvalSeverity" : "SpinRoadSeverity", 0);
-    fcy = race && flag_rules() >= 2 && g_test_yellow != 0 && g_yel == YEL_NONE && !ai_checkered() && !g_checkered;
+    fcy = race && cautions_on() && g_test_yellow != 0 && g_yel == YEL_NONE && !ai_checkered() && !g_checkered;
     /* Not on the leader's last lap, nor in a timed race's last 2 s. */
     if (s->laps > 0 && leader_laps() >= laps_total() - 1) fcy = 0;
     if (s->seconds > 0 && g_clock >= g_green_time + s->seconds - 2.0f) fcy = 0;

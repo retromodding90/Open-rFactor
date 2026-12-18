@@ -57,15 +57,21 @@
 #define GLANCE_REST_S 1.2f       /* then this long on his work at least before the next */
 #define GLANCE_MAX_DEG 45.0f     /* deg: his neck turned that far at most from his hips' way */
 
-/* The man's own number in [0, 1) for the key k (a small integer hash of his slot, his role and k). */
-static float life_seed(int slot, int r, int k) {
-    unsigned h = (unsigned)slot * 2654435761u ^ (unsigned)(r + 1) * 40503u ^ (unsigned)(k + 7) * 2246822519u;
+/* A small integer hash of three numbers (the port's own named sequences: a man's life, his gestures' order at his work:
+   crew_steps.c mend_next). */
+unsigned crew_hash(unsigned a, unsigned b, unsigned c) {
+    unsigned h = a * 2654435761u ^ b * 40503u ^ c * 2246822519u;
     h ^= h >> 15;
     h *= 2246822519u;
     h ^= h >> 13;
     h *= 3266489917u;
     h ^= h >> 16;
-    return (float)(h & 0xFFFFFFu) / 16777216.0f;
+    return h;
+}
+
+/* The man's own number in [0, 1) for the key k (of his slot, his role and k). */
+static float life_seed(int slot, int r, int k) {
+    return (float)(crew_hash((unsigned)slot, (unsigned)(r + 1), (unsigned)(k + 7)) & 0xFFFFFFu) / 16777216.0f;
 }
 
 /* A slow wander in [-1, 1]: two sines of the man's own periods and phases (key k). */

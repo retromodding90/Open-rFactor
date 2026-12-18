@@ -12,8 +12,9 @@
 #define RING 256          /* slices of the waiting buffer (3.6) */
 #define ELEM_DATA 112     /* payload room of a buffered element (car sample 50, messages up to 100) */
 #define SAMPLE_BYTES 50
-#define REFS 320          /* waiting samples remembered per slot for the thinning */
-#define THIN_WINDOW 12
+#define SAMPLE_SPEED_END (8191.0f / 32.0f) /* the end of a sample's velocity field along x and z, m/s */
+#define THIN_WINDOW 12    /* the samples of a slot the thinning looks at together, the newest ones */
+#define THIN_LEAST 9      /* ... once there are this many */
 #define ENTRY_CAP 512
 #define OVERLAY_BIT 0x80000000u
 #define OPEN_TIME (-1.0e32f)
@@ -88,7 +89,7 @@ typedef struct Recorder {
     Slice ring[RING];
     int first, next; /* sequence numbers of the slices held: [first, next) */
     int pass;
-    float prev_vel[REPLAY_SLOTS][3], prev_q[REPLAY_SLOTS][4];
+    float prev_vel[REPLAY_SLOTS][3];
     double prev_t[REPLAY_SLOTS];
     unsigned char have_prev[REPLAY_SLOTS];
     float lock[REPLAY_SLOTS];
@@ -110,13 +111,6 @@ typedef struct RecorderProf {
     unsigned passes, elems, flushes;
     size_t bytes;
 } RecorderProf;
-
-/* The last samples of each slot, decoded once for the thinning (a window is looked at again every 12 passes). */
-#define DEC_CACHE 16
-typedef struct DecCache {
-    int seq[DEC_CACHE], idx[DEC_CACHE], next;
-    Sample s[DEC_CACHE];
-} DecCache;
 
 /* A free object's state (spec_replay 10.2): class 0, sub-type its type, slot 255, the session in bits 24..26 and the
    object's replay state in 27..28; 24 bytes as the game packs them (every rounding the FPU's, to the nearest). */
@@ -171,16 +165,15 @@ typedef struct Reader {
 /* replay.c: the replays. */
 void unpack_pos(const uint8_t *in, float p[3]);
 void unpack_sample(const uint8_t *p, uint32_t hdr, float t, Sample *s);
-void interp_sample(const Sample *a, const Sample *b, float t, Sample *o);
+void interp_sample(const Sample *a, const Sample *b, float t, int straight, Sample *o);
 int stream_create(Stream *s, int mem, const char *dir);
 void stream_write(Stream *s, const void *data, size_t n);
 size_t stream_read(Stream *s, size_t off, void *out, size_t n);
 void stream_free(Stream *s);
 extern Recorder g;
-extern Ref g_refs[REPLAY_SLOTS][REFS];
+extern Ref g_refs[REPLAY_SLOTS][THIN_WINDOW];
 extern RecorderProf g_prof;
 void flush_oldest(void);
-extern DecCache *g_dec[REPLAY_SLOTS];
 void drop_recording(void);
 void pass(double clock);
 

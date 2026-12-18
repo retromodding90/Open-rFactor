@@ -16,7 +16,7 @@
 #include "netauth.h"
 #include "netcar.h"
 #include "netdl.h"
-#include "netfind.h"
+#include "netmet.h"
 #include "netflow.h"
 #include "nethash.h"
 #include "netrel.h"
@@ -196,7 +196,7 @@ void used_in(const NetUsed *u) {
 
 /* This player's own car among them: his slot in the session, or a car held for him (its tag, his player key's). */
 static int used_mine(const NetUsedCar *c) {
-    const uint8_t *key = netfind_player_key();
+    const uint8_t *key = netmet_player_key();
     uint8_t tag[8];
     if (g_role == NET_ROLE_CLIENT && g_own_slot >= 0 && c->slot == g_own_slot) return 1;
     if (!c->held || !key || bytes_all_zero(c->tag, 8)) return 0;
@@ -286,7 +286,7 @@ static int join_password_ok(const PlatAddr *from, const NetJoin *j) {
     return 1;
 }
 
-/* protocol 12: the player remembered (netfind.h), its list socket's addresses kept only on the join's own host (a
+/* protocol 12: the player remembered (netmet.h), its list socket's addresses kept only on the join's own host (a
    client names its own machine, never another) */
 static void join_remember_player(const PlatAddr *from, const NetJoin *j) {
     PlatAddr la[2];
@@ -302,7 +302,7 @@ static void join_remember_player(const PlatAddr *from, const NetJoin *j) {
         la[ln].port = (unsigned short)(j->list6[16] << 8 | j->list6[17]);
         if (la[ln].port && na_host_eq(&la[ln], from)) ln++;
     }
-    netfind_met(j->key, j->name, 0, la, ln);
+    netmet_met(j->key, j->name, 0, la, ln);
 }
 
 void host_join(const PlatAddr *from, const uint8_t *p, int n) {
@@ -360,6 +360,8 @@ void host_join(const PlatAddr *from, const uint8_t *p, int n) {
         refuse(from, NET_REFUSE_PLATFORM, "This server does not take this platform.");
         return;
     }
+    /* protocol 27: the same crew packs as this server's, or no join (net_crews.c) */
+    if (!crews_join_ok(from, &j)) return;
     pe = &g_peer[k];
     memset(pe, 0, sizeof(*pe));
     pe->on = 1;
@@ -543,8 +545,8 @@ void host_ready(Peer *pe, const uint8_t *p, int n) {
         }
     }
     e = apps_net_entry_add(r.veh, pe->name, r.upgrade);
-    /* A car of the session from now on (Add AI's way: its results' entry with it). */
-    ai = e >= 0 ? race_add_ai() : -1;
+    /* A car of the session from now on (Add AI's way: its results' entry with it), a remote car (its client drives it). */
+    ai = e >= 0 ? race_add_remote() : -1;
     if (ai < 0) {
         /* "Server Does Not Recognize Vehicle" (spec_multijoueur 13.5). */
         NetBye b = {5, "Server Does Not Recognize Vehicle"};
@@ -554,7 +556,6 @@ void host_ready(Peer *pe, const uint8_t *p, int n) {
         net_say("net: %s's vehicle %s not added (%s)", pe->name, r.veh, e < 0 ? "not installed" : "the field is full");
         return;
     }
-    ai_set_remote(ai, 1);
     vs = ai_slot(ai);
     s = vs > 0 && vs < NET_SLOTS ? slot_free_for(vs) : -1;
     if (s <= 0 || s >= NET_SLOTS) {

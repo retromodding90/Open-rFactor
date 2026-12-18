@@ -12,6 +12,7 @@
 #include "glview.h"
 #include "gmt.h"
 #include "image.h"
+#include "net.h"
 #include "plat.h"
 #include "png.h"
 #include "port.h"
@@ -136,13 +137,15 @@ typedef struct SideTimes {
 
 /* What the side's times read of a service: its start, the crew's call, the wheels' lifted windows, the set mirrored, and
    pace > 0 (the minimum stop: every gesture at that speed, the windows made long enough by crew_min_stop) or 0 (each
-   wheel's work squeezed into its window, one to three times faster), and the gun man's way to his front wheel not
-   before g_after (its corner man gone: jobs_corner_clear; -INF none), unless he would then come after its lift. */
+   wheel's work squeezed into its window, one to three times faster), the gun man's way to his front wheel not
+   before g_after (its corner man gone: jobs_corner_clear; -INF none), unless he would then come after its lift, and
+   whether the stop repairs the car (repair: at_turn). */
 typedef struct SideIn {
     float T, call, g_after;
     const float *up, *down;
     int mirror;
     float pace;
+    int repair;
 } SideIn;
 
 static float dur_s(const Set *S, const Role *ro, int step) {
@@ -166,22 +169,42 @@ static void wheel_work(const Set *S, const Role *g, const Role *c, int k, WheelW
                    ww->free + dur_s(S, c, mount));
 }
 
-/* When the side's men leave the garage: at the crew's call (STAGGER apart), or a man out at his turn (OutAtTurn) so
-   that his way out and his Close end as his side's first wheel goes up (first_up), never before the car stands; a
-   carrier with an OutAfter that long after his gun man (their ways out made for one another). */
+/* When a man of a side leaves the garage to have his way out and his Close over as its first wheel goes up. */
+static float out_at_turn(const Set *S, const Role *ro, float first_up, float sp) {
+    return first_up - dur_s(S, ro, S_CLOSE) / sp - dur_s(S, ro, S_OUT);
+}
+
+/* A man who waits in the garage and comes out at his turn this stop: OutAtTurn in every stop, RepairOutAtTurn in a stop
+   that repairs the car only (repair: a mod set's man whose way out at the call, or the new wheel he lays down on it,
+   meets the pack's damage and corner men at work there; manual, "Pit crews from the Mods folder": places in a
+   repair). */
+static int at_turn(const Role *ro, int repair) {
+    return ro->out_turn || (repair && ro->repair_out_turn);
+}
+
+/* When the side's men leave the garage: at the crew's call (STAGGER apart), or a man out at his turn (at_turn) so that
+   his way out and his Close end as his side's first wheel goes up (first_up), never before the car stands; a carrier
+   with an OutAfter that long after his gun man (their ways out made for one another). */
 static void side_out(const Set *S, const SideIn *x, const Role *g, int gi, const Role *c, int ci, float first_up,
                      SideTimes *t) {
     float sp = x->pace > 0 ? x->pace : 1.0f;
     t->g_out0 = t->c_out0 = x->T;
     if (g) {
         t->g_out0 = x->call + STAGGER * (float)gi;
-        if (g->out_turn) t->g_out0 = maxf(x->T, first_up - dur_s(S, g, S_CLOSE) / sp - dur_s(S, g, S_OUT));
+        if (at_turn(g, x->repair)) t->g_out0 = maxf(x->T, out_at_turn(S, g, first_up, sp));
     }
     if (c) {
         t->c_out0 = x->call + STAGGER * (float)ci;
-        if (c->out_turn) t->c_out0 = maxf(x->T, first_up - dur_s(S, c, S_CLOSE) / sp - dur_s(S, c, S_OUT));
-        if (c->out_turn && g && c->out_after >= 0.0f) t->c_out0 = t->g_out0 + c->out_after;
+        if (at_turn(c, x->repair)) {
+            t->c_out0 = maxf(x->T, out_at_turn(S, c, first_up, sp));
+            if (g && c->out_after >= 0.0f) t->c_out0 = t->g_out0 + c->out_after;
+        }
     }
+}
+
+/* A two-wheel man (Gun, Carrier) out of the garage only at his turn this stop (side_out, at_turn). */
+int crew_out_turn(const Inst *in, const Role *ro) {
+    return (ro->kind == K_GUN || ro->kind == K_CARRIER) && at_turn(ro, in->job.level > 0);
 }
 
 /* A paced gun man's Work started no sooner than his carrier's Mount less the Work's FreeAt (ready, his carrier's
@@ -215,6 +238,14 @@ static void side_times(const Set *S, const SideIn *x, const Role *g, int gi, con
         t->u1 = maxf(x->up[a1], t->g_close1);
         end = x->down[a1] - 0.1f;
         t->r1 = x->pace > 0 ? x->pace : end > t->u1 ? clampf(ww.len / (end - t->u1), 1.0f, 3.0f) : 3.0f;
+        if (g && !c && t->f2 && x->pace <= 0) {
+            /* a gun man without a carrier who changes both his wheels: one pace over his two windows (his Move between
+               them at the gestures' pace), not his first wheel at ease and his second one squeezed */
+            WheelWork w2;
+            float both = x->down[a2] - 0.1f - t->u1 - dur_s(S, g, S_MOVE) / sp;
+            wheel_work(S, g, c, 1, &w2);
+            t->r1 = both > 0.0f ? clampf((ww.len + w2.len) / both, 1.0f, 3.0f) : 3.0f;
+        }
         t->u1 = sync_work(x, c, t->u1, ww.free, t->r1, t->c_close1);
         t->gw1 = t->u1 + ww.done / t->r1;
         t->cm0 = maxf(t->u1 + ww.free / t->r1, t->c_close1);
@@ -328,6 +359,7 @@ static void side_of(const Inst *in, const Role *ro, int role, SideTimes *t) {
     x.down = in->v.down;
     x.mirror = in->mirror;
     x.pace = in->paced ? in->pace : 0.0f;
+    x.repair = in->job.level > 0; /* (at_turn) */
     /* (either of his wheels': the far side's gun man passes its front corner man on his way to his first, the rear) */
     x.g_after = g ? maxf(jobs_corner_clear(in, g->wheel), jobs_corner_clear(in, g->wheel2)) : -INF;
     side_times(&g_set, &x, g, gi, c, ci, t);
@@ -342,7 +374,7 @@ float crew_crossers_out(const Inst *in) {
     for (r = 0; r < g_set.nroles; r++) {
         const Role *ro = &g_set.role[r];
         SideTimes t;
-        if ((ro->kind != K_GUN && ro->kind != K_CARRIER) || !ro->out_turn || ro->ahead[S_OUT][0] < 0.0f) continue;
+        if (!crew_out_turn(in, ro) || ro->ahead[S_OUT][0] < 0.0f) continue;
         side_of(in, ro, r, &t);
         if (t.f1 || t.f2) first = minf(first, ro->kind == K_GUN ? t.g_out0 : t.c_out0);
     }
@@ -378,7 +410,7 @@ float crew_crossers_by(const Inst *in) {
     int r;
     for (r = 0; r < g_set.nroles; r++) {
         const Role *ro = &g_set.role[r];
-        if ((ro->kind != K_GUN && ro->kind != K_CARRIER) || !ro->out_turn || ro->ahead[S_OUT][0] < 0.0f) continue;
+        if (!crew_out_turn(in, ro) || ro->ahead[S_OUT][0] < 0.0f) continue;
         last = maxf(last, wheel_man_out_end(in, ro, r));
     }
     return last;
@@ -393,11 +425,34 @@ float crew_far_clear(const Inst *in) {
     for (r = 0; r < g_set.nroles; r++) {
         const Role *ro = &g_set.role[r];
         SideTimes t;
-        if ((ro->kind != K_GUN && ro->kind != K_CARRIER) || !ro->out_turn || ro->ahead[S_OUT][0] < 0.0f) continue;
+        if (!crew_out_turn(in, ro) || ro->ahead[S_OUT][0] < 0.0f) continue;
         side_of(in, ro, r, &t);
         if (t.f1 || t.f2) last = maxf(last, ro->kind == K_GUN ? t.gsig2 : t.csig2);
     }
     return last;
+}
+
+/* A wheel man's steps from the end of his last wheel (last) to his way home (Done, then Back from home_at); a long
+   repair (HOME_EARLY_S and more from then to the release) with his set's walks for it (Home, Rest, Fetch: no man
+   standing by the car with nothing to do the whole repair long): home soon after (Home, round the car standing there,
+   never through its box), his wait there (Rest), then out again once the car has gone (L) to where his wheels left
+   him (Fetch) and his Back from there with his old wheel. */
+static int wheel_home(const Inst *in, const Role *ro, Seg *s, int n, float last, float L) {
+    float R = in->v.release, h, e, b0;
+    if (ro->nclip[S_HOME] && ro->nclip[S_REST] && ro->nclip[S_FETCH] && R < INF && R - last >= HOME_EARLY_S) {
+        h = last + HOME_EARLY_WAIT_S;
+        n = seg_add(s, n, ro, S_DONE, last, h, 1.0f);
+        e = once_end(ro, S_HOME, h, 1.0f);
+        n = seg_add(s, n, ro, S_HOME, h, e, 1.0f);
+        b0 = maxf(maxf(R + 0.5f, e), L);
+        n = seg_add(s, n, ro, S_REST, e, b0, 1.0f);
+        e = once_end(ro, S_FETCH, b0, 1.0f);
+        n = seg_add(s, n, ro, S_FETCH, b0, e, 1.0f);
+        return seg_back(s, n, ro, e);
+    }
+    b0 = home_at(in, ro, last, L);
+    n = seg_add(s, n, ro, S_DONE, last, b0, 1.0f);
+    return seg_back(s, n, ro, b0);
 }
 
 /* A two-wheel man's steps from his Ready on (the service started). */
@@ -462,9 +517,7 @@ static int side_segments(const Inst *in, const Role *ro, int role, Seg *s, int n
         n = seg_add(s, n, ro, S_SIGNAL2, t.cm21, t.csig2, sp);
         last = t.csig2;
     }
-    b0 = home_at(in, ro, last, L);
-    n = seg_add(s, n, ro, S_DONE, last, b0, 1.0f);
-    return seg_back(s, n, ro, b0);
+    return wheel_home(in, ro, s, n, last, L);
 }
 
 /* When the car has left the stall (LEAVE_M): no man goes back before; the car's place unknown, the release; not known
@@ -502,7 +555,7 @@ static int segments_plan(const Inst *in, const Role *ro, int role, Seg *s) {
     int n = 0;
     /* a GT man whose job the stop has not (no piece to replace, no suspension to mend): he stays in the garage */
     if (ro->kind >= K_SCREEN && !jobs_role_on(in, ro)) return 0;
-    if ((ro->kind == K_GUN || ro->kind == K_CARRIER) && ro->out_turn) return turn_segments(in, ro, role, s);
+    if (crew_out_turn(in, ro)) return turn_segments(in, ro, role, s);
     if (ro->kind == K_BODY) return jobs_body_segments(in, ro, role, s, L);
     n = seg_add(s, n, ro, S_GARAGE, in->t_call - 1.0f, tc, 1.0f);
     out_end = once_end(ro, S_OUT, tc, 1.0f);
@@ -748,17 +801,23 @@ int role_in_stop(const Role *ro, int stopgo, int mode) {
     return ro->nchunk && (stopgo ? ro->stopgo : (mode >= 2 || ro->lite));
 }
 
+int man_in_stop(const Inst *in, int r, int mode) {
+    return ((in->roles_on >> r) & 1u) && role_in_stop(&g_set.role[r], in->stopgo, mode);
+}
+
 /* The minimum stop's fuel man: plugged (Go, Plug) before the flow starts (s->fuel_t0 moved later when he arrives after
    the game's start, the flow's length kept), out once his nozzle is out (UnplugAt: the stock-car set's fuel man walks
-   his hose back after it). Returns that clock, -INF without a flow or a fuel man. */
-static float min_stop_fuel_out(const Set *S, CrewStop *s, int mode, float p) {
+   his hose back after it). Returns that clock, -INF without a flow or a fuel man. Only set S's roles in roles (bit per
+   role). */
+static float min_stop_fuel_out(const Set *S, unsigned roles, CrewStop *s, int mode, float p) {
     float out = -INF;
     int r;
     if (!(s->fuel1 > s->fuel0 + 0.05f)) return out;
     for (r = 0; r < S->nroles; r++) {
         const Role *ro = &S->role[r];
         float call = s->call >= 0 ? s->call : s->t0 - 100.0f, f0, sh;
-        if (ro->kind != K_FUEL || !role_in_stop(ro, s->stopgo, mode) || !ro->nclip[S_FILL]) continue;
+        if (!((roles >> r) & 1u) || ro->kind != K_FUEL || !role_in_stop(ro, s->stopgo, mode) || !ro->nclip[S_FILL])
+            continue;
         f0 = maxf(s->t0, call + STAGGER * (float)r + clip_dur_s(S, ro, S_OUT));
         f0 += (clip_dur_s(S, ro, S_GO) + clip_dur_s(S, ro, S_PLUG)) / p;
         if (f0 > s->fuel_t0) s->fuel_t0 = f0;
@@ -790,65 +849,44 @@ static float min_stop_lift_delay(const Set *S, CrewStop *s, float fuel_out) {
     return delay;
 }
 
-/* ~Pit Crew Sets The Minimum Stop (crew.h): the times the men's gestures need, at the set's pace, from the service's own
-   times; the steps above then play every gesture at that pace (Inst.paced). The rules are the steps' own:
-   - a wheel man (one wheel): out of the garage at his call (STAGGER apart, his Out), his close from the service's start
-     or his arrival, his work from his wheel lifted (its window's start) or his close's end; the jacks held up until his
-     work's end + 0.1 s (the steps end the work 0.1 s before the drop);
-   - the two men of a side (Gun, Carrier): side_times at the pace, the windows open-ended: the front's jacks until the gun
-     man's screwing of it + 0.1 s, the rear's until his screwing of it + 0.1 s;
-   - the fuel man: plugged (Go, Plug) before the flow starts (the flow waits for him, its length kept), unplugged before
-     the release; with the set's TyresAfterFuel, the jacks' law itself after his unplugging (min_stop_lift_delay);
-   - the lollipop man: his guide from the car's approach (or the service's start, or his arrival), then his release's
-     lift once every wheel's work and the fuel man's unplugging are done: the release at its end.
-   Only the roles the stop shows (a stop/go: the StopGo roles; ~Animated Pit Crew 1: the Lite ones). Nothing is read but
-   the sets' clip lengths and roles, fixed since the track's load (the simulation's step calls this). */
-int crew_min_stop(CrewStop *s) {
+/* The men a stop's length is made from (crew_min_stop): a set, those of its roles that are in the car's crew (bit per
+   role), the speed they play their gestures at and whether that set is mirrored at this stall. */
+typedef struct StopPart {
     const Set *S;
-    float p, T, R, work = -INF, need = -INF, clear = -INF, fuel_end, down_need[4], up[4], dn[4];
-    int r, w, mode = (int)port_value(PORT_ANIMATED_PIT_CREW), mirror;
-    s->until = s->release;
-    s->fuel_t0 = s->fuel0;
-    s->lift_delay = 0.0f;
-    s->one_lift = 0;
-    s->pace = 1.0f;
-    s->set[0] = 0;
-    for (w = 0; w < 4; w++) {
-        s->hold[w] = s->down[w] > s->up[w] ? s->down[w] : 0.0f;
-        down_need[w] = -INF;
+    unsigned roles;
+    float pace;
+    int mirror;
+} StopPart;
+
+/* A part has a man of this kind. */
+static int part_has(const StopPart *pt, int kind) {
+    int r;
+    for (r = 0; r < pt->S->nroles; r++) {
+        if (((pt->roles >> r) & 1u) && pt->S->role[r].kind == kind) return 1;
     }
-    if (!port_on(PORT_PIT_CREW_MIN_STOP) || !crew_active() || mode < 1) return 0;
-    S = &g_crew_sets[set_for(s->kind)];
-    p = set_pace(S, s->kind);
-    s->pace = p;
-    str_copy(s->set, sizeof(s->set), S->name);
-    mirror = (s->garage_left ? S->garage_right : !S->garage_right) ^ g_test_mirror;
-    T = s->t0;
-    R = s->release;
-    fuel_end = min_stop_fuel_out(S, s, mode, p);
-    /* the jacks' law waits for the nozzle out and for the air-jack man's lance in (crew_jobs.c) */
-    s->lift_delay = min_stop_lift_delay(S, s, maxf(fuel_end, jobs_lift_ready(S, s, mode, p)));
-    /* an air-jack man in the stop: the whole car up and down as one, each wheel's window the car's */
-    for (r = 0; r < S->nroles; r++) {
-        const Role *ro = &S->role[r];
-        if (ro->kind == K_JACK && ro->nclip[S_PLUG] && role_in_stop(ro, s->stopgo, mode)) s->one_lift = 1;
-    }
-    memcpy(up, s->up, sizeof(up));
-    memcpy(dn, s->down, sizeof(dn));
-    if (s->one_lift) jacks_one_window(up, dn);
+    return 0;
+}
+
+/* The wheels' men of a part: each wheel's jacks held up until its man is done (down_need), their work's end (work) and
+   the GT set's far side out of the car's way (clear). */
+static void min_stop_wheels(const StopPart *pt, const CrewStop *s, int mode, const float up[4], const float dn[4],
+                            float down_need[4], float *work, float *clear) {
+    const Set *S = pt->S;
+    float T = s->t0, p = pt->pace;
+    int r, w;
     for (r = 0; r < S->nroles; r++) {
         const Role *ro = &S->role[r];
         float call = s->call >= 0 ? s->call : T - 100.0f, out_end = call + STAGGER * (float)r + clip_dur_s(S, ro, S_OUT);
-        if (!role_in_stop(ro, s->stopgo, mode)) continue;
+        if (!((pt->roles >> r) & 1u) || !role_in_stop(ro, s->stopgo, mode)) continue;
         if (ro->kind == K_WHEEL) {
-            int ww = ro->wheel < 0 ? 0 : ro->wheel, aw = mirror ? (ww ^ 1) : ww;
+            int ww = ro->wheel < 0 ? 0 : ro->wheel, aw = pt->mirror ? (ww ^ 1) : ww;
             float c1, w0, e;
             if (!(dn[aw] > up[aw]) || !ro->nclip[S_WORK]) continue;
             c1 = maxf(T, out_end) + clip_dur_s(S, ro, S_CLOSE) / p;
             w0 = maxf(up[aw], c1);
             e = w0 + clip_dur_s(S, ro, S_WORK) / p;
             down_need[aw] = maxf(down_need[aw], e + 0.1f);
-            work = maxf(work, e);
+            *work = maxf(*work, e);
         } else if (ro->kind == K_GUN || (ro->kind == K_CARRIER && (ro->partner < 0 || S->role[ro->partner].kind != K_GUN))) {
             /* a side, once (by its gun man, or a carrier alone) */
             const Role *g, *c;
@@ -862,38 +900,45 @@ int crew_min_stop(CrewStop *s) {
             x.call = call;
             x.up = up;
             x.down = big;
-            x.mirror = mirror;
+            x.mirror = pt->mirror;
             x.pace = p;
             x.g_after = -INF;
+            /* (in a stop that repairs the car, the RepairOutAtTurn men out at their turn: at_turn) */
+            x.repair = s->repair_t > 0.0f;
             side_times(S, &x, g, gi, c, ci, &t);
             w1 = ro->wheel < 0 ? 0 : ro->wheel;
             w2 = ro->wheel2 < 0 ? w1 : ro->wheel2;
-            a1 = mirror ? (w1 ^ 1) : w1;
-            a2 = mirror ? (w2 ^ 1) : w2;
+            a1 = pt->mirror ? (w1 ^ 1) : w1;
+            a2 = pt->mirror ? (w2 ^ 1) : w2;
             if (t.f1) {
                 down_need[a1] = maxf(down_need[a1], maxf(t.gs1, t.cm1) + 0.1f);
-                work = maxf(work, maxf(t.gs1, t.cm1));
+                *work = maxf(*work, maxf(t.gs1, t.cm1));
             }
             if (t.f2) {
                 down_need[a2] = maxf(down_need[a2], maxf(t.gs2, t.cm21) + 0.1f);
-                work = maxf(work, maxf(t.gs2, t.cm21));
+                *work = maxf(*work, maxf(t.gs2, t.cm21));
                 /* the GT set's far side out of the car's way (Clear), the jacks coming down meanwhile */
-                if (g && g->clear) clear = maxf(clear, t.gsig2);
-                if (c && c->clear) clear = maxf(clear, t.csig2);
+                if (g && g->clear) *clear = maxf(*clear, t.gsig2);
+                if (c && c->clear) *clear = maxf(*clear, t.csig2);
             }
         }
     }
-    work = maxf(work, fuel_end);
-    /* the damage crew's new pieces fitted and screwed (crew_jobs.c) */
-    work = maxf(work, jobs_repair_need(S, s, mode, p));
+}
+
+/* The release a part's men need once the work is done at `work`: the lollipop man's guide, then his lift; a wheel man
+   with a Release (the stock-car set's front-left man): his work, his own signal, then his wave once every work is done
+   (ReleaseAt in it). -INF without them. */
+static float min_stop_release(const StopPart *pt, const CrewStop *s, int mode, const float up[4], const float dn[4],
+                              float work) {
+    const Set *S = pt->S;
+    float T = s->t0, p = pt->pace, need = -INF;
+    int r;
     for (r = 0; r < S->nroles; r++) {
-        /* the lollipop man: his guide, then his lift once the work is done; a wheel man with a Release (the stock-car
-           set's front-left man): his work, his own signal, then his wave once every work is done (ReleaseAt in it) */
         const Role *ro = &S->role[r];
         float call = s->call >= 0 ? s->call : T - 100.0f, out_end = call + STAGGER * (float)r + clip_dur_s(S, ro, S_OUT), g, ge;
-        if (!role_in_stop(ro, s->stopgo, mode)) continue;
+        if (!((pt->roles >> r) & 1u) || !role_in_stop(ro, s->stopgo, mode)) continue;
         if (ro->kind == K_WHEEL && ro->nclip[S_RELEASE]) {
-            int ww = ro->wheel < 0 ? 0 : ro->wheel, aw = mirror ? (ww ^ 1) : ww;
+            int ww = ro->wheel < 0 ? 0 : ro->wheel, aw = pt->mirror ? (ww ^ 1) : ww;
             float ready = out_end;
             if (dn[aw] > up[aw] && ro->nclip[S_WORK]) {
                 float c1 = maxf(T, out_end) + clip_dur_s(S, ro, S_CLOSE) / p, w0 = maxf(up[aw], c1);
@@ -909,6 +954,83 @@ int crew_min_stop(CrewStop *s) {
         if (ro->nclip[S_CLOSE]) ge = maxf(T, ge) + clip_dur_s(S, ro, S_CLOSE) / p;
         need = maxf(need, maxf(ge, work) + release_at_s(S, ro) / p);
     }
+    return need;
+}
+
+/* ~Pit Crew Sets The Minimum Stop (crew.h): the times the men's gestures need, at the set's pace, from the service's
+   own times; the steps above then play every gesture at that pace (Inst.paced). The rules are the steps' own:
+   - a wheel man (one wheel): out of the garage at his call (STAGGER apart, his Out), his close from the service's start
+     or his arrival, his work from his wheel lifted (its window's start) or his close's end; the jacks held up until his
+     work's end + 0.1 s (the steps end the work 0.1 s before the drop);
+   - the two men of a side (Gun, Carrier): side_times at the pace, the windows open-ended: the front's jacks until the
+     gun man's screwing of it + 0.1 s, the rear's until his screwing of it + 0.1 s;
+   - the fuel man: plugged (Go, Plug) before the flow starts (the flow waits for him, its length kept), unplugged before
+     the release; with the set's TyresAfterFuel, the jacks' law itself after his unplugging (min_stop_lift_delay);
+   - the lollipop man: his guide from the car's approach (or the service's start, or his arrival), then his release's
+     lift once every wheel's work and the fuel man's unplugging are done: the release at its end.
+   The set is ms (crew_min_stop_set's): the pack's, or a set of Mods/PitCrew with StopLength=Gestures, whose own men play
+   at its pace and the pack's men lent to it (Complete=) at their own set's, each at his own set's place in it. Only the
+   roles of the whole crew's stop (a stop/go: the StopGo roles), whatever crew is drawn (CREW_STOP_LEVEL). Nothing is
+   read but the sets' clip lengths and roles, fixed since the track's load (the simulation's step calls this). 0, the
+   times left as they are, with ms < 0. */
+static int min_stop_from(CrewStop *s, int ms) {
+    StopPart part[2];
+    const Set *S;
+    float R, work = -INF, need = -INF, clear = -INF, fuel_end = -INF, ready = -INF, down_need[4], up[4], dn[4];
+    int r, w, k, np = 1, mate, mode = CREW_STOP_LEVEL;
+    s->until = s->release;
+    s->fuel_t0 = s->fuel0;
+    s->lift_delay = 0.0f;
+    s->one_lift = 0;
+    s->pace = 1.0f;
+    s->set[0] = 0;
+    for (w = 0; w < 4; w++) {
+        s->hold[w] = s->down[w] > s->up[w] ? s->down[w] : 0.0f;
+        down_need[w] = -INF;
+    }
+    if (ms < 0) return 0;
+    S = &g_crew_sets[ms];
+    part[0].S = S;
+    part[0].roles = ~0u;
+    part[0].pace = set_pace(S, s->kind);
+    /* (a set of Mods/PitCrew's: the pack's men that complete it, at their own set's pace) */
+    mate = crew_stop_mate(ms, &part[1].roles);
+    if (mate >= 0 && part[1].roles) {
+        part[1].S = &g_crew_sets[mate];
+        part[1].pace = set_pace(part[1].S, s->kind);
+        np = 2;
+    }
+    for (k = 0; k < np; k++)
+        part[k].mirror = (s->garage_left ? part[k].S->garage_right : !part[k].S->garage_right) ^ g_test_mirror;
+    s->pace = part[0].pace;
+    if (np > 1) snprintf(s->set, sizeof(s->set), "%s, %s's men lent", S->name, part[1].S->name);
+    else str_copy(s->set, sizeof(s->set), S->name);
+    R = s->release;
+    for (k = 0; k < np; k++) {
+        fuel_end = maxf(fuel_end, min_stop_fuel_out(part[k].S, part[k].roles, s, mode, part[k].pace));
+        ready = maxf(ready, jobs_lift_ready(part[k].S, part[k].roles, s, mode, part[k].pace));
+    }
+    /* the jacks' law waits for the nozzle out and for the air-jack man's lance in (crew_jobs.c) */
+    s->lift_delay = min_stop_lift_delay(S, s, maxf(fuel_end, ready));
+    /* an air-jack man in the stop: the whole car up and down as one, each wheel's window the car's */
+    for (k = 0; k < np; k++) {
+        for (r = 0; r < part[k].S->nroles; r++) {
+            const Role *ro = &part[k].S->role[r];
+            if (((part[k].roles >> r) & 1u) && ro->kind == K_JACK && ro->nclip[S_PLUG] &&
+                role_in_stop(ro, s->stopgo, mode))
+                s->one_lift = 1;
+        }
+    }
+    memcpy(up, s->up, sizeof(up));
+    memcpy(dn, s->down, sizeof(dn));
+    if (s->one_lift) jacks_one_window(up, dn);
+    for (k = 0; k < np; k++) min_stop_wheels(&part[k], s, mode, up, dn, down_need, &work, &clear);
+    work = maxf(work, fuel_end);
+    /* the damage crew's new pieces fitted and screwed (crew_jobs.c): the set's own, or the pack's lent to it */
+    for (k = 0; k < np; k++) {
+        if (k == 0 || part_has(&part[k], K_BODY)) work = maxf(work, jobs_repair_need(part[k].S, s, mode, part[k].pace));
+    }
+    for (k = 0; k < np; k++) need = maxf(need, min_stop_release(&part[k], s, mode, up, dn, work));
     need = maxf(maxf(need, work), clear);
     for (w = 0; w < 4; w++) {
         if (!(s->down[w] > s->up[w])) continue;
@@ -916,6 +1038,27 @@ int crew_min_stop(CrewStop *s) {
         need = maxf(need, s->hold[w]);
     }
     if (need > R) s->until = need;
+    return 1;
+}
+
+/* ~Pit Crew Sets The Minimum Stop (crew.h): the stop made from the car's set (min_stop_from). Online a set of
+   Mods/PitCrew's (StopLength=Gestures) never makes it shorter than the pack's set would: each machine serves its own
+   cars' stops and sends their times (net_cars.c, NET_EV_STOP), so a set's own speed is its player's cost, never a gain
+   over the others (the pack is the same in every copy of a version). */
+int crew_min_stop(CrewStop *s) {
+    CrewStop given = *s, floor;
+    int ms = -1, pk;
+    if (port_on(PORT_PIT_CREW_MIN_STOP) && crew_active()) ms = crew_min_stop_set(s->kind);
+    if (!min_stop_from(s, ms)) return 0;
+    pk = crew_pack_set(s->kind);
+    if (net_active() && pk >= 0 && pk != ms) {
+        floor = given;
+        if (min_stop_from(&floor, pk) && floor.until > s->until) {
+            /* the pack's set's whole result (its jacks, its flow, its release), named so in the journal */
+            *s = floor;
+            snprintf(s->set, sizeof(s->set), "%s: the online floor", floor.set);
+        }
+    }
     return 1;
 }
 
@@ -935,10 +1078,41 @@ static int step_clip(const Role *ro, int step, float u, float *t) {
     return ro->clip[step][k];
 }
 
+/* A damage crew's man's gestures at his work (Mend): the clip (its index in his Mend's list) after prev as the i-th of
+   his order (a named sequence of the port's, apart from the game's draws: crew_hash), never prev again; n his
+   gestures. */
+int mend_next(unsigned order, int i, int prev, int n) {
+    unsigned h = crew_hash(order, (unsigned)i, 0x4d656e64u);
+    if (n <= 1) return 0;
+    return i == 0 ? (int)(h % (unsigned)n) : (prev + 1 + (int)(h % (unsigned)(n - 1))) % n;
+}
+
+/* His order this stop (Seg.order, never 0): of his role and of the stop's call. */
+unsigned mend_order(const Inst *in, const Role *ro) {
+    return crew_hash((unsigned)(ro - g_set.role) + 1u, (unsigned)(in->t_call * 1000.0f), 0x6f726472u) | 1u;
+}
+
+/* His Mend at its time u (from its start) in his order: the clip and its own time (*t). */
+static int mend_clip(const Role *ro, unsigned order, float u, float *t) {
+    int n = ro->nclip[S_MEND], i, c = 0;
+    if (u < 0) u = 0;
+    for (i = 0; i < MEND_GESTURES_MAX; i++) {
+        float d;
+        c = mend_next(order, i, c, n);
+        d = g_set.clips[ro->clip[S_MEND][c]].dur;
+        if (u < d || !(d > 0)) break;
+        u -= d;
+    }
+    *t = u;
+    return ro->clip[S_MEND][c];
+}
+
 /* The clip a step plays at time t and its own time in it (*ct), -1 none. */
 int seg_clip(const Role *ro, const Seg *sg, float t, float *ct) {
     float u = (t < sg->b ? t : (sg->b < INF ? sg->b : t)) - sg->a;
-    int c = step_clip(ro, sg->step, sg->off + u * sg->rate, ct);
+    int c = sg->step == S_MEND && sg->order && ro->nclip[S_MEND] > 0
+                ? mend_clip(ro, sg->order, sg->off + u * sg->rate, ct)
+                : step_clip(ro, sg->step, sg->off + u * sg->rate, ct);
     if (c >= 0 && !k_loop[sg->step] && *ct > g_set.clips[c].dur) *ct = g_set.clips[c].dur;
     return c;
 }

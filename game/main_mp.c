@@ -342,8 +342,25 @@ void dlbox_probe(unsigned *pressed, unsigned *ptr_buttons, int *cx, int *cy, UiK
    on my router" (~Router Port, ticked by default, kept in the profile's rfvita_options.ini) and the platforms the
    server accepts (~Accept Platforms: PC, PS Vita, Android, all ticked by default), with a line on what they mean; the
    cheating checks and their kick (~MP Cheat Checks, ~MP Cheat Kick). Drawn under the page's three fields; a click on a
-   box turns it. */
-const int k_cb_x = 225, k_cb_y = 484;
+   box turns it. Above the fields, under the panel's title: the start when every driver is ready and the pit crews
+   shown to every driver. */
+static const int k_cb_x = 225, k_cb_y = 484;
+/* The rows: those under the page's three fields reach its bottom bar; the two above them stand between the panel's
+   title line (y 347) and its first field (y 395). */
+enum {
+    CB_ROW_H = 18,        /* a row's height */
+    CB_ROWS_W = 560,      /* the rows' width */
+    CB_CHECKS_BELOW = 66, /* the cheating checks' row, below k_cb_y */
+    CB_READY_ABOVE = 128, /* the ready start's row, above k_cb_y (under the panel's title) */
+    CB_CREWS_ABOVE = 109  /* the pit crews' row, under the ready start's, above the first field */
+};
+
+int mpcreate_box_at(int x, int y) {
+    return point_in_rect(x, y, k_cb_x, k_cb_y, CB_ROWS_W, 40) ||
+           point_in_rect(x, y, k_cb_x, k_cb_y + CB_CHECKS_BELOW, CB_ROWS_W, CB_ROW_H) ||
+           point_in_rect(x, y, k_cb_x, k_cb_y - CB_READY_ABOVE, CB_ROWS_W, CB_ROW_H) ||
+           point_in_rect(x, y, k_cb_x, k_cb_y - CB_CREWS_ABOVE, CB_ROWS_W, CB_ROW_H);
+}
 
 static void cb_box(int x, int y, int on, const char *text, int hot) {
     ui_rect(x, y + 3, 13, 13, hot ? MP_HOT : RGBA8(150, 150, 160, 255));
@@ -359,12 +376,12 @@ int mpcreate_page(void) {
    next of 30, 60, 90, 120, 180 and 300 s; a number written in the options' file kept until then). Its row above the
    page's three fields, under the panel's title: the rows under them reach the page's bottom bar. */
 static void mpcreate_ready_box(int click, int cx, int cy) {
-    enum { ROW_ABOVE = 126, ROW_H = 18, BOX_W = 300, COUNT_X = 310, COUNT_W = 250 };
+    enum { BOX_W = 300, COUNT_X = 310, COUNT_W = 250 };
     static const int k_counts[] = {30, 60, 90, 120, 180, 300};
     const int ncounts = (int)(sizeof(k_counts) / sizeof(k_counts[0]));
-    int on = port_on(PORT_MP_READY_START), secs = (int)port_value(PORT_MP_READY_COUNTDOWN), y = k_cb_y - ROW_ABOVE, k;
-    int box_hot = point_in_rect(cx, cy, k_cb_x, y, BOX_W, ROW_H);
-    int count_hot = on && point_in_rect(cx, cy, k_cb_x + COUNT_X, y, COUNT_W, ROW_H);
+    int on = port_on(PORT_MP_READY_START), secs = (int)port_value(PORT_MP_READY_COUNTDOWN), y = k_cb_y - CB_READY_ABOVE;
+    int box_hot = point_in_rect(cx, cy, k_cb_x, y, BOX_W, CB_ROW_H), k;
+    int count_hot = on && point_in_rect(cx, cy, k_cb_x + COUNT_X, y, COUNT_W, CB_ROW_H);
     char line[120];
     if (click && box_hot) {
         on = !on;
@@ -382,7 +399,21 @@ static void mpcreate_ready_box(int click, int cx, int cy) {
     cb_box(k_cb_x, y, on, port_tr("Start when every driver is ready"), box_hot);
     if (!on) return;
     snprintf(line, sizeof(line), port_tr("Countdown: %d s (click: change)"), secs);
-    ui_text_box("12fonttest", k_cb_x + COUNT_X, y, COUNT_W, ROW_H, 'l', count_hot ? MP_HOT : MP_TEXT, line);
+    ui_text_box("12fonttest", k_cb_x + COUNT_X, y, COUNT_W, CB_ROW_H, 'l', count_hot ? MP_HOT : MP_TEXT, line);
+}
+
+/* The pit crews shown on every machine of this server's sessions (~MP Force Pit Crews; docs/MULTIPLAYER.md, "The pit
+   crews online"): its row under the ready start's. */
+static void mpcreate_crews_box(int click, int cx, int cy) {
+    enum { BOX_W = 300 };
+    int on = port_on(PORT_MP_FORCE_PIT_CREWS), y = k_cb_y - CB_CREWS_ABOVE;
+    int hot = point_in_rect(cx, cy, k_cb_x, y, BOX_W, CB_ROW_H);
+    if (click && hot) {
+        on = !on;
+        settings_put("~MP Force Pit Crews", (float)on);
+        settings_save();
+    }
+    cb_box(k_cb_x, y, on, port_tr("Animated pit crews for every driver"), hot);
 }
 
 void mpcreate_boxes(int click, int cx, int cy) {
@@ -418,7 +449,7 @@ void mpcreate_boxes(int click, int cx, int cy) {
     {
         /* the cheating checks (~MP Cheat Checks) and the kick at their reports (~MP Cheat Kick: 3 when ticked here, a
            number written in the options' file kept) */
-        int chk = port_on(PORT_MP_CHEAT_CHECKS), kick = (int)port_value(PORT_MP_CHEAT_KICK), y = k_cb_y + 66;
+        int chk = port_on(PORT_MP_CHEAT_CHECKS), kick = (int)port_value(PORT_MP_CHEAT_KICK), y = k_cb_y + CB_CHECKS_BELOW;
         int h1 = cx >= k_cb_x && cx < k_cb_x + 300 && cy >= y && cy < y + 18;
         int h2 = chk && cx >= k_cb_x + 310 && cx < k_cb_x + 560 && cy >= y && cy < y + 18;
         if (click && h1) {
@@ -438,6 +469,7 @@ void mpcreate_boxes(int click, int cx, int cy) {
         }
     }
     mpcreate_ready_box(click, cx, cy);
+    mpcreate_crews_box(click, cx, cy);
 }
 
 /* The vote page's Request Replay (~Replay Request Button): the game's APP_Button_Multiplayer_Request_Replay (code 166),
@@ -603,13 +635,23 @@ void ready_start_band(int cx, int cy) {
     ui_text_box("12fonttest", tx, b.y, b.x + b.w - RB_PAD - tx, b.h, 'l', MP_HOT, b.line);
 }
 
-/* The list's line on the Internet list (the honest one of the author's decision: the public bootstrap nodes asked at a
-   first start only), under the list's status. */
+/* The server list's page: the list server asked while it shows, its line on the Internet list under the list's status;
+   at the line's right end, the AI of the server picked as it says it (docs/MULTIPLAYER.md, "The AI the server
+   chooses"). */
 void mplobby_line(void) {
     char line[200];
-    if (!nav_page() || strncmp(nav_page()->name, "MPLOBBY", 7) != 0 || !net_list_note(line, sizeof(line))) return;
+    int note, ai;
+    if (!nav_page() || strncmp(nav_page()->name, "MPLOBBY", 7) != 0) return;
+    net_list_watch();
+    note = net_list_note(line, sizeof(line));
+    /* (not over a download's band, dlbox_draw) */
+    ai = netdl_client_progress(0, 0, 0) ? -1 : net_list_ai(apps_mp_picked());
+    if (!note && ai < 0) return;
     ui_rect(0, 577, 800, 23, RGBA8(0, 0, 0, 170));
-    ui_text_box("12fonttest", 8, 577, 784, 23, 'l', RGBA8(200, 200, 200, 255), line);
+    if (note) ui_text_box("12fonttest", 8, 577, 784, 23, 'l', RGBA8(200, 200, 200, 255), line);
+    if (ai >= 0) {
+        ui_text_box("12fonttest", 8, 577, 784, 23, 'r', MP_HOT, port_tr(ai ? "AI: on the player's physics" : "AI: original"));
+    }
 }
 
 /* Test words "mpjoin=ADDR" / "mpjoin=lan" (with "mplan"): the join from the menus, as LOAD GAME on the list
@@ -650,6 +692,7 @@ int mpjoin_frame(int frame) {
     }
     g_mp_t0++;
     if (net_role() == NET_ROLE_NONE && net_join_state(0, 0) == NET_JOIN_IDLE) {
+        if (net_test_list()) net_list_watch(); /* (no page shows the list: this run is its reader) */
         if (strncmp(addr, "list", 4) == 0 && (addr[4] == 0 || addr[4] == ':')) {
             /* "mpjoin=list" (with "mplist"): the first server of this version the list shows, within 90 s; "mpjoin=list:NAME"
                the one of that name ('_' for a space) */

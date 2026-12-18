@@ -7,6 +7,7 @@
 
 #include "lauxlib.h"
 #include "lua.h"
+#include "luabox.h"
 #include "lualib.h"
 
 #include <stdint.h>
@@ -19,17 +20,11 @@
 
 typedef struct ThemeState {
     int active;
-    char name[THEME_NAME];       /* its folder's name */
-    char dir[512];               /* its folder */
+    /* its Lua state in the sandbox (luabox.h): its folder's name, its folder, the log, its limits, its store */
+    LuaBox box;
     char title[96];              /* theme.ini's Name */
     char car_pages[THEME_CARVIEW];  /* theme.ini's CarView lines: the pages that show the 3D car, ',' between */
-    lua_State *L;
     const ThemeHost *host;
-    void (*log)(const char *line);
-    /* The limits: memory (bytes), time per call (microseconds). */
-    size_t mem_used, mem_peak, mem_limit;
-    uint64_t call_start, call_limit;
-    int call_depth, timed_out;
     /* The screen. */
     int sw, sh;
     /* The frame: its number, its clock, what the game shows. */
@@ -58,12 +53,18 @@ void theme_fail(const char *why);
 void theme_logf(const char *fmt, ...);
 /* 1 when the run is a test (its autotest.txt read): sys.shot writes pictures then only. */
 int theme_test_on(void);
-/* A file of the theme's folder (a relative path without "..", no drive, no root): its full path, 0 when refused. */
-int theme_path(const char *rel, char *out, size_t cap);
 
 /* theme_api.c */
 void theme_api_open(lua_State *L);
 void theme_api_close(void);
+
+/* theme_gfx.c: the gfx table (docs/MODDING_THEMES.md, "gfx: drawing") registered in a state: a theme's whole, a HUD
+   widget's (widget 1) without gfx.view and gfx.loading_picture, with the HUD's fonts; the pictures, gradients and
+   fonts let go (theme_api_close). */
+void theme_gfx_open(lua_State *L, int widget);
+void theme_gfx_close(void);
+/* A colour argument ("#RRGGBB", "#RRGGBBAA" or gfx.rgba's number), def when it is nil. */
+unsigned theme_gfx_color(lua_State *L, int idx, unsigned def);
 /* Before a frame's calls: the model of the page made again when asked (its widgets read anew). */
 void theme_api_frame(void);
 /* The screen's numbers for on_resize and sys.screen(): pushes the table. */

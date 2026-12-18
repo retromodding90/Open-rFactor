@@ -341,6 +341,10 @@ int apps_mp_pick(int row) {
     return 1;
 }
 
+int apps_mp_picked(void) {
+    return g_mp_pick;
+}
+
 void apps_mp_used_skip(int on) {
     g_mp_used_skip = on;
 }

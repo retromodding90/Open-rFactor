@@ -9,6 +9,7 @@
 
 #include "common.h"
 #include "controls.h"
+#include "fsutil.h"
 #include "glview.h"
 #include "hud.h"
 #include "main_internal.h"
@@ -508,6 +509,240 @@ void walldrive_step(RaceInput *in) {
     }
 }
 
+/* Test word "roam" (port tool; PORTING "Regions while driving"): once the race is green, the player's car is put on
+   the first point of roam.txt (the port's folder: one point a line, "x z [km/h]", 80 km/h without) headed to the
+   second, then driven from point to point by a pursuit of the route 12 m and 0.7 s ahead, at the points' speed and what
+   the route's turns allow (4 m/s2 sideways, braking at 4), the game's automatic box shifting (Shift Mode 3 for the
+   run); every second a line: the time, the point aimed at, the speed, the place and the height of the car's origin
+   over the ground under it ("no ground": none under it). A car that went less than 3 m in 3 s backs up 4 s, its wheel
+   turned the other way, then goes on; a stopped engine is started again (neutral, the starter). At the route's end the
+   car brakes and a line says so. With "steps=1" each frame is one step, so the same commands every run. */
+int g_roam;
+static struct {
+    float (*p)[3]; /* x, z, m/s */
+    int n, cap, next, done, backs, starts;
+    float stuck_at[2]; /* where the car was when its 3 s began */
+    double next_log, last_shift, stuck_since, back_until, last_start;
+} g_rm;
+
+static int roam_read(void) {
+    char path[PATH_CAP], line[160];
+    uint8_t *text = 0;
+    size_t size = 0;
+    const char *cur;
+    port_dir_path(path, sizeof(path), "roam.txt");
+    if (!read_file(path, &text, &size)) return 0;
+    text = realloc(text, size + 1);
+    if (!text) return 0;
+    text[size] = 0;
+    for (cur = (const char *)text; *cur;) {
+        size_t len = strcspn(cur, "\r\n");
+        float x, z, kmh = 80.0f;
+        snprintf(line, sizeof(line), "%.*s", (int)(len < sizeof(line) ? len : sizeof(line) - 1), cur);
+        cur += len;
+        while (*cur == '\r' || *cur == '\n') cur++;
+        if (sscanf(line, "%f %f %f", &x, &z, &kmh) < 2 || !LIST_ROOM(g_rm.p, g_rm.cap, g_rm.n + 1)) continue;
+        g_rm.p[g_rm.n][0] = x;
+        g_rm.p[g_rm.n][1] = z;
+        g_rm.p[g_rm.n][2] = kmh / 3.6f;
+        g_rm.n++;
+    }
+    free(text);
+    return g_rm.n >= 2;
+}
+
+/* The car put standing on the route's first point, headed to the second, the ground under it made first. */
+static void roam_put(void) {
+    float at[1][3] = {{g_rm.p[0][0], 0.0f, g_rm.p[0][1]}}, pos[3], gy = 0, yaw;
+    char line[200];
+    track_drive_step((const float (*)[3])at, 1);
+    if (!track_height_draw(at[0][0], at[0][2], 1.0e4f, &gy, 0)) {
+        log_line("roam: no ground under the route's first point");
+        g_rm.done = 1;
+        return;
+    }
+    pos[0] = at[0][0], pos[1] = gy, pos[2] = at[0][2];
+    yaw = atan2f(-(g_rm.p[1][0] - pos[0]), -(g_rm.p[1][1] - pos[2]));
+    race_test_put(pos, yaw);
+    g_rm.next = 1;
+    g_rm.stuck_since = -1.0;
+    snprintf(line, sizeof(line), "roam: %d points, the car put at (%.1f %.2f %.1f) heading %.3f", g_rm.n, pos[0], pos[1],
+             pos[2], yaw);
+    log_line(line);
+}
+
+/* The point to steer at: look metres along the route from the car through its next point. */
+static void roam_aim(const float pos[3], float look, float aim[2]) {
+    float dist = 0, x = pos[0], z = pos[2];
+    int k;
+    aim[0] = g_rm.p[g_rm.n - 1][0], aim[1] = g_rm.p[g_rm.n - 1][1];
+    for (k = g_rm.next; k < g_rm.n; k++) {
+        float qx = g_rm.p[k][0], qz = g_rm.p[k][1], seg = sqrtf((qx - x) * (qx - x) + (qz - z) * (qz - z));
+        if (dist + seg >= look) {
+            float f = seg > 0.0f ? (look - dist) / seg : 0.0f;
+            aim[0] = x + f * (qx - x), aim[1] = z + f * (qz - z);
+            return;
+        }
+        dist += seg;
+        x = qx, z = qz;
+    }
+}
+
+/* The speed the route allows over the next 300 m: each point's own, and each turn through three points 8 m apart or
+   more (4 m/s2 sideways, braking at 4 to it). The turns are taken from three points behind the next one, so that the
+   turn the car is in counts too. */
+static float roam_speed(void) {
+    float px[64], pz[64], pd[64], dist = 0, target = g_rm.p[g_rm.next][2];
+    int k = g_rm.next > 3 ? g_rm.next - 3 : 0, m = 0;
+    px[0] = g_rm.p[k][0], pz[0] = g_rm.p[k][1], pd[0] = 0;
+    for (k++; k < g_rm.n && dist < 300.0f; k++) {
+        float qx = g_rm.p[k][0], qz = g_rm.p[k][1];
+        if (k > g_rm.next) {
+            float sx = qx - g_rm.p[k - 1][0], sz = qz - g_rm.p[k - 1][1];
+            dist += sqrtf(sx * sx + sz * sz);
+        }
+        if (k >= g_rm.next && g_rm.p[k][2] < target) target = g_rm.p[k][2];
+        if (m < 63 && (qx - px[m]) * (qx - px[m]) + (qz - pz[m]) * (qz - pz[m]) >= 64.0f) {
+            m++;
+            px[m] = qx, pz[m] = qz, pd[m] = dist;
+        }
+    }
+    for (k = 1; k + 1 <= m; k++) {
+        float ux = px[k] - px[k - 1], uz = pz[k] - pz[k - 1], wx = px[k + 1] - px[k], wz = pz[k + 1] - pz[k];
+        float sx = ux + wx, sz = uz + wz;
+        float lu = sqrtf(ux * ux + uz * uz), lw = sqrtf(wx * wx + wz * wz), ls = sqrtf(sx * sx + sz * sz);
+        float kap, vc;
+        if (lu < 1.0f || lw < 1.0f || ls < 1.0f) continue;
+        kap = 2.0f * fabsf(ux * wz - uz * wx) / (lu * lw * ls);
+        if (kap < 1.0e-4f) continue;
+        vc = sqrtf(4.0f / kap);
+        vc = sqrtf(vc * vc + 2.0f * 4.0f * pd[k]);
+        if (vc < target) target = vc;
+    }
+    return target;
+}
+
+/* The game's automatic box shifts (Shift Mode 3); first gear is taken from neutral or reverse, at most every 0.3 s. */
+static void roam_first_gear(RaceInput *in) {
+    double now = race_clock();
+    if (now - g_rm.last_shift <= 0.3 && now >= g_rm.last_shift) return;
+    if (phys_gear() < 1) {
+        in->select_gear = 1;
+        g_rm.last_shift = now;
+    }
+}
+
+/* A car that went less than 3 m in 3 s (against a wall, a rail, a tree) backs up 4 s in reverse, its wheel turned the
+   other way; 1 while it does. */
+static int roam_backing(RaceInput *in, const float pos[3]) {
+    double now = race_clock();
+    float dx = pos[0] - g_rm.stuck_at[0], dz = pos[2] - g_rm.stuck_at[1];
+    if (now < g_rm.back_until) {
+        if (phys_gear() != -1) in->select_gear = -1;
+        in->throttle = 0.7f;
+        in->steer = -in->steer;
+        return 1;
+    }
+    if (g_rm.stuck_since < 0.0 || now < g_rm.stuck_since || dx * dx + dz * dz > 9.0f) {
+        g_rm.stuck_since = now;
+        g_rm.stuck_at[0] = pos[0], g_rm.stuck_at[1] = pos[2];
+        return 0;
+    }
+    if (now - g_rm.stuck_since < 3.0) return 0;
+    {
+        char line[160];
+        snprintf(line, sizeof(line), "roam: t %.1f held still at (%.1f %.2f %.1f), backing up (%d)", now, pos[0], pos[1],
+                 pos[2], ++g_rm.backs);
+        log_line(line);
+    }
+    g_rm.back_until = now + 4.0;
+    g_rm.stuck_since = -1.0;
+    g_rm.last_shift = now + 4.0;
+    return 1;
+}
+
+/* A stopped engine (a stall after a hit: a profile that binds the Starter key keeps it from restarting by itself):
+   neutral, and the starter every 2 s; 1 while it is stopped. */
+static int roam_engine(RaceInput *in) {
+    double now = race_clock();
+    char line[120];
+    if (phys_rpm() >= 300.0f) return 0;
+    if (phys_gear() != 0) in->select_gear = 0;
+    if (now - g_rm.last_start <= 2.0 && now >= g_rm.last_start) return 1;
+    in->starter = 1;
+    g_rm.last_start = now;
+    snprintf(line, sizeof(line), "roam: t %.1f the engine stopped, the starter (%d)", now, ++g_rm.starts);
+    log_line(line);
+    return 1;
+}
+
+static void roam_log(const float pos[3], float v, float target) {
+    char line[220];
+    float gy = 0;
+    if (race_clock() < g_rm.next_log && race_clock() > g_rm.next_log - 2.0) return;
+    g_rm.next_log = race_clock() + 1.0;
+    size_t n;
+    snprintf(line, sizeof(line), "roam: t %.1f point %d/%d %.1f km/h (target %.1f) gear %d %.0f rpm at (%.1f %.2f %.1f)",
+             race_clock(), g_rm.next, g_rm.n, v * 3.6f, target * 3.6f, phys_gear(), phys_rpm(), pos[0], pos[1], pos[2]);
+    n = strlen(line);
+    if (track_height_draw(pos[0], pos[2], pos[1] + 2.0f, &gy, 0)) {
+        snprintf(line + n, sizeof(line) - n, " %.2f m over the ground", pos[1] - gy);
+    } else {
+        snprintf(line + n, sizeof(line) - n, " no ground");
+    }
+    log_line(line);
+}
+
+void roam_step(RaceInput *in) {
+    float pos[3], rot[9], vel[3], aim[2], target, v, d[3], lx, lz, look;
+    if (!g_roam || !race_driving() || !race_green()) return;
+    if (!g_rm.n && !g_rm.done && !roam_read()) {
+        log_line("roam: roam.txt has fewer than two points");
+        g_rm.done = 1;
+    }
+    if (g_rm.done) return;
+    in->forced = 1;
+    in->steer = in->throttle = in->brake = in->handbrake = 0;
+    if (!g_rm.next) {
+        roam_put();
+        in->brake = 1.0f;
+        return;
+    }
+    phys_body(pos, rot, vel);
+    v = sqrtf(vel[0] * vel[0] + vel[1] * vel[1] + vel[2] * vel[2]);
+    /* The next point is passed once the car is within 15 m of it or past its perpendicular. */
+    while (g_rm.next < g_rm.n) {
+        float qx = g_rm.p[g_rm.next][0] - pos[0], qz = g_rm.p[g_rm.next][1] - pos[2];
+        float sx = g_rm.p[g_rm.next][0] - g_rm.p[g_rm.next - 1][0];
+        float sz = g_rm.p[g_rm.next][1] - g_rm.p[g_rm.next - 1][1];
+        if (qx * qx + qz * qz > 225.0f && qx * sx + qz * sz > 0.0f) break;
+        g_rm.next++;
+    }
+    if (g_rm.next >= g_rm.n) {
+        log_line("roam: the end of the route");
+        roam_log(pos, v, 0.0f);
+        in->brake = 1.0f;
+        g_rm.done = 1;
+        return;
+    }
+    roam_aim(pos, 12.0f + 0.7f * v, aim);
+    target = roam_speed();
+    d[0] = aim[0] - pos[0], d[1] = 0.0f, d[2] = aim[1] - pos[2];
+    lx = rot[0] * d[0] + rot[2] * d[2];
+    lz = rot[6] * d[0] + rot[8] * d[2];
+    look = sqrtf(lx * lx + lz * lz);
+    if (look < 1.0f) look = 1.0f;
+    in->steer = fmaxf(-1.0f, fminf(1.0f, -20.0f * lx / (look * look)));
+    if (roam_engine(in) || roam_backing(in, pos)) {
+        roam_log(pos, v, target);
+        return;
+    }
+    if (v < target) in->throttle = fmaxf(0.0f, fminf(1.0f, 0.3f + 0.4f * (target - v)));
+    else if (v > target + 0.5f) in->brake = fmaxf(0.0f, fminf(1.0f, 0.5f * (v - target)));
+    roam_first_gear(in);
+    roam_log(pos, v, target);
+}
+
 /* Test word "geardrive" (port tool; manual "More than seven forward gears (an extension of the engine)"): once the race
    is green, the player's car goes straight ahead at full throttle from first gear (the auto clutch and the throttle
    control aid at 3, as limitdrive) and shifts up as a player at the paddle does (the sequential request, as Shift Up)
@@ -623,22 +858,29 @@ int g_pitdrive_stopgo;
    it, in any session (the script of the pitdrive word, the test pilot "mppilot" stopped meanwhile). */
 float g_mppitswap_t = -1.0f;
 int g_mppitswap_on;
-/* Test word "fuelat=T,L" (port tool): at the session's clock T, the player driving, the tank set to L litres (a stop for
-   fuel soon after, the AI driving the car too: the minimum stop's tests, crew.h); once a session (a restarted race
-   sets it again: its clock goes back). */
-float g_fuelat_t = -1.0f, g_fuelat_l, g_fuelat_seen;
-static int g_fuelat_done;
+/* Test word "fuelat=T,L[,T2]" (port tool): at the session's clock T, the player driving, the tank set to L litres (a
+   stop for fuel soon after, the AI driving the car too: the minimum stop's tests, crew.h), and again at T2 when it is
+   given (a second stop: its crew called again); each once a session (a restarted race sets them again: its clock goes
+   back). */
+float g_fuelat_t = -1.0f, g_fuelat_l, g_fuelat_t2 = -1.0f, g_fuelat_seen;
+static unsigned g_fuelat_done; /* bit 0 the tank set at T, bit 1 at T2 */
 
 void fuelat_step(void) {
     char line[96];
+    int k;
     if (g_fuelat_t < 0) return;
     if (race_clock() < g_fuelat_seen) g_fuelat_done = 0;
     g_fuelat_seen = race_clock();
-    if (g_fuelat_done || !race_driving() || race_clock() < g_fuelat_t) return;
-    phys_set_fuel(g_fuelat_l);
-    snprintf(line, sizeof(line), "fuelat: t %.2f the tank set to %.1f L", race_clock(), g_fuelat_l);
-    log_line(line);
-    g_fuelat_done = 1;
+    if (!race_driving()) return;
+    for (k = 0; k < 2; k++) {
+        float at = k ? g_fuelat_t2 : g_fuelat_t;
+        if (at < 0 || ((g_fuelat_done >> k) & 1u) || race_clock() < at) continue;
+        phys_set_fuel(g_fuelat_l);
+        snprintf(line, sizeof(line), "fuelat: t %.2f the tank set to %.1f L%s", race_clock(), g_fuelat_l,
+                 k ? " again" : "");
+        log_line(line);
+        g_fuelat_done |= 1u << k;
+    }
 }
 
 void pitdrive_step(RaceInput *in) {

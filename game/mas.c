@@ -14,14 +14,23 @@
 #include <strings.h>
 #include <zlib.h>
 
-/* Port measure: time reading archives (opens included) and inflating members, archives opened. */
+/* Port measure: time reading archives (opens included) and inflating members, archives opened. Added to by any thread
+   (the regions loaded while driving read their files on a thread of their own, track_drive.c). */
 static uint64_t g_io_us, g_zlib_us;
 static unsigned g_opens;
 
+static void count_us(uint64_t *counter, uint64_t since) {
+    __atomic_fetch_add(counter, thread_now_us() - since, __ATOMIC_RELAXED);
+}
+
+static void count_open(void) {
+    __atomic_fetch_add(&g_opens, 1u, __ATOMIC_RELAXED);
+}
+
 void mas_stats(uint64_t *io_us, uint64_t *zlib_us, unsigned *opens) {
-    *io_us = g_io_us;
-    *zlib_us = g_zlib_us;
-    *opens = g_opens;
+    *io_us = __atomic_load_n(&g_io_us, __ATOMIC_RELAXED);
+    *zlib_us = __atomic_load_n(&g_zlib_us, __ATOMIC_RELAXED);
+    *opens = __atomic_load_n(&g_opens, __ATOMIC_RELAXED);
 }
 
 static unsigned bucket_for(const char *name) {
@@ -222,7 +231,7 @@ int mas_index_open(MasIndex *index, const char *path) {
     int fd;
     memset(index, 0, sizeof(*index));
     fd = plat_open(path, PLAT_O_READ);
-    g_opens++;
+    count_open();
     if (fd < 0) {
         return 0;
     }
@@ -336,14 +345,14 @@ static int index_read(MasIndex *index, uint32_t offset, uint8_t *buf, uint32_t s
     for (attempt = 0; attempt < 2 && !ok; attempt++) {
         if (!index->fd1) {
             int fd = plat_open(index->path, PLAT_O_READ);
-            g_opens++;
+            count_open();
             if (fd < 0) break;
             index->fd1 = fd + 1;
         }
         ok = plat_pread(index->fd1 - 1, buf, size, offset) == (int)size;
         if (!ok) mas_index_close(index);
     }
-    g_io_us += thread_now_us() - t0;
+    count_us(&g_io_us, t0);
     return ok;
 }
 
@@ -366,7 +375,8 @@ static size_t member_max(void) {
 }
 #define MAS_MEMBER_MAX member_max()
 
-static uint8_t *inflate_from_archive(MasIndex *index, const MasEntry *e, size_t *out_size) {
+/* plain: the blocks from malloc alone (a reader on another thread than the load's: nothing of mem_try's relief). */
+static uint8_t *inflate_from_archive(MasIndex *index, const MasEntry *e, size_t *out_size, int plain) {
     /* A member may be as large as its directory says, up to MAS_MEMBER_MAX (the game has no limit; RallyWorld's safety
        car body, SAMUR.GMT, is 25 MiB: with the 24 MiB limit of before it was refused after a buffer grown to that
        limit, and the car had no body). The buffer grown by doubling, when the directory's size is wrong, stops there
@@ -386,8 +396,8 @@ static uint8_t *inflate_from_archive(MasIndex *index, const MasEntry *e, size_t 
         cap = (size_t)e->size + 64;
     }
     slice = malloc(slice_cap);
-    if (!slice) slice = mem_try(slice_cap, "a file of an archive (not loaded)");
-    out = slice ? mem_try(cap, "a file of an archive (not loaded)") : 0;
+    if (!slice && !plain) slice = mem_try(slice_cap, "a file of an archive (not loaded)");
+    out = !slice ? 0 : plain ? malloc(cap) : mem_try(cap, "a file of an archive (not loaded)");
     if (!out) {
         free(slice);
         return 0;
@@ -433,7 +443,7 @@ static uint8_t *inflate_from_archive(MasIndex *index, const MasEntry *e, size_t 
         }
         t0 = thread_now_us();
         rc = inflate(&stream, Z_NO_FLUSH);
-        g_zlib_us += thread_now_us() - t0;
+        count_us(&g_zlib_us, t0);
         if (rc == Z_STREAM_END) break;
         if (rc == Z_BUF_ERROR) {
             /* No progress: more input or more room is needed; with neither left the member is cut short. */
@@ -459,7 +469,17 @@ static uint8_t *inflate_from_archive(MasIndex *index, const MasEntry *e, size_t 
     return out;
 }
 
+static int index_extract(const MasIndex *index, const char *name, uint8_t **out, size_t *out_size, int plain);
+
 int mas_index_extract(const MasIndex *index, const char *name, uint8_t **out, size_t *out_size) {
+    return index_extract(index, name, out, out_size, 0);
+}
+
+int mas_index_extract_plain(const MasIndex *index, const char *name, uint8_t **out, size_t *out_size) {
+    return index_extract(index, name, out, out_size, 1);
+}
+
+static int index_extract(const MasIndex *index, const char *name, uint8_t **out, size_t *out_size, int plain) {
     const MasEntry *e = index_entry(index, name);
     uint8_t *packed;
     uint8_t *bytes;
@@ -468,14 +488,15 @@ int mas_index_extract(const MasIndex *index, const char *name, uint8_t **out, si
     }
     if (!e->raw) {
         /* The descriptor is the index's own state, not its contents: the const of the lookup does not cover it. */
-        bytes = inflate_from_archive((MasIndex *)index, e, out_size);
+        bytes = inflate_from_archive((MasIndex *)index, e, out_size, plain);
         if (!bytes) {
             return 0;
         }
         *out = bytes;
         return 1;
     }
-    packed = mem_try(e->size ? e->size + 1 : 1, "a file of an archive (not loaded)");
+    if (plain) packed = malloc(e->size ? e->size + 1 : 1);
+    else packed = mem_try(e->size ? e->size + 1 : 1, "a file of an archive (not loaded)");
     if (!packed) {
         return 0;
     }
@@ -761,6 +782,22 @@ static int dir_file(MasDir *d, const char *name, char *path, size_t cap) {
     return 0;
 }
 
+void mas_dir_open(MasDir *d, const char *path) {
+    memset(d, 0, sizeof(*d));
+    str_copy(d->path, sizeof(d->path), path);
+    d->count = d->path[0] ? dir_list(d->path, &d->names) : 0;
+    if (d->count < 0) d->count = 0;
+}
+
+int mas_dir_find(MasDir *d, const char *name, char *path, size_t cap) {
+    return name && name[0] && dir_file(d, name, path, cap);
+}
+
+void mas_dir_free(MasDir *d) {
+    free(d->names);
+    memset(d, 0, sizeof(*d));
+}
+
 int mas_search_file(MasSearch *s, const char *name, char *path, size_t cap) {
     int i;
     if (!name || !name[0]) {
@@ -876,7 +913,7 @@ static int inflate_into(MasIndex *index, const MasEntry *e, uint8_t *out, size_t
         }
         t0 = thread_now_us();
         rc = inflate(&stream, Z_NO_FLUSH);
-        g_zlib_us += thread_now_us() - t0;
+        count_us(&g_zlib_us, t0);
         if (rc != Z_OK) break;
         if (stream.avail_out == 0 || (stream.avail_in == 0 && fed >= e->size)) {
             rc = Z_BUF_ERROR;

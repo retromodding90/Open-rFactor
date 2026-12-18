@@ -79,6 +79,10 @@ typedef struct CarToolModule {
     int (*typing)(void);
 } CarToolModule;
 
+/* The car's files changed (a module wrote them): the car loaded again from the next frame, then the module open opened
+   on it as at its first opening. */
+void cartool_reopen(void);
+
 /* The studio's camera and view, the shell's, the module's to move (cartool.c, "the camera"). */
 enum { CARTOOL_VIEW_FREE, CARTOOL_VIEW_FRONT, CARTOOL_VIEW_SIDE, CARTOOL_VIEW_TOP, CARTOOL_VIEW_REAR, CARTOOL_VIEW_COCKPIT, CARTOOL_VIEWS };
 typedef struct CarToolView {

@@ -212,22 +212,10 @@ static void up_digest_named(const char *name, const char *kind, int w, int h, in
 static int g_enc_set;
 
 static void auto_dxt_pool(void) {
-    int n;
-    Jobs *j = 0;
+    Jobs *j;
     if (g_enc_set) return;
     g_enc_set = 1;
-    n = (int)port_value(PORT_TEXTURE_ENCODE_WORKERS);
-    if (n < 0) {
-        n = thread_core_count() - 1;
-        if (n > 15) n = 15;
-    }
-    if (n > 0) {
-        j = jobs_create("rfv_texenc", n, THREAD_CORE_ANY, 256 * 1024);
-        if (j && jobs_workers(j) == 0) {
-            jobs_free(j);
-            j = 0;
-        }
-    }
+    j = jobs_create_for_load("rfv_texenc", (int)port_value(PORT_TEXTURE_ENCODE_WORKERS));
     image_dxt_jobs(j);
     {
         char line[160];
@@ -381,12 +369,16 @@ static unsigned long g_room_buf_kib;
    they are loaded, from the sizes of their files (glview_budget_level): when the game's own detail level does not
    fit, the whole category is taken one or more levels smaller, the way Texture Detail / Player Detail / Opponent
    Detail do. */
-#define ACCT_CAP 16384u
+/* The count of each texture, buffer and block by its id: an open-addressing table that grows with the objects (a
+   fixed size left out of the counts the objects past it, a large scene's lots), at most half full; a freed entry is
+   marked, the marks dropped when the table is made again. */
+#define ACCT_FIRST 1024u /* the table's first size, a power of two */
 typedef struct Acct {
     uint32_t id, bytes;
     uint8_t kind, cat; /* kind: 0 empty, 1 texture, 2 buffer, 3 a block, 255 freed */
 } Acct;
-static Acct g_acct[ACCT_CAP];
+static Acct *g_acct;
+static uint32_t g_acct_cap, g_acct_live, g_acct_marks; /* its slots; the entries counted; the freed marks */
 static uint64_t g_cat_bytes[GLM_COUNT];
 static unsigned g_cat_objs[GLM_COUNT], g_cat_nobuf[GLM_COUNT];
 static uint64_t g_cat_nobuf_bytes[GLM_COUNT];
@@ -441,9 +433,9 @@ int glview_mem_category(int cat) {
 }
 
 static Acct *acct_find(int kind, uint32_t id, int make) {
-    uint32_t h = (id * 2654435761u ^ (uint32_t)kind * 97u) & (ACCT_CAP - 1u), n;
+    uint32_t h = (id * 2654435761u ^ (uint32_t)kind * 97u) & (g_acct_cap - 1u), n;
     Acct *spare = 0;
-    for (n = 0; n < ACCT_CAP; n++, h = (h + 1u) & (ACCT_CAP - 1u)) {
+    for (n = 0; n < g_acct_cap; n++, h = (h + 1u) & (g_acct_cap - 1u)) {
         Acct *a = &g_acct[h];
         if (a->kind == 0) return make ? (spare ? spare : a) : 0;
         if (a->kind == 255) {
@@ -455,6 +447,24 @@ static Acct *acct_find(int kind, uint32_t id, int make) {
     return make ? spare : 0;
 }
 
+/* The table made again at four slots an entry at least, its freed marks dropped: 0 without the memory (the old one
+   kept, full or not). */
+static int acct_remake(void) {
+    uint32_t cap = ACCT_FIRST, old_cap = g_acct_cap, k;
+    Acct *old = g_acct, *made;
+    while (cap < (g_acct_live + 1u) * 4u) cap *= 2u;
+    made = calloc(cap, sizeof(Acct));
+    if (!made) return 0;
+    g_acct = made;
+    g_acct_cap = cap;
+    g_acct_marks = 0;
+    for (k = 0; k < old_cap; k++) {
+        if (old[k].kind != 0 && old[k].kind != 255) *acct_find(old[k].kind, old[k].id, 1) = old[k];
+    }
+    free(old);
+    return 1;
+}
+
 static void acct_del(int kind, uint32_t id) {
     Acct *a = id ? acct_find(kind, id, 0) : 0;
     if (!a) return;
@@ -463,6 +473,8 @@ static void acct_del(int kind, uint32_t id) {
     g_acct_total -= a->bytes;
     sim_late_add(a->bytes);
     a->kind = 255;
+    g_acct_live--;
+    g_acct_marks++;
 }
 
 static void acct_add(int kind, uint32_t id, size_t bytes) {
@@ -470,8 +482,11 @@ static void acct_add(int kind, uint32_t id, size_t bytes) {
     int cat = g_mem_cat;
     if (!id) return;
     acct_del(kind, id);
+    if ((g_acct_live + g_acct_marks + 1u) * 2u > g_acct_cap) (void)acct_remake();
     a = acct_find(kind, id, 1);
     if (!a) return;
+    if (a->kind == 255) g_acct_marks--;
+    g_acct_live++;
     a->kind = (uint8_t)kind;
     a->id = id;
     a->bytes = (uint32_t)bytes;

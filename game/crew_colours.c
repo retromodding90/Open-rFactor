@@ -58,9 +58,10 @@ typedef struct TeamMap {
 
 static TeamMap *g_tmaps;
 int g_ntmaps, g_tmaps_cap;
-/* per slot (0 the player's car, CREW_SLOT_AI(i)): its colours (ok 1) and the set they were made for */
+/* per slot (0 the player's car, CREW_SLOT_AI(i)): its colours (ok 1) and the sets they were made for (its car's, and
+   the mate's that completes a set of Mods/PitCrew: crew_mods.c; -1 none) */
 typedef struct TeamSlot {
-    int ok, set;
+    int ok, set, mate;
     uint8_t col[3][3];
 } TeamSlot;
 static TeamSlot *g_tslot;
@@ -660,7 +661,7 @@ void crew_team_livery(int slot, int kind, const char *file, const uint8_t *data,
     TeamSlot *ts;
     uint8_t col[3][3];
     float share[3] = {0, 0, 0};
-    int set, t, made = 0;
+    int set, mate, t, made = 0;
     if (!crew_active() || slot < 0 || port_value(PORT_PIT_CREW_TEAM_COLOURS) <= 0) return;
     if (slot >= g_ntslot) {
         int n = slot + 1 > 2 * g_ntslot ? slot + 1 : 2 * g_ntslot;
@@ -670,14 +671,18 @@ void crew_team_livery(int slot, int kind, const char *file, const uint8_t *data,
     }
     ts = &g_tslot[slot];
     set = set_for(kind);
+    mate = crew_mods_mate(set);
     ts->ok = 0;
-    if (!data || !size || !g_crew_sets[set].team_n || !crew_colours(file ? file : "", data, size, col, share)) {
+    if (!data || !size || !(g_crew_sets[set].team_n || (mate >= 0 && g_crew_sets[mate].team_n)) ||
+        !crew_colours(file ? file : "", data, size, col, share)) {
         crew_say("pitcrew: team colours: crew %d: %s: no colours (the set's own maps)", slot, file && file[0] ? file : "no livery map");
         return;
     }
     for (t = 0; t < g_crew_sets[set].team_n; t++) made += team_map(set, t, col) != 0;
+    for (t = 0; mate >= 0 && t < g_crew_sets[mate].team_n; t++) made += team_map(mate, t, col) != 0;
     ts->ok = made > 0;
     ts->set = set;
+    ts->mate = mate;
     memcpy(ts->col, col, sizeof(col));
     g_team_cars++;
     g_team_us += prof_now() - t0;
@@ -689,7 +694,8 @@ void crew_team_livery(int slot, int kind, const char *file, const uint8_t *data,
 /* The coloured map an instance's material wears: its car's colours made for its set, 0 none. */
 unsigned team_tex(int slot, int set, int mat) {
     int t;
-    if (slot < 0 || slot >= g_ntslot || !g_tslot[slot].ok || g_tslot[slot].set != set) return 0;
+    if (slot < 0 || slot >= g_ntslot || !g_tslot[slot].ok) return 0;
+    if (g_tslot[slot].set != set && g_tslot[slot].mate != set) return 0;
     for (t = 0; t < g_crew_sets[set].team_n; t++) {
         if (g_crew_sets[set].team[t].mat == mat) return team_map(set, t, g_tslot[slot].col);
     }

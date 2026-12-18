@@ -328,6 +328,8 @@ extern int g_hubwatch;
 void hubwatch_step(void);
 void hublog_step(void);
 void walldrive_step(RaceInput *in);
+extern int g_roam;
+void roam_step(RaceInput *in);
 extern int g_geardrive;
 extern float g_mppilot;
 extern int g_mppilot_slot;
@@ -339,7 +341,7 @@ extern float g_pitdrive_back, g_pitdrive_side, g_pitdrive_goal;
 extern int g_pitdrive_stopgo;
 extern float g_mppitswap_t;
 extern int g_mppitswap_on;
-extern float g_fuelat_t, g_fuelat_l, g_fuelat_seen;
+extern float g_fuelat_t, g_fuelat_l, g_fuelat_t2, g_fuelat_seen;
 void fuelat_step(void);
 void pitdrive_step(RaceInput *in);
 extern float g_lf_back, g_lf_gap, g_lf_entry;
@@ -435,8 +437,9 @@ void dlbox_answer(int yes);
 void dlbox_draw(int cx, int cy);
 void dlbox_input(unsigned pressed, int click, int cx, int cy);
 void dlbox_probe(unsigned *pressed, unsigned *ptr_buttons, int *cx, int *cy, UiKeys *keys);
-extern const int k_cb_x, k_cb_y;
 int mpcreate_page(void);
+/* Whether a point is on a row of the creation page's boxes: a click there is theirs, never the page's. */
+int mpcreate_box_at(int x, int y);
 void mpcreate_boxes(int click, int cx, int cy);
 void vote_replay_button(int click, int cx, int cy);
 /* The start's band (~MP Ready Start): drawn over the monitor's pages where no game widget is; its READY button's press

@@ -150,7 +150,7 @@ static int car_way(const Inst *in, const Inst *o, CarWay *cw) {
     v3_sub(half, v->box_hi, v->box_lo);
     cw->hx = 0.5f * half[0] + (cw->fast ? YIELD_FAST_M : 0.0f);
     cw->hz = 0.5f * half[2] + (cw->fast ? YIELD_FAST_M : 0.0f);
-    cw->why = o != in ? 2 : v->started ? 1 : 0;
+    cw->why = inst_car(o) != inst_car(in) ? 2 : v->started ? 1 : 0;
     for (k = 0; k <= YIELD_STEPS; k++) {
         float tau = YIELD_AHEAD_S * (float)k / (float)YIELD_STEPS, s, h, ca, sa, dx, dz, p[2], e[2], go;
         tau = minf(tau, reach / speed);
@@ -477,7 +477,11 @@ void feet_yields(Inst *in) {
     float lim[3], ends[2], dt = clampf(in->v.now - in->yield_t, 0.0f, 0.1f), lane_x;
     int i, n = 0, has_lim = crew_box_limits(in, lim, ends);
     lane_x = yield_lane_x(in, lim, has_lim);
-    for (i = 0; i < g_ninst && n < YIELD_CARS; i++) n += car_way(in, &g_inst[i], &ways[n]);
+    /* (each car once: its own instance's motion; a mate's car is its owner's) */
+    for (i = 0; i < g_ninst && n < YIELD_CARS; i++) {
+        const Inst *o = inst_at(i, 0);
+        if (o) n += car_way(in, o, &ways[n]);
+    }
     in->yield_t = in->v.now;
     /* (the men's places now, their steps out of the cars' ways in: each steps where the others are not, in
        yield_order) */

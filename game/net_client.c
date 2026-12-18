@@ -12,10 +12,11 @@
 #include "net_internal.h"
 #include "netauth.h"
 #include "netdl.h"
-#include "netfind.h"
+#include "netmet.h"
 #include "netreplay.h"
 #include "plat.h"
 #include "port.h"
+#include "porttext.h"
 #include "race.h"
 #include "results.h"
 #include "settings.h"
@@ -176,8 +177,7 @@ void client_vehicle(const NetVehicle *v) {
     sl->gknown = 1;
     if (v->role & NET_VR_SPECTATOR) return;
     e = apps_net_entry_add(v->veh, v->name, v->upgrade);
-    ai = e >= 0 && race_active() ? race_add_ai() : -1;
-    if (ai >= 0) ai_set_remote(ai, 1);
+    ai = e >= 0 && race_active() ? race_add_remote() : -1;
     if (ai >= 0 && (v->laps > 0 || v->time_ms > 0)) {
         /* The record's laps and best lap (the vehicle message's laps and time): a car loaded during the session has the
            server's count, not 0. */
@@ -256,17 +256,20 @@ void client_session(const uint8_t *p, int n) {
     g_srv.token = s.token;
     g_join_state = NET_JOIN_ACCEPTED;
     {
-        /* protocol 12: the host remembered (netfind.h) at its query addresses (the list's, and the other family's) */
+        /* protocol 12: the host remembered (netmet.h) at its query addresses (the list's, and the other family's) */
         PlatAddr qa[2];
-        int qn = 0;
-        if (g_join_q.port) qa[qn++] = g_join_q;
-        if (g_join_alt_q.port && qn < 2 && !addr_eq(&g_join_alt_q, &g_join_q)) qa[qn++] = g_join_alt_q;
-        netfind_met(s.si.key, s.si.name, 1, qa, qn);
+        int qn = rdv_join_queries(qa);
+        netmet_met(s.si.key, s.si.name, 1, qa, qn);
+        rdv_joined(&s);
     }
     g_params.fade = s.si.fade_ms / 1000.0f;
     apps_net_field(1);
     cap_aids();
     race_net_mode(2);
+    /* protocol 26: the session's AI is the server's (docs/MULTIPLAYER.md, "The AI the server chooses"), said in the
+       chat box */
+    race_net_ai_set(s.si.ai_physics);
+    show(port_tr(s.si.ai_physics ? "AI: on the player's physics" : "AI: original"));
     race_net_rules((s.si.bits & NET_SI_MUST_STOP) != 0, s.si.forced_view);
     results_network(s.si.name, "");
     {
@@ -289,6 +292,10 @@ void client_session(const uint8_t *p, int n) {
     net_say("net: accepted by \"%s\" (%s): node %d, series %s, track %s, session %d, %d/%d players, its rate %u Hz (this machine's %.0f: "
         "its car at %.0f Hz at most), fade %u ms", s.si.name, s.si.build, s.node, s.si.rfm, s.si.track, s.si.session, s.si.players,
         s.si.max_players, s.si.hz, (double)own_hz(), (double)hz_with(s.si.hz), s.si.fade_ms);
+    net_say("net: the session's AI: %s (the server's ~AI Player Physics)",
+            s.si.ai_physics ? "on the player's physics" : "the original game's");
+    /* protocol 27: the session's pit crews as its server shows them, and its crew packs (this machine's are the same) */
+    crews_session(&s.si);
     net_say("net: joined %.0f ms after JOIN, the server reached %s", (thread_now_s() - g_join_click_t) * 1000.0, way_text(g_join_way, s.si.way));
 }
 

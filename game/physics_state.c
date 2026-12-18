@@ -156,7 +156,7 @@ void phys_halt(void) {
     memset(g_car.vel, 0, sizeof(g_car.vel));
     memset(g_car.avel, 0, sizeof(g_car.avel));
     for (i = 0; i < 4; i++) g_car.w[i].omega = 0;
-    if (mb_player(&g_car)) mb_halt(&g_car);
+    if (mb_on(&g_car)) mb_halt(&g_car);
 }
 
 void phys_pose(float pos[3], float rot[9]) {
@@ -241,7 +241,7 @@ void phys_body(float pos[3], float rot[9], float vel[3]) {
 
 void phys_wheels(float steer[4], float roll[4], float offset[4][3]) {
     int i;
-    if (mb_player(&g_car)) {
+    if (mb_on(&g_car)) {
         pl_take(&g_car);
         mb_wheels(&g_car, steer, offset);
         for (i = 0; i < 4; i++) roll[i] = g_car.w[i].roll;
@@ -265,6 +265,18 @@ void phys_wheels(float steer[4], float roll[4], float offset[4][3]) {
             offset[i][2] += g_car.pl_shift[2];
         }
     }
+}
+
+void phys_steer_angles(float steer[4]) {
+    float offset[4][3];
+    int i;
+    if (mb_player(&g_car)) {
+        /* The model's wheels as they stand: phys_wheels takes the floats into the car first (pl_take), which a reader
+           between two steps must not do. */
+        mb_wheels(&g_car, steer, offset);
+        return;
+    }
+    for (i = 0; i < 4; i++) steer[i] = g_car.w[i].front ? g_car.steer : 0;
 }
 
 float phys_speed(void) {
@@ -316,11 +328,13 @@ void phys_ai_grip(float *lat, float *lon) {
 
 int phys_ai_slick_tables(float *w, float g[4][4], int s[4]) {
     const Car *c = &g_car;
-    int i, any = 0;
+    /* ~AI Player Physics: the player's tyre (no AIGripMult), at the wetness its tables were built with (pl_phi: the
+       car's last update; a template's 0) */
+    int i, any = 0, pl = phys_ai_plans_player();
     *w = 0;
     for (i = 0; i < 4; i++) {
         const Tyre *t = &c->tyre[i];
-        float m = t->ai_grip > 0 ? t->ai_grip : 1.0f;
+        float m = !pl && t->ai_grip > 0 ? t->ai_grip : 1.0f;
         g[i][0] = m * t->grip_lat;
         g[i][1] = m * t->grip_long;
         g[i][2] = m * t->wet_lat;
@@ -328,18 +342,18 @@ int phys_ai_slick_tables(float *w, float g[4][4], int s[4]) {
         s[i] = t->slick;
         any |= t->slick;
         /* The tables carry ai_gf (ai_phi), set with the wetness of the wheels' last update: the same on the four */
-        if (c->w[i].ai_wet > *w) *w = c->w[i].ai_wet;
+        if ((!pl || c->ai_full) && c->w[i].ai_wet > *w) *w = c->w[i].ai_wet;
     }
-    return g_slick && c->ai_body && any && *w > 0;
+    return g_slick && (c->ai_body || pl) && any && *w > 0;
 }
 
-float phys_slick_table_ratio(float w, const float g[4][4], const int s[4], float v) {
+float phys_slick_table_ratio(float w, float x, const float g[4][4], const int s[4], float v) {
     float k = phys_slick_share(v), num = 0, den = 0;
     int i;
     for (i = 0; i < 4; i++) {
         float d = g[i][0] + g[i][1], h = g[i][2] + g[i][3];
         float e = s[i] ? sim_fminf(g[i][2], g[i][0] * k) + sim_fminf(g[i][3], g[i][1] * k) : h;
-        num += d + (e - d) * w;
+        num += d + (e - d) * (s[i] ? x : w);
         den += d + (h - d) * w;
     }
     return den > 1e-6f ? num / den : 1.0f;
@@ -395,7 +409,7 @@ void probe_car(const Car *c, PhysProbe *out) {
         out->wheel_load[i] = w->load;
         if (!w->contact) out->wheel_defl[i] = 0;
         else if (c->ai_body) out->wheel_defl[i] = w->x * w->tyre_rate / (w->spring + w->tyre_rate) * w->motion_ratio;
-        else if (mb_player(c)) out->wheel_defl[i] = w->xs;
+        else if (mb_on(c)) out->wheel_defl[i] = w->xs;
         else out->wheel_defl[i] = w->xs * w->motion_ratio;
         out->brake_temp[i] = (float)(w->brake_temp - PL_KELVIN); /* deg C, as the oil's below */
         out->tread_temp[i] = w->tread_temp;
@@ -441,7 +455,7 @@ int ffb_surface(const Car *c, int i) {
     const Wheel *w = &c->w[i];
     const TrackTerrain *t;
     if (c->dmg.wheel_off[i]) return -1;
-    t = mb_player(c) ? g_mb.wheel_ter[i] : w->ground ? w->terrain : 0;
+    t = mb_on(c) ? mb_of(c)->wheel_ter[i] : w->ground ? w->terrain : 0;
     return t ? t->sound : -1;
 }
 
@@ -503,9 +517,15 @@ int phys_tread_image(void) {
     return tread_image_of(D == &g_def0 ? phys_wheel_compound(3) : g_car.compound_rear);
 }
 
+void phys_wheel_compounds(int out[4]) {
+    int i;
+    for (i = 0; i < 4; i++) out[i] = D == &g_def0 ? phys_wheel_compound(i) : i < 2 ? g_car.compound : g_car.compound_rear;
+}
+
 void phys_tread_wheels(int out[4]) {
     int i;
-    for (i = 0; i < 4; i++) out[i] = tread_image_of(D == &g_def0 ? phys_wheel_compound(i) : i < 2 ? g_car.compound : g_car.compound_rear);
+    phys_wheel_compounds(out);
+    for (i = 0; i < 4; i++) out[i] = tread_image_of(out[i]);
 }
 
 void phys_ffb(PhysFfb *out) {
@@ -715,4 +735,73 @@ void phys_ai_effects_off(void) {
 void phys_ai_jacks(const float lift[4]) {
     int i;
     for (i = 0; i < 4; i++) g_car.w[i].ai_lift = lift[i];
+}
+
+/* The merged vehicle of a car's saved state (physics.h PhysVehData): read from the state and its definition, the live
+   car untouched. The settings-applied values come from the built car (its ratios, final drive, lock, rev limit, brake
+   torque and pressure, the mounted radii and tyre), the geometry from the definition's merged HDV (no setting touches
+   it). The slip curves are the definition's built ones (curve_hermite's peak), not the global D's (curve_of reads D,
+   which is another car's here). */
+int phys_veh_data(const void *car, PhysVehData *out) {
+    const Car *c = car;
+    VehDef *d;
+    const Curve *lc, *nc;
+    const Kv *bc;
+    int i, n;
+    memset(out, 0, sizeof(*out));
+    if (!c) return 0;
+    d = c->def > 0 && c->def < g_def_n && g_defs[c->def] ? g_defs[c->def] : &g_def0;
+    out->mass_kg = c->mass;
+    out->gear_count = c->gear_count;
+    n = c->gear_count < PHYS_VEH_GEARS ? c->gear_count : PHYS_VEH_GEARS;
+    for (i = 1; i <= n; i++) out->gear_ratio[i - 1] = c->gear_ratio[i];
+    out->final_drive = c->final_drive;
+    out->steer_lock_rad = c->steer_lock;
+    out->wheelbase_m = kv_value(d->hdv, d->hdv_count, "SUSPENSION", "LeftWheelBase", 0, 0);
+    out->track_front_m = kv_value(d->hdv, d->hdv_count, "SUSPENSION", "FrontWheelTrack", 0, 0);
+    out->track_rear_m = kv_value(d->hdv, d->hdv_count, "SUSPENSION", "RearWheelTrack", 0, 0);
+    out->cog_height_m = kv_value(d->hdv, d->hdv_count, "GENERAL", "CGHeight", 0, 0.2f);
+    bc = kv_find(d->hdv, d->hdv_count, "BODYAERO", "BodyCenter");
+    if (bc && bc->n >= 3) for (i = 0; i < 3; i++) out->body_center[i] = bc->v[i];
+    out->rev_limit_rpm = c->rev_limit;
+    for (i = 0; i < 4; i++) out->radius[i] = c->w[i].roll_radius;
+    out->curve_n = c->torque_count < PHYS_VEH_CURVE ? c->torque_count : PHYS_VEH_CURVE;
+    for (i = 0; i < out->curve_n; i++) {
+        out->curve_rpm[i] = c->torque_rpm[i];
+        out->curve_torque[i] = c->torque_full[i];
+        out->curve_back[i] = c->torque_back[i];
+    }
+    out->semi_automatic = c->t.semi;
+    out->clutch_present = (c->t.miss & 5) == 0; /* bits 0 ClutchTorque, 2 ClutchFriction found */
+    out->upshift_delay_s = (float)c->t.delay[0];
+    out->downshift_delay_s = (float)c->t.delay[1];
+    out->aero_drag_base = c->aero[0].drag;
+    for (i = 0; i < 6; i++) {
+        out->aero_vec[i * 3] = c->body_dir[i][0];
+        out->aero_vec[i * 3 + 1] = c->body_dir[i][1];
+        out->aero_vec[i * 3 + 2] = c->body_dir[i][2];
+    }
+    out->load_sens[0] = c->tyre[0].load_sens[0];
+    out->load_sens[1] = c->tyre[0].load_sens[1];
+    out->load_sens[2] = c->tyre[0].load_sens[2];
+    /* The load cubics the player's tyre applies (tyre_consts): LoadSensLat, else LoadSens, and LoadSensLong, else
+       LoadSens, in the player's precision (double on the PC's build). */
+    for (i = 0; i < 3; i++) {
+        out->load_sens_lat[i] = (float)c->tyre[0].pl_lat_sens[i];
+        out->load_sens_long[i] = (float)c->tyre[0].pl_long_sens[i];
+    }
+    out->dry_lat_long[0] = c->tyre[0].grip_lat;
+    out->dry_lat_long[1] = c->tyre[0].grip_long;
+    lc = c->tyre[0].lat_curve >= 0 && c->tyre[0].lat_curve < d->curve_count ? &d->curves[c->tyre[0].lat_curve] : 0;
+    nc = c->tyre[0].long_curve >= 0 && c->tyre[0].long_curve < d->curve_count ? &d->curves[c->tyre[0].long_curve] : 0;
+    out->slip_peak_lat = lc ? lc->ymax : 0;
+    out->slip_peak_long = nc ? nc->ymax : 0;
+    out->slip_at_peak = lc ? lc->xp * lc->step : 0;
+    out->rolling_resistance = c->tyre[0].rolling;
+    for (i = 0; i < 4; i++) {
+        out->brake_torque[i] = c->w[i].brake;
+        if (kv_find(d->hdv, d->hdv_count, k_corner_sec[i], "BrakeTorqueAI")) out->brake_torque_ai_present = 1;
+    }
+    out->brake_press_max = c->brake_pressure;
+    return 1;
 }

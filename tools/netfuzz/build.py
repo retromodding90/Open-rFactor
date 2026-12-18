@@ -20,8 +20,8 @@ import sys
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(os.path.dirname(HERE))
 GAME = os.path.join(REPO, "game")
-SOURCES = [os.path.join(HERE, "netfuzz.c"), os.path.join(HERE, "netstubs.c")] + [
-    os.path.join(GAME, f) for f in ("netproto.c", "netzip.c", "netrel.c", "netflow.c", "nethash.c", "netauth.c", "netdht.c", "netgate.c", "netsvm.c", "netcheat.c", "netrpwin.c",
+SOURCES = [os.path.join(HERE, "netfuzz.c"), os.path.join(HERE, "listfuzz.c"), os.path.join(HERE, "netstubs.c")] + [
+    os.path.join(GAME, f) for f in ("netproto.c", "netzip.c", "netrel.c", "netflow.c", "nethash.c", "netauth.c", "netgate.c", "listproto.c", "listclient.c", "listfile.c", "signedtext.c", "common.c", "netsvm.c", "netcheat.c", "netrpwin.c",
                                     "third_party/monocypher/monocypher.c", "third_party/monocypher/monocypher-ed25519.c")]
 
 
@@ -33,7 +33,7 @@ def main(argv):
     p.add_argument("--libfuzzer", action="store_true", help="clang with libFuzzer, AddressSanitizer and UBSan (Linux)")
     a = p.parse_args(argv[1:])
     os.makedirs(a.out, exist_ok=True)
-    flags = ["-std=gnu11", "-Wall", "-O1", "-g", "-I" + GAME]
+    flags = ["-std=gnu11", "-Wall", "-O1", "-g", "-I" + GAME, "-I" + HERE, "-DPHYS_HARNESS"]
     if a.libfuzzer:
         clang = shutil.which("clang")
         if not clang:

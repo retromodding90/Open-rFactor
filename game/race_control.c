@@ -537,17 +537,34 @@ void looks_of(const RaceInput *in) {
     }
 }
 
+/* Rearview of the player file as it is now: the value a command set this frame (written by commands_save), else the
+   file's. */
+static int rearview_now(void) {
+    return g_rearview_set >= 0 ? g_rearview_set : (int)settings_value("Rearview", 1);
+}
+
 /* Toggle Mirror (spec_commandes 7.3; the cameras' manager): on the car's cameras (nosecam, cockpit, TV cockpit,
    swingman) with a rear view, Rearview of the player file goes 0 <-> 1 in the cockpit without Virtual Rearview In
    Cockpit, else 0 -> 1 -> 2 -> 3 -> 0; the rear view on or off at once (written by race_commands_frame, its picture
    cleared once when it goes off). */
 void toggle_mirror(void) {
-    int cam = view_cam(), v = g_rearview_set >= 0 ? g_rearview_set : (int)settings_value("Rearview", 1);
+    int cam = view_cam(), v = rearview_now();
     if (cam != CAM_COCKPIT && cam != CAM_NOSE && cam != CAM_TV_COCKPIT && cam != CAM_SWINGMAN) return;
     if (!cockpit_has_mirror()) return;
     if (cam == CAM_COCKPIT && settings_value("Virtual Rearview In Cockpit", 0) < 0.5f) v = v ? 0 : 1;
     else v = (v + 1) % 4;
     g_rearview_set = v;
+}
+
+int race_mirror_on(void) {
+    return rearview_now() != 0;
+}
+
+void race_mirror_switch(void) {
+    static int kind = 1;
+    int v = rearview_now();
+    if (v) kind = v;
+    g_rearview_set = v ? 0 : kind;
 }
 
 void commands_save(void) {

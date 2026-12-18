@@ -657,8 +657,8 @@ static void sky_dome_loaded(char *line, size_t cap) {
         n++;
     }
     g_dyn_ground = n ? (float)(ysum / n) : (g_sky_box_rec >= 0 && g_srec ? g_srec[g_sky_box_rec].pos[1] : 0.0f);
-    /* A hemisphere's far corner is its radius times the root of three. */
-    g_dyn_dome_dist = far > 0 ? far / 1.7320508f : 1500.0f;
+    /* A hemisphere's far corner is its radius times the root of three; the scene's SkyFogDistance=(d) in its place. */
+    g_dyn_dome_dist = g_sky_fog_distance > 0.0f ? g_sky_fog_distance : far > 0 ? far / 1.7320508f : 1500.0f;
     if (sky_dome_on() && g_dyn_domes) g_dyn_sky = shader_sky_ready() && sky_noise_tex() != 0;
     /* The light sky where the dynamic one is off or could not be made (the console's). */
     g_lite_sky = !g_dyn_sky && g_dyn_domes && port_on(PORT_LIGHT_SKY) && shader_sky_kind_ready(8);

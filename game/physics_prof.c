@@ -138,8 +138,19 @@ static void ab_checked(MbSys *s) {
     ab_set(s);
 }
 
-/* The player's solve: during the check both forms, compared (the older form's results kept); then the form chosen. */
+/* The player's solve: during the check both forms, compared (the older form's results kept); then the form chosen.
+   The model of an AI car on the player's model keeps out of the check and the trial: the scalar form meanwhile (the
+   written-out code when its PM has one), then the player's chosen form. The same bits whichever form (the check
+   above); only the time changes: the trial's vector blocks no longer run every AI car's solve in a form that may be
+   four times as slow on the PC. */
 void player_solve(MbSys *s) {
+    if (s != &g_mb.s) {
+        const int trying = g_ab.on || g_ab.vleft > 0;
+        s->compact = trying ? 0 : g_mb.s.compact;
+        s->vform = trying ? 0 : g_mb.s.vform;
+        mb_solve(s);
+        return;
+    }
     if (g_ab.vleft > 0) {
         int bad = mb_solve_check(s);
         g_ab.vchk++;

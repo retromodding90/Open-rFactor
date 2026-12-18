@@ -274,4 +274,5 @@ void checks_report(Inst *in, int slot, int ended) {
     }
     bodies_report(in, slot);
     feet_report(in, slot);
+    hold_report(in, slot);
 }

@@ -67,7 +67,7 @@ TRUNK_CLOTH = 0.9           # of the trunk's skin's width and depth: its body un
 END_SHARE = 0.3             # of a limb's length at each end: where its radius there is measured
 # the self-collision's groups (check.py reports each one's deepest)
 GROUPS = ('arm into the trunk', 'arm into the other arm', 'arm into a leg', 'leg into the other leg',
-          'hand into the head')
+          'hand into the head', 'hand into his own body or head')
 # the turns counted from the rest pose (its value there taken off)
 FROM_REST = ('rotation', 'pronation', 'wrist', 'ankle', 'toes')
 
@@ -314,6 +314,21 @@ class Anatomy:
         v = mine('head')
         c = v.mean(axis=0)
         self.head = (c - p0('head'), float(np.median(np.linalg.norm(v - c, axis=1))))
+        # (his whole hand, to the last knuckle of his middle finger as it is at rest: the poses' dumps of the game have
+        # no fingers; his neck from its bone to his head's, its skin's and collar's median radius; his helmet's shell)
+        self.tip = {s: p0('middle_03_' + s) - p0('hand_' + s) for s in 'lr'}
+        v = mine('neck_01')
+        a, b = p0('neck_01'), p0('head')
+        t = np.clip((v - a) @ (b - a) / ((b - a) @ (b - a)), 0.0, 1.0)
+        self.neck = (p0('neck_01') - p0('spine_03'), float(np.median(np.linalg.norm(v - (a + t[:, None] * (b - a)),
+                                                                               axis=1))))
+        helmet = [p for p in parts if p.name == 'helmet']
+        hv = np.concatenate([p.pos for p in helmet])
+        hj = np.concatenate([p.joints for p in helmet])
+        hw = np.concatenate([p.weights for p in helmet])
+        hv = hv[(hj[np.arange(len(hj)), hw.argmax(1)] == ix['head']) & (hw.max(1) > 0.5)]
+        c = hv.mean(axis=0)
+        self.helmet = (c - p0('head'), float(np.median(np.linalg.norm(hv - c, axis=1))))
 
     # ---- the joints
     def angles(self, R, P):
@@ -394,6 +409,15 @@ class Anatomy:
                 if name == 'thigh ':
                     ra = ra + (rb - ra) * THIGH_FREE
                 caps[name + s] = (p, q, np.full(n_f, ra), np.full(n_f, rb))
+            ra, rb = self.radius['hand ' + s]
+            caps['whole hand ' + s] = (wr, wr + (R[:, ix['hand_' + s]] @ rig.rest_rot[ix['hand_' + s]].T) @
+                                       self.tip[s], np.full(n_f, ra), np.full(n_f, rb))
+        # (his neck from the top of his trunk, his helmet a sphere: a capsule of no length)
+        turned = lambda n, v: (R[:, ix[n]] @ rig.rest_rot[ix[n]].T) @ v
+        neck = pos('spine_03') + turned('spine_03', self.neck[0])
+        caps['neck'] = (neck, pos('head'), np.full(n_f, self.neck[1]), np.full(n_f, self.neck[1]))
+        c = pos('head') + turned('head', self.helmet[0])
+        caps['helmet'] = (c, c, np.full(n_f, self.helmet[1]), np.full(n_f, self.helmet[1]))
         return caps
 
     def trunk_poses(self, R, P):
@@ -449,6 +473,10 @@ def group_depths(an, caps, trunk_poses, head, only=None):
         'leg into the other leg': [(a, b) for a in legs('l') for b in legs('r')],
         'arm into the trunk': [(a, n) for s in 'lr' for a in arms(s) for n in an.trunk],
         'hand into the head': [(a, 'head') for s in 'lr' for a in ('hand ' + s, 'forearm ' + s)],
+        # (his whole hand, fingers and all, into his trunk, his neck or his helmet: the coordinator's review of 12
+        # December 2026, the dents man's fingers in his helmet as he drew his drill)
+        'hand into his own body or head': [('whole hand ' + s, n) for s in 'lr'
+                                           for n in list(an.trunk) + ['neck', 'helmet']],
     }
     out = {}
     for group, pl in pairs.items():

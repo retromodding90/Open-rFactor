@@ -176,7 +176,7 @@ static const SettingDef k_defs[] = {
     {"APP_SPINBOX_GAMEOPT_MP_RCRANKMIN", "RC Rank Minimum", SET_RANGE, 0, 0, 0.99f, 0.01f, 0, "%.2f", k_mp_file},
     {"APP_SPINBOX_GAMEOPT_MP_RCRANKMAX", "RC Rank Maximum", SET_RANGE, 0, 0.01f, 1, 0.01f, 1, "%.2f", k_mp_file},
     /* The network settings' REFRESH LIST TYPE (MPSETTINGS): Multiplayer.ini's Multiplayer Enum Type, 0 the LAN, 1 the
-       Internet (the port's: the DHT's list with the LAN and the favourites, step 4). */
+       Internet (the port's: the list server's list with the LAN and the favourites). */
     {"APP_SPINBOX_MULTIGAMEENUMERATIONTYPE", "Multiplayer Enum Type", SET_LIST, "LAN|Internet", 0, 0, 0, 1, 0, k_mp_file},
     /* Its SPECTATE: Multiplayer.ini's Spectator Mode, a join as a spectator rather than with a car (spec_multijoueur
        6.1), "Off" or "On", each arrow turning it. */

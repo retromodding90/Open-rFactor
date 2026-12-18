@@ -316,7 +316,8 @@ static PcFile *file_of(int fd) {
     return fd >= 0 && fd < FILES_MAX && g_files[fd].h ? &g_files[fd] : 0;
 }
 
-int plat_sys_open(const char *path, int flags) {
+/* A file opened with the sharing given (what other handles may do with it meanwhile), in the table. */
+static int open_shared(const char *path, int flags, DWORD share) {
     DWORD access = 0, disp;
     wchar_t *w = map_w(path, (flags & (PLAT_O_WRITE | PLAT_O_CREATE | PLAT_O_TRUNC | PLAT_O_APPEND)) ? MAP_WRITE : MAP_READ);
     HANDLE h;
@@ -329,7 +330,7 @@ int plat_sys_open(const char *path, int flags) {
     else if (flags & PLAT_O_CREATE) disp = OPEN_ALWAYS;
     else if (flags & PLAT_O_TRUNC) disp = TRUNCATE_EXISTING;
     else disp = OPEN_EXISTING;
-    h = CreateFileW(w, access, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, 0, disp, FILE_ATTRIBUTE_NORMAL, 0);
+    h = CreateFileW(w, access, share, 0, disp, FILE_ATTRIBUTE_NORMAL, 0);
     free(w);
     if (h == INVALID_HANDLE_VALUE) return -1;
     AcquireSRWLockExclusive(&g_files_lock);
@@ -346,6 +347,15 @@ int plat_sys_open(const char *path, int flags) {
         return -1;
     }
     return fd;
+}
+
+int plat_sys_open(const char *path, int flags) {
+    return open_shared(path, flags, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE);
+}
+
+/* Shared for reading only: Windows refuses to write, rename or delete the file while the handle is open. */
+int plat_sys_open_held(const char *path) {
+    return open_shared(path, PLAT_O_READ, FILE_SHARE_READ);
 }
 
 static int read_at(PcFile *f, void *buf, size_t size, uint64_t at) {

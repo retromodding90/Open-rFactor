@@ -1471,6 +1471,7 @@ static void hub_rule_read(void) {
     g_hub.sup_on = port_on(PORT_PART_SUPPORT);
     g_aqua = port_on(PORT_AQUAPLANING) && port_value(PORT_STANDING_WATER) > 0.0f;
     g_slick = port_on(PORT_SLICKS_IN_THE_WET);
+    g_cold_slick = port_on(PORT_COLD_SLICK_GRIP);
     g_dry = port_on(PORT_DRY_LINE) && port_value(PORT_STANDING_WATER) > 0.0f;
 }
 

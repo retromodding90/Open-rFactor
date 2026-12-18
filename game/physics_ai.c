@@ -192,8 +192,10 @@ static float ai_tyre(Car *c, int i, float load, float vl, float vt, float body_v
         w->aq_drag = aq.drag * speed * speed;
         if (aq.wet > wq) wq = aq.wet;
     }
-    /* ~Slicks In The Wet: a slick's wet grip at its speed in place of its WetLatLong, at the wetness its grip holds */
-    if (g_slick && wq > 0 && ty->slick && slick_ground(w->terrain)) fmax *= slick_ai_ratio(ty, wq, speed);
+    /* ~Slicks In The Wet: a slick's wet grip at its speed in place of its WetLatLong, at the wetness its grip holds and
+       the road's water there */
+    if (g_slick && wq > 0 && ty->slick && slick_ground(w->terrain))
+        fmax *= slick_ai_ratio(ty, wq, (float)slick_water(wq), speed);
     {
         /* The player's peak at the same load: the mean of LatPeak and LongPeak, without the AI blend. */
         float frac = p2 > 1.0f ? sim_fminf((load + speed * ty->speed_equiv) / p2, 1.0f) : 1.0f;
@@ -222,7 +224,7 @@ static float ai_tyre(Car *c, int i, float load, float vl, float vt, float body_v
     w->dry_f = fmax * u * shape;
     /* Secant slope: keeps the wheel update implicit in the tyre without moving its balance point. */
     *dfx = fmax * shape * radius / (vn * pk);
-    w->grip_used = u > 1.0f ? 1.0f / u : 1.0f;
+    w->grip_used = ai_grip_fraction(u);
     w->tyre_use = u;
     return u;
 }
@@ -1060,7 +1062,14 @@ void phys_step_ai(const PhysInput *in, float dt, int passes) {
     float brake = g_brake_in, throttle = g_throttle_in;
     if (passes > SUBSTEPS) passes = SUBSTEPS;
     if (g_car.ai_body) integrate_ai(in, dt, passes);
-    else integrate(in, dt, passes, 1);
+    else if (g_car.ai_full) {
+        /* A car on the player's model (physics_ai_full.c): the player's steps, then its collision pass and the call's
+           end. */
+        float v0[3];
+        ai_call_inputs(in);
+        full_move(&g_car, in, dt, v0);
+        full_call_end(&g_car, dt, v0);
+    } else integrate(in, dt, passes, 1);
     /* The wake, the rivals and the waypoint given for this call are used up (phys_set_ai_wake, phys_set_rivals,
        phys_set_ai_track): a call without them (a car revving on its grid slot, a car being placed) meets no other car,
        and never the list given for another car, where it would meet itself. */
@@ -1076,7 +1085,8 @@ int phys_ai_ahead(void *buf, const PhysInput *in, float dt, int passes, const fl
     Car *c = buf;
     PhysFxEvents fx;
     memset(out, 0, sizeof(*out));
-    if (!c || !g_loaded || !c->ai_body || !ground || !wheel_ground) return 0;
+    /* Never a car on the player's model: its call does not go to a worker thread. */
+    if (!c || !g_loaded || !c->ai_body || c->ai_full || !ground || !wheel_ground) return 0;
     if (passes > SUBSTEPS) passes = SUBSTEPS;
     if (dt > 0.05f) dt = 0.05f;
     if (passes < 1) passes = 1;
@@ -1094,13 +1104,16 @@ int phys_step_ai_move(const PhysInput *in, float dt, int passes, PhysAiAhead *ou
     float brake = g_brake_in, throttle = g_throttle_in;
     PhysFxEvents fx;
     memset(out, 0, sizeof(*out));
-    if (!g_loaded || !c->ai_body) return 0;
+    if (!g_loaded || (!c->ai_body && !c->ai_full)) return 0;
     if (passes > SUBSTEPS) passes = SUBSTEPS;
     if (dt > 0.05f) dt = 0.05f;
     if (passes < 1) passes = 1;
     fx.backfire = 0;
     ai_call_inputs(in);
-    ai_call_passes(c, in, dt, passes, g_ai_wake, 0, 0, &fx, out->v0);
+    /* A car on the player's model (physics_ai_full.c): its steps at 360 Hz; its collision pass waits for
+       phys_ai_pass. */
+    if (c->ai_full) full_move(c, in, dt, out->v0);
+    else ai_call_passes(c, in, dt, passes, g_ai_wake, 0, 0, &fx, out->v0);
     out->backfire = fx.backfire;
     out->ok = 1;
     memset(g_ai_wake, 0, sizeof(g_ai_wake));
@@ -1119,7 +1132,8 @@ void phys_ai_pass(const PhysInput *in, float dt, const PhysAiAhead *ahead) {
     if (dt > 0.05f) dt = 0.05f;
     ai_call_inputs(in);
     g_fx_ev.backfire = ahead->backfire;
-    ai_call_end(&g_car, dt, ahead->v0);
+    if (g_car.ai_full) full_call_end(&g_car, dt, ahead->v0);
+    else ai_call_end(&g_car, dt, ahead->v0);
     memset(g_ai_wake, 0, sizeof(g_ai_wake));
     g_rival_n = 0;
     g_ai_trk.on = 0;

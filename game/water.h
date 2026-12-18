@@ -112,6 +112,10 @@ int water_read(WaterIo in, void *ctx, WaterStats *st);
    strongest the game makes, as 50 mm/h, where a "violent" shower starts (the Met Office's scale). Raining (h 0.4)
    gives 5.7 mm/h, Monsoon (0.8) 29 mm/h. */
 float water_rain_mmh(float rain);
+/* The sheet flow's mean depth (mm, over the texture's bottom) on a paved plane drained over length metres at the slope
+   slope, under the rain h: PAVDRN's y = K (x I)^0.4956 S^-0.3 at x metres from the top (the runoff above), averaged
+   over the length (its integral over x, over the length: y(length) / 1.4956). 0 without rain. */
+float water_film_mean_mm(float rain, float length, float slope);
 
 /* ---- the session (race.c, the steps' thread, never while the workers run) ---- */
 /* A session's restart: the ponds full when the track is wet (w_off > 0), empty when it is dry; the cars' pending

@@ -14,7 +14,7 @@ home router. The control port listens on 127.0.0.1 and on ::1 (an rfpc with IPv6
 datagrams to the latter). For each inside socket the NAT keeps a public socket per family (cone: one per inside socket
 whatever the destination, endpoint-independent mapping; symmetric: one per destination, as some mobile and
 carrier-grade NATs do; pool: two public addresses, 127.0.0.1 and 127.0.0.2, the destination choosing one, the inside
-socket's port the same on both: two nodes of the DHT see two addresses, as a friend's line showed in a
+socket's port the same on both: two machines asked see two addresses, as a friend's line showed in a
 trial). A datagram from outside reaches the inside only through a public socket that sent to that exact
 address and port before (port-restricted filtering), or through a mapping the router opened. --loss P: each datagram
 through the NAT, either way, lost with P % (the mapping still made: the router saw it, the Internet lost it), seeded,
@@ -23,7 +23,7 @@ the same draw from one run to the next.
 IPv6 (docs/MULTIPLAYER.md, "Step 4: IPv6"): a home router has no NAT in IPv6, only a stateful firewall, which filters
 the same way (a datagram from outside passes only towards a socket that sent to its sender). On the loopback every
 public socket shares ::1, so the firewall's outside port cannot be the inside one: it is another, which changes nothing
-to what is tried (the reflection by the DHT's nodes tells it, as a NAT's), only to the port numbers in the log.
+to what is tried (the list server tells it, as a NAT's), only to the port numbers in the log.
 
 The router (--router PORT): SSDP at PORT, PCP and NAT-PMP at PORT + 1 (PCP also on [::1]:PORT + 1: IPv6's pinholes,
 "mpgateway6=[::1]:PORT"), UPnP's HTTP (its device's description, then SOAP) at PORT + 2; rfpc's

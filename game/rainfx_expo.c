@@ -10,6 +10,7 @@
 #include "jobs.h"
 #include "plat.h"
 #include "prof.h"
+#include "unionfind.h"
 #include "vec3.h"
 
 #include <math.h>
@@ -19,13 +20,15 @@
 
 /* The directions of the sky a vertex is tried against, the side of each one's depth map, the share of them seen that
    counts as fully exposed, the vertex's step out along its normal before it is tried (the port's: 2 cm, against a
-   surface finding itself), the file's version (2: the glass shelters what the cockpit's view draws; 3: not the glass
-   the cockpit's view draws itself, whose water lies outside it). */
+   surface finding itself; a closed cockpit's inside tried 2 mm out too: a dashboard's edge steps out through its
+   windscreen), the file's version (2: the glass shelters what the cockpit's view draws; 3: not the glass the cockpit's
+   view draws itself, whose water lies outside it; 4: the 2 mm, the pieces mostly behind the glass dry). */
 #define RX_DIRS 256
 #define RX_SIDE 2048
 #define RX_FULL 0.28f
 #define RX_LIFT 0.02f
-#define RX_VERSION 3u
+#define RX_LIFT_INSIDE 0.002f
+#define RX_VERSION 4u
 
 /* The threads that make the maps at most (each holds a map of RX_SIDE x RX_SIDE floats, 16 MiB). */
 #define RX_LANES 16
@@ -37,7 +40,7 @@ typedef struct RxJob {
     int nverts;
     const int *first;     /* each part's first vertex in the model's list */
     float *map[RX_LANES]; /* per thread: its depth map */
-    uint16_t **seen;      /* per thread: the directions each vertex saw */
+    uint16_t **seen;      /* per thread: the directions each vertex saw, then those it saw 2 mm out too (the inside's) */
 } RxJob;
 
 /* The k-th direction of the upper half of the sky, equal solid angles (its cosine to the up axis uniform, the azimuth
@@ -124,29 +127,33 @@ static void rx_parts(const RxJob *j, float *map, const float *d, const float *u,
     }
 }
 
-/* Each vertex of the outside's parts and of the glass (late 0) or of the rest the cockpit's view draws (1), stepped out
-   along its normal: seen from d when nothing of the map stands above it toward d (a texel and a half of slack, the
-   map's own step). */
+/* A vertex stepped out along its normal seen from d (u, v the map's axes): nothing of the map stands above it toward d
+   (a texel and a half of slack, the map's own step). */
+static int rx_sees(const RxJob *j, const float *map, const float *vert, float lift, const float *d, const float *u,
+                   const float *v) {
+    float scale = (float)RX_SIDE * 0.5f / j->r, texel = 2.0f * j->r / (float)RX_SIDE, r[3];
+    int ix, iy;
+    v3_mad(r, vert, vert + 3, lift);
+    v3_sub(r, r, j->c);
+    ix = (int)(v3_dot(r, u) * scale + (float)RX_SIDE * 0.5f);
+    iy = (int)(v3_dot(r, v) * scale + (float)RX_SIDE * 0.5f);
+    return ix < 0 || iy < 0 || ix >= RX_SIDE || iy >= RX_SIDE ||
+           v3_dot(r, d) >= map[(size_t)iy * RX_SIDE + ix] - 1.5f * texel;
+}
+
+/* Each vertex of the outside's parts and of the glass (late 0) or of the rest the cockpit's view draws (1). */
 static void rx_try(const RxJob *j, const float *map, const float *d, const float *u, const float *v, uint16_t *seen,
                    int late) {
     const RainExpoIn *in = j->in;
-    float scale = (float)RX_SIDE * 0.5f / j->r, texel = 2.0f * j->r / (float)RX_SIDE;
     int p, i;
     for (p = 0; p < in->nparts; p++) {
         const RainExpoPart *pt = &in->parts[p];
         if (!pt->verts || (pt->inside && !pt->glass) != late) continue;
         for (i = 0; i < pt->vcount; i++) {
             const float *s = pt->verts + (size_t)i * 8;
-            float r[3], x, y, z;
-            int m, ix, iy;
-            for (m = 0; m < 3; m++) r[m] = s[m] + s[3 + m] * RX_LIFT - j->c[m];
-            x = v3_dot(r, u) * scale + (float)RX_SIDE * 0.5f;
-            y = v3_dot(r, v) * scale + (float)RX_SIDE * 0.5f;
-            z = v3_dot(r, d);
-            ix = (int)x;
-            iy = (int)y;
-            if (ix < 0 || iy < 0 || ix >= RX_SIDE || iy >= RX_SIDE || z >= map[(size_t)iy * RX_SIDE + ix] - 1.5f * texel)
-                seen[j->first[p] + i]++;
+            if (!rx_sees(j, map, s, RX_LIFT, d, u, v)) continue;
+            seen[j->first[p] + i]++;
+            if (late && rx_sees(j, map, s, RX_LIFT_INSIDE, d, u, v)) seen[j->nverts + j->first[p] + i]++;
         }
     }
 }
@@ -168,6 +175,96 @@ static void rx_direction(void *arg, int k, int lane) {
     if (j->insides) {
         rx_parts(j, map, d, u, v, 1);
         rx_try(j, map, d, u, v, seen, 1);
+    }
+}
+
+/* ---- a closed cockpit's pieces ----
+   A piece of the inside may reach out of the body by a corner (a dashboard past the windscreen's foot): exposed there,
+   its water ran in along its triangles. A piece of which less than RX_PIECE_WET is exposed takes none; the bonnet, the
+   mirrors that the cockpit's model holds too stay wet. */
+#define RX_PIECE_WET 0.25
+/* A cockpit whose vertices are less exposed than this, their mean, is closed (rain_glass_prepare's own measure). */
+#define RX_CLOSED 0.25
+
+typedef struct RxPlace {
+    float p[3];
+    int v;
+} RxPlace;
+
+static int rx_place_order(const void *a, const void *b) {
+    const RxPlace *x = (const RxPlace *)a, *y = (const RxPlace *)b;
+    int c = memcmp(x->p, y->p, sizeof(x->p));
+    return c ? c : (x->v > y->v) - (x->v < y->v);
+}
+
+/* The vertices of a part one piece holds: those of a triangle, those at one place (root: union_find_root). */
+static void rx_pieces(const RainExpoPart *pt, RxPlace *at, int *root) {
+    int i, k;
+    for (i = 0; i < pt->vcount; i++) {
+        root[i] = at[i].v = i;
+        v3_copy(at[i].p, pt->verts + (size_t)i * 8);
+    }
+    qsort(at, (size_t)pt->vcount, sizeof(*at), rx_place_order);
+    for (i = 1; i < pt->vcount; i++)
+        if (!memcmp(at[i].p, at[i - 1].p, sizeof(at[i].p)))
+            root[union_find_root(root, at[i].v)] = union_find_root(root, at[i - 1].v);
+    for (i = 0; i + 2 < pt->icount; i += 3)
+        for (k = 1; k < 3; k++)
+            root[union_find_root(root, pt->idx[i + k])] = union_find_root(root, pt->idx[i]);
+}
+
+/* The exposure on 0..127 of what the threads' counts give at k: sat(seen / (256 x 0.28)). */
+static uint8_t rx_exposure(const RxJob *j, int k) {
+    int c, s = 0;
+    for (c = 0; c < j->lanes; c++) s += j->seen[c][k];
+    return (uint8_t)(127.0f * fminf((float)s / ((float)RX_DIRS * RX_FULL), 1.0f) + 0.5f);
+}
+
+/* A part of a closed cockpit: its pieces mostly sheltered dry (rg: its vertices' exposure and heat). */
+static void rx_pieces_dry(const RainExpoPart *pt, uint8_t *rg) {
+    size_t n = (size_t)pt->vcount;
+    RxPlace *at = malloc(n * sizeof(*at));
+    int *root = malloc(n * sizeof(*root)), i, k;
+    double *area = calloc(n, 2 * sizeof(*area)), *wet = area ? area + n : 0;
+    if (at && root && area) {
+        rx_pieces(pt, at, root);
+        for (i = 0; i + 2 < pt->icount; i += 3) {
+            const float *c[3];
+            float e1[3], e2[3], x[3];
+            double a, e = 0;
+            for (k = 0; k < 3; k++) {
+                c[k] = pt->verts + (size_t)pt->idx[i + k] * 8;
+                e += rg[(size_t)pt->idx[i + k] * 2] / (3.0 * 127.0);
+            }
+            v3_sub(e1, c[1], c[0]);
+            v3_sub(e2, c[2], c[0]);
+            v3_cross(x, e1, e2);
+            a = 0.5 * v3_len(x);
+            k = union_find_root(root, pt->idx[i]);
+            area[k] += a;
+            wet[k] += a * e;
+        }
+        for (i = 0; i < pt->vcount; i++) {
+            k = union_find_root(root, i);
+            if (wet[k] < RX_PIECE_WET * area[k]) rg[(size_t)i * 2] = 0;
+        }
+    }
+    free(at);
+    free(root);
+    free(area);
+}
+
+/* What a closed cockpit's view draws, but its glass and the wheels: exposed where it sees the sky 2 mm out as well, its
+   pieces mostly sheltered dry. */
+static void rx_closed_inside(const RxJob *j, uint8_t *rg) {
+    int p, i;
+    for (p = 0; p < j->in->nparts; p++) {
+        const RainExpoPart *pt = &j->in->parts[p];
+        uint8_t *of = rg + (size_t)j->first[p] * 2;
+        if (!pt->verts || !pt->inside || pt->glass || pt->wheel) continue;
+        for (i = 0; i < pt->vcount; i++)
+            if (of[(size_t)i * 2]) of[(size_t)i * 2] = rx_exposure(j, j->nverts + j->first[p] + i);
+        rx_pieces_dry(pt, of);
     }
 }
 
@@ -304,7 +401,7 @@ GlTex rainfx_expo_model(const RainExpoIn *in, int *first) {
         pool = job.lanes > 1 ? jobs_create("rain exposure", job.lanes - 1, THREAD_CORE_ANY, 256 * 1024) : 0;
         job.lanes = 1 + jobs_workers(pool);
         for (c = 0; c < job.lanes; c++) {
-            job.seen[c] = calloc((size_t)n, sizeof(uint16_t));
+            job.seen[c] = calloc((size_t)n * 2, sizeof(uint16_t));
             job.map[c] = malloc(sizeof(float) * RX_SIDE * RX_SIDE);
             if (!job.seen[c] || !job.map[c]) failed = 1;
         }
@@ -316,16 +413,14 @@ GlTex rainfx_expo_model(const RainExpoIn *in, int *first) {
             free(rg);
             return none;
         }
-        /* exposure = sat(seen / (256 x 0.28)) on 0..127, heat on 0..255; a part none of whose vertices passes 10/127
-           takes none (a closed cockpit's inside stays dry) */
+        /* exposure (rx_exposure) on 0..127, heat on 0..255; a part none of whose vertices passes 10/127 takes none
+           (a closed cockpit's inside stays dry) */
         for (p = 0; p < in->nparts; p++) {
             const RainExpoPart *pt = &in->parts[p];
             int i, top = 0;
             if (!pt->verts) continue;
             for (i = 0; i < pt->vcount; i++) {
-                int v = first[p] + i, s = 0, e;
-                for (c = 0; c < job.lanes; c++) s += job.seen[c][v];
-                e = (int)(127.0f * fminf((float)s / ((float)RX_DIRS * RX_FULL), 1.0f) + 0.5f);
+                int v = first[p] + i, e = rx_exposure(&job, v);
                 rg[(size_t)v * 2] = (uint8_t)e;
                 rg[(size_t)v * 2 + 1] = (uint8_t)(255.0f * rx_heat(in, pt->verts + (size_t)i * 8) + 0.5f);
                 if (e > top) top = e;
@@ -341,6 +436,7 @@ GlTex rainfx_expo_model(const RainExpoIn *in, int *first) {
                 kept++;
             }
         }
+        if (cock_n && cock_sum <= RX_CLOSED * 127.0 * cock_n) rx_closed_inside(&job, rg);
         rx_lanes_free(&job);
         rx_cache_write(path, rg, n);
     }

@@ -13,8 +13,10 @@
 #include "plat.h"
 #include "port.h"
 #include "rfm.h"
+#include "scalar.h"
 #include "settings.h"
 #include "studio.h"
+#include "vec3.h"
 
 #include <math.h>
 #include <stdint.h>
@@ -85,15 +87,6 @@ static void rot_of_quat(const float q[4], float r[9]) {
     r[8] = 1 - 2 * (x * x + y * y);
 }
 
-static void qmul(const float a[4], const float b[4], float o[4]) {
-    float r[4];
-    r[0] = a[0] * b[0] - a[1] * b[1] - a[2] * b[2] - a[3] * b[3];
-    r[1] = a[0] * b[1] + a[1] * b[0] + a[2] * b[3] - a[3] * b[2];
-    r[2] = a[0] * b[2] - a[1] * b[3] + a[2] * b[0] + a[3] * b[1];
-    r[3] = a[0] * b[3] + a[1] * b[2] - a[2] * b[1] + a[3] * b[0];
-    memcpy(o, r, sizeof(r));
-}
-
 /* q made of length 1; the identity when that length is under 1e-9 (one that is not a number divides). */
 static void quat_unit(float q[4]) {
     float n = sqrtf(q[0] * q[0] + q[1] * q[1] + q[2] * q[2] + q[3] * q[3]);
@@ -104,45 +97,6 @@ static void quat_unit(float q[4]) {
         return;
     }
     for (k = 0; k < 4; k++) q[k] /= n;
-}
-
-/* Rotation by the vector v (axis x angle). */
-static void qexp(const float v[3], float q[4]) {
-    float a = sqrtf(v[0] * v[0] + v[1] * v[1] + v[2] * v[2]), s;
-    if (a < 1e-7f) {
-        q[0] = 1;
-        q[1] = 0.5f * v[0];
-        q[2] = 0.5f * v[1];
-        q[3] = 0.5f * v[2];
-        quat_unit(q);
-        return;
-    }
-    s = sinf(0.5f * a) / a;
-    q[0] = cosf(0.5f * a);
-    q[1] = v[0] * s;
-    q[2] = v[1] * s;
-    q[3] = v[2] * s;
-}
-
-/* The rotation vector of a unit quaternion (shortest way). */
-static void qlog(const float q0[4], float v[3]) {
-    float q[4], s, a;
-    memcpy(q, q0, sizeof(q));
-    if (q[0] < 0) {
-        int k;
-        for (k = 0; k < 4; k++) q[k] = -q[k];
-    }
-    s = sqrtf(q[1] * q[1] + q[2] * q[2] + q[3] * q[3]);
-    if (s < 1e-7f) {
-        v[0] = 2 * q[1];
-        v[1] = 2 * q[2];
-        v[2] = 2 * q[3];
-        return;
-    }
-    a = 2.0f * atan2f(s, q[0]);
-    v[0] = q[1] / s * a;
-    v[1] = q[2] / s * a;
-    v[2] = q[3] / s * a;
 }
 
 /* The file's three angles (notes A): the game's car-to-world matrix is Ry(yaw) Rx(pitch) Rz(roll). */
@@ -175,6 +129,13 @@ static void rot_of_angles(const float e[3], float r[9]) {
     r[6] = m[2];
     r[7] = m[5];
     r[8] = m[8];
+}
+
+/* The axes the three angles say, with their quaternion. */
+static void axes_of_angles(const float e[3], float r[9], float q[4]) {
+    rot_of_angles(e, r);
+    quat_of(r, q);
+    quat_unit(q);
 }
 
 static int code_of(float v, float scale, float limit, int extreme) {
@@ -315,9 +276,7 @@ void unpack_sample(const uint8_t *p, uint32_t hdr, float t, Sample *s) {
     s->acc[2] = (float)sign_extend((w1 >> 24) | ((a & 0xF) << 8), 12) / 32.0f;
     for (k = 0; k < 3; k++) s->pos[k] = read_le_float(p + 26 + 4 * k);
     for (k = 0; k < 3; k++) e[k] = read_le_float(p + 38 + 4 * k);
-    rot_of_angles(e, s->rot);
-    quat_of(s->rot, s->q);
-    quat_unit(s->q);
+    axes_of_angles(e, s->rot, s->q);
     s->gear = (int)((hdr >> 18) & 0x3F) - 8;
 }
 
@@ -363,67 +322,76 @@ void replay_quat_unpack(unsigned w, float rot[9]) {
     rot_of_quat(q, rot);
 }
 
-/* Interpolation (6.5; the port's own scheme on the note's description): positions linear; the orientation is carried
-   from the earlier sample by the mean of the two recorded angular velocities (car axes), then what is left to reach the
-   later sample is spread over the interval. */
-static void interp_rot(const Sample *a, const Sample *b, float f, float q[4]) {
-    float dt = b->t - a->t, w[3], v[3], qp[4], qe[4], r[4], rv[3], qa[4], qr[4], qb[4];
-    int k;
-    memcpy(qb, b->q, sizeof(qb));
-    if (qb[0] * a->q[0] + qb[1] * a->q[1] + qb[2] * a->q[2] + qb[3] * a->q[3] < 0) {
-        for (k = 0; k < 4; k++) qb[k] = -qb[k];
-    }
-    if (!(dt > 0) || dt > 2.0f) {
-        /* No usable interval: the shortest rotation between the two. */
-        float inv[4] = {a->q[0], -a->q[1], -a->q[2], -a->q[3]};
-        qmul(inv, qb, r);
-        qlog(r, rv);
-        for (k = 0; k < 3; k++) rv[k] *= f;
-        qexp(rv, qr);
-        qmul(a->q, qr, q);
-        quat_unit(q);
-        return;
-    }
-    for (k = 0; k < 3; k++) w[k] = 0.5f * (a->spin[k] + b->spin[k]);
-    for (k = 0; k < 3; k++) v[k] = w[k] * dt;
-    qexp(v, qe);
-    qmul(a->q, qe, qp); /* carried to the later time */
-    {
-        float inv[4] = {qp[0], -qp[1], -qp[2], -qp[3]};
-        qmul(inv, qb, r); /* left to correct, car axes */
-    }
-    qlog(r, rv);
-    for (k = 0; k < 3; k++) v[k] = w[k] * dt * f;
-    qexp(v, qe);
-    qmul(a->q, qe, qa);
-    for (k = 0; k < 3; k++) rv[k] *= f;
-    qexp(rv, qr);
-    qmul(qa, qr, q);
-    quat_unit(q);
+/* A car's state between two of its samples (spec_replay 6.5). Its recorded angular velocity has no part in it: the
+   multiplayer's prediction alone reads it. */
+
+/* Two samples further apart than this (s) are not joined: the car stays as the earlier one has it. */
+#define JOIN_TIME 5.0f
+/* A car that went from one sample to the other faster than it drove at either of them by this much (m/s) was set
+   elsewhere: it is there at once, as the later one has it, with no way and no turn in between. */
+#define JOIN_SPEED 25.0f
+
+/* How far a car is at time t from its sample a (0) to its sample b (1); straight: see interp_sample. */
+static float join_share(const Sample *a, const Sample *b, float t, int straight) {
+    float span = b->t - a->t, reach;
+    if (!(span > 0) || (span > JOIN_TIME && !straight)) return 0;
+    reach = (sqrtf(fmaxf(v3_dot(a->vel, a->vel), v3_dot(b->vel, b->vel))) + JOIN_SPEED) * span;
+    if (v3_dist2(a->pos, b->pos) >= reach * reach) return 1;
+    return clampf((t - a->t) / span, 0, 1);
 }
 
-void interp_sample(const Sample *a, const Sample *b, float t, Sample *o) {
-    float f = b->t > a->t ? (t - a->t) / (b->t - a->t) : 0;
+/* Its place a share f of the way: the cubic in time that leaves a and reaches b with their velocities. */
+static void join_place(const Sample *a, const Sample *b, float f, int straight, float pos[3]) {
+    float span = b->t - a->t, f2 = f * f, f3 = f2 * f;
+    float va = (f3 - 2.0f * f2 + f) * span, vb = (f3 - f2) * span;
+    v3_lerp(pos, a->pos, b->pos, straight ? f : 3.0f * f2 - 2.0f * f3);
+    if (straight) return;
+    v3_mad(pos, pos, a->vel, va);
+    v3_mad(pos, pos, b->vel, vb);
+}
+
+/* Its axes a share f of the way: the shortest turn from a's to b's at a constant rate (the plain mix of the two
+   quaternions when they are near), through the three angles a sample keeps. */
+static void join_axes(const Sample *a, const Sample *b, float f, float rot[9], float q[4]) {
+    float wa = 1.0f - f, wb = f, dot = 0, m[9], e[3];
     int k;
-    if (f < 0) f = 0;
-    if (f > 1) f = 1;
-    *o = *a;
-    o->t = t;
-    for (k = 0; k < 3; k++) {
-        o->pos[k] = a->pos[k] + (b->pos[k] - a->pos[k]) * f;
-        o->vel[k] = a->vel[k] + (b->vel[k] - a->vel[k]) * f;
-        o->spin[k] = a->spin[k] + (b->spin[k] - a->spin[k]) * f;
+    for (k = 0; k < 4; k++) dot += a->q[k] * b->q[k];
+    if (1.0f - fabsf(dot) > 0.02f) {
+        float ang = acosf(fabsf(dot)), s = sinf(ang);
+        wa = sinf(ang * wa) / s;
+        wb = sinf(ang * wb) / s;
     }
+    if (dot < 0) wb = -wb;
+    for (k = 0; k < 4; k++) q[k] = a->q[k] * wa + b->q[k] * wb;
+    rot_of_quat(q, m);
+    angles_of(m, e);
+    axes_of_angles(e, rot, q);
+}
+
+/* The state at time t between a and b. straight: the two are joined whatever the time between them, by a straight way
+   (replay_playback.c: the port's older recordings). */
+void interp_sample(const Sample *a, const Sample *b, float t, int straight, Sample *o) {
+    float f = join_share(a, b, t, straight);
+    int k;
+    /* The lamps, the brake, the pit lane, the parts, the driver and the gear: the later sample's once past the earlier
+       one. */
+    *o = f > 0 ? *b : *a;
+    o->t = t;
+    join_place(a, b, f, straight, o->pos);
+    join_axes(a, b, f, o->rot, o->q);
+    v3_lerp(o->vel, a->vel, b->vel, f);
+    v3_lerp(o->spin, a->spin, b->spin, f);
     for (k = 0; k < 4; k++) {
         o->susp[k] = a->susp[k] + (b->susp[k] - a->susp[k]) * f;
         o->wheel[k] = a->wheel[k] + (b->wheel[k] - a->wheel[k]) * f;
     }
-    o->engine = a->engine + (b->engine - a->engine) * f;
     o->throttle = a->throttle + (b->throttle - a->throttle) * f;
     o->steer = a->steer + (b->steer - a->steer) * f;
-    interp_rot(a, b, f, o->q);
-    rot_of_quat(o->q, o->rot);
+    /* Through a change of gear the engine does not slide from one speed to the other: it jumps at the middle. */
+    if (a->gear == b->gear) o->engine = a->engine + (b->engine - a->engine) * f;
+    else if (f > 0 && f < 1) o->engine = t < 0.5f * (a->t + b->t) ? a->engine : b->engine;
 }
+
 static int g_tmp_counter;
 
 static int stream_open_file(Stream *s) {
@@ -631,7 +599,7 @@ void replay_clean_temp(const char *root) {
 }
 Recorder g;
 
-Ref g_refs[REPLAY_SLOTS][REFS];
+Ref g_refs[REPLAY_SLOTS][THIN_WINDOW];
 static short g_ref_n[REPLAY_SLOTS];
 
 /* The "prof replay:" line's counts since the last line (port tool): passes and their time, elements buffered, slices
@@ -745,76 +713,41 @@ static void new_slice(void) {
     g.next++;
 }
 
-/* Thinning (3.2): the 12 newest waiting samples of a slot, when there are 9 at least; a middle one goes when the
-   playback interpolation between kept neighbours finds it again within the fidelity's tolerance (vertical error x 2.5);
-   at fidelity 3 and 4 a change of a part between the neighbours keeps them. The port checks every sample already
-   dropped between the two neighbours as well. */
+/* Thinning (3.2): at each pass one slot in twelve, once 9 of its samples wait, the 12 newest of them. From the oldest on,
+   the samples between two kept ones go as long as the playback's interpolation between those two finds every one of
+   them again within the fidelity's tolerance (vertical error x 2.5); at fidelity 3 and 4 a change of a part between the
+   two keeps them. The two newest stay. A sample is looked at once: what stays then stays for good (looked at again, the
+   ones between two kept samples would be gone, with nothing left to check the longer way against). */
 static int fits(const Sample *a, const Sample *b, const Sample *s) {
-    float f = b->t > a->t ? (s->t - a->t) / (b->t - a->t) : 0, d[3], q[4], dq;
-    int k;
-    if (f < 0) f = 0;
-    if (f > 1) f = 1;
+    float f = join_share(a, b, s->t, 0), pos[3], d[3], rot[9], q[4], dq;
     /* The position first (cheap), the orientation only when it fits. */
-    for (k = 0; k < 3; k++) d[k] = a->pos[k] + (b->pos[k] - a->pos[k]) * f - s->pos[k];
+    join_place(a, b, f, 0, pos);
+    v3_sub(d, pos, s->pos);
     d[1] *= 2.5f;
-    if (d[0] * d[0] + d[1] * d[1] + d[2] * d[2] > g.tol_pos * g.tol_pos) return 0;
-    interp_rot(a, b, f, q);
+    if (v3_dot(d, d) > g.tol_pos * g.tol_pos) return 0;
+    join_axes(a, b, f, rot, q);
     dq = fabsf(q[0] * s->q[0] + q[1] * s->q[1] + q[2] * s->q[2] + q[3] * s->q[3]);
     if (dq > 1.0f) dq = 1.0f;
     return 2.0f * acosf(dq) <= g.tol_ori;
 }
-DecCache *g_dec[REPLAY_SLOTS];
-
-static const Sample *decoded(int slot, const Ref *r) {
-    DecCache *c = g_dec[slot];
-    const Elem *e = ref_elem(r);
-    int i;
-    if (!e) return 0;
-    if (!c) {
-        c = g_dec[slot] = xmalloc(sizeof(DecCache));
-        for (i = 0; i < DEC_CACHE; i++) c->seq[i] = -1;
-        c->next = 0;
-    }
-    for (i = 0; i < DEC_CACHE; i++) {
-        if (c->seq[i] == r->seq && c->idx[i] == r->idx) return &c->s[i];
-    }
-    i = c->next;
-    c->next = (c->next + 1) % DEC_CACHE;
-    c->seq[i] = r->seq;
-    c->idx[i] = r->idx;
-    unpack_sample(e->data, e->hdr, e->t, &c->s[i]);
-    return &c->s[i];
-}
 
 static void thin_slot(int s) {
-    Ref *r = g_refs[s];
-    int n = g_ref_n[s], first = n > THIN_WINDOW ? n - THIN_WINDOW : 0, m = n - first, i, a, k, out;
-    const Sample *smp[THIN_WINDOW];
-    unsigned char gone[THIN_WINDOW];
-    if (m < 9) return;
+    const Ref *r = g_refs[s];
+    int m = g_ref_n[s], i, a = 0, b;
+    Sample smp[THIN_WINDOW];
+    if (m < THIN_LEAST) return;
+    g_ref_n[s] = 0;
     for (i = 0; i < m; i++) {
-        smp[i] = decoded(s, &r[first + i]);
-        if (!smp[i]) return;
+        const Elem *e = ref_elem(&r[i]);
+        if (!e) return;
+        unpack_sample(e->data, e->hdr, e->t, &smp[i]);
     }
-    memset(gone, 0, sizeof(gone));
-    a = 0;
-    for (k = 1; k < m - 1; k++) {
-        int ok = !(g.fidelity >= 3 && smp[a]->parts != smp[k + 1]->parts) && smp[k + 1]->t - smp[a]->t > 0.02f;
-        int j;
-        for (j = a + 1; ok && j <= k; j++) ok = fits(smp[a], smp[k + 1], smp[j]);
-        if (ok) gone[k] = 1;
-        else a = k;
+    for (b = 2; b < m - 1; b++) {
+        int ok = !(g.fidelity >= 3 && smp[a].parts != smp[b].parts);
+        for (i = a + 1; ok && i < b; i++) ok = fits(&smp[a], &smp[b], &smp[i]);
+        if (ok) ref_elem(&r[b - 1])->dead = 1;
+        else a = b - 1;
     }
-    out = first;
-    for (i = 0; i < m; i++) {
-        if (gone[i]) {
-            Elem *e = ref_elem(&r[first + i]);
-            if (e) e->dead = 1;
-        } else {
-            r[out++] = r[first + i];
-        }
-    }
-    g_ref_n[s] = (short)out;
 }
 
 /* The slots the recorder asks for: the field's, then the safety car's (104). */
@@ -864,10 +797,6 @@ void drop_recording(void) {
     g.ent = 0;
     g.fx_n = g.fx_cap = g.ent_n = 0;
     memset(g_ref_n, 0, sizeof(g_ref_n));
-    for (i = 0; i < REPLAY_SLOTS; i++) {
-        free(g_dec[i]);
-        g_dec[i] = 0;
-    }
     g.on = 0;
 }
 
@@ -981,8 +910,7 @@ void pass(double clock) {
         float acc[3] = {0, 0, 0};
         uint8_t p[SAMPLE_BYTES];
         Elem *e;
-        int k, near;
-        float q[4];
+        int k;
         if ((s = slot_at(kk)) < 0) continue;
         g.slot_acc[s] += (float)d;
         /* Past the interval the slot's counter goes back to 0 (not less the interval) and a sample is taken. */
@@ -994,23 +922,9 @@ void pass(double clock) {
             continue;
         }
         if (c.lock > 0) g.lock[s] = c.lock;
-        quat_of(c.rot, q);
-        quat_unit(q);
-        near = g.have_prev[s] && clock - g.prev_t[s] > 1e-4 && clock - g.prev_t[s] < 1.0;
-        if (near) {
+        if (g.have_prev[s] && clock - g.prev_t[s] > 1e-4 && clock - g.prev_t[s] < 1.0) {
             for (k = 0; k < 3; k++) acc[k] = (c.vel[k] - g.prev_vel[s][k]) / (float)(clock - g.prev_t[s]);
         }
-        if (c.no_spin) {
-            /* The rotation since the last sample, in the car's axes. */
-            memset(c.spin, 0, sizeof(c.spin));
-            if (near) {
-                float inv[4] = {g.prev_q[s][0], -g.prev_q[s][1], -g.prev_q[s][2], -g.prev_q[s][3]}, r[4], v[3];
-                qmul(inv, q, r);
-                qlog(r, v);
-                for (k = 0; k < 3; k++) c.spin[k] = v[k] / (float)(clock - g.prev_t[s]);
-            }
-        }
-        memcpy(g.prev_q[s], q, sizeof(q));
         memcpy(g.prev_vel[s], c.vel, sizeof(c.vel));
         g.prev_t[s] = clock;
         g.have_prev[s] = 1;
@@ -1018,8 +932,8 @@ void pass(double clock) {
         e = new_elem((float)clock, state_header(s, c.gear, g.st.session), p, SAMPLE_BYTES);
         if (e) {
             Ref *r;
-            if (g_ref_n[s] >= REFS) {
-                memmove(g_refs[s], g_refs[s] + 1, sizeof(Ref) * (REFS - 1));
+            if (g_ref_n[s] >= THIN_WINDOW) {
+                memmove(g_refs[s], g_refs[s] + 1, sizeof(Ref) * (THIN_WINDOW - 1));
                 g_ref_n[s]--;
             }
             r = &g_refs[s][g_ref_n[s]++];

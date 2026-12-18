@@ -47,7 +47,9 @@ module.
    will come. **Change car** goes back to the list.
 4. **A module**: its own editor on the car, under the bar. The wipers' editor is the wiper tool as it was
    (`docs/MODDING_WIPERS.md`): the toolbar, the wizard (eight steps, the sixth the glass the rain falls on, chosen a
-   part at a time), the parts, the blades, Play, Rain, Save, **Try in a race**.
+   part at a time), the parts, the blades, Play, Rain, Save, **Try in a race**. On a blade's page, the box **Double
+   arm: the blade does not turn** finds the two arms of a wiper that has them and moves it as the real one (the guide's
+   "A wiper on two arms").
 
 **Work not saved.** Leaving a module whose work is not saved (Back, the way at the top, Quit, the window's close box)
 asks first: **Save and leave** (or **Save and quit**), **Leave without saving** (or **Quit without saving**),
@@ -99,8 +101,9 @@ puts them into the game, under **Save** and **Add a blade**:
 - **Export into the mod** opens a window: the cars whose export is ready (ticked boxes; the car loaded at the top,
   ticked), then **The zip's name, in the Mods folder**, `~Open-rFactor wipers` at first (`.zip` is added), its check
   under it, and **Export** and **Cancel** (Enter and Escape). The cars ticked go into that zip of `Mods`.
-- **Undo the export** takes the car loaded out of the zip that holds it.
-- Under them, the car's state with its zip (exported and read by the game, the mod changed since, another archive read
+- **Undo the export** takes the car loaded out of the zip that holds it, then opens it again on the mod's own files.
+- Under them, the car's state with its zip (exported and read by the game, exported by an earlier version with new
+  meshes the game does not find: to undo, save and export again, the mod changed since, another archive read
   instead, the zip turned off on the launcher's Mods page) or why a button is greyed: a car of the game's own folders
   (its wiper file is all the port needs), the player's own installation (only a copy made by Open-rFactor is written),
   work not saved, nothing saved yet, or a car already exported (undone first: Car Tool edits the car as the game finds

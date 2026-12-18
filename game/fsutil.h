@@ -11,6 +11,11 @@ int read_file(const char *path, uint8_t **out, size_t *out_size);
 /* The entry of dir named name, without case as Windows' file systems compare names (name_fs_cmp, common.h: the ASCII
    letters and page 1252's own, every other byte as it is), the first one listed. */
 int find_ci(const char *dir, const char *name, char *out, size_t out_size);
+/* find_ci and read_file on the machine's own files and folders only (plat_sys_*): a file a mod archive or a mod's
+   folder puts at that path (modfs.h) is never found nor read, so that a file the player put in his game's folder is
+   told from one a mod brings (ffb.c: Real Feel's RealFeelPlugin.ini). Never from the listings fs_cache_begin keeps. */
+int find_ci_disk(const char *dir, const char *name, char *out, size_t out_size);
+int read_file_disk(const char *path, uint8_t **out, size_t *out_size);
 void parent_of(const char *path, char *out, size_t cap);
 /* path_base: the name after a path's last '/' or '\' (all of it without one, "" for no path). path_stem: that name
    copied without its extension (from its last '.'; a name whose only '.' starts it kept whole). path_under: the rest of
@@ -21,6 +26,10 @@ void path_stem(const char *path, char *out, size_t cap);
 const char *path_under(const char *path, const char *root);
 void port_dir_path(char *out, size_t cap, const char *name);
 void path_forward_slashes(char *path);
+/* A relative path made plain: '\' as '/', its empty and "." segments dropped, a ".." taking back the segment before it
+   (as the game resolves one: resolve_from). 0 when a ".." climbs above its start, nothing is left or it does not
+   fit. */
+int path_tidy(const char *in, char *out, size_t cap);
 /* Resolve a relative game path ("Physics\HDV\x.hdv", "ZR\ZR.mas") under base, segment by segment, case-insensitively. */
 int resolve_from(const char *base, const char *rel, char *out, size_t cap);
 /* resolve_from() from start and each parent directory, then the bare file name the same way. */
@@ -59,8 +68,11 @@ int write_file(const char *path, const void *data, size_t size);
 void fs_rotate(const char *path, int keep);
 void make_dirs(const char *path);
 /* A file read by pieces (port: the texture cache reads a part of a big file, from several threads). fs_open: a handle
-   above 0, 0 when the file cannot be opened. fs_pread: 1 when all `size` bytes at `offset` were read. */
+   above 0, 0 when the file cannot be opened. fs_pread: 1 when all `size` bytes at `offset` were read. fs_open_held:
+   as fs_open, the file held so that nothing else may write, rename or delete it until fs_close (plat_open_held: the
+   scene cache, track_cache.c). */
 int fs_open(const char *path);
+int fs_open_held(const char *path);
 int fs_pread(int handle, void *buf, size_t size, uint64_t offset);
 void fs_close(int handle);
 /* Free and total bytes of the device that holds `path` ("ux0:..."); 0 when the system does not tell. */

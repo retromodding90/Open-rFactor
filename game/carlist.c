@@ -65,21 +65,16 @@ static int filter_all(const char *f) {
     return !*f;
 }
 
-int carlist_build(CarList *l) {
-    const Catalog *cat = apps_catalog();
-    const RfmList *rl = apps_rfm_list();
-    const char *root = apps_root();
-    Series *ser;
-    int nser = 0, i, cap = 0, last = -1;
-    char base[PATH_CAP], rel[PATH_CAP];
-    int *pick_m; /* the series a car's loaded vehicle was taken for (CARLIST_MODS: one taking every vehicle, -1 none) */
-    memset(l, 0, sizeof(*l));
-    if (!cat || !rl || !root) return 0;
-    rfm_config_ini_value(root, "VehiclesDir", "GameData\\Vehicles\\", rel, sizeof(rel));
-    game_dir(root, rel, base, sizeof(base));
-    ser = calloc((size_t)rl->count + 1, sizeof(*ser));
+/* The series the cars are read by: those of the list (Mod Name, a filter that does not take every vehicle: named in
+   l), then those that take every one; *count of them, malloc'd, 0 out of memory. base: the copy's own VehiclesDir. */
+static Series *mod_series_read(CarList *l, const RfmList *rl, const char *root, char *base, size_t cap, int *count) {
+    char rel[PATH_CAP];
+    Series *ser = calloc((size_t)rl->count + 1, sizeof(*ser));
+    int nser = 0, i;
+    *count = 0;
     if (!ser) return 0;
-    /* the series of the list (Mod Name, a filter that does not take every vehicle), then those that take every one */
+    rfm_config_ini_value(root, "VehiclesDir", "GameData\\Vehicles\\", rel, sizeof(rel));
+    game_dir(root, rel, base, cap);
     for (i = 0; i < rl->count; i++) {
         const Rfm *r = &rl->items[i];
         Series *s = &ser[nser];
@@ -95,20 +90,66 @@ int carlist_build(CarList *l) {
         }
         nser++;
     }
-    pick_m = 0;
+    *count = nser;
+    return ser;
+}
+
+/* A vehicle's VehiclesDir: the longest of the copy's and its series' that holds it; 0 when none does. */
+static const char *vehicle_vdir(const char *veh, const char *base, const Series *ser, int nser) {
+    const char *vdir = base;
+    int k;
+    for (k = 0; k < nser; k++) {
+        if (under(veh, ser[k].vdir) && strlen(ser[k].vdir) > strlen(vdir)) vdir = ser[k].vdir;
+    }
+    return under(veh, vdir) ? vdir : 0;
+}
+
+int carlist_gen_vehicles(const char *gen, int (*each)(const char *veh, const char *vdir, void *ctx), void *ctx) {
+    const Catalog *cat = apps_catalog();
+    const RfmList *rl = apps_rfm_list();
+    const char *root = apps_root();
+    char base[PATH_CAP], stem[128];
+    CarList named;
+    Series *ser;
+    int nser, i, ok = 1;
+    memset(&named, 0, sizeof(named));
+    if (!cat || !rl || !root || !(ser = mod_series_read(&named, rl, root, base, sizeof(base), &nser))) return 0;
+    path_stem(gen, stem, sizeof(stem));
+    for (i = 0; ok && i < cat->vehicle_count; i++) {
+        const CatalogItem *v = &cat->vehicles[i];
+        const char *graphics = content_field(v, "Graphics"), *vdir;
+        char name[128], dir[PATH_CAP], found[PATH_CAP];
+        path_stem(graphics ? graphics : "", name, sizeof(name));
+        if (strcasecmp(name, stem) != 0 || !(vdir = vehicle_vdir(v->path, base, ser, nser))) continue;
+        parent_of(v->path, dir, sizeof(dir));
+        if (!veh_ref_find(dir, vdir, graphics, ".gen", found, sizeof(found)) || strcasecmp(found, gen) != 0) continue;
+        ok = each(v->path, vdir, ctx);
+    }
+    free(ser);
+    return ok;
+}
+
+int carlist_build(CarList *l) {
+    const Catalog *cat = apps_catalog();
+    const RfmList *rl = apps_rfm_list();
+    const char *root = apps_root();
+    Series *ser;
+    int nser, i, cap = 0, last = -1;
+    char base[PATH_CAP];
+    /* the series a car's loaded vehicle was taken for (CARLIST_MODS: one taking every vehicle, -1 none) */
+    int *pick_m = 0;
+    memset(l, 0, sizeof(*l));
+    if (!cat || !rl || !root || !(ser = mod_series_read(l, rl, root, base, sizeof(base), &nser))) return 0;
     fs_cache_begin();
     for (i = 0; i < cat->vehicle_count; i++) {
         const CatalogItem *v = &cat->vehicles[i];
-        const char *hname = content_field(v, "HDVehicle"), *vdir = base, *in;
+        const char *hname = content_field(v, "HDVehicle"), *vdir, *in;
         char dir[PATH_CAP], hdv[PATH_CAP], hrel[PATH_CAP];
         CarToolCar *c = 0;
         int k, mi;
         if (!hname || !hname[0]) continue;
-        /* its VehiclesDir: the longest of the copy's and its series' that holds it */
-        for (k = 0; k < nser; k++) {
-            if (under(v->path, ser[k].vdir) && strlen(ser[k].vdir) > strlen(vdir)) vdir = ser[k].vdir;
-        }
-        if (!under(v->path, vdir)) continue;
+        vdir = vehicle_vdir(v->path, base, ser, nser);
+        if (!vdir) continue;
         parent_of(v->path, dir, sizeof(dir));
         if (!veh_ref_find(dir, vdir, hname, ".hdv", hdv, sizeof(hdv))) continue;
         in = under(hdv, root);

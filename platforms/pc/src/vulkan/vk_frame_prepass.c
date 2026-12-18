@@ -556,7 +556,8 @@ void pre_draw(const GfxProg *p, const VkPipeKey *key, const VkPush *pc) {
     }
     if (!dw || vk_state.st.blend) return;
     if (p) {
-        if (p->mod || p->key.test || p->key.f.sky || p->key.f.proj || p->key.f.shadow) return;
+        /* (a moving material, game/track_motion.h: its depth here would be its still one) */
+        if (p->mod || p->key.test || p->key.f.sky || p->key.f.proj || p->key.f.shadow || p->key.f.motion) return;
     } else if (vk_state.alpha_func != 0 && vk_state.alpha_func != GFX_ALWAYS) {
         return;
     }

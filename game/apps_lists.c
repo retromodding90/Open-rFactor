@@ -674,7 +674,7 @@ static void rows_seasons(char *text, size_t cap) {
     season_states_update();
     for (i = 0; rfm && i < rfm->season_count; i++) {
         const RfmSeason *s = &rfm->seasons[i];
-        int st = g_season_state[i];
+        int st = season_state(i);
         char fee[48] = "";
         Row *row;
         if (s->entry_fee > 0 && (st == SEASON_FUNDS || st == SEASON_AVAILABLE)) {

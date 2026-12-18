@@ -17,6 +17,10 @@ typedef struct CockpitValues {
     float water_c, oil_c;       /* engine temperatures, deg C */
     float oil_kpa, fuel_kpa;
     float fuel_frac;            /* 0..1 of the tank */
+    float fuel_l;               /* litres in the tank, for the fuel readout (~Full Cockpit Displays) */
+    int fuel_shown;             /* the fuel readout is written: the watched car is the player's (the game gives an AI car's
+                                   fuel gauge a fixed 0.5, spec_aiguilles: no fuel of its own) */
+    int session;                /* the session's kind (race_session_kind): its word on the full displays */
     int powered;                /* electrics on (spec_lcd_tableau 3.1): the player's ignition, an AI car's engine running,
                                    rpm > 0 in a replay; off leaves the readouts on their background, every LED at frame 0 */
     int status_leds;            /* the status LEDs are run (the player, or an AI car on page 0, 1 or 6) */
@@ -83,6 +87,10 @@ typedef struct CockpitLcd {
    drawn last frame): the caller builds CockpitLcd only then. */
 int cockpit_lcd_wanted(int inside);
 void cockpit_lcd(const CockpitLcd *lcd);
+/* ~Full Cockpit Displays: whether the second reading of the lap time is bound and will be redrawn this frame (as
+   cockpit_lcd_wanted), and its text (the time of the LCD's page 0, first line; empty for none). */
+int cockpit_lap_time_wanted(int inside);
+void cockpit_lap_time(const char *time);
 /* Redraws the faces whose picture changed, each frame outside any scene. inside: the cockpit camera, where every face is
    seen; in another camera a face is redrawn only if its mesh was drawn last frame (a port choice, the picture is the
    same as the game's, which redraws every frame for any camera). */

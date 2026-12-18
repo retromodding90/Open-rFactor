@@ -1187,7 +1187,7 @@ void netgate_frame(double now) {
     if (G.r.state6 == NETGATE_WORKING && G.p6_dead && (G.up6 == 2 || (!G.control6[0] && (G.up == UP_DONE || G.up == UP_FAIL)))) {
         G.r.state6 = NETGATE_FAILED;
         if (!G.r.why6[0]) str_copy(G.r.why6, sizeof(G.r.why6), "the router opened no IPv6 pinhole (neither PCP nor UPnP)");
-        say("router: ipv6: the firewall's pinholes could not be opened: %s (the rendezvous through the DHT still gets through it)", G.r.why6);
+        say("router: ipv6: the firewall's pinholes could not be opened: %s (a rendezvous still gets through it)", G.r.why6);
     }
     if (G.r.state == NETGATE_OPEN) {
         if (G.tcp >= 0 && G.up != UP_SOAP) plat_tcp_close(G.tcp), G.tcp = -1;

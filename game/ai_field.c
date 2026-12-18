@@ -142,6 +142,7 @@ void pull_car(Bot *b) {
     phys_wheel_spin(b->wspin);
     b->tread_img = phys_tread_image();
     phys_tread_wheels(b->tread_w);
+    phys_wheel_compounds(b->compound_w);
     b->steer = steer[0];
     b->roll = roll[0];
     for (k = 0; k < 4; k++) {
@@ -158,23 +159,39 @@ void capture(Bot *b) {
     pull_car(b);
 }
 
+/* The car's body made from its vehicle (the player's car for the player's vehicle) into the loaded state: on the
+   player's model when full asks for it (~AI Player Physics), else, or when its PM gives no car the model can run, the
+   AI's object, with the car's own launch draws; its vehicle's AI suspension and new tyres. 1 on the player's model. */
+static int plant_body(Bot *b, int full) {
+    AiVeh *const AV = veh_sel(b);
+    int made;
+    if (AV->tmpl) phys_state_load(AV->tmpl);
+    else if (g_hold) phys_state_load(g_hold);
+    /* AI Power Calibration: gearing with bit 2, full-throttle torque with bit 1. */
+    /* (not on the player's physics: its body is the human's, skill or not) */
+    phys_gear_skill(!full && (g_calib & 2) ? skill_scale() : 1.0f);
+    phys_power_skill(!full && (g_calib & 1) ? skill_scale() : 1.0f);
+    made = full && phys_full_make(b->launch_u, b->launch_nu);
+    if (!made) phys_ai_launch(b->launch_u, b->launch_nu);
+    /* Its vehicle's AI suspension, and new tyres (the game mounts them when it prepares an AI car: tread 1, cold). */
+    phys_ai_rates(AV->even, AV->spring, AV->damp);
+    phys_new_tyres(15);
+    return made;
+}
+
 /* One settled copy of the car of its vehicle (the player's car for the player's vehicle), brakes on. */
 void plant(Bot *b) {
     AiVeh *const AV = veh_sel(b);
     PhysInput in;
-    if (AV->tmpl) phys_state_load(AV->tmpl);
-    else if (g_hold) phys_state_load(g_hold);
-    /* AI Power Calibration: gearing with bit 2, full-throttle torque with bit 1. */
-    phys_gear_skill((g_calib & 2) ? skill_scale() : 1.0f);
-    phys_power_skill((g_calib & 1) ? skill_scale() : 1.0f);
+    /* A car planted again: the model of its last state goes (phys_full_free; nothing without one). */
+    phys_full_free(b->car);
     /* Launch rpm and clutch rate drawn once per car: the shared table's next u, then its next nu. */
-    {
-        float lu = particles_u(), lnu = particles_nu();
-        phys_ai_launch(lu, lnu);
-    }
-    /* Its vehicle's AI suspension, and new tyres (the game mounts them when it prepares an AI car: tread 1, cold). */
-    phys_ai_rates(AV->even, AV->spring, AV->damp);
-    phys_new_tyres(15);
+    b->launch_u = particles_u();
+    b->launch_nu = particles_nu();
+    /* ~AI Player Physics: every car of the field but the safety car (docs/AI_PLAYER_PHYSICS.md), and but a car this
+       machine shows: another machine's online, or every car of a client's field (the server drives them; g_sc_remote),
+       which is posed by the states it receives and never stepped (docs/MULTIPLAYER.md, "The AI the server chooses"). */
+    plant_body(b, g_ai_full && b != sc_bot() && !b->remote && !g_sc_remote);
     b->perf.ok = 0;
     b->perf_ref = 0;
     b->draft = -1;
@@ -201,6 +218,36 @@ void plant(Bot *b) {
     phys_step_ai(&in, 1.0f / 60.0f, AV->passes > 0 ? AV->passes : 1);
     phys_halt();
     capture(b);
+}
+
+void plant_shown(Bot *b) {
+    static const float still[3] = {0, 0, 0};
+    void *keep;
+    if (!b->car || !phys_full_id(b->car)) return;
+    keep = xmalloc((size_t)g_bytes);
+    phys_state_save(keep);
+    phys_full_free(b->car);
+    plant_body(b, 0);
+    /* Placed where it was last, as a placed car (its vehicle's template has no pose), then given its motion there (its
+       next state received poses it again). */
+    phys_place(b->pos, sim_atan2f(b->rot[6], b->rot[8]));
+    phys_set_motion(b->pos, b->rot, b->vel, still);
+    capture(b);
+    phys_state_load(keep);
+    free(keep);
+}
+
+int plant_taken(Bot *b) {
+    void *shown = xmalloc((size_t)g_bytes);
+    int made;
+    phys_state_save(shown);
+    made = plant_body(b, 1);
+    /* Placed where it was shown, as a placed car (its model's bodies on the ground: its vehicle's template has no
+       pose), before it is posed in motion there (phys_full_take_moving). Refused: the car stays the AI body it was. */
+    if (made) phys_place(b->pos, sim_atan2f(b->rot[6], b->rot[8]));
+    else phys_state_load(shown);
+    free(shown);
+    return made;
 }
 
 static void vehs_free(void) {
@@ -230,12 +277,15 @@ AiHooks g_hk;
 
 void ai_reset(void) {
     int i;
+    ai_plugin_end();
     g_hk.set = 0;
     for (i = 0; i < g_cap; i++) {
+        phys_full_free(g_bot[i].car);
         free(g_bot[i].car);
         g_bot[i].car = 0;
     }
     /* The player's car driven by the AI: its bot and its copy go with the session (race.c gave the car back first). */
+    phys_full_free(g_bot[PL_ID].car);
     free(g_bot[PL_ID].car);
     g_bot[PL_ID].car = 0;
     ai_player_session();
@@ -1033,6 +1083,7 @@ static int bot_make(int d, int on_grid, int *slot, int *place, int at) {
     float garage[3];
     char file[192];
     int team, spot = 0, placed, grid = -1;
+    phys_full_free(b->car);
     free(b->car);
     bot_wipe(b);
     file[0] = 0;
@@ -1124,7 +1175,11 @@ static int bot_make(int d, int on_grid, int *slot, int *place, int at) {
         b->up_has = (unsigned char)apps_ai_upgrade_code(d, b->up_code);
         phys_ai_code_begin(b->up_has ? b->up_code : 0);
         b->body = spin_load_body(file);
+        /* ~AI Player Physics: its vehicle's tables, profile and compounds on the player's tyre (a car of the field;
+           the safety car's vehicle, ai_formation.c, stays on the AI's) */
+        if (g_ai_full) phys_ai_plan_player(1);
         b->veh = veh_for(file, b->body);
+        if (g_ai_full) phys_ai_plan_player(0);
         phys_ai_code_end();
     }
     spin_use_body(b->body);
@@ -1154,17 +1209,17 @@ static int bot_make(int d, int on_grid, int *slot, int *place, int at) {
     lrn_read(b);
     b->lr_armed = 1;
     b->lr_due = 3.4028235e38f;
-    plant(b);
-    b->lap_fuel = b->fuel;
-    b->place = grid;
-    b->slot = 1 + d;
     if (d < g_wk_room && g_wk_remote[d]) {
-        /* A remote car stays one (ai_set_remote). */
+        /* A remote car stays one (ai_set_remote), planted as one (on the AI's object, plant). */
         b->remote = 1;
         b->rm_hidden = 1;
         b->rm_parts = 0x3FFFFu;
         b->rm_fade = 1.0f;
     }
+    plant(b);
+    b->lap_fuel = b->fuel;
+    b->place = grid;
+    b->slot = 1 + d;
     spin_use_body(0);
     if (at == g_count) g_count++;
     return 1;
@@ -1238,7 +1293,10 @@ void ai_start(int player_grid, int on_grid) {
        each opponent's vehicle as it is loaded. */
     g_build_lines = 1;
     if (!g_lap_known) bh_build(1);
+    /* ~AI Player Physics: the player's vehicle's AI cars plan on the player's tyre too (bot_make) */
+    if (g_ai_full) phys_ai_plan_player(1);
     load_params();
+    if (g_ai_full) phys_ai_plan_player(0);
     /* Port: Brake Help's profile and the steward's reference times from the player's car in reference mode from the
        start (the game keeps the last vehicle's race profile until the player gets in), the lines left. */
     bh_build(0);
@@ -1304,13 +1362,15 @@ void ai_start(int player_grid, int on_grid) {
     if (!g_ai_no_player) objects_car_enter(AI_GRID_PLAYER);
     for (d = 0; d < g_count; d++) objects_car_enter(AI_GRID_FIELD + d);
     objects_car_enter(AI_GRID_SC);
+    ai_plugin_start();
 }
 
 /* Add AI (spec_menus_seance_options 2.6): the next opponent of the filter's draw joins the session in its pit's garage.
-   The player's car stays the live one. Returns its index, -1 when the field is full or no place is found. */
+   The player's car stays the live one. Returns its index, -1 when the field is full or no place is found. A remote car
+   (online: another machine's) is planted as one, and the AI's plugin is not told it. */
 float g_stamp[GAME_OPPONENTS_MAX]; /* (defined with cross below) */
 
-int ai_add(void) {
+static int add_car(int remote) {
     char file[192];
     void *keep;
     int slot = 0, place, made, at = g_count, i;
@@ -1320,6 +1380,7 @@ int ai_add(void) {
     }
     if (at >= g_cap || g_wk_n < 0 || !g_bytes || !apps_ai_file(g_wk_n, file, sizeof(file))) return -1;
     wk_room(g_wk_n + 1);
+    g_wk_remote[g_wk_n] = (unsigned char)(remote != 0);
     keep = xmalloc((size_t)g_bytes);
     phys_state_save(keep);
     place = g_slots;
@@ -1343,7 +1404,17 @@ int ai_add(void) {
     phys_state_load(keep);
     free(keep);
     occupy_pits();
+    if (!made) g_wk_remote[g_wk_n] = 0;
+    if (made && !remote) ai_plugin_add(&g_bot[at]);
     return made ? at : -1;
+}
+
+int ai_add(void) {
+    return add_car(0);
+}
+
+int ai_add_remote(void) {
+    return add_car(1);
 }
 
 int ai_present_count(void) {
@@ -1360,6 +1431,7 @@ void ai_boot(int index) {
     if (index < 0 || index >= g_count || !g_bytes) return;
     b = &g_bot[index];
     if (b->booted) return;
+    ai_plugin_remove(b);
     b->booted = 1;
     /* Out of the running order: the ring is made again (the game resets it). */
     g_ro_head = -1;

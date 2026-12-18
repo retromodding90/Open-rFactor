@@ -2,7 +2,7 @@
 # Copyright (c) 2026 retromodding90 and the Open-rFactor contributors
 """The pit crew's work from motion capture, where his feet stay: what the stories call (the walks: mocap_walk.py).
 
-    bend_frames(solver, start, low=0.3, kind='squat', fn=None, look=None, hold=0.0)
+    bend_frames(solver, start, low=0.3, kind='squat', fn=None, look=None, hold=0.0, dur=None)
         From standing (start), he bends down until his hands are about low m above the ground, and stands up again,
         his feet where they stood (rolled onto their balls as a deep squat lifts the heels): kind 'squat' (knees bent,
         back fairly straight: a wheel or a heavy part from the ground) or 'stoop' (knees and back half and half: a
@@ -11,10 +11,10 @@
         sets down. fn(body, k, k_low) puts his hands on what he handles each frame (k: the frame, k_low: the lowest
         one); look: the point he looks at (by default where his hands go down, then ahead as he rises); hold: s he
         stays down (a crouch at work: the capture's low moment drawn out; k_low its middle).
-    kneel_frames(solver, start, hold=1.5, fn=None, look=None)
-        A step ahead with his left foot, down on his right knee (CMU 23_03, its way down played 1.5 times as fast),
-        hold s there, and up again (pushing on his front foot, his rear foot stepping under him as he rises), back
-        where he stood and standing up straight. Returns
+    kneel_frames(solver, start, hold=1.5, fn=None, look=None, rate=KNEEL_RATE, step_rate=KNEEL_STEP[1])
+        A step ahead with his left foot, down on his right knee (CMU 23_03, its way down played rate times as fast,
+        its first step step_rate times), hold s there, and up again (pushing on his front foot, his rear foot
+        stepping under him as he rises), back where he stood and standing up straight. Returns
         (frames, k_down, k_up): his knee on the ground from k_down to k_up. fn(body, k, k_down, k_up) puts his hands
         to work; look as above (by default ahead, then down at the work before his knee).
     wipe_frames(solver, start, dur, fn=None, upper=None)
@@ -65,17 +65,23 @@ KNEE_DOWN = 0.13        # m: a captured knee lower than this is on the ground (m
 RISE_AHEAD = 10         # frames: getting up from his knee, his rear foot's step under him and his body's way over
 RISE_EASE = 6           # his front foot played this much earlier (eased in over these: _stepping_up)
 KNEE_Y = 0.095          # m: a knee on the ground's joint height (postures.kneel's)
+KNEE_GUIDE = 0.30       # m: a captured knee this low by its touch (KNEE_GUIDE_N frames) given to the solver
+KNEE_GUIDE_N = 12
 WIPE = ('14_10', 10, 1060)  # window washing: the right hand in circles and sweeps, as long as asked
 IDLE = ('Neutral_ID', 222, 810)  # standing, waiting (20 s: his weight and hands shifting a little; played to and
 #                                  fro for longer)
 SIGNALS = {'wave': ('80_50', 40, 110), 'point': ('80_50', 105, 180)}
 
 
-def bend_frames(solver, start, low=0.3, kind='squat', fn=None, look=None, hold=0.0):
-    """He bends down to low and stands up again where he stands (the module's comment)."""
+def bend_frames(solver, start, low=0.3, kind='squat', fn=None, look=None, hold=0.0, dur=None):
+    """He bends down to low and stands up again where he stands (the module's comment); dur: the whole bend played in
+    about that many seconds (faster or slower than captured, evenly)."""
     lib = mw.library(solver)
     start = solver.resolve(start)
     take = lib.take(BENDS[kind])
+    if dur is not None:
+        m = len(take)
+        take = _at_times(take, list(np.linspace(0.0, m - 1.0, max(8, int(round(dur * FPS)) + 1))))
     low_at = int(np.argmin([min(f.hand['l'].pos[1], f.hand['r'].pos[1]) for f in take.frames]))
     if hold > 0.0:
         take = _held(take, max(0, low_at - HOLD_AROUND), min(len(take) - 1, low_at + HOLD_AROUND),
@@ -109,16 +115,18 @@ def bend_frames(solver, start, low=0.3, kind='squat', fn=None, look=None, hold=0
     return out, k_low - 1
 
 
-def kneel_frames(solver, start, hold=1.5, fn=None, look=None):
+def kneel_frames(solver, start, hold=1.5, fn=None, look=None, rate=None, step_rate=None):
     """Down on his right knee, hold s there, and up again (the module's comment)."""
     lib = mw.library(solver)
     start = solver.resolve(start)
     src = lib.take(KNEEL)
     knees = _knees(lib, solver, KNEEL, src)
     a, b = KNEEL_STILL
-    step, rate = KNEEL_STEP
-    times = [t for t in _times(len(src), a, b, max(4, int(round(hold * FPS))), KNEEL_RATE) if t >= step]
-    times = list(np.arange(0.0, step, rate)) + times
+    step = KNEEL_STEP[0]
+    rate = KNEEL_RATE if rate is None else rate
+    step_rate = KNEEL_STEP[1] if step_rate is None else step_rate
+    times = [t for t in _times(len(src), a, b, max(4, int(round(hold * FPS))), rate) if t >= step]
+    times = list(np.arange(0.0, step, step_rate)) + times
     take = _at_times(src, times)
     for s in 'lr':                         # (his feet both where he stands first: the step from there)
         take.contacts[s][0][0] = take.contacts[s][1][0] = True
@@ -126,9 +134,12 @@ def kneel_frames(solver, start, hold=1.5, fn=None, look=None):
     on = [k for k in range(len(take)) if knees[k][1] < KNEE_DOWN]
     k_down, k_up = (on[0], on[-1]) if on else (len(take) // 2, len(take) // 2)
     world, k_frames = _standing(solver, start, _stepping_up(src, take, times, k_up))
-    for k in on:
-        p = world[k].ground + rot_y(world[k].yaw) @ knees[k]
-        world[k].foot['r'].mid = np.array([p[0], max(KNEE_Y, p[1]), p[2]])
+    # (his knee where the capture has it from KNEE_GUIDE above the ground down and up again: the solver puts his hips
+    # on it from there, not all at once as it touches; before, a knee jumped 166 mm in a frame there)
+    for k in range(len(world)):
+        if k in on or (k_down - KNEE_GUIDE_N <= k <= k_up + KNEE_GUIDE_N and knees[k][1] < KNEE_GUIDE):
+            p = world[k].ground + rot_y(world[k].yaw) @ knees[k]
+            world[k].foot['r'].mid = np.array([p[0], max(KNEE_Y, p[1]), p[2]])
     work = start.ground + forward(start.yaw) * 0.7 + np.array([0.0, 0.5, 0.0])
     ahead = start.ground + forward(start.yaw) * 3.0 + np.array([0.0, EYES, 0.0])
     out = []

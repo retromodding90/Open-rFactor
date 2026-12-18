@@ -103,8 +103,21 @@ unsigned hud_art_serial(void);
 /* The glyph of byte c in an ISI font sheet of `glyphs` glyphs (cell c - 32, no code page: the sheets are in the code
    page 850 order), -1 none. */
 int hud_glyph(unsigned char c, int glyphs);
+/* An amount of fuel as the HUD writes it: whole litres, or gallons to a tenth with the imperial units ("Measurement
+   Units"). */
+void hud_fuel_amount(char *out, size_t cap, float litres);
 /* Origin of the HUD zone on the screen (spec_hud 2): the LCD's standings add it (spec_lcd_tableau 1.3). */
 void hud_zone_origin(float *x, float *y);
+/* An icon of FTINGAME01 (its character code) at (x, y), its glyph h pixels high, colour RGBA8 (glview.h): the HUD
+   widgets' panel. 0 when the game's icon font is not there. */
+int hud_icon(int code, float x, float y, float h, unsigned rgba);
+/* A text in the HUD's own font (RFACTORFTHUD; icons 1: the icon font FTINGAME01, each byte an icon's code) at (x, y),
+   its line h pixels high, colour RGBA8, the bytes in the game's code page 850: its width in pixels, drawn when draw
+   (the HUD widgets' "hud:text" and "hud:icons", theme_gfx.c). 0 while the HUD's fonts are not loaded. */
+float hud_font_text(int icons, float x, float y, float h, unsigned rgba, const char *bytes, int draw);
+/* 1 when the last hud_frame drew the HUD's parts (loaded, the camera's HUD, no instant replay): the HUD widgets
+   written in Lua are drawn then (hudwidgets_lua.c). */
+int hud_shown(void);
 /* Automatic Pit Menu: event 0 the car entered the pit lane, 1 it asked for a stop. */
 void hud_pit_event(int request);
 /* Leaving the pit lane: the MFD forced open by the automatic pit menu hides again. */

@@ -91,6 +91,21 @@ static void aiw_grid(const char *p) {
     }
 }
 
+/* A line of [AUX]: LocationIndex=i names the place of the Pos and Ori lines that follow. As in the game, the places are
+   kept by that index and cleared at the track's load: one the AIW does not give is the world's origin, heading 0
+   (spec_safetycar 3.3.3). */
+static void aiw_aux(const char *p) {
+    float v[4], *place = g_aux_at >= 0 && g_aux_at < AUX_PLACES ? g_aux[g_aux_at] : 0;
+    if (starts_key(p, "LocationIndex=")) {
+        g_aux_at = atoi(strchr(p, '=') + 1);
+    } else if (place && starts_key(p, "Pos=") && floats_after(p, "Pos=", v, 3) == 3) {
+        memcpy(place, v, 3 * sizeof(float));
+        g_aux_given |= 1u << g_aux_at;
+    } else if (place && starts_key(p, "Ori=") && floats_after(p, "Ori=", v, 3) == 3) {
+        place[3] = v[1];
+    }
+}
+
 /* A line of [ALTGRID], as [GRID]'s. */
 static void aiw_altgrid(const char *p) {
     float v[4];
@@ -677,7 +692,7 @@ void parse_aiw(const char *text) {
         } else if (sec == SEC_TELEPORT) {
             aiw_slot(p, g_teleport, &g_teleport_count);
         } else if (sec == SEC_AUX) {
-            aiw_slot(p, g_aux, &g_aux_count);
+            aiw_aux(p);
         } else if (sec == SEC_PITS) {
             team = aiw_pits_line(p, team);
         }
@@ -937,7 +952,7 @@ int track_teleport(int index, float pos[3], float *yaw) {
 }
 
 int track_aux(int index, float pos[3], float *yaw) {
-    return slot_of(g_aux, g_aux_count, index, pos, yaw);
+    return slot_of(g_aux, AUX_PLACES, index, pos, yaw) && (g_aux_given & (1u << index)) != 0;
 }
 
 float track_lens_fov(float fov_y) {

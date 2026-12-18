@@ -112,35 +112,43 @@ static void put_text(Digital *d, float x, float y, int flags, const char *s) {
 
 /* The readouts at the pen origin, only while powered (spec_aiguilles 4.2): gear, speed, then place and laps except in a
    replay. Unpowered, they stay on their background. */
+/* The gear's text on a readout. The game writes '0' + gear, one glyph (a tenth gear would be ':'). A gear past the
+   ninth (the engine's extension, manual "More than seven forward gears (an extension of the engine)") is its number in
+   full, in the font's digits, narrowed across when it would pass the display's right edge (the last glyph's cell ends
+   at Scale x (the pen before it + 0.5 + the cell's width)). */
+static void gear_items(Digital *d, int gear, const char *s) {
+    const Font *f = &d->font;
+    float keep = d->scale[0], span;
+    int g;
+    if (gear < 10) {
+        put_text(d, 0, 0, 0, s);
+        return;
+    }
+    g = hud_glyph((unsigned char)s[strlen(s) - 1], f->count);
+    span = text_sum(f, s) - (g >= 0 ? (float)f->advance[g] : 0.0f) + 0.5f + (float)f->cell_w;
+    if (d->bg_w > 0 && span > 0 && keep * span > (float)d->bg_w) d->scale[0] = (float)d->bg_w / span;
+    put_text(d, 0, 0, 0, s);
+    d->scale[0] = keep;
+}
+
+/* The gear, the speed, the place and the laps; the second readings of the gear and the speed (~Full Cockpit Displays,
+   bound only with the choice) write the same texts. */
 static void readout_items(const CockpitValues *v, int kph) {
     char s[32];
     int i;
     for (i = 0; i < D_LCD; i++) g_digital[i].n_items = 0;
+    g_digital[D_GEARS2].n_items = g_digital[D_SPEED2].n_items = 0;
     if (!v->powered) return;
     /* "R" and "N" through the dictionary, three characters at most. */
     if (v->gear < 0) snprintf(s, sizeof(s), "%.3s", lang_tr("R"));
     else if (v->gear == 0) snprintf(s, sizeof(s), "%.3s", lang_tr("N"));
     else if (v->gear <= 9) snprintf(s, sizeof(s), "%c", '0' + v->gear);
-    if (v->gear >= 10) {
-        /* The game writes '0' + gear, one glyph (a tenth gear would be ':'). A gear past the ninth (the engine's
-           extension, manual "More than seven forward gears (an extension of the engine)") is its number in full, in the
-           font's digits, narrowed across when it would pass the display's right edge (the last glyph's cell ends at
-           Scale x (the pen before it + 0.5 + the cell's width)). */
-        Digital *d = &g_digital[D_GEARS];
-        const Font *f = &d->font;
-        float keep = d->scale[0], span;
-        int g;
-        snprintf(s, sizeof(s), "%d", v->gear);
-        g = hud_glyph((unsigned char)s[strlen(s) - 1], f->count);
-        span = text_sum(f, s) - (g >= 0 ? (float)f->advance[g] : 0.0f) + 0.5f + (float)f->cell_w;
-        if (d->bg_w > 0 && span > 0 && keep * span > (float)d->bg_w) d->scale[0] = (float)d->bg_w / span;
-        put_text(d, 0, 0, 0, s);
-        d->scale[0] = keep;
-    } else {
-        put_text(&g_digital[D_GEARS], 0, 0, 0, s);
-    }
+    else snprintf(s, sizeof(s), "%d", v->gear);
+    gear_items(&g_digital[D_GEARS], v->gear, s);
+    gear_items(&g_digital[D_GEARS2], v->gear, s);
     snprintf(s, sizeof(s), "%.3d", (int)floorf(fabsf(v->speed) * (kph ? 3.6f : 2.2369363f) + 0.5f));
     put_text(&g_digital[D_SPEED], 0, 0, 0, s);
+    put_text(&g_digital[D_SPEED2], 0, 0, 0, s);
     if (!v->place_laps) return;
     snprintf(s, sizeof(s), " %d/%d", v->place, v->vehicles);
     put_text(&g_digital[D_PLACE], 0, 0, 0, s);
@@ -268,10 +276,26 @@ static void lcd_aids(Digital *d, const HudPageText *t) {
     }
 }
 
-int cockpit_lcd_wanted(int inside) {
-    const Digital *d = &g_digital[D_LCD];
-    unsigned now = glview_frame_number() + 1u, seen = g_seen[H_DIGITAL + D_LCD];
+static int readout_wanted(int index, int inside) {
+    const Digital *d = &g_digital[index];
+    unsigned now = glview_frame_number() + 1u, seen = g_seen[H_DIGITAL + index];
     return d->bound && d->face.tex && (!d->posted || inside || (seen && now - seen <= 1u));
+}
+
+int cockpit_lcd_wanted(int inside) {
+    return readout_wanted(D_LCD, inside);
+}
+
+int cockpit_lap_time_wanted(int inside) {
+    return readout_wanted(D_LAPTIME2, inside);
+}
+
+/* The second reading of the lap time (~Full Cockpit Displays; bound only with the choice): the LCD's first line's time,
+   at the readout's pen origin as the gear's, whatever page the LCD shows. */
+void cockpit_lap_time(const char *time) {
+    Digital *d = &g_digital[D_LAPTIME2];
+    d->n_items = 0;
+    if (d->bound && time) put_text(d, 0, 0, 0, time);
 }
 
 /* The page on the LCD: labels right-aligned on round(140 / sx), values from round(150 / sx), rows from round(5 / sy),
@@ -327,6 +351,22 @@ void cockpit_lcd(const CockpitLcd *l) {
     }
 }
 
+/* The fuel readout (~Full Cockpit Displays; bound only with the choice): the fuel as the port's HUD writes it
+   (hud_fuel_amount), where FuelAlign puts it in the readout's picture, in its pixels. The player's car only, with the
+   electrics on, as the other readouts. */
+static void fuel_items(const CockpitValues *v) {
+    Digital *d = &g_digital[D_FUEL];
+    char s[16];
+    float wide, x = 0;
+    d->n_items = 0;
+    if (!d->bound || !v->powered || !v->fuel_shown) return;
+    hud_fuel_amount(s, sizeof(s), v->fuel_l);
+    wide = truncf(d->scale[0] * text_sum(&d->font, s));
+    if (g_full.fuel_align == 1) x = truncf(((float)d->bg_w - wide) * 0.5f);
+    else if (g_full.fuel_align == 2) x = (float)d->bg_w - wide;
+    put_text(d, x, 0, TX_RAW, s);
+}
+
 void cockpit_update(const CockpitValues *v) {
     int i, n = 0;
     float span;
@@ -350,22 +390,24 @@ void cockpit_update(const CockpitValues *v) {
         g->prev = g->value - g->range[0];
     }
     readout_items(v, kph);
+    fuel_items(v);
     memset(g_led_on, 0, sizeof(g_led_on));
-    if (!v->powered) return;
-    if (v->chaser) {
+    if (v->chaser && v->powered) {
         /* One LED in four, a step every third of a second (round(3 t) mod 4, rounded to the nearest, ties to even). */
         int step = ((int)lrintf(v->clock * 3.0f) % 4 + 4) % 4;
         for (i = 0; i < 32; i++) g_led_on[i] = (unsigned char)((i & 3) == step);
-    } else {
+    } else if (v->powered) {
         /* RPM LEDs: the mask is 0xFFFFFFFF shifted by 32 - n and the x86 keeps the shift's 5 low bits, so n = 0 (engine
            stopped, ignition on) or n outside 1..32 lights all 32 (spec_aiguilles 5.2). */
         span = v->rev_limit - fmaxf(0.01f, 0.5f * v->rev_logic);
         if (span > 0) n = (int)lrintf(v->rpm / span * 32.0f);
         for (i = 0; i < 32; i++) g_led_on[i] = (unsigned char)(n <= 0 || n > 32 || i < n);
     }
+    /* The full displays' limit light keeps the last RPM LED; their own lamps hold the 32 off (~Full Cockpit Displays). */
+    full_leds();
     /* Status LEDs: the player's car, or an AI car on page 0, 1 or 6; otherwise at frame 0. A blinking LED shows its
        frame 0 the first half of each second, its frame 1 the second. */
-    if (!v->status_leds) return;
+    if (!v->powered || !v->status_leds) return;
     {
         int second_half = fmodf(v->clock, 1.0f) >= 0.5f;
         g_led_on[LED_SL] = (unsigned char)(v->overheat && second_half);

@@ -26,8 +26,10 @@ UP = np.array([0.0, 1.0, 0.0])
 HOME = np.array([-5.8, 0.0, -5.25])
 WALL_AIR = np.array([-6.55, 0.9, -5.2])    # the air line's coupling on the garage's wall
 # where he waits until the lift needs him: beside the car's near rear corner, out of the rear wing's men's ways to the
-# car and home and of the places they wait at (they cross behind him)
-POST = np.array([-2.1, 0.0, -5.0])
+# car and home and of the places they wait at (they cross behind him; 0.35 m farther back than before (the
+# coordinator's review of 14 December 2026): from there to the valve he passed 4.6 cm into the near rear wheel the
+# carrier had stood by an open-wheeler's corner)
+POST = np.array([-2.1, 0.0, -5.35])
 # where he plugs the lance: from the side, behind the car's near rear corner (0.4 m from it), facing its valve, the
 # lance in at LANCE_SLANT from the car's line (a box's room behind a long car may be short: he stands 0.4 m behind it)
 BEHIND = np.array([GT.jack[0] - 0.75, 0.0, GT.tail_z - 0.40])
@@ -35,8 +37,10 @@ LANCE_SLANT = math.atan2(0.75, 0.40)
 # his way from his post to the valve
 TO_VALVE = []
 # out of the way while the car is up and once it is down: behind the near rear wheel, clear of the near side's men
-# and of the rear wing's ways
-ASIDE = np.array([-1.6, 0.0, -5.0])
+# and of the rear wing's ways (0.6 m farther back than before (the coordinator's review of 14 December 2026): an
+# open-wheeler, its jack point farther back from its rear hubs than the clips' car's, brought him 0.3 m nearer them,
+# the near carrier's left hand into his chest as he put the new rear wheel on)
+ASIDE = np.array([-1.6, 0.0, -5.6])
 
 
 def lance_rot(fwd, roll=0.0):

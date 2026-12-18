@@ -127,17 +127,49 @@ static const char k_head[] =
     "#define WIPE pc.gp.t[3].x\n#define TRC pc.gp.t[3].y\n"
     /* wiper k at a place (car space; pc.gp.v[16 + 4k]..v[19 + 4k]: its centre and r0, axis and r1, way at the sweep's
        start and the sweep, angles, the blade's half width, the glass's reach off its plane; v[48 + k].x its blade's
-       line off the centre, game/rainfx.h RainWiper off): the place across its axis (dp, r) and its angle from the
-       sweep's start less the blade's own at that distance (asin(off / r): the wiped surface starts and ends along the
-       blade, however it leans on its arm); false off its plane's reach. Read as the blades are now, each frame: no
-       fixed map of where they pass. */
-    "bool wipe_at(int k, vec3 p, out vec3 dp, out float r, out float al) {\n"
+       line off the centre, game/rainfx.h RainWiper off; or, v[48 + k].y over 0, a jointed blade's arm:
+       rainfx_wiper_line): the arm that takes the blade over the place (dp: from the turn's centre, of length m metres,
+       e across the blade), the place along the blade (r) and the arm's angle there from the sweep's start (al); false
+       off its plane's reach. A blade on its own arm: the place itself across the axis, its angle less the blade's own
+       at that distance (asin(off / r): the wiped surface starts and ends along the blade, however it leans on its
+       arm). A blade that keeps its way: the arm's end on the blade's line through the place, sin(lead + al) = the
+       place's distance across the blade / the arm; of the two arms that do, the one of the sweep nearest the angle
+       now. Read as the blades are now, each frame: no fixed map of where they pass. */
+    "bool wipe_at(int k, vec3 p, out vec3 dp, out float r, out float al, out float m, out float e) {\n"
     " vec4 A = pc.gp.v[16 + 4 * k], B = pc.gp.v[17 + 4 * k], C = pc.gp.v[18 + 4 * k], D = pc.gp.v[19 + 4 * k];\n"
     " vec3 d = p - A.xyz;\n"
     " float h = dot(d, B.xyz);\n"
     " dp = d - h * B.xyz;\n"
-    " r = length(dp);\n"
-    " al = atan(dot(dp, cross(B.xyz, C.xyz)), dot(dp, C.xyz)) - asin(clamp(pc.gp.v[48 + k].x / max(r, 1e-4), -1.0, 1.0));\n"
+    " vec4 L = pc.gp.v[48 + k];\n"
+    " if (L.y > 0.0) {\n"
+    "  vec3 X = C.xyz, Y = cross(B.xyz, X);\n"
+    "  vec2 q = vec2(dot(dp, X), dot(dp, Y));\n"
+    "  float best = 1e9;\n"
+    "  r = 1e9; al = 0.0; m = L.y; e = L.y;\n"
+    "  for (int i = 0; i < 2; i++) {\n"
+    "   float t = 0.0, w = 0.0, s = 0.0;\n"
+    /* (the blade's own turn with the arm: small, met in three steps) */
+    "   for (int j = 0; j < 3; j++) {\n"
+    "    w = t * (L.z + L.w * t);\n"
+    "    s = (q.y * cos(w) - q.x * sin(w)) / L.y;\n"
+    "    float g = asin(clamp(s, -1.0, 1.0));\n"
+    "    t = (i == 0 ? g : 3.14159265 - g) - L.x + w;\n"
+    "    t -= 6.2831853 * floor((t + 3.14159265 - 0.5 * C.w) / 6.2831853);\n"
+    "    if (L.z == 0.0 && L.w == 0.0) break;\n"
+    "   }\n"
+    "   float out1 = max(max(-t, t - C.w), 0.0) * 100.0 + abs(t - D.y) + (abs(s) > 1.02 ? 1e6 : 0.0);\n"
+    "   if (out1 >= best) continue;\n"
+    "   best = out1;\n"
+    "   al = t;\n"
+    "   vec2 h = L.y * vec2(cos(L.x + t), sin(L.x + t));\n"
+    "   dp = h.x * X + h.y * Y;\n"
+    "   r = dot(q - h, vec2(cos(w), sin(w)));\n"
+    "   e = L.y * max(abs(cos(L.x + t - w)), 0.1);\n"
+    "  }\n"
+    "  return abs(h) <= D.w && best < 1e5;\n"
+    " }\n"
+    " r = m = e = length(dp);\n"
+    " al = atan(dot(dp, cross(B.xyz, C.xyz)), dot(dp, C.xyz)) - asin(clamp(L.x / max(r, 1e-4), -1.0, 1.0));\n"
     " if (al < -1.0) al += 6.2831853;\n"
     " else if (al >= 5.2831853) al -= 6.2831853;\n"
     " return abs(h) <= D.w;\n"
@@ -148,9 +180,10 @@ static const char k_head[] =
     " int nw = int(pc.gp.v[12].x + 0.5);\n"
     " for (int k = 0; k < nw && k < 8; k++) {\n"
     "  vec3 dp;\n"
-    "  float r, al, hd = pc.gp.v[19 + 4 * k].z;\n"
-    "  if (!wipe_at(k, p, dp, r, al) || r < pc.gp.v[16 + 4 * k].w - hd || r > pc.gp.v[17 + 4 * k].w + hd) continue;\n"
-    "  float hw = hd / max(r, 0.05);\n"
+    "  float r, al, m, e, hd = pc.gp.v[19 + 4 * k].z;\n"
+    "  if (!wipe_at(k, p, dp, r, al, m, e)) continue;\n"
+    "  if (r < pc.gp.v[16 + 4 * k].w - hd || r > pc.gp.v[17 + 4 * k].w + hd) continue;\n"
+    "  float hw = hd / max(e, 0.05);\n"
     "  if (al >= -hw && al <= pc.gp.v[18 + 4 * k].w + hw) return true;\n"
     " }\n"
     " return false;\n"
@@ -523,18 +556,18 @@ static const char k_wipe_fs[] =
     " for (int k = 0; k < nw && k < 8; k++) {\n"
     "  vec4 A = pc.gp.v[16 + 4 * k], B = pc.gp.v[17 + 4 * k], D = pc.gp.v[19 + 4 * k];\n"
     "  vec3 dp;\n"
-    "  float r, al;\n"
-    "  if (!wipe_at(k, p, dp, r, al) || r < A.w - D.z || r > B.w + D.z) continue;\n"
-    "  float hw = D.z / max(r, 0.05), mv = D.y - D.x;\n"
+    "  float r, al, m, e;\n"
+    "  if (!wipe_at(k, p, dp, r, al, m, e) || r < A.w - D.z || r > B.w + D.z) continue;\n"
+    "  float hw = D.z / max(e, 0.05), mv = D.y - D.x;\n"
     "  float lo = min(D.x, D.y) - hw, hi = max(D.x, D.y) + hw;\n"
     "  float cov = smoothstep(lo - 0.3 * hw, lo, al) * (1.0 - smoothstep(hi, hi + 0.3 * hw, al))\n"
     "            * smoothstep(A.w - D.z, A.w, r) * (1.0 - smoothstep(B.w, B.w + D.z, r));\n"
     "  if (cov <= o.a) continue;\n"
     /* the way of a growing angle at the place, in the atlas a metre; the metres along it to just ahead of the blade */
-    "  vec3 t3 = cross(B.xyz, dp) / max(r, 1e-4);\n"
+    "  vec3 t3 = cross(B.xyz, dp) / max(m, 1e-4);\n"
     "  vec2 t2 = vec2(dot(t3, tu), dot(t3, tv)) / mpu;\n"
-    "  float L = abs(mv) > 1e-6 ? sign(mv) * max(sign(mv) * (D.y - al) + 1.2 * hw, 0.0) * r\n"
-    "                           : (al >= D.y ? D.y + 1.2 * hw - al : D.y - 1.2 * hw - al) * r;\n"
+    "  float L = abs(mv) > 1e-6 ? sign(mv) * max(sign(mv) * (D.y - al) + 1.2 * hw, 0.0) * m\n"
+    "                           : (al >= D.y ? D.y + 1.2 * hw - al : D.y - 1.2 * hw - al) * m;\n"
     "  o = vec4(t2 * L, (float(k) + clamp((r - A.w) / max(B.w - A.w, 1e-3), 0.0, 1.0)) / float(nw), cov);\n"
     " }\n"
     "}\n";

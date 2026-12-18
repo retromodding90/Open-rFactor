@@ -10,6 +10,10 @@
    the primitives in the file's own block, as many as the file has; so does the port (spec_finitions_pc 4.1). The stages
    are bound: the game refuses more ("Too many textures stages"). */
 #define GMT_MAX_STAGES 16
+/* Nor on an animated stage's images or the entries of its playback order: the game loads as many <base>NN files as
+   the stage says and keeps its whole order (spec_circuits 11.0). The port reads up to this many of each, its guard
+   against a damaged file (a stage past it keeps this many images; an order past it refuses the file). */
+#define GMT_ANIM_GUARD 4096
 
 /* Texture stage flags the readers use (spec_modeles_voiture 4.4). */
 #define GMT_STAGE_NO_REDUCE 0x1u   /* exempt from the detail mip skip */
@@ -44,9 +48,10 @@ typedef struct GmtStage {
     char texture[64];   /* file name, "MATH" for none */
     uint32_t flags;     /* GMT_STAGE_* */
     int mip_levels;     /* levels wanted with GMT_STAGE_MIPS, -1 = all */
-    int frames;         /* > 1: animated <base>NN<ext> */
+    int frames;         /* > 1: animated <base>NN<ext>, files 00 to frames - 1 */
     int rest_frame;     /* first entry of the playback order, -1 without one */
-    uint8_t seq[16];    /* playback order */
+    const uint16_t *seq; /* playback order (file numbers), seq_count entries: kept for the program's life (gmt.c
+                            order_keep), so that a copy of the stage stays valid after its mesh is freed */
     int seq_count;
     int anim_type;
     float anim_rate;
@@ -79,7 +84,7 @@ typedef struct GmtMaterial {
     /* Animated stages ship as <base>NN<ext>; frame is the file shown at rest, -1 for a plain texture. */
     int frame;
     int frames;     /* texture files in the animation, 1 for a plain texture */
-    uint8_t seq[16]; /* playback order of the files */
+    const uint16_t *seq; /* playback order of the files (the base stage's, GmtStage.seq) */
     int seq_count;
     /* Everything else of the material, read in file order (spec_modeles_voiture 4.3). */
     float ambient[4], diffuse[4], specular[4], emissive[4];
@@ -113,11 +118,22 @@ typedef struct GmtMesh {
        order (spec_sol_hat 2.1). 0 when the file has none that fits its primitives (the primitives' order then). */
     GmtTri *tris;
     int tri_count;
+    /* 1 for a mesh of gmt_parse_plain, 2 of gmt_parse_full_plain: its arrays are malloc's, freed by gmt_free with
+       free. */
+    uint8_t plain;
 } GmtMesh;
 
 int gmt_parse(const uint8_t *data, size_t size, GmtMesh *mesh);
+/* gmt_parse for another thread (port: the regions built while driving, track_drive.c): the arrays come from malloc
+   alone, never from the allocator of gmt_set_allocator nor the heap's floor of gmt_need_geometry, and the mesh's own
+   triangle list (tris) is always read. Nothing global is read or written but the playback orders kept (GmtStage.seq),
+   which any thread may add to. */
+int gmt_parse_plain(const uint8_t *data, size_t size, GmtMesh *mesh);
 /* Same, and every primitive also keeps its four uv sets, vertex colours and bump vectors (GmtPrim). */
 int gmt_parse_full(const uint8_t *data, size_t size, GmtMesh *mesh);
+/* gmt_parse_full for another thread (port: the regions seen while driving, track_view.c): the arrays from malloc alone
+   as gmt_parse_plain's, the mesh's own triangle list never read (the mesh is drawn, never collided). */
+int gmt_parse_full_plain(const uint8_t *data, size_t size, GmtMesh *mesh);
 /* gmt_parse_full on a buffer the caller owns and frees after: an encrypted file is decrypted in it rather than in a
    copy (load peak: one GMT less in memory). The bytes read are the same. */
 int gmt_parse_full_owned(uint8_t *data, size_t size, GmtMesh *mesh);
@@ -135,6 +151,14 @@ void gmt_set_allocator(void *(*alloc)(size_t), void (*release)(void *));
    of being left out. */
 void gmt_need_geometry(int on);
 void gmt_free(GmtMesh *mesh);
+/* An array of a mesh made by another reader (a height grid: track_hgt.c), taken as the parse takes its own: the
+   vertices and indices (triangles 1) under gmt_need_geometry's rule, the rest from the caller's allocator or the heap;
+   gmt_free releases it. 0 when there was no room. */
+void *gmt_array_alloc(size_t bytes, int triangles);
+/* A copy of a parsed mesh, its arrays taken as a parse takes them (the triangles' under gmt_need_geometry): the same
+   mesh as a parse of the same file would give, for a file named by several lines of a scene (port choice ~Shared
+   Mesh Files). 0, dst empty, when an array found no room. */
+int gmt_copy(GmtMesh *dst, const GmtMesh *src);
 /* An instance's pose (rows: the turn's three rows, then the place; row vectors, v' = v R + P) from a place and the
    game's three angles (yaw-pitch-roll, reduced modulo 2 pi; spec_scene_reflets 2). */
 void gmt_pose_rows(const float pos[3], const float ori[3], float pose[12]);

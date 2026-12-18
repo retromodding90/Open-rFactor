@@ -30,7 +30,6 @@ typedef struct ReplayCar {
     int in_pits;       /* in the pit lane */
     unsigned parts;    /* present parts: bits 0..3 wheels LF RF LR RR, 4 front wing, 5 rear wing, 6..17 DEBRIS0..11 */
     float lock;        /* front wheel angle at full steer, rad (drawing only, not in the file); 0 unknown */
-    int no_spin;       /* 1: no angular velocity given; the recorder takes it from the pose of the last pass */
     int driver;        /* the current driver among the car's drivers, 0..3 (bits 18..19 of the second word) */
 } ReplayCar;
 
@@ -175,8 +174,8 @@ void replay_prof_line(char *out, size_t cap, int frames);
 /* Speed commands: time moves by -4, -1, -1/8, 0, 1/8, 1, 4 frame times. */
 enum { REPLAY_FAST_REWIND, REPLAY_REWIND, REPLAY_SLOW_REWIND, REPLAY_PAUSE, REPLAY_SLOW, REPLAY_PLAY, REPLAY_FAST_FORWARD };
 
-/* A car at the replay time: positions linear, orientation by quaternions carried by the recorded angular velocities
-   (spec_replay 6.5); the rest from the samples. ok is 0 when the slot has no sample. */
+/* A car at the replay time, between its two samples around it (spec_replay 6.5): a car set elsewhere in between jumps
+   there, it neither slides nor turns. ok is 0 when the slot has no sample. */
 typedef struct ReplayView {
     int ok;
     float pos[3], rot[9], vel[3];

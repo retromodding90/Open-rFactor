@@ -58,6 +58,9 @@ void particles_declare_own(const char *text);
 /* A reaction from any source; its reserve is made at the next particles_track_ready. Returns its index (the one
    already kept when an equal reaction exists), -1 when full. */
 int particles_add(const PartReaction *rx);
+/* The same for a reaction the port adds (particles_declare_own: its draws its own); a track's placed effect
+   (track_fx.h). It never shares a reaction of the game's, even an equal one. */
+int particles_add_own(const PartReaction *rx);
 /* The reactions of a [FEEDBACK] block (indices), in the TDF's order; the count. */
 int particles_block(int block, int *ids, int cap);
 /* The global reaction of a type (spec_effets 2.3: the last of the list): spark, rain, whitesmoke, blacksmoke, flames,

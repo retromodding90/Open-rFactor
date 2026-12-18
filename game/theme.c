@@ -53,79 +53,19 @@ void theme_logf(const char *fmt, ...) {
     va_start(ap, fmt);
     vsnprintf(line, sizeof(line), fmt, ap);
     va_end(ap);
-    if (g_theme.log) g_theme.log(line);
-}
-
-int theme_path(const char *rel, char *out, size_t cap) {
-    const char *p;
-    if (!rel || !rel[0] || rel[0] == '/' || rel[0] == '\\' || strchr(rel, ':')) return 0;
-    for (p = rel; *p; p++) {
-        if (p[0] == '.' && p[1] == '.' && (p == rel || p[-1] == '/' || p[-1] == '\\')) return 0;
-    }
-    snprintf(out, cap, "%s/%s", g_theme.dir, rel);
-    return 1;
-}
-
-/* ---- the sandbox's limits ---- */
-
-static void *theme_alloc(void *ud, void *ptr, size_t osize, size_t nsize) {
-    (void)ud;
-    if (!ptr) osize = 0;
-    if (nsize == 0) {
-        free(ptr);
-        g_theme.mem_used -= osize;
-        return 0;
-    }
-    if (nsize > osize && g_theme.mem_limit && g_theme.mem_used - osize + nsize > g_theme.mem_limit) return 0;
-    {
-        void *q = realloc(ptr, nsize);
-        if (!q) return 0;
-        g_theme.mem_used = g_theme.mem_used - osize + nsize;
-        if (g_theme.mem_used > g_theme.mem_peak) g_theme.mem_peak = g_theme.mem_used;
-        return q;
-    }
-}
-
-/* Every 1000 instructions: past the call's time, an error (the script stops there, the theme fails). */
-static void theme_hook(lua_State *L, lua_Debug *ar) {
-    (void)ar;
-    if (g_theme.call_start && thread_now_us() - g_theme.call_start > g_theme.call_limit) {
-        g_theme.timed_out = 1;
-        luaL_error(L, "the theme's call took more than %d ms (a loop?)", (int)(g_theme.call_limit / 1000u));
-    }
-}
-
-static int msg_handler(lua_State *L) {
-    const char *msg = lua_tostring(L, 1);
-    if (!msg) msg = luaL_typename(L, 1);
-    luaL_traceback(L, L, msg, 1);
-    return 1;
+    if (g_theme.box.log) g_theme.box.log(line);
 }
 
 int theme_call(int nargs, int nresults, const char *what) {
-    lua_State *L = g_theme.L;
-    int base, rc;
-    uint64_t t0;
+    lua_State *L = g_theme.box.L;
+    uint64_t us = 0;
+    int rc;
     if (!L) return 0;
-    base = lua_gettop(L) - nargs;
-    lua_pushcfunction(L, msg_handler);
-    lua_insert(L, base);
-    t0 = thread_now_us();
-    if (g_theme.call_depth++ == 0) {
-        g_theme.call_start = t0;
-        g_theme.call_limit = g_theme.frames ? THEME_CALL_US : THEME_LOAD_US;
-    }
-    rc = lua_pcall(L, nargs, nresults, base);
-    if (--g_theme.call_depth == 0) {
-        uint64_t us = thread_now_us() - t0;
-        g_theme.call_start = 0;
-        g_theme.frame_us += us;
-    }
-    lua_remove(L, base);
-    if (!g_theme.active && !g_theme.call_depth && g_theme.L && rc == LUA_OK) {
+    rc = luabox_call(&g_theme.box, nargs, nresults, g_theme.frames ? THEME_CALL_US : THEME_LOAD_US, &us, 0);
+    g_theme.frame_us += us;
+    if (!g_theme.active && !g_theme.box.call_depth && g_theme.box.L && rc == LUA_OK) {
         /* Stopped during the call (an action of the theme that failed it): the state is closed now. */
-        lua_close(L);
-        g_theme.L = 0;
+        luabox_close(&g_theme.box);
         theme_api_close();
         return 0;
     }
@@ -135,7 +75,7 @@ int theme_call(int nargs, int nresults, const char *what) {
         /* The first line of the message (file:line: what), the traceback's lines to the log. */
         snprintf(why, sizeof(why), "%s: %s", what, msg ? msg : "error");
         lua_pop(L, 1);
-        if (rc == LUA_ERRMEM) snprintf(why, sizeof(why), "%s: out of its memory (%u KiB at most)", what, (unsigned)(g_theme.mem_limit >> 10));
+        if (rc == LUA_ERRMEM) snprintf(why, sizeof(why), "%s: out of its memory (%u KiB at most)", what, (unsigned)(g_theme.box.mem_limit >> 10));
         theme_fail(why);
         return 0;
     }
@@ -144,10 +84,7 @@ int theme_call(int nargs, int nresults, const char *what) {
 
 /* A global function of the theme, pushed; 0 (nothing pushed) when it has none. */
 static int theme_fn(const char *name) {
-    if (!g_theme.L) return 0;
-    if (lua_getglobal(g_theme.L, name) == LUA_TFUNCTION) return 1;
-    lua_pop(g_theme.L, 1);
-    return 0;
+    return luabox_fn(&g_theme.box, name);
 }
 
 static int g_loading_on;
@@ -155,7 +92,7 @@ static int g_loading_on;
 void theme_fail(const char *why) {
     char msg[160], first[400];
     const char *nl;
-    if (!g_theme.active && !g_theme.L) return;
+    if (!g_theme.active && !g_theme.box.L) return;
     /* The whole message with its traceback in log.txt, line by line: the first says the file and the line. */
     {
         const char *p = why;
@@ -163,7 +100,7 @@ void theme_fail(const char *why) {
         while (p && *p && k < 24) {
             nl = strchr(p, '\n');
             snprintf(first, sizeof(first), "%.*s", (int)(nl ? (size_t)(nl - p) : strlen(p)), p);
-            if (k == 0) theme_logf("theme: \"%s\" stopped: %s; the game's menus are back for this run", g_theme.name, first);
+            if (k == 0) theme_logf("theme: \"%s\" stopped: %s; the game's menus are back for this run", g_theme.box.name, first);
             else theme_logf("theme:   %s", first);
             k++;
             p = nl ? nl + 1 : 0;
@@ -171,48 +108,18 @@ void theme_fail(const char *why) {
     }
     /* The screen's message: the first line, cut to the message line of the menus. */
     nl = strchr(why, '\n');
-    snprintf(msg, sizeof(msg), "Menu theme %s stopped: %.*s", g_theme.name, (int)(nl ? (size_t)(nl - why) : strlen(why)), why);
+    snprintf(msg, sizeof(msg), "Menu theme %s stopped: %.*s", g_theme.box.name, (int)(nl ? (size_t)(nl - why) : strlen(why)), why);
     apps_set_message(msg);
     g_theme.active = 0;
     loadbar_set_theme(0);
     display_cursor_show(1);
-    if (g_theme.L && !g_theme.call_depth) {
-        lua_close(g_theme.L);
-        g_theme.L = 0;
+    if (g_theme.box.L && !g_theme.box.call_depth) {
+        luabox_close(&g_theme.box);
         theme_api_close();
     }
 }
 
 /* ---- theme.ini ---- */
-
-/* The value of key in the ini's text ("" none): the first line "key=value" of its [Theme] section, case ignored. */
-static int ini_value(const char *text, const char *key, char *out, size_t cap) {
-    const char *p = text;
-    int in_theme = 0;
-    size_t kl = strlen(key);
-    out[0] = 0;
-    while (p && *p) {
-        const char *e = strchr(p, '\n');
-        size_t n = e ? (size_t)(e - p) : strlen(p);
-        char line[600];
-        char *s, *eq;
-        if (n >= sizeof(line)) n = sizeof(line) - 1;
-        memcpy(line, p, n);
-        line[n] = 0;
-        s = str_trim(line);
-        if (s[0] == '[') {
-            in_theme = strncasecmp(s, "[Theme]", 7) == 0;
-        } else if (in_theme && s[0] && s[0] != ';' && s[0] != '#' && (eq = strchr(s, '=')) != 0) {
-            *eq = 0;
-            if (strlen(str_trim(s)) == kl && strcasecmp(str_trim(s), key) == 0) {
-                str_copy(out, cap, str_trim(eq + 1));
-                return 1;
-            }
-        }
-        p = e ? e + 1 : 0;
-    }
-    return 0;
-}
 
 /* Every line of the key in [Theme] (CarView may take several), ", " between, into out: 1, or 0 when they do not fit in
    cap (a line longer than the reader's line, the whole over cap - 1). */
@@ -288,138 +195,22 @@ static int car_pages_ok(const char *list, char *why, size_t cap) {
     return n > 0;
 }
 
-/* ---- the sandbox ---- */
-
-/* load(chunk [, name [, mode [, env]]]): text only (the base library's load refuses nothing). */
-static int sb_load(lua_State *L) {
-    size_t len;
-    const char *s = luaL_checklstring(L, 1, &len);
-    const char *name = luaL_optstring(L, 2, "=(load)");
-    int env = !lua_isnone(L, 4);
-    if (len && s[0] == LUA_SIGNATURE[0]) {
-        luaL_pushfail(L);
-        lua_pushliteral(L, "binary chunks are not loaded by a theme");
-        return 2;
-    }
-    if (luaL_loadbufferx(L, s, len, name, "t") != LUA_OK) {
-        luaL_pushfail(L);
-        lua_insert(L, -2);
-        return 2;
-    }
-    if (env) {
-        lua_pushvalue(L, 4);
-        if (!lua_setupvalue(L, -2, 1)) lua_pop(L, 1);
-    }
-    return 1;
-}
-
-/* print(...): to log.txt, "theme: " first. */
-static int sb_print(lua_State *L) {
-    char line[600];
-    size_t n = 0;
-    int i, top = lua_gettop(L);
-    line[0] = 0;
-    for (i = 1; i <= top && n < sizeof(line) - 1; i++) {
-        const char *s = luaL_tolstring(L, i, 0);
-        n += (size_t)snprintf(line + n, sizeof(line) - n, "%s%s", i > 1 ? "\t" : "", s);
-        lua_pop(L, 1);
-    }
-    theme_logf("theme: %s: %s", g_theme.name, line);
-    return 0;
-}
-
-/* require(name): name.lua of the theme's folder (dots are folders), run once, its value kept. */
-static int sb_require(lua_State *L) {
-    const char *name = luaL_checkstring(L, 1);
-    char rel[256], path[600];
-    uint8_t *data = 0;
-    size_t size = 0, i;
-    lua_getfield(L, LUA_REGISTRYINDEX, "theme.loaded");
-    if (lua_getfield(L, -1, name) != LUA_TNIL) return 1;
-    lua_pop(L, 1);
-    snprintf(rel, sizeof(rel), "%s.lua", name);
-    for (i = 0; rel[i] && i + 4 < strlen(rel); i++) {
-        if (rel[i] == '.') rel[i] = '/';
-    }
-    if (!theme_path(rel, path, sizeof(path)) || !read_file(path, &data, &size)) return luaL_error(L, "module '%s' not found (%s)", name, rel);
-    {
-        char chunk[300];
-        int rc;
-        snprintf(chunk, sizeof(chunk), "@%s", rel);
-        rc = luaL_loadbufferx(L, (const char *)data, size, chunk, "t");
-        free(data);
-        if (rc != LUA_OK) return lua_error(L);
-    }
-    lua_pushstring(L, name);
-    lua_call(L, 1, 1);
-    if (lua_isnil(L, -1)) {
-        lua_pop(L, 1);
-        lua_pushboolean(L, 1);
-    }
-    lua_pushvalue(L, -1);
-    lua_setfield(L, -3, name);
-    return 1;
-}
-
-/* collectgarbage: the counting and collecting options only (the others would change the theme's limits). */
-static int sb_collect(lua_State *L) {
-    const char *opt = luaL_optstring(L, 1, "collect");
-    if (strcmp(opt, "count") == 0) {
-        lua_pushnumber(L, (lua_Number)lua_gc(L, LUA_GCCOUNT, 0) + (lua_Number)lua_gc(L, LUA_GCCOUNTB, 0) / 1024.0);
-        return 1;
-    }
-    if (strcmp(opt, "step") == 0) {
-        lua_pushboolean(L, lua_gc(L, LUA_GCSTEP, (int)luaL_optinteger(L, 2, 0)));
-        return 1;
-    }
-    lua_gc(L, LUA_GCCOLLECT);
-    lua_pushinteger(L, 0);
-    return 1;
-}
-
-static void sandbox_open(lua_State *L) {
-    static const char *const drop[] = {"dofile", "loadfile", "load", "print", "collectgarbage", "require"};
-    size_t i;
-    luaL_requiref(L, LUA_GNAME, luaopen_base, 1);
-    luaL_requiref(L, LUA_STRLIBNAME, luaopen_string, 1);
-    luaL_requiref(L, LUA_TABLIBNAME, luaopen_table, 1);
-    luaL_requiref(L, LUA_MATHLIBNAME, luaopen_math, 1);
-    luaL_requiref(L, LUA_UTF8LIBNAME, luaopen_utf8, 1);
-    lua_pop(L, 5);
-    for (i = 0; i < sizeof(drop) / sizeof(drop[0]); i++) {
-        lua_pushnil(L);
-        lua_setglobal(L, drop[i]);
-    }
-    /* string.dump writes binary chunks: nothing loads them here. */
-    lua_getglobal(L, "string");
-    lua_pushnil(L);
-    lua_setfield(L, -2, "dump");
-    lua_pop(L, 1);
-    lua_pushcfunction(L, sb_load);
-    lua_setglobal(L, "load");
-    lua_pushcfunction(L, sb_print);
-    lua_setglobal(L, "print");
-    lua_pushcfunction(L, sb_collect);
-    lua_setglobal(L, "collectgarbage");
-    lua_pushcfunction(L, sb_require);
-    lua_setglobal(L, "require");
-    lua_newtable(L);
-    lua_setfield(L, LUA_REGISTRYINDEX, "theme.loaded");
-}
-
 /* ---- start ---- */
 
 static int theme_loading_draw(float fraction);
 
 void theme_start(const char *game_root, const ThemeHost *host, void (*log)(const char *line)) {
-    char ini_path[600], main_rel[128], main_path[600], why[300], api[16];
+    char ini_path[600], main_rel[128], why[300], api[16];
     int carview_ok = 1;
     uint8_t *data = 0;
     size_t size = 0;
     const char *name;
     memset(&g_theme, 0, sizeof(g_theme));
     str_copy(g_root, sizeof(g_root), game_root ? game_root : "");
-    g_theme.log = log;
+    g_theme.box.kind = "theme";
+    g_theme.box.log = log;
+    g_theme.box.store_dir = "themes_data";
+    g_theme.box.memory_only = theme_testing;
     g_theme.host = host;
     if (!port_on(PORT_MENU_THEME) && !g_test_theme[0]) return;
     name = g_test_theme[0] ? g_test_theme : settings_string("~Menu Theme Name", plat_menu_theme());
@@ -431,14 +222,14 @@ void theme_start(const char *game_root, const ThemeHost *host, void (*log)(const
         theme_logf("theme: ~Menu Theme 1 but no theme named (rfpc.ini's MenuTheme): the game's menus");
         return;
     }
-    str_copy(g_theme.name, sizeof(g_theme.name), name);
-    snprintf(g_theme.dir, sizeof(g_theme.dir), "%s/%s", plat_themes_dir(), name);
+    str_copy(g_theme.box.name, sizeof(g_theme.box.name), name);
+    snprintf(g_theme.box.dir, sizeof(g_theme.box.dir), "%s/%s", plat_themes_dir(), name);
     if (strchr(name, '/') || strchr(name, '\\') || strstr(name, "..")) {
         snprintf(why, sizeof(why), "theme: \"%s\" is no folder name: the game's menus", name);
         theme_logf("%s", why);
         return;
     }
-    snprintf(ini_path, sizeof(ini_path), "%s/theme.ini", g_theme.dir);
+    snprintf(ini_path, sizeof(ini_path), "%s/theme.ini", g_theme.box.dir);
     if (!read_file(ini_path, &data, &size)) {
         theme_logf("theme: \"%s\" not found (%s): the game's menus", name, ini_path);
         apps_set_message("Menu theme not found: the game's menus");
@@ -451,9 +242,9 @@ void theme_start(const char *game_root, const ThemeHost *host, void (*log)(const
             return;
         }
         text[size] = 0;
-        ini_value(text, "Name", g_theme.title, sizeof(g_theme.title));
-        ini_value(text, "Api", api, sizeof(api));
-        if (!ini_value(text, "Main", main_rel, sizeof(main_rel))) str_copy(main_rel, sizeof(main_rel), "main.lua");
+        ini_section_value(text, "Theme", "Name", g_theme.title, sizeof(g_theme.title));
+        ini_section_value(text, "Theme", "Api", api, sizeof(api));
+        if (!ini_section_value(text, "Theme", "Main", main_rel, sizeof(main_rel))) str_copy(main_rel, sizeof(main_rel), "main.lua");
         carview_ok = ini_values_joined(text, "CarView", g_theme.car_pages, sizeof(g_theme.car_pages));
         free(text);
     }
@@ -474,22 +265,18 @@ void theme_start(const char *game_root, const ThemeHost *host, void (*log)(const
         apps_set_message("Menu theme refused (no 3D car on its car choice): the game's menus");
         return;
     }
-    g_theme.mem_limit = plat_id() == PLAT_VITA ? THEME_MEM_VITA : THEME_MEM_PC;
-    g_theme.L = lua_newstate(theme_alloc, 0);
-    if (!g_theme.L) {
+    if (!luabox_open(&g_theme.box, plat_id() == PLAT_VITA ? THEME_MEM_VITA : THEME_MEM_PC)) {
         theme_logf("theme: \"%s\": no Lua state: the game's menus", name);
         return;
     }
-    lua_sethook(g_theme.L, theme_hook, LUA_MASKCOUNT, 1000);
-    sandbox_open(g_theme.L);
-    theme_api_open(g_theme.L);
+    theme_api_open(g_theme.box.L);
     g_theme.active = 1;
     g_theme.sw = (int)display_screen_w();
     g_theme.sh = (int)display_screen_h();
     str_copy(g_theme.lang_file, sizeof(g_theme.lang_file), lang_file());
     theme_api_language();
     /* main.lua run once (its functions defined), then on_load. */
-    if (!theme_path(main_rel, main_path, sizeof(main_path)) || !read_file(main_path, &data, &size)) {
+    if (!luabox_read(&g_theme.box, main_rel, &data, &size)) {
         theme_fail("theme.ini's Main (main.lua) not found");
         return;
     }
@@ -497,11 +284,11 @@ void theme_start(const char *game_root, const ThemeHost *host, void (*log)(const
         char chunk[160];
         int rc;
         snprintf(chunk, sizeof(chunk), "@%s", main_rel);
-        rc = luaL_loadbufferx(g_theme.L, (const char *)data, size, chunk, "t");
+        rc = luaL_loadbufferx(g_theme.box.L, (const char *)data, size, chunk, "t");
         free(data);
         if (rc != LUA_OK) {
             char msg[600];
-            snprintf(msg, sizeof(msg), "%s", lua_tostring(g_theme.L, -1));
+            snprintf(msg, sizeof(msg), "%s", lua_tostring(g_theme.box.L, -1));
             theme_fail(msg);
             return;
         }
@@ -509,12 +296,12 @@ void theme_start(const char *game_root, const ThemeHost *host, void (*log)(const
     if (!theme_call(0, 0, main_rel)) return;
     if (theme_fn("on_load") && !theme_call(0, 0, "on_load")) return;
     if (theme_fn("on_resize")) {
-        theme_api_push_screen(g_theme.L);
+        theme_api_push_screen(g_theme.box.L);
         if (!theme_call(1, 0, "on_resize")) return;
     }
     loadbar_set_theme(theme_loading_draw);
     theme_logf("theme: \"%s\" (%s) draws the menus (%s), its Lua state %u KiB of %u KiB, its start %.1f ms", name,
-               g_theme.title[0] ? g_theme.title : name, g_theme.dir, (unsigned)(g_theme.mem_used >> 10), (unsigned)(g_theme.mem_limit >> 10),
+               g_theme.title[0] ? g_theme.title : name, g_theme.box.dir, (unsigned)(g_theme.box.mem_used >> 10), (unsigned)(g_theme.box.mem_limit >> 10),
                (double)g_theme.frame_us / 1000.0);
     g_theme.frame_us = 0;
 }
@@ -528,9 +315,8 @@ int theme_region(const char *name, float *x, float *y, float *w, float *h) {
 }
 
 void theme_shutdown(void) {
-    if (g_theme.L) {
-        lua_close(g_theme.L);
-        g_theme.L = 0;
+    if (g_theme.box.L) {
+        luabox_close(&g_theme.box);
         theme_api_close();
     }
     g_theme.active = 0;
@@ -579,7 +365,7 @@ static const char *pad_name(unsigned bit) {
 
 /* One event to on_input: 1 when the theme took it (it returned true). */
 static int send_event(const char *type, const char *field, const char *value, int x, int y, int n, int ch) {
-    lua_State *L = g_theme.L;
+    lua_State *L = g_theme.box.L;
     int took = 0;
     if (!g_theme.active || !theme_fn("on_input")) return 0;
     lua_createtable(L, 0, 6);
@@ -851,11 +637,11 @@ void theme_offscreen(void) {
     g_theme.frame++;
     theme_api_frame();
     if (theme_fn("on_resize")) {
-        theme_api_push_screen(g_theme.L);
+        theme_api_push_screen(g_theme.box.L);
         theme_call(1, 0, "on_resize");
     }
     if (g_theme.active && theme_fn("on_frame")) {
-        lua_pushnumber(g_theme.L, 0.0);
+        lua_pushnumber(g_theme.box.L, 0.0);
         theme_call(1, 0, "on_frame");
     }
     glview_base_target(0);
@@ -864,7 +650,7 @@ void theme_offscreen(void) {
     g_theme.sw = real_w;
     g_theme.sh = real_h;
     if (g_theme.active && theme_fn("on_resize")) {
-        theme_api_push_screen(g_theme.L);
+        theme_api_push_screen(g_theme.box.L);
         theme_call(1, 0, "on_resize");
     }
     g_cap.phase = 1;
@@ -934,7 +720,7 @@ int theme_draw(void) {
         static const char *const k_fail[3] = {"function on_frame() local t = nil; return t.boom end",
                                               "function on_frame() local n = 0; while true do n = n + 1 end end",
                                               "function on_frame() local t = {}; for i = 1, 1e9 do t[i] = string.rep('x', 1048576) .. i end end"};
-        if (luaL_loadstring(g_theme.L, k_fail[g_fail_test - 1]) != LUA_OK || lua_pcall(g_theme.L, 0, 0, 0) != LUA_OK) lua_pop(g_theme.L, 1);
+        if (luaL_loadstring(g_theme.box.L, k_fail[g_fail_test - 1]) != LUA_OK || lua_pcall(g_theme.box.L, 0, 0, 0) != LUA_OK) lua_pop(g_theme.box.L, 1);
         theme_logf("theme: test word themefail=%s: on_frame replaced", g_fail_test == 1 ? "error" : g_fail_test == 2 ? "loop" : "memory");
     }
     if (g_lang_at && g_theme.frames == (unsigned)g_lang_at) {
@@ -949,7 +735,7 @@ int theme_draw(void) {
     if ((w != g_theme.sw || h != g_theme.sh) && theme_fn("on_resize")) {
         g_theme.sw = w;
         g_theme.sh = h;
-        theme_api_push_screen(g_theme.L);
+        theme_api_push_screen(g_theme.box.L);
         if (!theme_call(1, 0, "on_resize")) return 0;
     }
     g_theme.sw = w;
@@ -958,7 +744,7 @@ int theme_draw(void) {
         str_copy(g_theme.lang_file, sizeof(g_theme.lang_file), lang_file());
         theme_api_language();
         if (theme_fn("on_language")) {
-            lua_pushstring(g_theme.L, g_theme.texts_file);
+            lua_pushstring(g_theme.box.L, g_theme.texts_file);
             if (!theme_call(1, 0, "on_language")) return 0;
         }
     }
@@ -968,13 +754,13 @@ int theme_draw(void) {
         str_copy(g_theme.screen_kind, sizeof(g_theme.screen_kind), kind);
         str_copy(g_theme.page_name, sizeof(g_theme.page_name), page ? page->name : "");
         if (theme_fn("on_screen")) {
-            lua_pushstring(g_theme.L, kind);
-            lua_pushstring(g_theme.L, g_theme.page_name);
+            lua_pushstring(g_theme.box.L, kind);
+            lua_pushstring(g_theme.box.L, g_theme.page_name);
             if (!theme_call(2, 0, "on_screen")) return 0;
         }
     }
     if (theme_fn("on_frame")) {
-        lua_pushnumber(g_theme.L, g_theme.dt);
+        lua_pushnumber(g_theme.box.L, g_theme.dt);
         if (!theme_call(1, 0, "on_frame")) return 0;
     }
     g_theme.frames++;
@@ -998,8 +784,8 @@ static int theme_loading_draw(float fraction) {
     if (!str_eq(g_theme.screen_kind, "loading")) {
         str_copy(g_theme.screen_kind, sizeof(g_theme.screen_kind), "loading");
         if (theme_fn("on_screen")) {
-            lua_pushstring(g_theme.L, "loading");
-            lua_pushstring(g_theme.L, "");
+            lua_pushstring(g_theme.box.L, "loading");
+            lua_pushstring(g_theme.box.L, "");
             if (!theme_call(2, 0, "on_screen")) {
                 g_loading_on = 0;
                 return 0;
@@ -1010,7 +796,7 @@ static int theme_loading_draw(float fraction) {
             return 0;
         }
     }
-    lua_pushnumber(g_theme.L, fraction);
+    lua_pushnumber(g_theme.box.L, fraction);
     ok = theme_call(1, 0, "on_loading");
     g_loading_on = 0;
     return ok && g_theme.active;
@@ -1018,8 +804,8 @@ static int theme_loading_draw(float fraction) {
 
 void theme_report(char *out, size_t cap) {
     snprintf(out, cap, "theme: %s%s%s, Lua %u KiB (peak %u KiB of %u KiB), fonts and atlas %u KiB, %u frames, %.3f ms a frame (worst %.3f ms)",
-             g_theme.active ? "\"" : "", g_theme.active ? g_theme.name : "none", g_theme.active ? "\"" : "", (unsigned)(g_theme.mem_used >> 10),
-             (unsigned)(g_theme.mem_peak >> 10), (unsigned)(g_theme.mem_limit >> 10), themefont_bytes() >> 10, g_theme.frames,
+             g_theme.active ? "\"" : "", g_theme.active ? g_theme.box.name : "none", g_theme.active ? "\"" : "", (unsigned)(g_theme.box.mem_used >> 10),
+             (unsigned)(g_theme.box.mem_peak >> 10), (unsigned)(g_theme.box.mem_limit >> 10), themefont_bytes() >> 10, g_theme.frames,
              g_theme.frames ? (double)g_theme.total_us / 1000.0 / (double)g_theme.frames : 0.0, (double)g_theme.worst_us / 1000.0);
 }
 
@@ -1171,8 +957,9 @@ static void flow_frame(void) {
         if (!race_driving() && g_flow.frames > 90) {
             theme_logf("themeflow: the monitor again (page %s)", nav_page() ? nav_page()->name : "-");
             /* the interface's readers of the session, called as a theme calls them (game.setup, map, trace...) */
-            if (g_theme.L && luaL_loadstring(g_theme.L, k_flow_check) == LUA_OK) theme_call(0, 0, "themeflow's check");
-            else if (g_theme.L) lua_pop(g_theme.L, 1);
+            if (g_theme.box.L && luaL_loadstring(g_theme.box.L, k_flow_check) == LUA_OK)
+                theme_call(0, 0, "themeflow's check");
+            else if (g_theme.box.L) lua_pop(g_theme.box.L, 1);
             if (flow_press_kind("APP_BUTTON_BACKTOMAIN")) theme_logf("themeflow: the monitor's LEAVE TRACK pressed");
             g_flow.step = 4;
             g_flow.frames = 0;
@@ -1209,7 +996,7 @@ static void tt_end(void) {
     char line[400];
     theme_logf("themetest: %d pages in the theme \"%s\", %d drawn by it, %d fell back to the game's look; %d widgets, %d drawn where they take "
                "a press, %d not; navigation %d ok, %d failed; spinners %d ok, %d failed; the 3D car on %d of %d car pages",
-               g_tt.total, g_theme.name, g_tt.pages_ok, g_tt.fallback, g_tt.widgets, g_tt.drawn, g_tt.missing, g_tt.nav_ok, g_tt.nav_fail,
+               g_tt.total, g_theme.box.name, g_tt.pages_ok, g_tt.fallback, g_tt.widgets, g_tt.drawn, g_tt.missing, g_tt.nav_ok, g_tt.nav_fail,
                g_tt.spin_ok, g_tt.spin_fail, g_tt.car_ok, g_tt.car_pages);
     theme_report(line, sizeof(line));
     theme_logf("%s", line);

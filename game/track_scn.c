@@ -12,6 +12,7 @@
 #include "image.h"
 #include "physics.h"
 #include "prof.h"
+#include "vec3.h"
 
 #include "fsutil.h"
 #include "gamerand.h"
@@ -40,6 +41,8 @@
 #include "spin.h"
 #include "pylon.h"
 #include "texanim.h"
+#include "track_fx.h"
+#include "track_motion.h"
 #include "water.h"
 
 #include <ctype.h>
@@ -168,6 +171,15 @@ int scn_floats(const char *line, const char *key, float *out, int n) {
     return n;
 }
 
+/* DepthPush=(k) of a MeshFile or HeightFile line (port choice ~Depth Push, PORTING "Large scenes"): its materials'
+   depth taken (1 + k) times farther; 0 without the key, with the choice off, or for a k that is not a positive number
+   below one. A key rFactor ignores. */
+float scn_depth_push(const char *line) {
+    float k[1] = {0};
+    if (!port_on(PORT_DEPTH_PUSH) || scn_floats(line, "DepthPush", k, 1) != 1) return 0.0f;
+    return k[0] > 0.0f && k[0] < 1.0f ? k[0] : 0.0f;
+}
+
 /* A shadow key of a MeshFile line (spec_ombres 1.1): KEY=(mode, kind, w, h[, blot]), mode TRUE, STATIC or DYNAMIC (any
    other: the key is not taken), kind SOLID or TEXTURE. */
 static int scn_shadow(const char *line, const char *key, ShadowSpec *s, char *blot, size_t cap) {
@@ -214,9 +226,29 @@ static int scn_receiver(const char *line) {
 
 /* ---- files ---- */
 
+/* The files given to pull before the window (pull_given), and their count. */
+static const RegionFile *g_given;
+static int g_given_n;
+
+void pull_given(const RegionFile *files, int n) {
+    g_given = files;
+    g_given_n = n;
+}
+
 int pull(const char *name, uint8_t **out, size_t *out_size) {
     uint64_t t0 = prof_now();
-    int ok = mas_search_read(&g_files, name, out, out_size);
+    int ok, i;
+    for (i = 0; i < g_given_n; i++) {
+        const RegionFile *f = &g_given[i];
+        if (!f->found || strcasecmp(f->name, name) != 0) continue;
+        /* A copy: the caller frees what pull gives. */
+        *out = malloc(f->size ? f->size : 1);
+        if (!*out) return 0;
+        memcpy(*out, f->data, f->size);
+        *out_size = f->size;
+        return 1;
+    }
+    ok = mas_search_read(&g_files, name, out, out_size);
     g_ld_read_us += prof_now() - t0;
     return ok;
 }
@@ -304,6 +336,8 @@ typedef struct Frame {
     int inst;          /* its ScnInst, -1 */
     int face;          /* Billboard (1) or Stamp (2) */
     float pos[3], ang[3]; /* Pos and Orient as the block's lines left them (0 at its start) */
+    float scale[3];       /* Scale= as its lines left it (port choice ~Instance Scale), with scaled set; 1 without */
+    uint8_t scaled;
     char group[32];    /* a Group= or ReflectionMapper= block's name */
     int gi;            /* a Group= block's group (g_scg), -1 */
     char glow[24]; /* the night lamp's glow it is in: itself or a parent named NIGHTLIGHT<suffix>GLOW ("" none) */
@@ -721,21 +755,29 @@ typedef struct ScnRead {
     int *count;
     int obj_counter[OBJ_TYPES];
     int view_done, light_done, depth;
+    int region; /* 1 + the region being read that a seen region may hide (load_region_of), 0 */
 } ScnRead;
 
 static void parse_scn_text(const char *text, ScnRead *rd);
 
 /* IncludeFile (spec_scene_reflets 7): the scene file read in full at this place, through the scene's window. A file
-   that includes itself makes the game recurse without end; the port stops at 16 levels (said in the log). */
-static void scn_include(const char *name, ScnRead *rd) {
+   that includes itself makes the game recurse without end; the port stops at 16 levels (said in the log). A region's
+   file (StreamRegion, region 1) that is not there is left out, the load going on. */
+static void scn_include(const char *name, ScnRead *rd, int region) {
     uint8_t *data = 0;
     size_t size = 0;
     char *text;
+    int found;
     if (rd->depth >= 16) {
         g_scn.include_fail = 1;
         return;
     }
-    if (!pull(name, &data, &size)) {
+    found = pull(name, &data, &size);
+    if (!found && region) {
+        stream_region_missing(name);
+        return;
+    }
+    if (!found) {
         char line[160];
         snprintf(line, sizeof(line), "circuit: IncludeFile %s not found: the scene's load stops (the game's error)", name);
         glview_log(line);
@@ -751,7 +793,13 @@ static void scn_include(const char *name, ScnRead *rd) {
     text[size] = 0;
     g_scn.includes++;
     rd->depth++;
-    parse_scn_text(text, rd);
+    {
+        /* A region a ViewRegion line names in its Hides: its meshes carry it (MeshReq.region). */
+        int outer = rd->region, noted = region ? load_region_of(name) : 0;
+        if (noted) rd->region = noted;
+        parse_scn_text(text, rd);
+        rd->region = outer;
+    }
     rd->depth--;
     free(text);
 }
@@ -940,12 +988,86 @@ static int scn_open_block(ScnRead *rd, ScnParse *ps) {
     return 1;
 }
 
+/* The port's track animations (PORTING "Track animations of the port"; the game ignores these keys), each kept when
+   its choice is on: SwayMaterial=<material> Fact=(x, y) [Push=(radius, strength)] [Weight=Height|U|-U|V|-V]
+   (track_motion.h: the sway's wind factors, its lean away from the cars, what it grows with);
+   FlagMaterial=<material> Wave=(amplitude, waves, speed) [Weight=U|-U|V|-V];
+   EffectKind=<name> Reaction=<a TDF line of dust, dirt or tiresmoke> (track_fx.h);
+   Effect=<kind> Pos=(x, y, z) Rate=<puffs a second> [Vel=(x, y, z)] [Spread=<m>] [Intensity=<0..1>] [Reach=<m>]. */
+static void scn_animation_line(const char *p) {
+    char value[96], w[16] = "";
+    const char *rx = scn_find(p, "Reaction");
+    if (scn_value(p, "SwayMaterial", value, sizeof(value)) && value[0]) {
+        float v[4] = {1.0f, 1.0f, 0.0f, 0.0f};
+        scn_floats(p, "Fact", v, 2);
+        scn_floats(p, "Push", v + 2, 2);
+        scn_value(p, "Weight", w, sizeof(w));
+        motion_add(MOTION_SWAY, value, v, w);
+    }
+    if (scn_value(p, "FlagMaterial", value, sizeof(value)) && value[0]) {
+        float v[4] = {0.2f, 1.0f, 6.0f, 0.0f};
+        scn_floats(p, "Wave", v, 3);
+        scn_value(p, "Weight", w, sizeof(w));
+        motion_add(MOTION_FLAG, value, v, w);
+    }
+    /* (the reaction's text from its key on, as a TDF's line) */
+    if (scn_value(p, "EffectKind", value, sizeof(value)) && value[0] && rx)
+        trackfx_kind(value, rx - strlen("Reaction="));
+    if (scn_value(p, "Effect", value, sizeof(value)) && value[0]) {
+        float pos[3], vel[3] = {0.0f, 0.0f, 0.0f}, rate = 0.0f, spread = 0.0f, intensity = 1.0f, reach = 600.0f;
+        if (scn_floats(p, "Pos", pos, 3) == 3 && scn_floats(p, "Rate", &rate, 1) == 1) {
+            scn_floats(p, "Vel", vel, 3);
+            scn_floats(p, "Spread", &spread, 1);
+            scn_floats(p, "Intensity", &intensity, 1);
+            scn_floats(p, "Reach", &reach, 1);
+            trackfx_place(value, pos, rate, vel, spread, intensity, reach);
+        }
+    }
+}
+
 /* A line outside any block: the files included, the search paths, the scene's colours, fog and plane. */
 static void scn_scene_line(ScnRead *rd, const char *p) {
     char value[96];
     char path_value[PATH_CAP];
     float c[4];
-    if (scn_value(p, "IncludeFile", value, sizeof(value)) && value[0]) scn_include(value, rd);
+    if (scn_value(p, "IncludeFile", value, sizeof(value)) && value[0]) scn_include(value, rd, 0);
+    if (port_on(PORT_STREAM_REGIONS) && scn_value(p, "StreamRegion", value, sizeof(value)) && value[0]) {
+        /* A region of the scene (port choice ~Stream Regions; the game ignores the key): its file read in place when
+           its box comes near the layout's path (track_stream.c). */
+        float box[4], within = -1.0f, beyond = -1.0f;
+        if (scn_floats(p, "Box", box, 4) == 4) {
+            scn_floats(p, "Within", &within, 1);
+            scn_floats(p, "Beyond", &beyond, 1);
+            if (stream_region_wanted(box, within, beyond)) scn_include(value, rd, 1);
+        }
+    }
+    if (port_on(PORT_DRIVE_REGIONS) && scn_value(p, "DriveRegion", value, sizeof(value)) && value[0]) {
+        /* A region loaded while driving (port choice ~Drive Regions; the game ignores the key): kept when its box
+           passes the path's rule, its collision built around the cars during the session (track_drive.c). Reach=: how
+           near a car makes it part of the ground, 300 m without one. */
+        float box[4], within = -1.0f, beyond = -1.0f, reach = 300.0f;
+        if (scn_floats(p, "Box", box, 4) == 4) {
+            scn_floats(p, "Within", &within, 1);
+            scn_floats(p, "Beyond", &beyond, 1);
+            scn_floats(p, "Reach", &reach, 1);
+            if (stream_region_drive(box, within, beyond)) drive_region_add(value, box, reach);
+        }
+    }
+    if (port_on(PORT_VIEW_REGIONS) && scn_value(p, "ViewRegion", value, sizeof(value)) && value[0]) {
+        /* A region seen while driving (port choice ~View Regions; the game ignores the key): kept when its box passes
+           the path's rule, drawn around the camera during the session (track_view.c). Reach=: how near the camera
+           shows it, 800 m without one; Hides=: the regions it hides once shown. */
+        float box[4], within = -1.0f, beyond = -1.0f, reach = 800.0f;
+        char hides[400] = "";
+        if (scn_floats(p, "Box", box, 4) == 4) {
+            scn_floats(p, "Within", &within, 1);
+            scn_floats(p, "Beyond", &beyond, 1);
+            scn_floats(p, "Reach", &reach, 1);
+            scn_value(p, "Hides", hides, sizeof(hides));
+            if (stream_region_view(box, within, beyond)) view_region_add(value, box, reach, hides);
+        }
+    }
+    scn_animation_line(p);
     if (scn_window_value(p, "SearchPath", path_value, sizeof(path_value))) {
         int ok = mas_search_path(&g_files, path_value) > 0;
         if (g_survey.on) sv_window(0, path_value, ok, ok ? g_files.dirs[g_files.dir_count - 1].path : "");
@@ -973,6 +1095,9 @@ static void scn_scene_line(ScnRead *rd, const char *p) {
     if (scn_floats(p, "FogOut", c, 1) == 1) g_fog_out = c[0];
     /* MaxShadowRange (spec_ombres 1.5): how far from the camera a shadow is still made and projected. */
     if (scn_floats(p, "MaxShadowRange", c, 1) == 1) g_max_shadow_range = c[0];
+    /* SkyFogDistance=(d) (port choice ~Sky Fog Distance, PORTING "Large scenes"): the sky's veil taken at d metres. */
+    if (port_on(PORT_SKY_FOG_DISTANCE) && scn_floats(p, "SkyFogDistance", c, 1) == 1 && c[0] > 0.0f)
+        g_sky_fog_distance = c[0];
     if (scn_floats(p, "FogColor", c, 3) == 3) {
         g_fog_color[0] = c[0] / 255.0f;
         g_fog_color[1] = c[1] / 255.0f;
@@ -1057,6 +1182,29 @@ static void scn_light_line(ScnRead *rd, ScnLight *light, const Frame *top, const
     }
 }
 
+/* Scale=(s) or Scale=(sx,sy,sz) on an instance's line (port choice ~Instance Scale; PORTING "Large scenes: regions,
+   shared meshes, scaled instances and height grids (port choices)"): kept in the block's frame, a factor of 0 or less
+   taken as 1. 1 when the line gave one. The game has no such key and ignores it. */
+static int scn_scale_line(const char *p, Frame *top) {
+    float v[3];
+    int n, k;
+    if (!port_on(PORT_INSTANCE_SCALE)) return 0;
+    n = scn_floats(p, "Scale", v, 3);
+    if (n != 1 && n != 3) return 0;
+    for (k = 0; k < 3; k++) {
+        float f = v[n == 3 ? k : 0];
+        top->scale[k] = f > 0.0f ? f : 1.0f;
+    }
+    top->scaled = 1;
+    return 1;
+}
+
+/* A turn's rows (row vectors: row k is the model's axis k) times the model's own factors. */
+static void scale_rows(float rows[9], const float scale[3]) {
+    int k;
+    for (k = 0; k < 9; k++) rows[k] *= scale[k / 3];
+}
+
 /* An instance's own line, not a MeshFile one (spec 1.4; spec_scene_reflets 1.2). */
 static void scn_instance_line(ScnRead *rd, const ScnParse *ps, Frame *top, const char *p) {
     char value[96];
@@ -1110,9 +1258,10 @@ static void scn_instance_line(ScnRead *rd, const ScnParse *ps, Frame *top, const
         top->pos[2] = v[2];
     }
     if (scn_floats(p, "Planes", v, 1) == 1 && v[0] <= 4.0f) g_scn.planes_small++;
-    /* Pos / Orient: the instance's pose is the pair as the lines left them; it replaces the GMT's (spec 2). */
+    /* Pos / Orient: the instance's pose is the pair as the lines left them; it replaces the GMT's (spec 2). Scale (a
+       port choice, ~Instance Scale) scales it along the model's own axes. */
     {
-        int has_pos = scn_floats(p, "Pos", v, 3), has_ang;
+        int has_pos = scn_floats(p, "Pos", v, 3), has_ang, has_scale = scn_scale_line(p, top);
         if (has_pos) {
             int k;
             for (k = 0; k < has_pos; k++) top->pos[k] = v[k];
@@ -1122,12 +1271,9 @@ static void scn_instance_line(ScnRead *rd, const ScnParse *ps, Frame *top, const
             int k;
             for (k = 0; k < has_ang; k++) top->ang[k] = v[k];
         }
-        if ((has_pos || has_ang) && top->inst >= 0) {
+        if ((has_pos || has_ang || has_scale) && top->inst >= 0) {
             ScnInst *si = &g_sinst[top->inst];
-            ypr_rows(top->ang, si->local);
-            si->local[9] = top->pos[0];
-            si->local[10] = top->pos[1];
-            si->local[11] = top->pos[2];
+            instance_pose(top->pos, top->ang, top->scaled ? top->scale : 0, si->local);
             si->own = 1;
         }
         if ((has_pos || has_ang) && top->winst >= 0) {
@@ -1153,6 +1299,12 @@ static void scn_instance_line(ScnRead *rd, const ScnParse *ps, Frame *top, const
             if (top->inst >= 0) g_sinst[top->inst].trigger = 1;
         }
     }
+}
+
+/* A line that sets up a mesh: MeshFile=, or HeightFile= (port choice ~Height Grids: a grid of heights, track_hgt.c;
+   the game has no such key and ignores the line). */
+static int scn_mesh_key(const char *p) {
+    return scn_find(p, "MeshFile") || (port_on(PORT_HEIGHT_GRIDS) && scn_find(p, "HeightFile"));
 }
 
 /* A MeshFile line of an instance kept: its mesh's request. */
@@ -1190,9 +1342,13 @@ static void scn_mesh_line(ScnRead *rd, Frame *top, const char *p) {
     q->game_loads = g_scn_loads;
     scn_floats(p, "LODIn", lod, 1);
     scn_floats(p, "LODOut", lod_out, 1);
-    scn_value(p, "MeshFile", q->file, sizeof(q->file));
+    if (!scn_value(p, "MeshFile", q->file, sizeof(q->file))) {
+        q->height = (uint8_t)scn_value(p, "HeightFile", q->file, sizeof(q->file));
+    }
     q->lod_in = lod[0];
     q->lod_out = lod_out[0];
+    q->depth_push = scn_depth_push(p);
+    g_scn.depth_push += q->depth_push > 0.0f;
     q->pit = pit_object(top->name);
     if (q->pit >= 1 + PIT_BOX * PIT_OBJ_PITS && q->pit < 1 + (PIT_BOX + 1) * PIT_OBJ_PITS) {
         g_box_inst[q->pit - 1 - PIT_BOX * PIT_OBJ_PITS] = 1;
@@ -1209,6 +1365,7 @@ static void scn_mesh_line(ScnRead *rd, Frame *top, const char *p) {
     q->special2 = top->meshes != 1 ? 0 : strcasecmp(top->name, "HELICOPTER") == 0 ? 200 : top->special2;
     q->sky_rec = top->srec;
     q->inst = top->inst;
+    q->region = rd->region;
     q->reflect = -1;
     /* Loading the mesh poses the instance at the GMT's own pivot and turn: a Pos / Orient line before it is
        undone. */
@@ -1299,8 +1456,8 @@ static void parse_scn_text(const char *text, ScnRead *rd) {
         }
         scn_light_line(rd, &ps.light, top, p);
         /* A MeshFile line of a kept instance: the game loads it (the loading screen's count). */
-        if (top && top->kind == 1 && !top->skip && scn_find(p, "MeshFile")) g_scn_loads++;
-        if (top && top->kind == 1 && !scn_find(p, "MeshFile")) {
+        if (top && top->kind == 1 && !top->skip && scn_mesh_key(p)) g_scn_loads++;
+        if (top && top->kind == 1 && !scn_mesh_key(p)) {
             scn_instance_line(rd, &ps, top, p);
         } else if (top && top->kind == 1 && top->skip) {
             /* An instance Track Detail leaves out (its VisGroups): read for the water map alone; the survey notes its
@@ -1354,6 +1511,7 @@ int parse_scn(const char *text, const char *scn_dir, MeshReq **reqs, int *count)
     scene_folders(scn_dir, root, sizeof(root), base, sizeof(base));
     g_scn_loads = 0;
     shaders_init(root);
+    shaders_track_gfx(scn_dir);
     mas_search_free(&g_files);
     mas_search_init(&g_files, root, base);
     memset(&g_scn, 0, sizeof(g_scn));
@@ -1362,6 +1520,9 @@ int parse_scn(const char *text, const char *scn_dir, MeshReq **reqs, int *count)
     rmap_clear();
     scn_water_free();
     parse_scn_text(text, &rd);
+    /* the port's track animations its lines gave (track_motion.h, track_fx.h), in the log */
+    motion_log();
+    trackfx_log();
     /* The groups take what they name (spec_scene_reflets 6), the reflection mappers theirs (5.4), then the names go. */
     scg_resolve(reqs, count);
     rmap_resolve();
@@ -1375,18 +1536,27 @@ int parse_scn(const char *text, const char *scn_dir, MeshReq **reqs, int *count)
    0 when there is none. */
 int req_move(const MeshReq *req, const GmtMesh *mesh, float mv[12]) {
     if (!req->posed) return 0;
-    if (req->own) {
-        /* Undo the GMT's own pose (rows: an orthonormal turn), then the instance's given one. */
-        float undo[12];
-        int i, j;
-        for (i = 0; i < 3; i++)
-            for (j = 0; j < 3; j++) undo[i * 3 + j] = mesh->basis[j * 3 + i];
-        for (j = 0; j < 3; j++) undo[9 + j] = -(mesh->origin[0] * undo[j] + mesh->origin[1] * undo[3 + j] + mesh->origin[2] * undo[6 + j]);
-        pose_mul(undo, req->pose, mv);
-    } else {
-        memcpy(mv, req->pose, 12 * sizeof(float));
-    }
+    if (req->own) mesh_pose_move(mesh, req->pose, mv);
+    else memcpy(mv, req->pose, 12 * sizeof(float));
     return 1;
+}
+
+void mesh_pose_move(const GmtMesh *mesh, const float pose[12], float mv[12]) {
+    /* Undo the GMT's own pose (rows: an orthonormal turn), then the instance's given one. */
+    float undo[12];
+    int i, j;
+    for (i = 0; i < 3; i++)
+        for (j = 0; j < 3; j++) undo[i * 3 + j] = mesh->basis[j * 3 + i];
+    for (j = 0; j < 3; j++) undo[9 + j] = -(mesh->origin[0] * undo[j] + mesh->origin[1] * undo[3 + j] + mesh->origin[2] * undo[6 + j]);
+    pose_mul(undo, pose, mv);
+}
+
+void instance_pose(const float pos[3], const float ang[3], const float *scale, float pose[12]) {
+    ypr_rows(ang, pose);
+    if (scale) scale_rows(pose, scale);
+    pose[9] = pos[0];
+    pose[10] = pos[1];
+    pose[11] = pos[2];
 }
 
 void move_point(const float mv[12], float *p) {
@@ -1403,13 +1573,61 @@ static void move_dir(const float mv[12], float *p) {
     p[2] = x * mv[2] + y * mv[5] + z * mv[8];
 }
 
-/* A mesh's vertices (place, normal, tangents) moved to its instance's pose; its pivot and turn follow. */
+/* The largest length of a move's three rows when they are not unit: a pose scaled by Scale= (port choice ~Instance
+   Scale); 0 for the game's poses, whose rows are a turn. */
+static float move_scale(const float mv[12]) {
+    float most = 0.0f;
+    int k, scaled = 0;
+    for (k = 0; k < 3; k++) {
+        float n = sqrtf(mv[k * 3] * mv[k * 3] + mv[k * 3 + 1] * mv[k * 3 + 1] + mv[k * 3 + 2] * mv[k * 3 + 2]);
+        if (fabsf(n - 1.0f) > 1e-3f) scaled = 1;
+        if (n > most) most = n;
+    }
+    return scaled ? most : 0.0f;
+}
+
+/* The rows' cofactors (each row the cross product of the two others), as a move without a place: a normal moved by
+   them is moved by the inverse transpose of the turn, up to its length; the normals of a scaled model so stay at right
+   angles to its faces. */
+static void move_cofactors(const float mv[12], float cof[12]) {
+    int k;
+    cof[9] = cof[10] = cof[11] = 0.0f;
+    for (k = 0; k < 3; k++) {
+        const float *a = mv + ((k + 1) % 3) * 3, *b = mv + ((k + 2) % 3) * 3;
+        cof[k * 3] = a[1] * b[2] - a[2] * b[1];
+        cof[k * 3 + 1] = a[2] * b[0] - a[0] * b[2];
+        cof[k * 3 + 2] = a[0] * b[1] - a[1] * b[0];
+    }
+}
+
+/* A scaled mesh's vertex: its normal moved by the cofactors and made unit, its tangents moved and made unit. */
+static void move_scaled_vertex(const float mv[12], const float cof[12], float *vert, float *bump) {
+    move_point(mv, vert);
+    move_dir(cof, vert + 3);
+    v3_unit(vert + 3, 0.0f);
+    if (bump) {
+        move_dir(mv, bump);
+        move_dir(mv, bump + 3);
+        v3_unit(bump, 0.0f);
+        v3_unit(bump + 3, 0.0f);
+    }
+}
+
+/* A mesh's vertices (place, normal, tangents) moved to its instance's pose; its pivot and turn follow. A pose scaled by
+   Scale= (~Instance Scale) moves the normals by the inverse transpose, grows the sphere's radius by the largest factor
+   and keeps the mesh's turn unit (PORTING "Large scenes: regions, shared meshes, scaled instances and height grids
+   (port choices)"). */
 void mesh_move(GmtMesh *mesh, const float mv[12]) {
     int i, v;
-    float t[12];
+    float t[12], cof[12], grow = move_scale(mv);
+    if (grow > 0.0f) move_cofactors(mv, cof);
     for (i = 0; i < mesh->prim_count; i++) {
         GmtPrim *prim = &mesh->prims[i];
         for (v = 0; v < prim->vcount; v++) {
+            if (grow > 0.0f) {
+                move_scaled_vertex(mv, cof, prim->verts + (size_t)v * 8, prim->bump ? prim->bump + (size_t)v * 6 : 0);
+                continue;
+            }
             move_point(mv, prim->verts + (size_t)v * 8);
             move_dir(mv, prim->verts + (size_t)v * 8 + 3);
             if (prim->bump) {
@@ -1420,9 +1638,11 @@ void mesh_move(GmtMesh *mesh, const float mv[12]) {
     }
     /* The file's sphere is where the vertices are (spec_eclairage 2.1): it moves with them. */
     move_point(mv, mesh->sphere);
+    if (grow > 0.0f) mesh->sphere[3] *= grow;
     memcpy(t, mesh->basis, 9 * sizeof(float));
     memcpy(t + 9, mesh->origin, 3 * sizeof(float));
     pose_mul(t, mv, t);
+    if (grow > 0.0f) v3_unit(t, 0.0f), v3_unit(t + 3, 0.0f), v3_unit(t + 6, 0.0f);
     memcpy(mesh->basis, t, 9 * sizeof(float));
     memcpy(mesh->origin, t + 9, 3 * sizeof(float));
 }

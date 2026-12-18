@@ -94,28 +94,17 @@ static int wf_read(const char *path, WiperFile *f) {
     return ok;
 }
 
-/* Two MeshFile names the same file (no case; a folder written before one of them left out). */
-static int wf_mesh_eq(const char *a, const char *b) {
-    const char *x = a, *y = b, *s;
-    if (strcasecmp(a, b) == 0) return 1;
-    for (s = a; *s; s++) {
-        if (*s == '/' || *s == '\\') x = s + 1;
-    }
-    for (s = b; *s; s++) {
-        if (*s == '/' || *s == '\\') y = s + 1;
-    }
-    return strcasecmp(x, y) == 0;
-}
-
-/* The model's slot of the wiper file's blade k (WSLOTS: the game's rank, else 3 + k), -1 a blade not applied: a drawn
-   blade (shader), or one of the game's two on a car whose own files turn them (wf_own). */
+/* The model's slot of the wiper file's blade k (SpinModel.ws: the game's rank, else 3 + k), -1 a blade not applied: a
+   drawn blade (shader), or one of the game's two on a car whose own files turn them (wf_own). A jointed one of these is
+   applied all the same: the game turns it in one block, the port takes its pieces back and gives each its motion. */
 int wf_slot(int k) {
     const WiperFile *f = g_m->wf;
     int r;
-    if (!f || !g_m->wf_on || k < 0 || k >= f->count || k >= WIPER_BLADES || f->blade[k].kind != WIPER_MODE_MESH) return -1;
+    if (!f || !g_m->wf_on || k < 0 || k >= f->count || f->blade[k].kind != WIPER_MODE_MESH) return -1;
     r = wiper_game_rank(f, k);
-    if (r >= 0) return g_m->wf_own ? -1 : r;
-    return 3 + k;
+    if (r >= 0 && !g_m->wf_own) return r;
+    if (r >= 0 && !f->blade[k].jointed) return -1;
+    return WSLOTS_GAME + k;
 }
 
 /* The file's blade a slot turns (-1 none). */
@@ -123,7 +112,7 @@ int wf_blade_of(int w) {
     const WiperFile *f = g_m->wf;
     int k;
     if (!f || !g_m->wf_on) return -1;
-    for (k = 0; k < f->count && k < WIPER_BLADES; k++) {
+    for (k = 0; k < f->count; k++) {
         if (wf_slot(k) == w) return k;
     }
     return -1;
@@ -136,17 +125,14 @@ void wf_begin(void) {
     WiperFile *f;
     char key[PATH_CAP], name[PATH_CAP], path[PATH_CAP], dir[PATH_CAP], line[PATH_CAP + 160];
     int src = 0, k, own;
-    free(g_m->wf);
-    g_m->wf = 0;
-    g_m->wf_on = g_m->wf_src = g_m->wf_own = 0;
+    wf_drop();
     if (!port_on(PORT_WIPER_FILES) || !g_m->graphics[0]) return;
     f = calloc(1, sizeof(*f));
     if (!f) return;
     wf_gen_key(g_m->graphics, key, sizeof(key));
-    own = (dv_find(k_wiper_game_names[0]) >= 0 || dv_find(k_wiper_game_names[1]) >= 0) && (g_m->wiper[0].rate[1] > 0.0f || g_m->wiper[1].rate[1] > 0.0f);
+    own = wipers_turned_by_game();
     if (!g_body_load && g_wt_live) {
-        memcpy(f, g_wt_live, sizeof(*f));
-        src = f->mode != WIPER_MODE_NONE ? 3 : 0;
+        src = wiper_file_copy(f, g_wt_live) && f->mode != WIPER_MODE_NONE ? 3 : 0;
     } else {
         const char *wd = plat_wipers_dir();
         wiper_file_name(key, name, sizeof(name));
@@ -159,7 +145,8 @@ void wf_begin(void) {
             if (find_ci(dir, name, path, sizeof(path)) && wf_read(path, f)) src = 2;
         }
     }
-    if (!src) {
+    if (!src || !wslots_room(WSLOTS_GAME + f->count)) {
+        wiper_file_free(f);
         free(f);
         return;
     }
@@ -172,10 +159,10 @@ void wf_begin(void) {
                  src == 1 ? "player's" : src == 2 ? "modder's" : "wiper tool's");
         glview_log(line);
     }
-    for (k = 0; k < f->count && k < WIPER_BLADES; k++) {
+    for (k = 0; k < f->count; k++) {
         const WiperBlade *b = &f->blade[k];
         int i, w = wf_slot(k);
-        if (w < 0 || !b->instance[0] || (b->mesh[0] && b->nfaces > 0)) continue;
+        if (w < 0 || !b->instance[0] || b->nfaces > 0) continue;
         for (i = 0; i < g_inst_count; i++) {
             if (strcasecmp(g_inst[i].name, b->instance) == 0) {
                 wslot_name(w, g_inst[i].name, sizeof(g_inst[i].name));
@@ -187,97 +174,128 @@ void wf_begin(void) {
     glview_log(line);
 }
 
-/* A part's triangle t: its number in its primitive as loaded (wt_tri, the faces' numbers of wiperfile.h). */
-#define WT_TRI(part, t) ((part)->wt_tri ? (part)->wt_tri[t] : (uint32_t)(t))
-
 static void *wf_dup(const void *p, size_t n) {
     void *q = p ? malloc(n) : 0;
     if (q) memcpy(q, p, n);
     return q;
 }
 
+/* The instance of the file's blade k, made of faces (slot w): the one its meshes read before gave it, else a new one
+   under the root, as the export writes it, or, of faces `from` one of the game's wipers holds, where that wiper is (the
+   export hangs a wiper whose axis leans below an instance turned that way); -1 when there is no room. */
+static int wf_blade_instance(int k, int w, int from) {
+    char name[24];
+    short root;
+    int p, inst, games = from >= 0 ? wslot_of_name(g_inst[from].name) : -1;
+    for (p = 0; p < g_part_count; p++) {
+        if (g_parts[p].wt_blade == k + 1) return g_parts[p].instance;
+    }
+    root = games >= 0 && games < WSLOTS_GAME ? g_inst[from].parent : dv_find("SLOT");
+    wslot_name(w, name, sizeof(name));
+    inst = add_instance(name);
+    if (inst < 0) return -1;
+    g_inst[inst].parent = root;
+    g_inst[inst].moveable = 1;
+    return inst;
+}
+
+/* A part's new place for some of its faces: all it holds but its faces (dst, the part after the last), 0 without
+   room. */
+static int wf_part_like(const SpinPart *src, SpinPart *dst) {
+    *dst = *src;
+    dst->verts = wf_dup(src->verts, (size_t)src->vcount * 8 * sizeof(float));
+    dst->uv4 = wf_dup(src->uv4, (size_t)src->vcount * 8 * sizeof(float));
+    dst->colors = wf_dup(src->colors, (size_t)src->vcount * 2 * sizeof(uint32_t));
+    dst->bump = wf_dup(src->bump, (size_t)src->vcount * 6 * sizeof(float));
+    if (dst->verts) return 1;
+    free(dst->uv4);
+    free(dst->colors);
+    free(dst->bump);
+    return 0;
+}
+
+/* What a blade takes of a mesh: its faces of one role there, to its instance. */
+typedef struct WfTake {
+    const WiperBlade *b;
+    int k, w, m;    /* the blade, its slot, the mesh's rank among its */
+    int role, inst; /* inst: -1 not made yet */
+} WfTake;
+
+static int wf_takes(const WfTake *a, const SpinPart *part, int t) {
+    uint32_t face = WIPER_FACE(part->prim_rank, WT_TRI(part, t));
+    return wiper_has_face(a->b, a->m, face) && wiper_face_role(a->b, a->m, face) == a->role;
+}
+
+/* Those of part p moved: the part itself when it has no other face, else into a new part. 0 without room. */
+static int wf_take(int p, WfTake *a) {
+    SpinPart *src = &g_parts[p], *dst;
+    int t, nt = src->icount / 3, sel = 0, o = 0, q = 0;
+    uint16_t *take;
+    uint32_t *dmap, *smap;
+    for (t = 0; t < nt; t++) sel += wf_takes(a, src, t);
+    if (!sel) return 1;
+    if (a->inst < 0) a->inst = wf_blade_instance(a->k, a->w, src->instance);
+    if (a->inst < 0) return 0;
+    if (sel == nt) {
+        src->instance = a->inst;
+        src->wt_blade = (int8_t)(a->k + 1);
+        src->wt_role = (uint8_t)a->role;
+        return 1;
+    }
+    take = malloc((size_t)sel * 3 * sizeof(uint16_t));
+    dmap = malloc((size_t)sel * sizeof(uint32_t));
+    smap = malloc((size_t)(nt - sel + 1) * sizeof(uint32_t));
+    if (!take || !dmap || !smap || !part_room(g_part_count + 1) ||
+        !wf_part_like(&g_parts[p], &g_parts[g_part_count])) {
+        free(take);
+        free(dmap);
+        free(smap);
+        return 0;
+    }
+    src = &g_parts[p];
+    dst = &g_parts[g_part_count];
+    for (t = 0; t < nt; t++) {
+        const uint16_t *ix = src->indices + (size_t)t * 3;
+        uint32_t was = WT_TRI(src, t);
+        if (wf_takes(a, src, t)) {
+            memcpy(take + (size_t)o * 3, ix, 3 * sizeof(uint16_t));
+            dmap[o++] = was;
+        } else {
+            memmove(src->indices + (size_t)q * 3, ix, 3 * sizeof(uint16_t));
+            smap[q++] = was;
+        }
+    }
+    src->icount = q * 3;
+    free(src->wt_tri);
+    src->wt_tri = smap;
+    dst->wt_tri = dmap;
+    dst->indices = take;
+    dst->icount = o * 3;
+    dst->instance = a->inst;
+    dst->wt_blade = (int8_t)(a->k + 1);
+    dst->wt_role = (uint8_t)a->role;
+    g_pend[g_part_count] = g_pend[p];
+    g_pend_slot[g_part_count] = g_pend_slot[p];
+    g_pend_span[g_part_count] = g_pend_span[p];
+    g_part_count++;
+    return 1;
+}
+
 /* A mesh just adopted (its parts from `first`): the faces a blade of the file takes out of it go to that blade's
-   instance (a new one under the root, as the export writes it), its part cut in two when it keeps others. */
+   instance (wf_blade_instance: one for all its meshes), its part cut when it keeps others; a jointed blade's by
+   role. */
 void wf_split(const MeshReq *r, int first) {
     const WiperFile *f = g_m->wf;
-    int k, end = g_part_count;
+    int k, p, end = g_part_count;
     if (!f || !g_m->wf_on) return;
-    for (k = 0; k < f->count && k < WIPER_BLADES; k++) {
-        const WiperBlade *b = &f->blade[k];
-        int p, inst = -1, w = wf_slot(k);
-        char iname[24];
-        if (w < 0 || !b->mesh[0] || b->nfaces <= 0 || !wf_mesh_eq(r->file, b->mesh)) continue;
-        wslot_name(w, iname, sizeof(iname));
-        for (p = first; p < end; p++) {
-            SpinPart *src = &g_parts[p], *dst;
-            int t, nt = src->icount / 3, sel = 0, o = 0, q = 0;
-            uint16_t *take;
-            uint32_t *dmap, *smap;
-            if (src->wt_blade || !src->indices) continue;
-            for (t = 0; t < nt; t++) sel += wiper_has_face(b, WIPER_FACE(src->prim_rank, WT_TRI(src, t)));
-            if (!sel) continue;
-            if (inst < 0) {
-                short root = dv_find("SLOT");
-                inst = add_instance(iname);
-                if (inst < 0) return;
-                g_inst[inst].parent = root;
-                g_inst[inst].moveable = 1;
-                src = &g_parts[p];
+    for (k = 0; k < f->count; k++) {
+        WfTake a = {&f->blade[k], k, wf_slot(k), wiper_mesh_find(&f->blade[k], r->file), 0, -1};
+        if (a.w < 0 || a.m < 0) continue;
+        for (a.role = 0; a.role < (a.b->jointed ? WIPER_ROLES : 1); a.role++) {
+            for (p = first; p < end; p++) {
+                if (g_parts[p].wt_blade || !g_parts[p].indices) continue;
+                if (!wf_take(p, &a)) return;
             }
-            if (sel == nt) {
-                /* the whole primitive: the part itself goes */
-                src->instance = inst;
-                src->wt_blade = (int8_t)(k + 1);
-                continue;
-            }
-            take = malloc((size_t)sel * 3 * sizeof(uint16_t));
-            dmap = malloc((size_t)sel * sizeof(uint32_t));
-            smap = malloc((size_t)(nt - sel + 1) * sizeof(uint32_t));
-            if (!take || !dmap || !smap || !part_room(g_part_count + 1)) {
-                free(take);
-                free(dmap);
-                free(smap);
-                return;
-            }
-            src = &g_parts[p];
-            dst = &g_parts[g_part_count];
-            *dst = *src;
-            dst->verts = wf_dup(src->verts, (size_t)src->vcount * 8 * sizeof(float));
-            dst->uv4 = wf_dup(src->uv4, (size_t)src->vcount * 8 * sizeof(float));
-            dst->colors = wf_dup(src->colors, (size_t)src->vcount * 2 * sizeof(uint32_t));
-            dst->bump = wf_dup(src->bump, (size_t)src->vcount * 6 * sizeof(float));
-            if (!dst->verts) {
-                free(take);
-                free(dmap);
-                free(smap);
-                free(dst->uv4);
-                free(dst->colors);
-                free(dst->bump);
-                return;
-            }
-            for (t = 0; t < nt; t++) {
-                const uint16_t *ix = src->indices + (size_t)t * 3;
-                uint32_t was = WT_TRI(src, t);
-                if (wiper_has_face(b, WIPER_FACE(src->prim_rank, was))) {
-                    memcpy(take + (size_t)o * 3, ix, 3 * sizeof(uint16_t));
-                    dmap[o++] = was;
-                } else {
-                    memmove(src->indices + (size_t)q * 3, ix, 3 * sizeof(uint16_t));
-                    smap[q++] = was;
-                }
-            }
-            src->icount = q * 3;
-            free(src->wt_tri);
-            src->wt_tri = smap;
-            dst->wt_tri = dmap;
-            dst->indices = take;
-            dst->icount = o * 3;
-            dst->instance = inst;
-            dst->wt_blade = (int8_t)(k + 1);
-            g_pend[g_part_count] = g_pend[p];
-            g_pend_slot[g_part_count] = g_pend_slot[p];
-            g_pend_span[g_part_count] = g_pend_span[p];
-            g_part_count++;
         }
     }
 }
@@ -300,14 +318,14 @@ void wf_keep_mesh(const MeshReq *r, const uint8_t *data, size_t size) {
     int k, want = 0;
     char orig[24] = "";
     if (!g_wt_keep || g_body_load || g_m != g_models[0] || !f) return;
-    for (k = 0; k < f->count && k < WIPER_BLADES; k++) {
+    for (k = 0; k < f->count; k++) {
         const WiperBlade *b = &f->blade[k];
         char iname[24];
         int w = wf_slot(k);
         if (w < 0) continue;
         wslot_name(w, iname, sizeof(iname));
-        if (b->mesh[0] && b->nfaces > 0 && wf_mesh_eq(r->file, b->mesh)) want = 1;
-        if (b->instance[0] && !(b->mesh[0] && b->nfaces > 0) && r->inst >= 0 && strcasecmp(g_inst[r->inst].name, iname) == 0) {
+        if (wiper_mesh_find(b, r->file) >= 0) want = 1;
+        if (b->instance[0] && b->nfaces <= 0 && r->inst >= 0 && strcasecmp(g_inst[r->inst].name, iname) == 0) {
             want = 1;
             str_copy(orig, sizeof(orig), b->instance);
         }
@@ -342,38 +360,46 @@ void wf_name_mesh(const char *file) {
     str_copy(g_wt_names[g_m->mesh_serial], sizeof(g_wt_names[0]), file);
 }
 
-/* Every mesh in: the file's blades turned as the game turns its wipers (spin_wipers_step), about their axis. */
-/* A blade's pivot and axis from its file; a pivot or an axis the file leaves at 0 keeps the model's own (wiper_pivot: the
-   blade instance's origin, its parent's y axis), which the tool then reads back (spin_wipers_now). */
+/* A blade's pivot, axis, angles and speed from its file, as the game has them (wiper_blade_turn); a pivot or an axis
+   the file leaves at 0 keeps the model's own (wiper_pivot: the blade instance's origin, its parent's y axis), which the
+   tool then reads back (spin_wipers_now). */
 void wf_place(int k, const WiperBlade *b) {
     int has_p = b->pivot[0] != 0.0f || b->pivot[1] != 0.0f || b->pivot[2] != 0.0f;
     int has_a = b->axis[0] != 0.0f || b->axis[1] != 0.0f || b->axis[2] != 0.0f;
-    if (has_p || !g_m->wiper_pivot_ok[k]) memcpy(g_m->wiper_pivot[k], b->pivot, sizeof(g_m->wiper_pivot[k]));
-    if (has_a) memcpy(g_m->wiper_axis[k], b->axis, sizeof(g_m->wiper_axis[k]));
-    g_m->wiper_pivot_ok[k] = 1;
+    int was = has_a ? 0 : g_m->ws[k].over, over, i;
+    float turn[3], angle[2];
+    if (has_p || !g_m->ws[k].pivot_ok) memcpy(g_m->ws[k].pivot, b->pivot, sizeof(g_m->ws[k].pivot));
+    if (has_a) memcpy(g_m->ws[k].axis, b->axis, sizeof(g_m->ws[k].axis));
+    g_m->ws[k].pivot_ok = 1;
+    /* turned as the game turns, from the smaller angle to the larger (the model's own axis: perhaps turned over by
+       this blade already) */
+    over = wiper_blade_turn(b, turn, angle);
+    for (i = 0; i < 3 && over != was; i++) g_m->ws[k].axis[i] = -g_m->ws[k].axis[i];
+    g_m->ws[k].over = (unsigned char)over;
+    g_m->ws[k].turn.angle[0] = angle[0] * 0.017453293f;
+    g_m->ws[k].turn.angle[1] = angle[1] * 0.017453293f;
+    g_m->ws[k].turn.rate[0] = g_m->ws[k].turn.rate[1] = b->rate * 0.017453293f;
     /* its piece moved or turned (Move=, Turn=), its wait at the start (Delay=) */
-    g_m->wiper_pm_on[k] = (unsigned char)wiper_blade_moved(b);
-    if (g_m->wiper_pm_on[k]) wiper_blade_matrix(b, g_m->wiper_pm[k]);
-    g_m->wiper_delay[k] = b->delay;
+    g_m->ws[k].pm_on = (unsigned char)wiper_blade_moved(b);
+    if (g_m->ws[k].pm_on) wiper_blade_matrix(b, g_m->ws[k].pm);
+    g_m->ws[k].delay = b->delay;
 }
 
-/* A slot's wiper from the file's blade: its angles and speed (the game's keys' meaning), at its start. */
+/* A slot's wiper from the file's blade, at its start. */
 static void wf_set(int w, const WiperBlade *b) {
-    RvWiper *rw = &g_m->wiper[w];
-    rw->angle[0] = b->angle[0] * 0.017453293f;
-    rw->angle[1] = b->angle[1] * 0.017453293f;
-    rw->rate[0] = rw->rate[1] = b->rate * 0.017453293f;
+    RvWiper *rw = &g_m->ws[w].turn;
+    wf_place(w, b);
     rw->cur = rw->angle[0];
     rw->back = 0;
-    wf_place(w, b);
-    g_m->wiper_wait[w] = b->delay;
+    g_m->ws[w].wait = b->delay;
 }
 
+/* Every mesh in: the file's blades turned as the game turns its wipers (spin_wipers_step), about their axis. */
 void wf_end(void) {
     const WiperFile *f = g_m->wf;
     int k;
     if (!f || !g_m->wf_on) return;
-    for (k = 0; k < f->count && k < WIPER_BLADES; k++) {
+    for (k = 0; k < f->count; k++) {
         int w = wf_slot(k);
         if (w >= 0) wf_set(w, &f->blade[k]);
     }
@@ -384,7 +410,7 @@ void wf_views(void) {
     const WiperFile *f = g_m->wf;
     int w;
     if (!f || !g_m->wf_on) return;
-    for (w = 0; w < WSLOTS; w++) {
+    for (w = 0; w < g_m->ws_n; w++) {
         int k = wf_blade_of(w), in;
         char name[24];
         if (k < 0 || f->blade[k].view != WIPER_VIEW_COCKPIT) continue;
@@ -418,30 +444,55 @@ void rain_slot_bind(int slot) {
 }
 
 static void wt_turn(const float v[3], const float n[3], float a, float out[3]);
-static void wt_lay_point(const SpinPart *part, const float *v, float out[3]);
+
+/* 1 when the triangle of a part whose first corner is `first` among its indices has no area: it draws nothing. The
+   export of a blade into a mod leaves such triangles, each where it was in the whole mesh, in place of those the piece
+   does not have (gmt_edit_faces): none of them is the blade. */
+static int tri_empty(const SpinPart *part, int first) {
+    const float *p[3];
+    float e1[3], e2[3], n[3];
+    int k;
+    for (k = 0; k < 3; k++) p[k] = part->verts + (size_t)part->indices[first + k] * 8;
+    v3_sub(e1, p[1], p[0]);
+    v3_sub(e2, p[2], p[0]);
+    v3_cross(n, e1, e2);
+    return n[0] == 0.0f && n[1] == 0.0f && n[2] == 0.0f;
+}
+
+/* A face of a part the port added as another's second side (wf_both_sides). */
+static int tri_back(const SpinPart *part, int t) {
+    return (WT_NUMBER(part, t) & WT_BACK) != 0;
+}
+
+/* The corners of a part's triangles, one by one, those that draw nothing (tri_empty) or are another's second side
+   (tri_back) left out: the first one from the
+   corner `at` on, its vertex in *v (a part without indices: its vertices); -1 when there is none left. */
+static int drawn_corner(const SpinPart *part, int at, const float **v) {
+    if (part->indices)
+        while (at % 3 == 0 && at + 2 < part->icount && (tri_empty(part, at) || tri_back(part, at / 3))) at += 3;
+    if (at >= (part->indices ? part->icount : part->vcount)) return -1;
+    *v = part->verts + (size_t)(part->indices ? part->indices[at] : at) * 8;
+    return at;
+}
 
 /* A turned piece's vertices one by one (wiper_line): the parts of wiper slot w's instance (lod_all 0: its nearest level
-   of detail only), the vertices of their triangles (a piece detached from a mesh keeps the whole mesh's vertices), each
-   where it is drawn at the blade's angle 0 (wt_lay_point, then its file's Move= and Turn=: wiper_pm). *it from zeros; 1
-   while there is one (in p). */
+   of detail only), the corners of the triangles they draw (drawn_corner: a piece detached from a mesh keeps the whole
+   mesh's vertices), each where it is drawn at the blade's angle 0 (wt_lay_point, then its file's Move= and Turn=:
+   wiper_pm). *it from zeros; 1 while there is one (in p). */
 typedef struct WlIt {
     int part, v;
 } WlIt;
 static int wl_next(int w, int lod_all, WlIt *it, float p[3]) {
     for (; it->part < g_part_count; it->part++, it->v = 0) {
         const SpinPart *part = &g_parts[it->part];
-        int n, c;
-        if (part->scene || part->instance != g_m->disp_role[DR_WIPER0 + w] || !part->verts || (!lod_all && part->lod_in > 0.0f)) continue;
-        n = part->indices ? part->icount : part->vcount;
-        if (it->v >= n) continue;
-        wt_lay_point(part, part->verts + (size_t)(part->indices ? part->indices[it->v] : it->v) * 8, p);
+        const float *v;
+        if (part->scene || part->instance != g_m->ws[w].inst || !part->verts) continue;
+        if (!lod_all && part->lod_in > 0.0f) continue;
+        it->v = drawn_corner(part, it->v, &v);
+        if (it->v < 0) continue;
+        wt_lay_point(part, v, p);
         it->v++;
-        if (g_m->wiper_pm_on[w]) {
-            const float *m = g_m->wiper_pm[w];
-            float q[3];
-            for (c = 0; c < 3; c++) q[c] = m[c] * p[0] + m[4 + c] * p[1] + m[8 + c] * p[2] + m[12 + c];
-            memcpy(p, q, sizeof(q));
-        }
+        if (g_m->ws[w].pm_on) v3_point(p, g_m->ws[w].pm, p);
         return 1;
     }
     return 0;
@@ -450,7 +501,7 @@ static int wl_next(int w, int lod_all, WlIt *it, float p[3]) {
 /* A point p across wiper slot w's axis through its pivot: d (car space), its height h along the axis, its distance r
    from the axis. */
 static void wl_across(int w, const float p[3], float d[3], float *h, float *r) {
-    const float *pv = g_m->wiper_pivot[w], *ax = g_m->wiper_axis[w];
+    const float *pv = g_m->ws[w].pivot, *ax = g_m->ws[w].axis;
     int c;
     for (c = 0; c < 3; c++) d[c] = p[c] - pv[c];
     *h = d[0] * ax[0] + d[1] * ax[1] + d[2] * ax[2];
@@ -471,7 +522,7 @@ static void wl_across(int w, const float p[3], float d[3], float *h, float *r) {
    reaches less than 10 cm. */
 #define WL_RINGS 16
 static int wiper_line(int w, float rest[3], float *off, float *r0, float *r1) {
-    const float *ax = g_m->wiper_axis[w];
+    const float *ax = g_m->ws[w].axis;
     const WiperFile *f = g_m->wf_on ? g_m->wf : 0;
     float rmax = 0.0f, sum[3] = {0.0f, 0.0f, 0.0f}, cen[3] = {0.0f, 0.0f, 0.0f}, b1[3], b2[3], p[3], d[3], q[3], h, r, l, side = 1.0f;
     float low[WL_RINGS], sx[WL_RINGS], sy[WL_RINGS], mx = 0.0f, my = 0.0f, ux = 1.0f, uy = 0.0f;
@@ -596,6 +647,17 @@ static int wiper_line(int w, float rest[3], float *off, float *r0, float *r1) {
     return 1;
 }
 
+int spin_wipers_arms(int k, WiperArms *a) {
+    SpinModel *was = g_m;
+    int w;
+    use_player();
+    w = wf_slot(k);
+    if (w >= 0 && g_m->ws[w].arms) *a = *g_m->ws[w].arms;
+    else w = -1;
+    g_m = was;
+    return w >= 0;
+}
+
 int spin_wipers_line(int k, float rest[3], float *off) {
     SpinModel *was = g_m;
     float r0, r1;
@@ -603,7 +665,9 @@ int spin_wipers_line(int k, float rest[3], float *off) {
     use_player();
     dv_roles();
     w = wf_slot(k);
-    if (w >= 0 && g_m->wiper_pivot_ok[w] && g_m->disp_role[DR_WIPER0 + w] >= 0) ok = wiper_line(w, rest, off, &r0, &r1);
+    if (w >= 0 && g_m->ws[w].pivot_ok && g_m->ws[w].inst >= 0) ok = wiper_line(w, rest, off, &r0, &r1);
+    /* (measured along axis x way: the file's axis, not the one turned over) */
+    if (ok && g_m->ws[w].over) *off = -*off;
     g_m = was;
     return ok;
 }
@@ -624,17 +688,24 @@ void rain_own_wipers(void) {
     if (!g_m->rg) return;
     rainfx_glass_reset_wipers(g_m->rg);
     dv_roles();
-    for (k = 0; k < WSLOTS && n < RAIN_WIPERS; k++) {
-        const RvWiper *rw = &g_m->wiper[k];
+    for (k = 0; k < g_m->ws_n && n < RAIN_WIPERS; k++) {
+        const RvWiper *rw = &g_m->ws[k].turn;
         float a = rw->angle[0], sweep = rw->angle[1] - rw->angle[0], rest[3], off, r0, r1;
         int fb = wf_blade_of(k);
-        if (k == 2 || !g_m->wiper_pivot_ok[k] || !(sweep > 0.01f) || !(rw->rate[1] > 0.0f) || g_m->disp_role[DR_WIPER0 + k] < 0) continue;
+        if (k == 2 || g_m->ws[k].inst < 0 || !g_m->ws[k].pivot_ok) continue;
+        if (!(sweep > 0.01f) || !(rw->rate[1] > 0.0f)) continue;
+        if (g_m->ws[k].arms) {
+            /* a jointed blade: its own rule (wslot_wiped) */
+            int made = wslot_wiped(k, f->blade[fb].width, w + n, RAIN_WIPERS - n);
+            while (made-- > 0) g_m->rg_own_k[n++] = (signed char)k;
+            continue;
+        }
         if (!wiper_line(k, rest, &off, &r0, &r1)) continue;
         memset(&w[n], 0, sizeof(w[n]));
-        memcpy(w[n].pivot, g_m->wiper_pivot[k], sizeof(w[n].pivot));
-        memcpy(w[n].axis, g_m->wiper_axis[k], sizeof(w[n].axis));
+        memcpy(w[n].pivot, g_m->ws[k].pivot, sizeof(w[n].pivot));
+        memcpy(w[n].axis, g_m->ws[k].axis, sizeof(w[n].axis));
         /* the way at its first angle: the rest's turned by it about the axis, as gfx_mat_rotate turns the part */
-        wt_turn(rest, g_m->wiper_axis[k], a, w[n].ref);
+        wt_turn(rest, g_m->ws[k].axis, a, w[n].ref);
         w[n].r0 = r0;
         w[n].r1 = r1;
         w[n].off = off;
@@ -646,15 +717,17 @@ void rain_own_wipers(void) {
         w[n].rate = rw->rate[1];
         g_m->rg_own_k[n++] = (signed char)k;
     }
-    for (k = 0; f && k < f->count && k < WIPER_BLADES && n < RAIN_WIPERS; k++) {
+    for (k = 0; f && k < f->count && n < RAIN_WIPERS; k++) {
         /* the file's drawn blades (shader): where it lays them */
         const WiperBlade *b = &f->blade[k];
-        float sweep = (b->angle[1] - b->angle[0]) * 0.017453293f;
+        float sweep, axis[3], angle[2];
+        wiper_blade_turn(b, axis, angle);
+        sweep = (angle[1] - angle[0]) * 0.017453293f;
         if (b->kind != WIPER_MODE_SHADER || !(sweep > 0.01f)) continue;
         memset(&w[n], 0, sizeof(w[n]));
         memcpy(w[n].pivot, b->pivot, sizeof(w[n].pivot));
-        memcpy(w[n].axis, b->axis, sizeof(w[n].axis));
-        wt_turn(b->rest, b->axis, b->angle[0] * 0.017453293f, w[n].ref);
+        memcpy(w[n].axis, axis, sizeof(w[n].axis));
+        wt_turn(b->rest, axis, angle[0] * 0.017453293f, w[n].ref);
         w[n].r0 = b->reach[0];
         w[n].r1 = b->reach[1];
         w[n].sweep = sweep;
@@ -677,8 +750,8 @@ const float *rain_own_angles(float own[2 * RAIN_WIPERS]) {
     if (g_m->rg_own_n <= 0) return 0;
     for (k = 0; k < g_m->rg_own_n; k++) {
         int w = g_m->rg_own_k[k];
-        own[k * 2] = w >= 0 ? g_m->wiper[w].cur : 0.0f;
-        own[k * 2 + 1] = w >= 0 && g_m->wiper[w].back ? 1.0f : 0.0f;
+        own[k * 2] = w >= 0 ? g_m->ws[w].turn.cur : 0.0f;
+        own[k * 2 + 1] = w >= 0 && g_m->ws[w].turn.back ? 1.0f : 0.0f;
     }
     return own;
 }
@@ -714,8 +787,7 @@ void rain_wipers_draw(const float *car_mv, const float pos[3], DrawCache *dc) {
     gfx_basic_texture(1);
 }
 
-/* A part's point in the car (its layout's move, lay_mv). */
-static void wt_lay_point(const SpinPart *part, const float *v, float out[3]) {
+void wt_lay_point(const SpinPart *part, const float *v, float out[3]) {
     int k;
     if (part->lay && part->lay <= g_m->lay_n) {
         const float *l = g_m->lay[part->lay - 1];
@@ -728,15 +800,13 @@ static void wt_lay_point(const SpinPart *part, const float *v, float out[3]) {
 /* Whether a part of the player's model is drawn at that distance in the view's mode (its LOD; dv_compute's switches). */
 static int wt_part_seen(const SpinPart *part, float dist) {
     if (part->scene || !part->verts || !part->indices || part->icount < 3) return 0;
-    if (dist < part->lod_in || (part->lod_out > 0.0f && dist >= part->lod_out)) return 0;
+    if (dist < part->lod_in || dist >= part->lod_out) return 0;
     /* (the view's own switches: its display mode, else the instances an outside or a cockpit view shows) */
     if (part_hidden(part)) return 0;
     return 1;
 }
 
-/* A part of the cockpit's own model: its instance or one above it shown in the cockpit's view alone (the COCKPIT
-   instance, a blade seen from the cockpit only). */
-static int wt_inst_inside(int inst) {
+int wt_inst_inside(int inst) {
     int i, guard;
     for (i = inst, guard = 0; i >= 0 && i < g_inst_count && guard < g_inst_count; i = g_inst[i].parent, guard++) {
         if (g_inst[i].show == SHOW_COCKPIT) return 1;
@@ -744,6 +814,7 @@ static int wt_inst_inside(int inst) {
     return 0;
 }
 
+/* A part of the cockpit's own model (wt_inst_inside). */
 static int wt_part_inside(const SpinPart *part) {
     return wt_inst_inside(part->instance);
 }
@@ -788,40 +859,22 @@ int spin_wipers_pick(const float o[3], const float d[3], int through_outside, Sp
         w = part_wiper(part);
         if (through_outside && (w >= 0 || part->wt_blade) && !wt_part_inside(part)) continue;
         if (w >= 0) {
-            wiper_matrix(w, wmat);
+            wiper_matrix(w, part->wt_role, wmat);
             wm = wmat;
         }
         for (t = 0; t + 2 < part->icount; t += 3) {
-            float a[3], b[3], cc[3], e1[3], e2[3], pv[3], tv[3], qv[3], det, u, v, s;
+            float a[3], b[3], cc[3], e1[3], e2[3], s;
             wt_drawn_point(part, part->verts + (size_t)part->indices[t] * 8, wm, a);
             wt_drawn_point(part, part->verts + (size_t)part->indices[t + 1] * 8, wm, b);
             wt_drawn_point(part, part->verts + (size_t)part->indices[t + 2] * 8, wm, cc);
-            for (k = 0; k < 3; k++) {
-                e1[k] = b[k] - a[k];
-                e2[k] = cc[k] - a[k];
-            }
-            pv[0] = d[1] * e2[2] - d[2] * e2[1];
-            pv[1] = d[2] * e2[0] - d[0] * e2[2];
-            pv[2] = d[0] * e2[1] - d[1] * e2[0];
-            det = e1[0] * pv[0] + e1[1] * pv[1] + e1[2] * pv[2];
-            if (fabsf(det) < 1e-12f) continue;
-            for (k = 0; k < 3; k++) tv[k] = o[k] - a[k];
-            u = (tv[0] * pv[0] + tv[1] * pv[1] + tv[2] * pv[2]) / det;
-            if (u < 0.0f || u > 1.0f) continue;
-            qv[0] = tv[1] * e1[2] - tv[2] * e1[1];
-            qv[1] = tv[2] * e1[0] - tv[0] * e1[2];
-            qv[2] = tv[0] * e1[1] - tv[1] * e1[0];
-            v = (d[0] * qv[0] + d[1] * qv[1] + d[2] * qv[2]) / det;
-            if (v < 0.0f || u + v > 1.0f) continue;
-            s = (e2[0] * qv[0] + e2[1] * qv[1] + e2[2] * qv[2]) / det;
-            if (s <= 0.0f || s >= best) continue;
+            if (!v3_ray_triangle(o, d, a, b, cc, &s) || s <= 0.0f || s >= best) continue;
             best = s;
             hit = 1;
             out->t = s;
-            for (k = 0; k < 3; k++) out->p[k] = o[k] + d[k] * s;
-            out->n[0] = e1[1] * e2[2] - e1[2] * e2[1];
-            out->n[1] = e1[2] * e2[0] - e1[0] * e2[2];
-            out->n[2] = e1[0] * e2[1] - e1[1] * e2[0];
+            v3_mad(out->p, o, d, s);
+            v3_sub(e1, b, a);
+            v3_sub(e2, cc, a);
+            v3_cross(out->n, e1, e2);
             memcpy(out->corner[0], a, sizeof(a));
             memcpy(out->corner[1], b, sizeof(b));
             memcpy(out->corner[2], cc, sizeof(cc));
@@ -853,13 +906,14 @@ int spin_wipers_pick(const float o[3], const float d[3], int through_outside, Sp
 }
 
 /* A mesh's faces as the tool numbers them: each one's part (fp) and triangle there (ft), of the player's model's parts
-   of the mesh mesh_no not detached into a blade; their count (the lists malloc'd, freed by mesh_faces_free). */
+   of the mesh mesh_no detached into the file's blade `blade` (1 + its number; 0 those of none); their count (the lists
+   malloc'd, freed by mesh_faces_free). */
 typedef struct MeshFaces {
     int *fp, *ft, total;
 } MeshFaces;
 
-static int mesh_part_kept(int p, int mesh_no) {
-    return g_parts[p].mesh_no == mesh_no && g_parts[p].verts && g_parts[p].indices && !g_parts[p].wt_blade;
+static int mesh_part_of(int p, int mesh_no, int blade) {
+    return g_parts[p].mesh_no == mesh_no && g_parts[p].verts && g_parts[p].indices && g_parts[p].wt_blade == blade;
 }
 
 static void mesh_faces_free(MeshFaces *m) {
@@ -868,11 +922,11 @@ static void mesh_faces_free(MeshFaces *m) {
     memset(m, 0, sizeof(*m));
 }
 
-static int mesh_faces_list(int mesh_no, MeshFaces *m) {
+static int mesh_faces_list(int mesh_no, int blade, MeshFaces *m) {
     int p, at = 0;
     memset(m, 0, sizeof(*m));
     for (p = 0; p < g_part_count; p++)
-        if (mesh_part_kept(p, mesh_no)) m->total += g_parts[p].icount / 3;
+        if (mesh_part_of(p, mesh_no, blade)) m->total += g_parts[p].icount / 3;
     m->fp = malloc(sizeof(int) * ((size_t)m->total + 1));
     m->ft = malloc(sizeof(int) * ((size_t)m->total + 1));
     if (!m->fp || !m->ft) {
@@ -881,7 +935,7 @@ static int mesh_faces_list(int mesh_no, MeshFaces *m) {
     }
     for (p = 0; p < g_part_count; p++) {
         int t;
-        if (!mesh_part_kept(p, mesh_no)) continue;
+        if (!mesh_part_of(p, mesh_no, blade)) continue;
         for (t = 0; t < g_parts[p].icount / 3; t++, at++) {
             m->fp[at] = p;
             m->ft[at] = t;
@@ -890,12 +944,15 @@ static int mesh_faces_list(int mesh_no, MeshFaces *m) {
     return m->total;
 }
 
-/* The mesh's faces chosen (in[i] set; every one when in is 0) as WIPER_FACE numbers, sorted (the parts of one mesh
-   come in their primitives' order); their count, at most cap. */
+/* The mesh's faces chosen (in[i] set; every one it draws when in is 0: tri_empty) as WIPER_FACE numbers, sorted (the
+   parts of one mesh come in their primitives' order); their count, at most cap. A face the soft pieces cut
+   (soft_clip_part: its pieces follow each other) counts once. */
 static int mesh_faces_out(const MeshFaces *m, const unsigned char *in, uint32_t *face, int cap) {
     int i, k, n = 0;
     for (i = 0; i < m->total && n < cap; i++) {
-        if (!in || in[i]) face[n++] = WIPER_FACE(g_parts[m->fp[i]].prim_rank, WT_TRI(&g_parts[m->fp[i]], m->ft[i]));
+        const SpinPart *part = &g_parts[m->fp[i]];
+        uint32_t f = WIPER_FACE(part->prim_rank, WT_TRI(part, m->ft[i]));
+        if ((in ? in[i] : !tri_empty(part, m->ft[i] * 3)) && !(n && face[n - 1] == f)) face[n++] = f;
     }
     for (i = 1; i < n; i++) {
         uint32_t x = face[i];
@@ -905,73 +962,240 @@ static int mesh_faces_out(const MeshFaces *m, const unsigned char *in, uint32_t 
     return n;
 }
 
+/* The diagonal of the box of the mesh's faces chosen (in[i] set), car space (m). */
+static float mesh_faces_size(const MeshFaces *m, const unsigned char *in) {
+    float lo[3] = {1e9f, 1e9f, 1e9f}, hi[3] = {-1e9f, -1e9f, -1e9f}, d[3];
+    int i, k, c;
+    for (i = 0; i < m->total; i++) {
+        const SpinPart *part = &g_parts[m->fp[i]];
+        for (k = 0; in[i] && k < 3; k++) {
+            float q[3];
+            wt_lay_point(part, part->verts + (size_t)part->indices[m->ft[i] * 3 + k] * 8, q);
+            for (c = 0; c < 3; c++) {
+                lo[c] = fminf(lo[c], q[c]);
+                hi[c] = fmaxf(hi[c], q[c]);
+            }
+        }
+    }
+    v3_sub(d, hi, lo);
+    return hi[0] < lo[0] ? 0.0f : sqrtf(v3_dot(d, d));
+}
+
 int spin_wipers_mesh_faces(int mesh_no, uint32_t *face, int cap) {
     SpinModel *was = g_m;
     MeshFaces m;
     int n = 0;
     use_player();
-    if (mesh_faces_list(mesh_no, &m)) n = mesh_faces_out(&m, 0, face, cap);
+    if (mesh_faces_list(mesh_no, 0, &m)) n = mesh_faces_out(&m, 0, face, cap);
     mesh_faces_free(&m);
     g_m = was;
     return n;
 }
 
-/* The faces of the picked part's mesh joined to the picked one by shared corners (to the tenth of a millimetre): the
-   piece it is part of (a blade is usually a piece of its own), sorted; their count (at most cap). */
-int spin_wipers_piece(const SpinPick *seed, uint32_t *face, int cap) {
-    SpinModel *was = g_m;
-    int n = 0, grew = 1, i, total, at;
-    unsigned char *in;
-    int *fp, *ft;
-    MeshFaces m;
-    use_player();
-    if (!seed->hit || seed->part < 0 || seed->part >= g_part_count || !mesh_faces_list(g_parts[seed->part].mesh_no, &m)) {
-        g_m = was;
+/* A corner of a mesh's face: its place, and the rank of its face among the mesh's. */
+typedef struct FaceCorner {
+    float p[3];
+    int face;
+} FaceCorner;
+
+static int corner_by_x(const void *a, const void *b) {
+    float x = ((const FaceCorner *)a)->p[0], y = ((const FaceCorner *)b)->p[0];
+    return (x > y) - (x < y);
+}
+
+/* The face that stands for the piece face i is in (up: each face's next toward it). */
+static int piece_root(int *up, int i) {
+    while (up[i] != i) i = up[i] = up[up[i]];
+    return i;
+}
+
+/* Two corners nearer than this along each axis are one (m, the file's own numbers). */
+#define CORNER_SAME 1e-4f
+
+/* The mesh's pieces, faces joined one to the next by shared corners: for each face the one that stands for its piece
+   (piece_root; malloc'd). The corners are sorted along one axis, so that each meets its neighbours only: a cabin of
+   30,000 faces takes a few milliseconds. 0 without memory. */
+static int *mesh_pieces(const MeshFaces *m) {
+    int i, j, k, n = m->total * 3;
+    FaceCorner *c = malloc(sizeof(*c) * ((size_t)n + 1));
+    int *up = malloc(sizeof(*up) * ((size_t)m->total + 1));
+    if (!c || !up) {
+        free(c);
+        free(up);
         return 0;
     }
-    total = m.total;
-    fp = m.fp;
-    ft = m.ft;
-    in = calloc((size_t)total + 1, 1);
-    if (!in) {
-        mesh_faces_free(&m);
-        g_m = was;
-        return 0;
-    }
-    for (at = 0; at < total; at++)
-        if (fp[at] == seed->part && (int)WT_TRI(&g_parts[fp[at]], ft[at]) == seed->tri) in[at] = 1;
-    /* grown by corners until nothing joins (a few passes: blades are small) */
-    while (grew) {
-        grew = 0;
-        for (i = 0; i < total; i++) {
-            const SpinPart *a;
-            int ka;
-            if (in[i]) continue;
-            a = &g_parts[fp[i]];
-            for (ka = 0; ka < 3 && !in[i]; ka++) {
-                const float *va = a->verts + (size_t)a->indices[ft[i] * 3 + ka] * 8;
-                int j;
-                for (j = 0; j < total && !in[i]; j++) {
-                    const SpinPart *b;
-                    int kb;
-                    if (!in[j]) continue;
-                    b = &g_parts[fp[j]];
-                    for (kb = 0; kb < 3; kb++) {
-                        const float *vb = b->verts + (size_t)b->indices[ft[j] * 3 + kb] * 8;
-                        if (fabsf(va[0] - vb[0]) < 1e-4f && fabsf(va[1] - vb[1]) < 1e-4f && fabsf(va[2] - vb[2]) < 1e-4f) {
-                            in[i] = 1;
-                            grew = 1;
-                            break;
-                        }
-                    }
-                }
-            }
+    for (i = 0; i < m->total; i++) {
+        const SpinPart *part = &g_parts[m->fp[i]];
+        up[i] = i;
+        for (k = 0; k < 3; k++) {
+            memcpy(c[i * 3 + k].p, part->verts + (size_t)part->indices[m->ft[i] * 3 + k] * 8, sizeof(c->p));
+            c[i * 3 + k].face = i;
         }
     }
-    n = mesh_faces_out(&m, in, face, cap);
+    qsort(c, (size_t)n, sizeof(*c), corner_by_x);
+    for (i = 0; i < n; i++) {
+        for (j = i + 1; j < n && c[j].p[0] - c[i].p[0] < CORNER_SAME; j++) {
+            if (fabsf(c[j].p[1] - c[i].p[1]) < CORNER_SAME && fabsf(c[j].p[2] - c[i].p[2]) < CORNER_SAME)
+                up[piece_root(up, c[j].face)] = piece_root(up, c[i].face);
+        }
+    }
+    free(c);
+    return up;
+}
+
+/* The faces of the pieces of those set in `in` set too. 0 without memory. */
+static int mesh_faces_join(const MeshFaces *m, unsigned char *in) {
+    int i, *up = mesh_pieces(m);
+    if (!up) return 0;
+    for (i = 0; i < m->total; i++)
+        if (in[i]) in[piece_root(up, i)] = 1;
+    for (i = 0; i < m->total; i++) in[i] = in[piece_root(up, i)];
+    free(up);
+    return 1;
+}
+
+/* The faces of the picked part's mesh joined to the picked one by shared corners: the piece it is part of (a blade is
+   usually a piece of its own), sorted; their count (at most cap). A face of a blade: among the faces that blade takes
+   from this mesh. */
+int spin_wipers_piece(const SpinPick *seed, uint32_t *face, int cap, float *size) {
+    SpinModel *was = g_m;
+    int n = 0, i;
+    unsigned char *in;
+    MeshFaces m;
+    *size = 0.0f;
+    use_player();
+    if (!seed->hit || seed->part < 0 || seed->part >= g_part_count ||
+        !mesh_faces_list(g_parts[seed->part].mesh_no, g_parts[seed->part].wt_blade, &m)) {
+        g_m = was;
+        return 0;
+    }
+    in = calloc((size_t)m.total + 1, 1);
+    for (i = 0; in && i < m.total; i++)
+        in[i] = m.fp[i] == seed->part && (int)WT_TRI(&g_parts[m.fp[i]], m.ft[i]) == seed->tri;
+    if (in && mesh_faces_join(&m, in)) {
+        n = mesh_faces_out(&m, in, face, cap);
+        *size = mesh_faces_size(&m, in);
+    }
     free(in);
     mesh_faces_free(&m);
     g_m = was;
+    return n;
+}
+
+/* ---- the pieces of the model about a wiper ---- */
+
+void spin_wipers_pieces_free(SpinWiperPiece *p, int n) {
+    int i;
+    for (i = 0; i < n; i++) {
+        free(p[i].face);
+        free(p[i].corner);
+    }
+    free(p);
+}
+
+typedef struct PieceList {
+    SpinWiperPiece *p;
+    int n, cap;
+} PieceList;
+
+/* The pieces of one mesh (those of no blade, or of the file's blade `blade`: 1 + its number) that meet the box lo, hi
+   and are no longer than `longest`, added to the list. 0 without memory. */
+static int mesh_pieces_near(PieceList *l, int mesh_no, int blade, const float lo[3], const float hi[3], float longest) {
+    MeshFaces m;
+    int i, k, c, ok = 0, *up = 0, *at = 0, *count = 0;
+    float (*box)[6] = 0;
+    if (!mesh_faces_list(mesh_no, blade, &m)) return 1;
+    up = mesh_pieces(&m);
+    at = malloc(sizeof(int) * (size_t)m.total);
+    count = calloc((size_t)m.total, sizeof(int));
+    box = malloc(sizeof(*box) * (size_t)m.total);
+    if (!up || !at || !count || !box) goto out;
+    /* (a face that draws nothing joins no piece; a second side is its face's own) */
+    for (i = 0; i < m.total; i++) {
+        const SpinPart *part = &g_parts[m.fp[i]];
+        int r = up[i] = piece_root(up, i);
+        at[i] = -1;
+        if (tri_empty(part, m.ft[i] * 3) || tri_back(part, m.ft[i])) continue;
+        for (k = 0; k < 3; k++) {
+            float q[3];
+            wt_lay_point(part, part->verts + (size_t)part->indices[m.ft[i] * 3 + k] * 8, q);
+            for (c = 0; c < 3; c++) {
+                if (!count[r] && !k) box[r][c] = box[r][3 + c] = q[c];
+                box[r][c] = fminf(box[r][c], q[c]);
+                box[r][3 + c] = fmaxf(box[r][3 + c], q[c]);
+            }
+        }
+        count[r]++;
+    }
+    for (i = 0; i < m.total; i++) {
+        const SpinPart *part = &g_parts[m.fp[i]];
+        int r = up[i];
+        float d[3];
+        SpinWiperPiece *p;
+        if (!count[r] || tri_empty(part, m.ft[i] * 3) || tri_back(part, m.ft[i])) continue;
+        v3_sub(d, box[r] + 3, box[r]);
+        if (v3_len(d) > longest) continue;
+        for (c = 0; c < 3 && box[r][c] <= hi[c] && box[r][3 + c] >= lo[c]; c++) {
+        }
+        if (c < 3) continue;
+        if (at[r] < 0) {
+            if (!LIST_ROOM(l->p, l->cap, l->n + 1)) goto out;
+            p = &l->p[l->n];
+            memset(p, 0, sizeof(*p));
+            at[r] = l->n++;
+            p->face = malloc(sizeof(*p->face) * (size_t)count[r]);
+            p->corner = malloc(sizeof(*p->corner) * 3 * (size_t)count[r]);
+            if (!p->face || !p->corner) goto out;
+            if (g_wt_names && mesh_no < g_wt_names_n) str_copy(p->mesh, sizeof(p->mesh), g_wt_names[mesh_no]);
+            p->mesh_no = mesh_no;
+            p->blade = blade;
+            p->far = part->lod_in > 0.0f;
+            memcpy(p->lo, box[r], sizeof(p->lo));
+            memcpy(p->hi, box[r] + 3, sizeof(p->hi));
+        }
+        p = &l->p[at[r]];
+        p->glass |= part->rg_at != 0;
+        p->face[p->n] = WIPER_FACE(part->prim_rank, WT_TRI(part, m.ft[i]));
+        for (k = 0; k < 3; k++)
+            wt_lay_point(part, part->verts + (size_t)part->indices[m.ft[i] * 3 + k] * 8, p->corner[p->n * 3 + k]);
+        p->n++;
+    }
+    ok = 1;
+out:
+    free(up);
+    free(at);
+    free(count);
+    free(box);
+    mesh_faces_free(&m);
+    return ok;
+}
+
+int spin_wipers_pieces(int k, int inside, const float lo[3], const float hi[3], float longest, SpinWiperPiece **out) {
+    SpinModel *was = g_m;
+    PieceList l = {0, 0, 0};
+    int p, q;
+    use_player();
+    for (p = 0; p < g_part_count; p++) {
+        const SpinPart *part = &g_parts[p];
+        int blade = part->wt_blade;
+        if (part->scene || !part->verts || !part->indices || !part_drawn(part) || wt_part_inside(part) != inside)
+            continue;
+        if (blade && blade != k + 1) continue;
+        /* (a mesh once: the first of its parts) */
+        for (q = 0; q < p && !(mesh_part_of(q, part->mesh_no, blade) && part_drawn(&g_parts[q])); q++) {
+        }
+        if (q < p) continue;
+        if (!mesh_pieces_near(&l, part->mesh_no, blade, lo, hi, longest)) break;
+    }
+    g_m = was;
+    *out = l.p;
+    return l.n;
+}
+
+/* The faces a part holds, their second sides not counted (tri_back). */
+static int part_faces(const SpinPart *part) {
+    int t, n = 0;
+    for (t = 0; t < part->icount / 3; t++) n += !tri_back(part, t);
     return n;
 }
 
@@ -984,7 +1208,7 @@ int spin_wipers_outline(SpinOutline *out, int cap) {
     for (i = 0; i < g_inst_count && n < cap; i++) {
         int tris = 0, depth = 0, up, guard = 0, at, w;
         for (p = 0; p < g_part_count; p++) {
-            if (g_parts[p].instance == i && !g_parts[p].scene && g_parts[p].indices) tris += g_parts[p].icount / 3;
+            if (g_parts[p].instance == i && !g_parts[p].scene && g_parts[p].indices) tris += part_faces(&g_parts[p]);
         }
         if (!tris) continue;
         for (up = g_inst[i].parent; up >= 0 && guard < g_inst_count; up = g_inst[up].parent, guard++) depth++;
@@ -1010,7 +1234,7 @@ int spin_wipers_outline(SpinOutline *out, int cap) {
             if (seen) continue;
             for (q = p; q < g_part_count; q++) {
                 if (g_parts[q].instance == i && g_parts[q].mesh_no == part->mesh_no && g_parts[q].indices && !g_parts[q].scene) {
-                    mt += g_parts[q].icount / 3;
+                    mt += part_faces(&g_parts[q]);
                     glass |= g_parts[q].rg_at != 0;
                 }
             }
@@ -1057,7 +1281,7 @@ int spin_wipers_glass_parts(SpinGlassPart *out, int cap) {
         g_wt_glass_row[p] = -1;
         if (!glass_candidate(part) || part->mesh_no < 0 || part->mesh_no >= g_wt_names_n || !g_wt_names[part->mesh_no][0]) continue;
         mesh = g_wt_names[part->mesh_no];
-        for (k = 0; k < n && !(out[k].prim == part->prim_rank && wf_mesh_eq(out[k].mesh, mesh)); k++) {
+        for (k = 0; k < n && !(out[k].prim == part->prim_rank && wiper_mesh_eq(out[k].mesh, mesh)); k++) {
         }
         if (k == n) {
             if (n >= cap) continue;
@@ -1068,7 +1292,7 @@ int spin_wipers_glass_parts(SpinGlassPart *out, int cap) {
             n++;
         }
         g_wt_glass_row[p] = k;
-        out[k].tris += part->icount / 3;
+        out[k].tris += part_faces(part);
         out[k].inside |= part->instance >= 0 && part->instance < g_inst_count && (g_inst[part->instance].show & SHOW_COCKPIT) != 0;
         out[k].autod |= glass_auto(part, mid);
     }
@@ -1093,12 +1317,13 @@ void spin_wipers_hide(int kind, int id, int on) {
 static int wt_blade_part(const SpinPart *part, int k) {
     int w = wf_slot(k);
     if (part->wt_blade == k + 1) return 1;
-    return w >= 0 && part->instance >= 0 && part->instance == g_m->disp_role[DR_WIPER0 + w];
+    return w >= 0 && part->instance >= 0 && part->instance == g_m->ws[w].inst;
 }
 
 int spin_wipers_box(int kind, int id, float lo[3], float hi[3]) {
     SpinModel *was = g_m;
-    int p, v, c, any = 0;
+    const float *v;
+    int p, at, c, any = 0;
     use_player();
     dv_roles();
     for (c = 0; c < 3; c++) {
@@ -1111,10 +1336,10 @@ int spin_wipers_box(int kind, int id, float lo[3], float hi[3]) {
         if (kind == 1 ? part->instance != id : kind == 2 ? part->mesh_no != id : kind == 3 ? !wt_blade_part(part, id) : 0) continue;
         /* the whole car: its markers and dummies of a triangle or two (often far from it) left out */
         if (!kind && part->icount < 12) continue;
-        /* the vertices its triangles use: a piece detached from a mesh keeps the whole mesh's vertices */
-        for (v = 0; v < (part->indices ? part->icount : part->vcount); v++) {
+        /* the triangles it draws: a piece detached from a mesh keeps the whole mesh's vertices */
+        for (at = 0; (at = drawn_corner(part, at, &v)) >= 0; at++) {
             float q[3];
-            wt_lay_point(part, part->verts + (size_t)(part->indices ? part->indices[v] : v) * 8, q);
+            wt_lay_point(part, v, q);
             for (c = 0; c < 3; c++) {
                 if (q[c] < lo[c]) lo[c] = q[c];
                 if (q[c] > hi[c]) hi[c] = q[c];
@@ -1131,35 +1356,17 @@ int spin_wipers_box(int kind, int id, float lo[3], float hi[3]) {
 int spin_wipers_glass_ray(const float o[3], const float d[3], float *t) {
     SpinModel *was = g_m;
     float best = 1e30f;
-    int p, i, k, hit = 0;
+    int p, i, hit = 0;
     use_player();
     for (p = 0; p < g_part_count; p++) {
         const SpinPart *part = &g_parts[p];
         if (!part->rg_at || !part->verts || !part->indices || part->lod_in > 0.0f) continue;
         for (i = 0; i + 2 < part->icount; i += 3) {
-            float a[3], b[3], c[3], e1[3], e2[3], pv[3], tv[3], qv[3], det, u, v, s;
+            float a[3], b[3], c[3], s;
             wt_lay_point(part, part->verts + (size_t)part->indices[i] * 8, a);
             wt_lay_point(part, part->verts + (size_t)part->indices[i + 1] * 8, b);
             wt_lay_point(part, part->verts + (size_t)part->indices[i + 2] * 8, c);
-            for (k = 0; k < 3; k++) {
-                e1[k] = b[k] - a[k];
-                e2[k] = c[k] - a[k];
-            }
-            pv[0] = d[1] * e2[2] - d[2] * e2[1];
-            pv[1] = d[2] * e2[0] - d[0] * e2[2];
-            pv[2] = d[0] * e2[1] - d[1] * e2[0];
-            det = e1[0] * pv[0] + e1[1] * pv[1] + e1[2] * pv[2];
-            if (fabsf(det) < 1e-12f) continue;
-            for (k = 0; k < 3; k++) tv[k] = o[k] - a[k];
-            u = (tv[0] * pv[0] + tv[1] * pv[1] + tv[2] * pv[2]) / det;
-            if (u < 0.0f || u > 1.0f) continue;
-            qv[0] = tv[1] * e1[2] - tv[2] * e1[1];
-            qv[1] = tv[2] * e1[0] - tv[0] * e1[2];
-            qv[2] = tv[0] * e1[1] - tv[1] * e1[0];
-            v = (d[0] * qv[0] + d[1] * qv[1] + d[2] * qv[2]) / det;
-            if (v < 0.0f || u + v > 1.0f) continue;
-            s = (e2[0] * qv[0] + e2[1] * qv[1] + e2[2] * qv[2]) / det;
-            if (s < best) {
+            if (v3_ray_triangle(o, d, a, b, c, &s) && s < best) {
                 best = s;
                 hit = 1;
             }
@@ -1172,7 +1379,7 @@ int spin_wipers_glass_ray(const float o[3], const float d[3], float *t) {
 
 /* The point of the triangle (a, b, c) nearest p: a corner, a point of an edge or of the face, by the region p projects
    into. */
-static void wt_tri_nearest(const float p[3], const float a[3], const float b[3], const float c[3], float out[3]) {
+void spin_tri_nearest(const float p[3], const float a[3], const float b[3], const float c[3], float out[3]) {
     float ab[3], ac[3], ap[3], bp[3], cp[3], d1, d2, d3, d4, d5, d6, va, vb, vc, v, w;
     int k;
     for (k = 0; k < 3; k++) {
@@ -1226,7 +1433,8 @@ float spin_wipers_glass_near(int kind, const char *mesh, const float p[3], const
         for (pi = 0; pi < g_part_count; pi++) {
             const SpinPart *part = &g_parts[pi];
             if (!part->rg_at || !part->verts || !part->indices || part->lod_in > 0.0f) continue;
-            if (kind == 2 && (!mesh || !g_wt_names || part->mesh_no < 0 || part->mesh_no >= g_wt_names_n || !wf_mesh_eq(g_wt_names[part->mesh_no], mesh)))
+            if (kind == 2 && (!mesh || !g_wt_names || part->mesh_no < 0 || part->mesh_no >= g_wt_names_n ||
+                              !wiper_mesh_eq(g_wt_names[part->mesh_no], mesh)))
                 continue;
             for (i = 0; i + 2 < part->icount; i += 3) {
                 float a[3], b[3], c[3], e1[3], e2[3], fn[3], d[3], q[3], dist, area, wgt;
@@ -1252,7 +1460,7 @@ float spin_wipers_glass_near(int kind, const char *mesh, const float p[3], const
                 if (kind == 0 && (-fn[2] < 0.2f || -fn[2] < fabsf(fn[0]) || fn[1] < -0.2f)) continue;
                 if (kind == 1 && (fn[2] < 0.2f || fn[2] < fabsf(fn[0]) || fn[1] < -0.2f)) continue;
                 if (pass == 0) {
-                    wt_tri_nearest(p, a, b, c, q);
+                    spin_tri_nearest(p, a, b, c, q);
                     for (k = 0; k < 3; k++) d[k] = q[k] - p[k];
                     dist = sqrtf(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]);
                     if (dist < best) {
@@ -1261,7 +1469,7 @@ float spin_wipers_glass_near(int kind, const char *mesh, const float p[3], const
                     }
                     continue;
                 }
-                wt_tri_nearest(at, a, b, c, q);
+                spin_tri_nearest(at, a, b, c, q);
                 for (k = 0; k < 3; k++) d[k] = q[k] - at[k];
                 dist = sqrtf(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]);
                 if (dist >= radius) continue;
@@ -1335,9 +1543,9 @@ static void wt_turn(const float v[3], const float n[3], float a, float out[3]) {
     for (k = 0; k < 3; k++) out[k] = v[k] * c + x[k] * s + n[k] * d * (1.0f - c);
 }
 
-/* The parts of a kind (SpinWiperMarks: 1 an instance, 2 a mesh, 3 the file's blade), drawn where they are now, in the
-   colour set (the selection, the piece under the pointer). */
-static void wt_tint(int kind, int id, float *xyz, float *uv, uint16_t *idx, int *nv) {
+/* The parts of a kind (SpinWiperMarks: 1 an instance, 2 a mesh, 3 the file's blade; role: its pieces of that role only,
+   -1 all), drawn where they are now, in the colour set (the selection, the piece under the pointer). */
+static void wt_tint(int kind, int id, int role, float *xyz, float *uv, uint16_t *idx, int *nv) {
     int p, t;
     if (kind <= 0) return;
     for (p = 0; p < g_part_count; p++) {
@@ -1347,14 +1555,16 @@ static void wt_tint(int kind, int id, float *xyz, float *uv, uint16_t *idx, int 
         int w;
         if (part->scene || !part->verts || !part->indices || wt_hidden(part)) continue;
         if (kind == 1 ? part->instance != id : kind == 2 ? part->mesh_no != id : !wt_blade_part(part, id)) continue;
+        if (role >= 0 && part->wt_role != role) continue;
         /* the nearest level of detail only (a mesh's levels lie over each other) */
         if (part->lod_in > 0.0f) continue;
         if ((w = part_wiper(part)) >= 0) {
-            wiper_matrix(w, wmat);
+            wiper_matrix(w, part->wt_role, wmat);
             wm = wmat;
         }
         for (t = 0; t + 2 < part->icount; t += 3) {
             float a[3], b[3], c[3];
+            if (tri_back(part, t / 3)) continue;
             wt_drawn_point(part, part->verts + (size_t)part->indices[t] * 8, wm, a);
             wt_drawn_point(part, part->verts + (size_t)part->indices[t + 1] * 8, wm, b);
             wt_drawn_point(part, part->verts + (size_t)part->indices[t + 2] * 8, wm, c);
@@ -1365,15 +1575,105 @@ static void wt_tint(int kind, int id, float *xyz, float *uv, uint16_t *idx, int 
     wt_flush(xyz, uv, idx, nv);
 }
 
+/* The tool's triangles under way: filled by wt_tri, drawn in the colour set (wt_flush). */
+typedef struct WtDraw {
+    float xyz[3 * 3 * 1024], uv[2 * 3 * 1024];
+    uint16_t idx[3 * 1024];
+    int nv;
+} WtDraw;
+
+static void wt_room(WtDraw *d) {
+    if (d->nv + 3 > 3 * 1024) wt_flush(d->xyz, d->uv, d->idx, &d->nv);
+}
+
+static void wt_end(WtDraw *d) {
+    wt_flush(d->xyz, d->uv, d->idx, &d->nv);
+}
+
+/* The Glass step: the transparent parts, given the rain (blue) or left dry (orange), the one under the pointer (white;
+   glass 2: that one only, the rain shown). */
+static void wt_glass_marks(const SpinWiperMarks *m, WtDraw *d) {
+    int pass, p;
+    for (pass = m->glass == 2 ? 2 : 0; pass < 3; pass++) {
+        if (pass == 0) gfx_basic_color(0.2f, 0.6f, 1.0f, 0.5f);
+        else if (pass == 1) gfx_basic_color(1.0f, 0.45f, 0.1f, 0.5f);
+        else gfx_basic_color(1.0f, 1.0f, 1.0f, 0.55f);
+        for (p = 0; p < g_part_count; p++) {
+            const SpinPart *part = &g_parts[p];
+            int row = g_wt_glass_row[p], t, k, hot;
+            if (row < 0 || row >= m->nglass || !part->verts || !part->indices || wt_hidden(part)) continue;
+            hot = row == m->glass_hot;
+            if (pass == 2 ? !hot : hot || (pass == 0) != (m->glass_on[row] != 0)) continue;
+            for (t = 0; t + 2 < part->icount; t += 3) {
+                float c[3][3];
+                for (k = 0; k < 3; k++) wt_lay_point(part, part->verts + (size_t)part->indices[t + k] * 8, c[k]);
+                wt_tri(d->xyz, &d->nv, c[0], c[1], c[2]);
+                wt_room(d);
+            }
+        }
+        wt_end(d);
+    }
+}
+
+/* A thin quad pair along an axis through a pivot. */
+static void wt_axis_mark(const float pv[3], const float n[3], WtDraw *d) {
+    float side[3] = {n[1], n[2], n[0]}, s[3], e[3], q[4][3];
+    v3_mad(e, pv, n, 0.12f);
+    v3_mad(s, pv, n, -0.02f);
+    v3_mad(side, side, n, -v3_dot(side, n));
+    if (v3_unit(side, 0.0f) > 0.0f) v3_scale(side, side, 0.004f);
+    v3_sub(q[0], s, side);
+    v3_add(q[1], s, side);
+    v3_add(q[2], e, side);
+    v3_sub(q[3], e, side);
+    wt_tri(d->xyz, &d->nv, q[0], q[1], q[2]);
+    wt_tri(d->xyz, &d->nv, q[0], q[2], q[3]);
+    wt_end(d);
+}
+
+/* The blades' marks (SpinBladeMark), seen through the car: each one's wiped surface, the one being set's pivots, axis
+   and holds. */
+static void wt_blade_marks(const SpinWiperMarks *m, WtDraw *d) {
+    int b, i;
+    for (b = 0; b < m->blades; b++) {
+        const SpinBladeMark *k = &m->blade[b];
+        if (k->sector && k->nsector > 0) {
+            gfx_basic_color(0.2f, 0.7f, 1.0f, b == m->active ? 0.38f : 0.18f);
+            for (i = 0; i < k->nsector; i++) {
+                const float *q = k->sector + (size_t)i * 9;
+                wt_tri(d->xyz, &d->nv, q, q + 3, q + 6);
+                wt_room(d);
+            }
+            wt_end(d);
+        }
+        if (b != m->active) continue;
+        gfx_basic_color(1.0f, 0.15f, 0.15f, 0.9f);
+        wt_box(d->xyz, &d->nv, k->pivot, k->pivot, 0.012f);
+        wt_end(d);
+        if (k->jointed) {
+            /* the second arm's pivot (violet), where the arms hold the blade (yellow) */
+            gfx_basic_color(0.7f, 0.3f, 1.0f, 0.9f);
+            if (k->two) wt_box(d->xyz, &d->nv, k->pivot2, k->pivot2, 0.012f);
+            wt_end(d);
+            gfx_basic_color(1.0f, 0.9f, 0.1f, 0.9f);
+            for (i = 0; i < 1 + k->two; i++) wt_box(d->xyz, &d->nv, k->hold[i], k->hold[i], 0.008f);
+            wt_end(d);
+        }
+        gfx_basic_color(0.2f, 0.9f, 0.2f, 0.9f);
+        wt_axis_mark(k->pivot, k->axis, d);
+    }
+}
+
 void wt_marks_draw(const float *car_mv, DrawCache *dc) {
-    static float xyz[3 * 3 * 1024], uv[2 * 3 * 1024];
-    static uint16_t idx[3 * 1024];
+    static const float k_role[WIPER_ROLES][3] = {{1.0f, 0.55f, 0.05f}, {0.1f, 0.85f, 0.3f}, {0.7f, 0.3f, 1.0f}};
+    static WtDraw d;
     const SpinWiperMarks *m = &g_wt_marks;
-    int nv = 0, p, k, b;
+    int r;
     if (!g_wt_marks_on || g_m != g_models[0] || g_draw_id != 0) return;
     cache_end(dc);
     gfx_rain_part(0, -1, 0);
-    memset(uv, 0, sizeof(uv));
+    memset(d.uv, 0, sizeof(d.uv));
+    d.nv = 0;
     g_cur_mv = car_mv;
     ffp_modelview();
     shader_unbind();
@@ -1388,119 +1688,29 @@ void wt_marks_draw(const float *car_mv, DrawCache *dc) {
     gfx_depth_test(1);
     gfx_depth_func(GFX_LEQUAL);
     dv_roles();
-    /* the piece under the pointer (white), then the selection (orange), over their surface */
+    /* the piece under the pointer (white), then the selection (orange; a jointed blade's pieces by role), over their
+       surface */
     gfx_basic_color(1.0f, 1.0f, 1.0f, 0.28f);
-    if (m->glow_kind && !(m->glow_kind == m->lit_kind && m->glow_id == m->lit_id)) wt_tint(m->glow_kind, m->glow_id, xyz, uv, idx, &nv);
-    gfx_basic_color(1.0f, 0.55f, 0.05f, 0.45f);
-    wt_tint(m->lit_kind, m->lit_id, xyz, uv, idx, &nv);
-    /* the faces of the blade being chosen (orange), over the surface (depth tested, its own depth) */
-    gfx_basic_color(1.0f, 0.55f, 0.05f, 0.65f);
-    if (m->nfaces > 0 && m->mesh[0] && g_wt_names) {
-        for (p = 0; p < g_part_count; p++) {
-            const SpinPart *part = &g_parts[p];
-            int t;
-            if (!part->verts || !part->indices || part->wt_blade || part->mesh_no < 0 || part->mesh_no >= g_wt_names_n ||
-                !wf_mesh_eq(g_wt_names[part->mesh_no], m->mesh))
-                continue;
-            for (t = 0; t < part->icount / 3; t++) {
-                float a[3], bb[3], c[3];
-                uint32_t f = WIPER_FACE(part->prim_rank, WT_TRI(part, t));
-                int lo = 0, hi = m->nfaces - 1, in = 0;
-                while (lo <= hi) {
-                    int md = (lo + hi) / 2;
-                    if (m->face[md] == f) {
-                        in = 1;
-                        break;
-                    }
-                    if (m->face[md] < f) lo = md + 1;
-                    else hi = md - 1;
-                }
-                if (!in) continue;
-                wt_lay_point(part, part->verts + (size_t)part->indices[t * 3] * 8, a);
-                wt_lay_point(part, part->verts + (size_t)part->indices[t * 3 + 1] * 8, bb);
-                wt_lay_point(part, part->verts + (size_t)part->indices[t * 3 + 2] * 8, c);
-                wt_tri(xyz, &nv, a, bb, c);
-                if (nv + 3 > 3 * 1024) wt_flush(xyz, uv, idx, &nv);
-            }
+    if (m->glow_kind && !(m->glow_kind == m->lit_kind && m->glow_id == m->lit_id))
+        wt_tint(m->glow_kind, m->glow_id, -1, d.xyz, d.uv, d.idx, &d.nv);
+    if (m->lit_kind == 3 && m->lit_id < m->blades && m->blade[m->lit_id].jointed) {
+        for (r = 0; r < WIPER_ROLES; r++) {
+            gfx_basic_color(k_role[r][0], k_role[r][1], k_role[r][2], 0.55f);
+            wt_tint(3, m->lit_id, r, d.xyz, d.uv, d.idx, &d.nv);
         }
-        wt_flush(xyz, uv, idx, &nv);
+    } else {
+        gfx_basic_color(1.0f, 0.55f, 0.05f, 0.45f);
+        wt_tint(m->lit_kind, m->lit_id, -1, d.xyz, d.uv, d.idx, &d.nv);
     }
-    /* the Glass step: the transparent parts, given the rain (blue) or left dry (orange), the one under the pointer
-       (white) */
-    if (m->glass && m->glass_on && g_wt_glass_row && g_wt_glass_rows == g_part_count) {
-        int pass;
-        /* (glass 2: the rain shown, the one under the pointer only) */
-        for (pass = m->glass == 2 ? 2 : 0; pass < 3; pass++) {
-            if (pass == 0) gfx_basic_color(0.2f, 0.6f, 1.0f, 0.5f);
-            else if (pass == 1) gfx_basic_color(1.0f, 0.45f, 0.1f, 0.5f);
-            else gfx_basic_color(1.0f, 1.0f, 1.0f, 0.55f);
-            for (p = 0; p < g_part_count; p++) {
-                const SpinPart *part = &g_parts[p];
-                int row = g_wt_glass_row[p], t, hot;
-                if (row < 0 || row >= m->nglass || !part->verts || !part->indices || wt_hidden(part)) continue;
-                hot = row == m->glass_hot;
-                if (pass == 2 ? !hot : hot || (pass == 0) != (m->glass_on[row] != 0)) continue;
-                for (t = 0; t + 2 < part->icount; t += 3) {
-                    float a[3], bb[3], c[3];
-                    wt_lay_point(part, part->verts + (size_t)part->indices[t] * 8, a);
-                    wt_lay_point(part, part->verts + (size_t)part->indices[t + 1] * 8, bb);
-                    wt_lay_point(part, part->verts + (size_t)part->indices[t + 2] * 8, c);
-                    wt_tri(xyz, &nv, a, bb, c);
-                    if (nv + 3 > 3 * 1024) wt_flush(xyz, uv, idx, &nv);
-                }
-            }
-            wt_flush(xyz, uv, idx, &nv);
-        }
-    }
+    if (m->glass && m->glass_on && g_wt_glass_row && g_wt_glass_rows == g_part_count) wt_glass_marks(m, &d);
     /* the face under the pointer (white) */
     if (m->hover) {
         gfx_basic_color(1.0f, 1.0f, 1.0f, 0.5f);
-        wt_tri(xyz, &nv, m->hover_tri[0], m->hover_tri[1], m->hover_tri[2]);
-        wt_flush(xyz, uv, idx, &nv);
+        wt_tri(d.xyz, &d.nv, m->hover_tri[0], m->hover_tri[1], m->hover_tri[2]);
+        wt_end(&d);
     }
-    /* each blade's wiped surface on its glass (translucent, seen through the car), its pivot and its axis */
     gfx_depth_test(0);
-    for (b = 0; b < m->blades && b < WIPER_BLADES; b++) {
-        const float *pv = m->pivot[b], *n = m->axis[b];
-        float e[3], s[3];
-        int i;
-        if (m->sector[b] && m->nsector[b] > 0) {
-            gfx_basic_color(0.2f, 0.7f, 1.0f, b == m->active ? 0.38f : 0.18f);
-            for (i = 0; i < m->nsector[b]; i++) {
-                const float *q = m->sector[b] + (size_t)i * 9;
-                wt_tri(xyz, &nv, q, q + 3, q + 6);
-                if (nv + 3 > 3 * 1024) wt_flush(xyz, uv, idx, &nv);
-            }
-            wt_flush(xyz, uv, idx, &nv);
-        }
-        if (b != m->active) continue;
-        for (k = 0; k < 3; k++) {
-            e[k] = pv[k] + n[k] * 0.12f;
-            s[k] = pv[k] - n[k] * 0.02f;
-        }
-        gfx_basic_color(1.0f, 0.15f, 0.15f, 0.9f);
-        wt_box(xyz, &nv, pv, pv, 0.012f);
-        wt_flush(xyz, uv, idx, &nv);
-        gfx_basic_color(0.2f, 0.9f, 0.2f, 0.9f);
-        {
-            /* the axis: a thin quad pair along it */
-            float side[3] = {n[1], n[2], n[0]}, q[4][3];
-            float sd = side[0] * n[0] + side[1] * n[1] + side[2] * n[2], sl;
-            for (k = 0; k < 3; k++) side[k] -= sd * n[k];
-            sl = sqrtf(side[0] * side[0] + side[1] * side[1] + side[2] * side[2]);
-            if (sl > 0.0f)
-                for (k = 0; k < 3; k++) side[k] *= 0.004f / sl;
-            for (k = 0; k < 3; k++) {
-                q[0][k] = s[k] - side[k];
-                q[1][k] = s[k] + side[k];
-                q[2][k] = e[k] + side[k];
-                q[3][k] = e[k] - side[k];
-            }
-            wt_tri(xyz, &nv, q[0], q[1], q[2]);
-            wt_tri(xyz, &nv, q[0], q[2], q[3]);
-            wt_flush(xyz, uv, idx, &nv);
-        }
-    }
+    wt_blade_marks(m, &d);
     gfx_basic_arrays_off(GFX_ARR_POS | GFX_ARR_UV);
     gfx_basic_color(1, 1, 1, 1);
     gfx_basic_texture(1);

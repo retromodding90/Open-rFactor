@@ -194,6 +194,46 @@ size_t modfs_peek(const char *path, void *buf, size_t n);
    pack. modfs_showroom: the base of the pack of that name (without case), absolute, 1; 0 when the last mount found none
    (none there, no Vview.scn in it, a 7z, ~Mod Archives 0: nothing of Mods is read). */
 int modfs_showroom(const char *name, char *base, size_t cap);
+/* The pit crews (a port feature, the author's wish of 16 December 2026; docs/MODS.md, "Pit crews"; PORTING "Pit crews
+   from the Mods folder"). Mods/PitCrew is Open-rFactor's own folder (never a mod, as Mods/Showrooms), with a folder
+   per kind of car: GT, F1 and NASCAR (kind k of modfs_crew_kind, in that order). Each zip or folder in a kind's folder
+   that holds a crew.ini somewhere (any depth, without case) is a crew set's pack, named by its file's or folder's name
+   (an archive's without its extension); the folder of its shallowest crew.ini is its base, read and mounted as a
+   showroom's (above) as <root>/Mods/PitCrew/<kind>/<its name>/. A kind's folder that holds a crew.ini itself is its
+   own pack (the set's files put there loose), named by its kind. modfs_pit_crew: kind k's pack (its own, else the
+   first by name), its name and its base (absolute), 1; 0 when the last mount found none. */
+#define MODFS_PIT_CREW "PitCrew"
+#define MODFS_CREW_KINDS 3
+/* Its kinds' folders, in the order of modfs_crew_kind (the launcher names them too). */
+#define MODFS_CREW_GT "GT"
+#define MODFS_CREW_F1 "F1"
+#define MODFS_CREW_NASCAR "NASCAR"
+/* The HUD widgets of the players (a port feature; docs/MODDING_WIDGETS.md, "A widget's folder"; hudwidgets.h).
+   Mods/Widgets is Open-rFactor's own folder (never a mod, as Mods/Showrooms): each zip or folder in it that holds a
+   widget.ini somewhere (any depth, without case) is a widget's pack, named by its file's or folder's name (an
+   archive's without its extension), its base the folder of its shallowest widget.ini, read and mounted as a
+   showroom's (above) as <root>/Mods/Widgets/<its name>/. modfs_widget: pack i (folders first, then archives, each by
+   name), its name and its base (absolute), 1; 0 past the last. modfs_widgets_changed: 1 when Mods/Widgets' listing (its
+   names, an archive's size and date) is no longer the one the last mount read (a pack added, changed or taken out). */
+#define MODFS_WIDGETS "Widgets"
+/* The shelves of Open-rFactor's own packs: Mods/Showrooms, Mods/PitCrew's kinds, Mods/Widgets (modfs_rooms.c). */
+enum {
+    MODFS_SHELF_SHOWROOMS = 0,
+    MODFS_SHELF_CREW = 1,
+    MODFS_SHELF_WIDGETS = MODFS_SHELF_CREW + MODFS_CREW_KINDS,
+    MODFS_SHELVES
+};
+int modfs_widget(int i, char *name, size_t name_cap, char *base, size_t cap);
+int modfs_widgets_changed(void);
+/* Kind k's folder's name under Mods/PitCrew ("GT", "F1", "NASCAR"), "" past them. */
+const char *modfs_crew_kind(int k);
+int modfs_pit_crew(int k, char *name, size_t name_cap, char *base, size_t cap);
+/* Kind k's pack's print (docs/MULTIPLAYER.md, "The pit crews online"), read now: SHA-256 of an archive's bytes; of a
+   folder's files under its base (the folder of its crew.ini; names starting with a dot left out, 16 levels and 4096
+   files at most), by their names relative to it in byte order, '/' between folders, each its name, a zero byte, its
+   bytes and their count (8 bytes, least significant first). 1 made; -1 made of what could be read (a file not read
+   whole, too many files); 0 no pack (out all zero). */
+int modfs_pit_crew_print(int k, uint8_t out[32]);
 /* Port tool (test word "modcheck"): every name the archives and the game's folder both have, read now through
    plat_open: its bytes' CRC-32 against the member the rule gives and against the game's loose file, one line for each
    file whose two versions differ, then the counts. */

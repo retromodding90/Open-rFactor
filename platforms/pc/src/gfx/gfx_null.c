@@ -264,6 +264,21 @@ static const void *n_buf_peek(int kind, unsigned buf) {
     return 0;
 }
 
+/* Nothing stored, nothing kept: no device to lose. */
+static const void *n_buf_copy(unsigned buf) {
+    (void)buf;
+    return 0;
+}
+
+static size_t n_buf_copy_bytes(unsigned buf) {
+    (void)buf;
+    return 0;
+}
+
+static void n_buf_drop_copy(unsigned buf) {
+    (void)buf;
+}
+
 /* A buffer's storage in plain memory: plat_large_malloc, which on the PC (no large space) is malloc of at least one
    byte, freed by free. */
 static void *n_block_new(size_t bytes) {

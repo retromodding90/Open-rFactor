@@ -20,7 +20,7 @@
 #include "netauth.h"
 #include "netcar.h"
 #include "netdl.h"
-#include "netfind.h"
+#include "netmet.h"
 #include "netflow.h"
 #include "netgate.h"
 #include "nethash.h"
@@ -246,6 +246,16 @@ static int ini_value(const char *line, const char *key, char *out, size_t cap) {
     return 1;
 }
 
+/* The player's own list server (the game's keys of its matchmaker; net_listserver.c): its name or address, its two
+   ports (the game's UDP one, then the TCP one's number, used in UDP too). */
+char g_matchmaker[64];
+int g_matchmaker_port[2] = {LIST_PORT, LIST_PORT_SECOND};
+
+static int port_number(const char *text, int fallback) {
+    int port = atoi(text);
+    return port > 0 && port < 65536 ? port : fallback;
+}
+
 static int g_test_port, g_test_aitoggle;
 
 int g_room_max; /* a program's room in place of Max MP Players (net_room_set: the dedicated server's circuit list's
@@ -258,7 +268,9 @@ void net_options_load(const char *profile_dir) {
     for (i = 0; i < OPTS; i++) g_opt[i].v = g_opt[i].def;
     g_opts_loaded = 1;
     str_copy(g_game_name, sizeof(g_game_name), "Open-rFactor");
-    g_join_password[0] = g_admin_password[0] = g_motd[0] = g_super_password[0] = 0;
+    g_join_password[0] = g_admin_password[0] = g_motd[0] = g_super_password[0] = g_matchmaker[0] = 0;
+    g_matchmaker_port[0] = LIST_PORT;
+    g_matchmaker_port[1] = LIST_PORT_SECOND;
     str_copy(g_profile_dir, sizeof(g_profile_dir), profile_dir ? profile_dir : "");
     if (profile_dir && profile_dir[0]) {
         snprintf(path, sizeof(path), "%s/Multiplayer.ini", profile_dir);
@@ -289,6 +301,9 @@ void net_options_load(const char *profile_dir) {
             if (ini_value(line, "Admin Password", val, sizeof(val))) str_copy(g_admin_password, sizeof(g_admin_password), val);
             if (ini_value(line, "SuperAdminPassword", val, sizeof(val))) str_copy(g_super_password, sizeof(g_super_password), val);
             if (ini_value(line, "MOTD", val, sizeof(val))) str_copy(g_motd, sizeof(g_motd), val);
+            if (ini_value(line, "Alternate Matchmaker Address", val, sizeof(val))) str_copy(g_matchmaker, sizeof(g_matchmaker), val);
+            if (ini_value(line, "Matchmaker UDP Port", val, sizeof(val))) g_matchmaker_port[0] = port_number(val, LIST_PORT);
+            if (ini_value(line, "Matchmaker TCP Port", val, sizeof(val))) g_matchmaker_port[1] = port_number(val, LIST_PORT_SECOND);
             if (!e) break;
             line = e + 1;
         }
@@ -580,21 +595,19 @@ float g_own_hz;
 unsigned g_own_sent_n;
 float g_clk_rtt; /* the round trip of the server's last clock answer, not yet given to g_own_rate (s, 0) */
 int g_xout_n;
-ServerList g_list[LIST_MAX];
-int g_list_n;
+ServerList *g_list; /* grows with the list */
+int g_list_n, g_list_cap;
 uint32_t g_list_nonce;
 double g_list_sent;
-const char *const k_lq_name[] = {"the LAN", "an address typed", "a favourite", "the servers already seen", "the DHT",
-                                        "the DHT's key of every version", "a player met"};
-ListQuery g_lq[LQ_MAX];
-int g_lq_n;
-double g_list_t0, g_dht_start_t;
+const char *const k_lq_name[] = {"the LAN", "an address typed", "a favourite", "the servers already seen", "the list server",
+                                 "a player met", "the list servers' file"};
+ListQuery *g_lq;
+int g_lq_n, g_lq_cap;
+double g_list_t0;
 int g_list_first;
-char g_test_boot[160];
 int g_test_list, g_unreach_n;
 int g_symmetric;
 unsigned short g_public_port, g_public_port6;
-int g_reach6;
 static int g_test_v6 = -1; /* "mpipv6=0|1" (test), -1 ~IPv6's value */
 /* The server's identifier for this opening (its information's sid: one row of the list in both families). */
 uint8_t g_sid[8];
@@ -608,15 +621,13 @@ int sid_set(const uint8_t sid[8]) {
 
 /* A server of this machine (the user's trial): 1 the one it runs now, known by its opening's identifier whatever
    address answered (a virtual private network's, another of its IPv6 addresses); 2 another one under this machine's
-   host key (a server of this machine that no longer runs, its record still in the DHT); 0 none. The game never shows a
-   host his own server: its JOIN tab opens the monitor while his session is loaded, and leaving it closes the server
-   (spec_multijoueur 8.8.1). */
-int own_server(const uint8_t sid[8], const uint8_t key[32]) {
-    const uint8_t *me = netfind_player_key();
-    int k, set = 0;
+   host key (one that no longer runs, the list server not yet knowing it); 0 none. key: the server's, or its first
+   bytes. The game never shows a host his own server: its JOIN tab opens the monitor while his session is loaded, and
+   leaving it closes the server (spec_multijoueur 8.8.1). */
+int own_server(const uint8_t sid[8], const uint8_t *key, size_t key_bytes) {
+    const uint8_t *me = netmet_player_key();
     if (g_role == NET_ROLE_HOST && sid_set(sid) && memcmp(sid, g_sid, 8) == 0) return 1;
-    for (k = 0; k < 32; k++) set |= key[k];
-    return set && me && memcmp(key, me, 32) == 0 ? 2 : 0;
+    return !bytes_all_zero(key, key_bytes) && me && memcmp(key, me, key_bytes) == 0 ? 2 : 0;
 }
 double g_join_click_t;
 int g_join_way;
@@ -631,7 +642,7 @@ double g_rate_out, g_rate_in; /* the last stats window's bytes a second out and 
 int g_gap;
 /* Test words. */
 int g_test_host, g_test_lan, g_test_kick_done, g_test_leave_done, g_test_chat_done, g_test_drive, g_drive_serial = -1;
-int g_test_run; /* a test run (net_test_read): the DHT at start only with "mpdhtboot=" */
+int g_test_run; /* a test run (net_test_read) */
 static float g_test_join_wait;
 float g_test_ride = -1, g_test_swap = -1, g_test_swap_v;
 int g_test_ride_host; /* "mpride=T,host": the host's own car ridden (step 5's rest) */
@@ -648,10 +659,7 @@ int g_test_cut_on, g_test_retake = -1;
 /* "mpvanish=S" (test, step 5): this machine gone S s (real time) after its session began, without a word to anyone (as
    a crash or a cut line: no farewell; its backup takes the server over). */
 float g_test_vanish = -1;
-/* "mpreflmute=K" (test): from the run's second join (a return), the session socket's reflection gets no answer from the
-   K freshest nodes of the DHT's table (their answers dropped here), as the three nodes a driver's return asked on the
-   author's trial. */
-int g_test_refl_mute, g_join_n;
+int g_join_n; /* the joins of this run */
 TestSay g_test_say[SAY_MAX];
 int g_test_say_n;
 char g_test_join[96], g_test_name[NET_NAME_MAX + 1], g_test_chat[NET_CHAT_MAX + 1], g_test_kick_name[NET_NAME_MAX + 1];
@@ -727,10 +735,12 @@ void net_test_read(const char *text) {
     g_test_host = strstr(text, "mphost") != 0;
     g_test_lan = strstr(text, "mplan") != 0;
     /* "mplist": the server list opened at the menus as the JOIN tab opens it (the LAN, the favourites and the Internet
-       list at once); "mpdhtboot=A:P,B:P": a test's stand-ins for the public bootstrap nodes (the local DHT of
-       tools/netdht, on the loopback). */
+       list at once); "listserver=127.0.0.1:P/Q,[::1]:P/Q": the list servers of the run, on the loopback; "listsite="
+       and "listkey=": the signed file that names them (net_listfile.c). */
     g_test_list = strstr(text, "mplist") != 0;
-    word_text(text, "mpdhtboot=", g_test_boot, sizeof(g_test_boot));
+    word_text(text, "listserver=", g_test_listserver, sizeof(g_test_listserver));
+    word_text(text, "listsite=", g_test_listsite, sizeof(g_test_listsite));
+    word_text(text, "listkey=", g_test_listkey, sizeof(g_test_listkey));
     /* "mpnat=127.0.0.1:P": behind tools/natsim.py's simulated NAT; "mpgateway=127.0.0.1:P": its simulated router (or
        tools/natsim.py's router alone); "mprouter=0|1": the creation page's box for the run; "mpreach": the network
        settings' Hosting Test at the menus. Only on the loopback (a test run). */
@@ -799,8 +809,6 @@ void net_test_read(const char *text) {
     g_test_ready = t ? (float)atof(t + 8) : -1;
     t = strstr(text, "mpvanish=");
     g_test_vanish = t ? (float)atof(t + 9) : -1;
-    t = strstr(text, "mpreflmute=");
-    g_test_refl_mute = t ? atoi(t + 11) : 0;
     t = strstr(text, "mpcut=");
     g_test_cut = t ? (float)atof(t + 6) : -1;
     if (t && strchr(t, ',') && strchr(t, ',') < t + 16) g_test_cut_len = (float)atof(strchr(t, ',') + 1);
@@ -1316,15 +1324,19 @@ void build_si(void) {
     if (used_on()) s->bits |= NET_SI_USED_CARS;
     s->public_port = g_public_port;
     s->public_port6 = g_public_port6;
+    /* protocol 26: the AI as this server runs it (the session's choice; never on a machine that cannot, the Vita) */
+    s->ai_physics = (uint8_t)(race_net_ai() && phys_full_possible());
+    /* protocol 27: the session's pit crews (forced or not) and this server's crew packs */
+    crews_si(s);
     memcpy(s->sid, g_sid, 8);
     {
-        /* protocol 12: this host's public key (its signed record in the DHT; the players who join remember it by it) */
-        const uint8_t *key = netfind_player_key();
+        /* protocol 12: this host's public key (the players who join remember it by it) */
+        const uint8_t *key = netmet_player_key();
         if (key) memcpy(s->key, key, 32);
     }
     {
         /* how the Internet reaches it: its hosting test's outcome (reachable: the router's opened ports or as it is; not
-           reachable: a rendezvous through the DHT or an introducer) */
+           reachable: a rendezvous) */
         NetGateResult gr;
         netgate_result(&gr);
         s->way = g_reach == 2 ? (gr.state == NETGATE_OPEN ? NET_WAY_ROUTER : NET_WAY_OPEN) : g_reach == 3 ? NET_WAY_CLOSED : NET_WAY_UNKNOWN;
@@ -1650,6 +1662,7 @@ void send_session(Peer *pe) {
         netauth_wipe(plain, sizeof(plain));
     }
     s.hold = (uint16_t)(g_hold_s <= 0 ? 0 : g_hold_s >= 3600 ? 3600 : (int)(g_hold_s + 0.5f));
+    intro_tell(&s);
     send_rel(pe, NET_SESSION, pl, net_write_session(pl, NET_PAYLOAD, &s));
 }
 
@@ -1755,6 +1768,14 @@ int net_host_start(void) {
         netauth_wipe(seed, sizeof(seed));
     }
     race_net_mode(1);
+    /* The session's AI: this server's ~AI Player Physics at its opening, for every machine of the session; a server
+       taken over goes on with the session's (docs/MULTIPLAYER.md, "The AI the server chooses"). */
+    race_net_ai_set(phys_full_wanted());
+    net_say("net: the session's AI: %s (this server's ~AI Player Physics)",
+            race_net_ai() ? "on the player's physics" : "the original game's");
+    /* The session's pit crews: this server's ~MP Force Pit Crews, and its crew packs, which its joiners must have
+       (docs/MULTIPLAYER.md, "The pit crews online"). */
+    crews_host_start();
     /* The results' network fields (spec_menus_seance_options 3): the server's name and message of the day. */
     results_network(g_game_name, g_motd);
     host_slots();
@@ -1774,13 +1795,12 @@ int net_host_start(void) {
     follow_reset();
     g_grid_edited = 0;
     g_grid_sent.count = g_stand_sent.count = 0;
-    /* The Internet list (step 4, ~Internet List): the query port announced in the DHT under this version's key, from the
-       query socket (the port the others see it from: BEP 5's implied port); then the router asked to forward the two
-       ports (~Router Port, the creation page's box) and the hosting test, whose outcome announces again (reachable: the
-       router's ports, as an introducer) or keeps in touch with introducers (net.c "the Internet's ways in"). */
+    /* The Internet list (~Internet List): this server announced to the list server at each frame (announce_frame); the
+       router asked to forward the two ports (~Router Port, the creation page's box), then the hosting test. */
     if (g_qsock >= 0 && port_on(PORT_INTERNET_LIST)) {
         internet_start();
-        netfind_announce(1, qport, 1, 0, thread_now_s());
+        listclient_moved(LC_QUERY);
+        listclient_moved(LC_SESSION);
         g_gate_asked = g_gate_done = 0;
         if (port_on(PORT_ROUTER_PORT)) {
             unsigned short ports[2] = {(unsigned short)port, (unsigned short)qport};
@@ -1857,33 +1877,13 @@ int net_join_start(const char *address) {
         return 0;
     }
     g_srv.addr.port = (unsigned short)port;
-    g_sock = open_sock(0, 0);
-    /* A server of the list reached through an introduction (step 4): its introducer asked again from this session's
-       socket, so that the server opens its router's way towards it too (net.c "the Internet's ways in"). */
+    /* (the port of the last session with this server, for a driver who comes back: its router may still let him in) */
+    port = rdv_last_port(&g_srv.addr);
+    if (port) g_sock = open_sock(port, 0);
+    if (g_sock < 0) g_sock = open_sock(0, 0);
     g_join_click_t = thread_now_s();
     g_join_way = LW_DIRECT;
-    {
-        int k;
-        g_join_intro = 0;
-        for (k = 0; k < g_list_n; k++) {
-            if (!addr_eq(&g_list[k].addr, &g_srv.addr)) continue;
-            g_join_way = g_list[k].way;
-            /* a server the rendezvous through the DHT reached: its join's own rendezvous (the session's sockets) */
-            if (g_sock >= 0) rdv_join_begin(k);
-            break;
-        }
-        for (k = 0; k < g_list_n; k++) {
-            if (addr_eq(&g_list[k].addr, &g_srv.addr) && g_list[k].via.port) {
-                g_join_intro = 1;
-                g_join_intro_n = 0;
-                g_join_intro_t = 0;
-                g_join_via = g_list[k].via;
-                g_join_target = g_list[k].qaddr;
-                net_say("net: the join goes through the introducer that opened the way to the list");
-                break;
-            }
-        }
-    }
+    if (g_sock >= 0) rdv_join_begin(&g_srv.addr);
     if (g_sock < 0) {
         str_copy(g_join_why, sizeof(g_join_why), "The network cannot be opened.");
         g_join_state = NET_JOIN_FAILED;
@@ -1906,6 +1906,8 @@ int net_join_start(const char *address) {
     memset(&g_own_rate, 0, sizeof(g_own_rate));
     g_role = NET_ROLE_CLIENT;
     netrel_init(&g_srv.conn, thread_now_s());
+    /* this machine's crew packs, which the server compares at the JOIN (net_crews.c) */
+    crews_join_start();
     {
         char a[64];
         addr_text(&g_srv.addr, a, sizeof(a));
@@ -1956,25 +1958,17 @@ void net_close(const char *why) {
     if (g_role != NET_ROLE_NONE && why) net_say("net: session closed: %s", why);
     if (g_role == NET_ROLE_HOST) {
         nc_session("the server closed", 1);
-        /* the DHT forgets the server within its half hour; its router's ports given back now */
-        netfind_announce(0, 0, 0, 0, thread_now_s());
+        /* the list server told that it closes, its router's ports given back */
+        announce_over(thread_now_s());
         netgate_close(thread_now_s());
     }
-    {
-        int k;
-        for (k = 0; k < 2; k++) {
-            if (g_tsock[k] >= 0) plat_udp_close(g_tsock[k]);
-            g_tsock[k] = -1;
-        }
-        if (g_rsock >= 0) plat_udp_close(g_rsock);
-        g_rsock = -1;
-        g_reach = g_registered = g_my_intro_n = g_reg_n = g_symmetric = 0;
-        g_gate_asked = g_gate_done = 0;
-        g_seen_game_port = g_public_port = g_public_port6 = 0;
-        g_reach6 = 0;
-        g_join_intro = 0;
-        rdv_reset();
-    }
+    reach_over();
+    introductions_over();
+    rdv_reset();
+    g_gate_asked = g_gate_done = 0;
+    g_public_port = g_public_port6 = 0;
+    listclient_moved(LC_SESSION);
+    if (g_qsock >= 0) listclient_moved(LC_QUERY);
     netdl_host_close();
     netdl_client_stop();
     if (g_sock >= 0) plat_udp_close(g_sock);
@@ -2026,7 +2020,7 @@ void net_close(const char *why) {
 
 /* The program ends (main.c's leave, a test's end): the session closed as when it is left, the router's ports given back
    and their exchange waited for (UPnP's DeletePortMapping takes a few round trips: 1.5 s at most; PCP's and NAT-PMP's
-   are one datagram), the DHT's caches written. Without it a server that quits leaves its router's mappings until their
+   are one datagram), the servers seen and the players met written. Without it a server that quits leaves its router's mappings until their
    hour ends. */
 void net_shutdown(void) {
     double t0 = thread_now_s();
@@ -2035,7 +2029,7 @@ void net_shutdown(void) {
         netgate_frame(thread_now_s());
         thread_sleep_us(10000);
     }
-    netfind_save();
+    netmet_save();
 }
 
 /* The client's track loaded (main.c, after the join): its session follows the server's, then its ready message. */

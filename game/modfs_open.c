@@ -179,6 +179,11 @@ int plat_open(const char *path, int flags) {
     return fd;
 }
 
+/* The port's own files are the machine's: no archive holds them (plat.h). */
+int plat_open_held(const char *path) {
+    return plat_sys_open_held(path);
+}
+
 int plat_read(int fd, void *buf, size_t size) {
     Win *w = win_find(fd);
     int r;

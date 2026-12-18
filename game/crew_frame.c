@@ -155,6 +155,12 @@ static void anchor_delta(Inst *in, const Role *ro, int anchor, const float hub[4
             a_ref[0] = a_real[0] = a_ref[2] = a_real[2] = 0;
         }
     }
+    /* a man the pack lends a set of Mods/PitCrew: where that set places his family (LentPlace=); a man of the set in a
+       stop that repairs the car: where the set places him then (RepairPlace=) */
+    if (anchor < A_NONE) {
+        crew_lent_shift(in, ro, a_ref, a_real);
+        crew_repair_shift(in, ro, a_ref, a_real);
+    }
     d[0] = anchor < A_NONE ? a_real[0] - a_ref[0] : 0;
     /* down within his feet's room only, never up */
     d[1] = clampf(want, -ro->room, 0.0f);
@@ -188,9 +194,10 @@ static void seg_delta(const Seg *seg, int n, float t, float D[2]) {
 }
 
 /* How much of his post's turn (Inst.turn, front_turns) a man has at time t of his steps: none in the garage (Garage,
-   End), on his walks out (Out) and back (Back, Cancel) his share of his anchor's place (home: home_weight's, by his
-   hips' place: none while he waits in the garage, whole once at the car), whole at his post. Turned about the mark,
-   his clips' places in the garage would swing towards the car's front by metres, into the men waiting there. */
+   End, Rest), on his walks out (Out, Fetch) and back (Back, Cancel, Home) his share of his anchor's place (home:
+   home_weight's, by his hips' place: none while he waits in the garage, whole once at the car), whole at his post.
+   Turned about the mark, his clips' places in the garage would swing towards the car's front by metres, into the men
+   waiting there. */
 static float turn_weight(const Seg *seg, int n, float t, float home) {
     int k, cur = -1;
     for (k = 0; k < n; k++) {
@@ -200,10 +207,13 @@ static float turn_weight(const Seg *seg, int n, float t, float home) {
     switch (seg[cur].step) {
     case S_GARAGE:
     case S_END:
+    case S_REST:
         return 0.0f;
     case S_OUT:
     case S_BACK:
     case S_CANCEL:
+    case S_HOME:
+    case S_FETCH:
         return home;
     default:
         return 1.0f;
@@ -222,11 +232,15 @@ static float old_weight(const Role *ro, const Seg *sg, float t) {
     switch (sg->step) {
     case S_GO:
         return in;
+    case S_DENTS_GO:
+        return end > 0 ? smoothstep(0.0f, end, u) : 1.0f;
     case S_PLUG:
         return ro->off_at >= 0 && ro->laid_at > ro->off_at ? 1.0f - smoothstep(ro->off_at, ro->laid_at, u) : 1.0f;
     case S_UNPLUG:
         return leave >= 0 && end > leave ? minf(in, 1.0f - smoothstep(leave, end, u)) : in;
     case S_MEND:
+    case S_MEND_IN:
+    case S_MEND_UP:
         return 1.0f;
     case S_HOME:
         return 1.0f - smoothstep(0.0f, end, u);
@@ -237,7 +251,9 @@ static float old_weight(const Role *ro, const Seg *sg, float t) {
 
 /* How much of his piece's place on the real car (anchor_delta: Front, Rear) a damage crew's man has at time t of his
    steps. A new piece's man: none where he waits for the car and in the garage (Garage, Out, Ready, End), growing over
-   his walk to the car with it (Go), shrinking over his walk home (Back), whole at the car; the old piece's man:
+   his walk to the car with it (Go: over all of it; grown over its second half only, on 12 December 2026, the nose's
+   man came out on the clips' way for the GT car and, by an open-wheeler at the author's GTPC stall, walked into the
+   lollipop man's board, 116 mm), shrinking over his walk home (Back), whole at the car; the old piece's man:
    old_weight. Their waits and ways round the stall stay the clips' whatever the car (the other men's are there), only
    their work goes where the real piece is. */
 static float piece_weight(const Role *ro, const Seg *seg, int n, float t) {
@@ -330,18 +346,94 @@ static float front_short(const Inst *in) {
     return minf(0.0f, lim[1] - (ends[0] + g_set.front_room));
 }
 
+/* How far a man crossing ahead of the car may be moved ahead of his clips' place (ahead_place) in step cur before his
+   body comes within OTHER_CLEAR_M of a car standing by ahead (crew_others_ahead): the least, over his hips' places in
+   the clips of that step's span ahead (Role.ahead, with its blends: ahead_weight; sampled every AHEAD_SAMPLE_S), of
+   the room between them and the near side of each car's ground where he is across (crew_footprint_near, OTHER_CLEAR_M
+   either side); one room for the steps his place ahead goes on through (never a jump from one to the next, his feet
+   never sliding); made again when his plan or those cars change; 1e9 none.
+   The lollipop man's turn pushes the men crossing ahead farther ahead (Inst.ahead_push); before (12 December 2026),
+   at the author's GTPC stall, it took the far corner man 584 mm into the car parked 3.5 m ahead (and, kept short of
+   that car's nearest corner in every step, the far wheel men walked out into the lollipop man by an open-wheeler). */
+#define OTHER_CLEAR_M 0.55f  /* m: a man's half width with his arms swinging, and room */
+#define AHEAD_SAMPLE_S 0.2f
+#define AHEAD_SAMPLE_MAX_S 40.0f
+#define OTHERS_KEY_M 0.05f   /* m: a standing car moved less than this keeps the rooms made */
+
+/* Man r's room in his step k against the cars (pts, nc), alone. */
+static float step_room(const Role *ro, const Seg *s, float pts[CREW_OTHERS][8][2], int nc) {
+    const float *h = ro->ahead[s->step];
+    float end, t, ct, u, M[16], room = 1e9f;
+    int c, j;
+    if (h[0] < 0 || !(s->a < INF)) return 1e9f;
+    end = minf(s->b > s->a && s->b < INF ? s->b : INF, s->a + AHEAD_SAMPLE_MAX_S);
+    for (t = s->a; t <= end; t += AHEAD_SAMPLE_S) {
+        u = s->off + (t - s->a) * s->rate;
+        if (u < h[0] - AHEAD_BLEND_S || (h[1] >= 0 && u > h[1] + AHEAD_BLEND_S)) continue;
+        c = seg_clip(ro, s, t, &ct);
+        if (c < 0) continue;
+        node_world(c, ct, ro->hips, M);
+        for (j = 0; j < nc && j < CREW_OTHERS; j++) {
+            float near = crew_footprint_near(pts[j], M[12] - OTHER_CLEAR_M, M[12] + OTHER_CLEAR_M);
+            room = minf(room, near - OTHER_CLEAR_M - M[14]);
+        }
+    }
+    return room;
+}
+
+/* His place ahead goes on from step k into step k + 1 (ahead_weight: his span open to its step's end, or the next
+   one's from its start). */
+static int ahead_joined(const Role *ro, const Seg *seg, int k) {
+    const float *a = ro->ahead[seg[k].step], *b = ro->ahead[seg[k + 1].step];
+    return (a[0] >= 0 && a[1] < 0) || b[0] == 0.0f;
+}
+
+static float ahead_room(Inst *in, const Role *ro, int r, const Seg *seg, int n, int cur, float front, float lim0) {
+    float pts[CREW_OTHERS][8][2], key = 0.0f, *room = in->ahead_rooms[r];
+    int k, i, nc = crew_others_ahead(in, front, lim0, pts);
+    if (!nc || ro->hips < 0 || cur < 0 || cur >= n) return 1e9f;
+    for (k = 0; k < n; k++) {
+        /* (a step not yet planned starts and ends at INF) */
+        key += (float)seg[k].step + (seg[k].a < INF ? seg[k].a : 0.0f) + (seg[k].b < INF ? 0.37f * seg[k].b : 0.0f);
+    }
+    for (k = 0; k < nc; k++) {
+        for (i = 0; i < 8; i++) {
+            key += 0.11f * (float)(i + 1) * roundf((pts[k][i][0] + 2.0f * pts[k][i][1]) / OTHERS_KEY_M);
+        }
+    }
+    if (in->ahead_rooms_n[r] != n + 1 || in->ahead_rooms_key[r] != key) {
+        for (k = 0; k < n; k++) room[k] = step_room(ro, &seg[k], pts, nc);
+        /* (the least of each run of steps joined: forwards, then backwards) */
+        for (k = 1; k < n; k++) {
+            if (ahead_joined(ro, seg, k - 1)) room[k] = minf(room[k], room[k - 1]);
+        }
+        for (k = n - 2; k >= 0; k--) {
+            if (ahead_joined(ro, seg, k)) room[k] = minf(room[k], room[k + 1]);
+        }
+        in->ahead_rooms_n[r] = n + 1;
+        in->ahead_rooms_key[r] = key;
+    }
+    return room[cur];
+}
+
 /* A man ahead of the car (ahead_weight w) placed by the real car's front, where the clips' car has its own (the set's
-   origin), and the middle of its width, in front of the lollipop man wherever his turn took him (Inst.ahead_push); by
-   its front wheels' middle without its measures. Never nearer its front wheels than the clips have him: the lollipop
-   man stands by them (his anchor, Front: a car whose nose is shorter than the clips' car's would bring the men
-   crossing ahead of it into him). d: his anchor's delta, moved there by w (his height kept). */
-static void ahead_place(Inst *in, const Role *ro, const float hub[4][3], float w, float d[3]) {
+   origin), and the middle of its width, in front of the lollipop man wherever his turn took him (Inst.ahead_push), no
+   farther than a car standing by ahead leaves room for in a box with no end ahead (ahead_room: beyond the last stall
+   of its row; within a row the box's ends and the men's steps out of the cars' ways keep them clear of the
+   neighbours' cars; never nearer than the real car's front); by its front wheels' middle without its measures. Never
+   nearer its front wheels than the clips have him: the lollipop man stands by them (his anchor, Front: a car whose
+   nose is shorter than the clips' car's would bring the men crossing ahead of it into him). d: his anchor's delta,
+   moved there by w (his height kept). */
+static void ahead_place(Inst *in, const Role *ro, int r, const Seg *seg, int n, float t, const float hub[4][3],
+                        float w, float d[3]) {
     float lim[3], ends[2], a[3], f[3];
     if (!(w > 0.0f)) return;
     if (crew_box_limits(in, lim, ends)) {
         anchor_delta(in, ro, A_FRONT, hub, f, -1);
         a[0] = 0.0f;
         a[2] = maxf(ends[0], f[2] + front_short(in)) + in->ahead_push;
+        if (lim[1] >= 1e8f) a[2] = maxf(ends[0], minf(a[2], ahead_room(in, ro, r, seg, n, step_at(seg, n, t), ends[0],
+                                                                    lim[0])));
     } else {
         anchor_delta(in, ro, A_FRONT, hub, a, -1);
     }
@@ -482,7 +574,7 @@ void model_walk(Inst *in, const Role *ro, int r, float t, const Seg *seg, int n,
     d[2] *= w;
     if (ro->kind != K_BODY && ro->has_ahead) {
         /* (in the garage the clips' places, whatever the car: his place ahead of it grows as he comes out) */
-        ahead_place(in, ro, hub, ahead_weight(ro, seg, n, t) * w, d);
+        ahead_place(in, ro, r, seg, n, t, hub, ahead_weight(ro, seg, n, t) * w, d);
     } else if (ro->kind == K_LOLLIPOP) {
         d[2] += front_short(in) * w;
     }
@@ -702,14 +794,20 @@ static void man_fix(const Inst *in, const Role *ro, const float d[3], Fix *f) {
     }
 }
 
-/* The correction at a point of his data frame: his nearest hub's, by its distance along the ground. */
-static float fix_at(const Fix *f, const float p[3], float out[3]) {
+/* The correction at a point of his data frame, by its distance along the ground from a hub: the hub of the set's wheel
+   w when it is one of his, else his nearest hub. */
+static float fix_at(const Fix *f, int w, const float p[3], float out[3]) {
     int s, best = -1, i;
     float bd = 1e30f, wgt;
     out[0] = out[1] = out[2] = 0;
     for (s = 0; s < f->n; s++) {
         const float *h = g_set.hub[f->w[s]];
         float dd = sqrtf((p[0] - h[0]) * (p[0] - h[0]) + (p[2] - h[2]) * (p[2] - h[2]));
+        if (f->w[s] == w) {
+            bd = dd;
+            best = s;
+            break;
+        }
         if (dd < bd) {
             bd = dd;
             best = s;
@@ -858,26 +956,30 @@ float clip_abs(const Role *ro, const Seg *seg, int n, int clip, float t, int *st
     return at;
 }
 
-/* A man's WheelNode in the world at time t, moved onto the real car near his hubs (man_fix); on the clip his step plays
-   then, or on the clip given (clip >= 0, at its own time ct: a span's end on its own clip, never the next clip of the
-   same step that starts at that very time); data (optional): the node in his data frame before that move. Returns the
-   move's weight (1 at a hub). */
-static float man_world_ex(Inst *in, int r, float t, const Seg *seg, int n, const float hub[4][3], int clip, float ct, float out[16], float data[16],
-                          int push);
+/* A man's WheelNode in the world at time t as it carries the set's wheel w (o & 3), moved onto the real car near its hub
+   when that is one of his hubs, else near his nearest hub (man_fix, fix_at: a wheel carried past his other hub is not
+   moved by that hub's correction; before (12 December 2026) the far gun man's new rear wheel went 0.22 m out of his
+   left hand at the author's stop, 0.37 m at Brianza, as he rolled it past the front hub, which those real cars have
+   0.31 and 0.36 m nearer their rear hub than the clips' car); on the clip his step plays then, or on the clip given (clip >= 0,
+   at its own time ct: a span's end on its own clip, never the next clip of the same step that starts at that very
+   time); data (optional): the node in his data frame before that move. Returns the move's weight (1 at a hub). */
+static float man_world_ex(Inst *in, int r, int w, float t, const Seg *seg, int n, const float hub[4][3], int clip,
+                          float ct, float out[16], float data[16], int push);
 
-static float man_world(Inst *in, int r, float t, const Seg *seg, int n, const float hub[4][3], int clip, float ct, float out[16], float data[16]) {
-    return man_world_ex(in, r, t, seg, n, hub, clip, ct, out, data, 1);
+static float man_world(Inst *in, int r, int w, float t, const Seg *seg, int n, const float hub[4][3], int clip,
+                       float ct, float out[16], float data[16]) {
+    return man_world_ex(in, r, w, t, seg, n, hub, clip, ct, out, data, 1);
 }
 
 /* The same without his move out of a parked car (man_clear): where his hands were at a span's start or end, which a
    later move must not carry along (the wheel he takes then goes with him; a wheel he left lying stays where it lies). */
-static float man_world_still(Inst *in, int r, float t, const Seg *seg, int n, const float hub[4][3], int clip, float ct, float out[16],
-                             float data[16]) {
-    return man_world_ex(in, r, t, seg, n, hub, clip, ct, out, data, 0);
+static float man_world_still(Inst *in, int r, int w, float t, const Seg *seg, int n, const float hub[4][3], int clip,
+                             float ct, float out[16], float data[16]) {
+    return man_world_ex(in, r, w, t, seg, n, hub, clip, ct, out, data, 0);
 }
 
-static float man_world_ex(Inst *in, int r, float t, const Seg *seg, int n, const float hub[4][3], int clip, float ct, float out[16], float data[16],
-                          int push) {
+static float man_world_ex(Inst *in, int r, int w, float t, const Seg *seg, int n, const float hub[4][3], int clip,
+                          float ct, float out[16], float data[16], int push) {
     const Role *ro = &g_set.role[r];
     float M[16], N[16], d[3], fa[3], wgt;
     int k, cur = 0, c = clip;
@@ -888,7 +990,7 @@ static float man_world_ex(Inst *in, int r, float t, const Seg *seg, int n, const
         }
         c = n > 0 ? seg_clip(ro, &seg[cur], t, &ct) : -1;
     }
-    node_world(c, ct, ro->wheel_node, N);
+    node_world(c, ct, role_wheel_node(ro, w), N);
     if (data) memcpy(data, N, sizeof(N));
     model_at(in, ro, r, t, seg, n, hub, M, -1);
     if (push && in->man[r].push > 0) {
@@ -905,7 +1007,7 @@ static float man_world_ex(Inst *in, int r, float t, const Seg *seg, int n, const
     d[1] = in->delta[r][1];
     d[2] = in->delta[r][2];
     man_fix(in, ro, d, &f);
-    wgt = fix_at(&f, N + 12, fa);
+    wgt = fix_at(&f, w, N + 12, fa);
     for (k = 0; k < 3; k++) N[12 + k] += fa[k];
     m_mul(out, M, N);
     return wgt;
@@ -923,29 +1025,48 @@ static float clip_lift(const float N[16]) {
    alone draws the car's tyre inside out on the clips' own garage side (a negative determinant: the user, half
    transparent new wheels) and turned by the node's own turn on the other side. The wheel's frame is the node's at the
    clips' hub (Set.hub_turn) taken off, then the car's axes as the model maps them: P x hub_turn^-1 x diag(mx, 1, -1),
-   the car's wheel frame on the hub, the clips' motion mirrored for a mirrored crew. */
-static void wheel_frame(const Inst *in, int w, const float P[16], float out[16]) {
+   the car's wheel frame on the hub, the clips' motion mirrored for a mirrored crew. K: that turn after P. */
+static void wheel_turn(const Inst *in, int w, float K[16]) {
     const float *R = g_set.hub_turn[w];
-    float K[16], mx = in->mirror ? -1.0f : 1.0f, d[3] = {mx, 1.0f, -1.0f};
+    float mx = in->mirror ? -1.0f : 1.0f, d[3] = {mx, 1.0f, -1.0f};
     int i, j;
     /* K = R^T diag(d): column j of K is d[j] x row j of R */
-    memset(K, 0, sizeof(K));
+    memset(K, 0, 16 * sizeof(float));
     for (j = 0; j < 3; j++) {
         for (i = 0; i < 3; i++) K[j * 4 + i] = R[i * 3 + j] * d[j];
     }
     K[15] = 1.0f;
+}
+
+/* The wheel's frame: P x K. */
+static void wheel_frame(const Inst *in, int w, const float P[16], float out[16]) {
+    float K[16];
+    wheel_turn(in, w, K);
     m_mul(out, P, K);
 }
 
-/* a + (b - a) s for two placements, the turn's columns made square again (a turn of a few degrees at most here). */
+/* The node of a man's that would draw wheel w at its drawn place (wheel_frame's inverse: crew_hold.c, the hands on
+   it). */
+void wheel_node_of(const Inst *in, int w, const float place[16], float out[16]) {
+    float K[16], Ki[16];
+    wheel_turn(in, w, K);
+    m_inv(Ki, K);
+    m_mul(out, place, Ki);
+}
+
+/* a + (b - a) s for two placements, the turn's columns made square again (a turn of a few degrees at most here), a
+   mirrored placement kept mirrored (a mirrored crew's wheels and pieces in the world). */
 void m_blend(float out[16], const float a[16], const float b[16], float s) {
-    float x[3], y[3], z[3], l;
+    float x[3], y[3], z[3], l, hand;
     int i;
     for (i = 0; i < 16; i++) out[i] = a[i] + (b[i] - a[i]) * s;
     for (i = 0; i < 3; i++) {
         x[i] = out[i];
         y[i] = out[4 + i];
     }
+    hand = (x[1] * y[2] - x[2] * y[1]) * out[8] + (x[2] * y[0] - x[0] * y[2]) * out[9] +
+           (x[0] * y[1] - x[1] * y[0]) * out[10];
+    hand = hand < 0.0f ? -1.0f : 1.0f;
     l = sqrtf(x[0] * x[0] + x[1] * x[1] + x[2] * x[2]);
     for (i = 0; i < 3 && l > 1e-9f; i++) x[i] /= l;
     z[0] = x[1] * y[2] - x[2] * y[1];
@@ -959,7 +1080,7 @@ void m_blend(float out[16], const float a[16], const float b[16], float s) {
     for (i = 0; i < 3; i++) {
         out[i] = x[i];
         out[4 + i] = y[i];
-        out[8 + i] = z[i];
+        out[8 + i] = z[i] * hand;
     }
     out[3] = out[7] = out[11] = 0;
     out[15] = 1;
@@ -1023,14 +1144,14 @@ static int trip_object(Inst *in, int o, Seg segs[][SEGS], const int *nseg, const
             memcpy(in->oplace[o], in->orest[o], sizeof(in->orest[o]));
             return 1;
         }
-        wh = man_world(in, r, now, sg, nseg[r], hub, -1, 0, P, Nd);
-        man_world_still(in, r, sg[cur].lift, sg, nseg[r], hub, -1, 0, PL, 0);
+        wh = man_world(in, r, o & 3, now, sg, nseg[r], hub, -1, 0, P, Nd);
+        man_world_still(in, r, o & 3, sg[cur].lift, sg, nseg[r], hub, -1, 0, PL, 0);
         m_inv(I, PL);
         m_mul(X, P, I);
         m_mul(in->oplace[o], X, in->orest[o]);
     } else {
         float PW[16];
-        wh = man_world(in, r, now, sg, nseg[r], hub, -1, 0, P, Nd);
+        wh = man_world(in, r, o & 3, now, sg, nseg[r], hub, -1, 0, P, Nd);
         wheel_frame(in, o & 3, P, PW);
         if (!in->olatch_ok[o] || in->olatch_seg[o] != cur) {
             /* from where it is (the frame before: in his hands, or where it was when the stop ended) */
@@ -1051,19 +1172,40 @@ static int ground_from(const Inst *in, int o, const CarryDef *by, float now) {
     return in->oground_ok[o] && in->oground_by[o] == by && now >= in->oground_t[o];
 }
 
+/* A new wheel landing in a stop that repairs the car, with its set's RepairPlace= (crew_mods.c crew_repair_wheel):
+   where it lies (Inst.oground) moved by that much in the crew's frame now (the stall's before the service), the move
+   kept to slide it there from where it was let go (Inst.oslide); none for any other wheel. */
+static void repair_lay(Inst *in, int o) {
+    float move[2], rows[9], place[3], mx = in->mirror ? -1.0f : 1.0f;
+    int i;
+    memset(in->oslide[o], 0, sizeof(in->oslide[o]));
+    if (!crew_repair_wheel(in, o, move)) return;
+    base_frame(in, in->v.now, rows, place);
+    for (i = 0; i < 3; i++) {
+        /* (the set's x across, mirrored, and z towards the car's front: as model_walk places a man) */
+        in->oslide[o][i] = mx * move[0] * rows[i] - move[1] * rows[6 + i];
+        in->oground[o][12 + i] += in->oslide[o][i];
+    }
+}
+
 /* A wheel let go on the ground keeps its place in the world, noted as it lands, until a hand takes it again, whatever the
    car does meanwhile: coming down off its jack moves its hubs, the men's delta and their fix (man_world_ex), so the
-   clips' place of the wheel. by: the span that left it there. Returns how far this frame's clips' place lies from it. */
+   clips' place of the wheel. by: the span that left it there. A new wheel with a RepairPlace= slides from where it was
+   let go to its place over BLEND_MAX (repair_lay). Returns how far this frame's clips' place lies from it. */
 static float ground_keep(Inst *in, int o, const CarryDef *by, float now) {
-    float gap;
+    float gap, rest;
+    int i;
     if (!ground_from(in, o, by, now)) {
         memcpy(in->oground[o], in->oplace[o], sizeof(in->oground[o]));
         in->oground_ok[o] = 1;
         in->oground_by[o] = by;
         in->oground_t[o] = now;
+        repair_lay(in, o);
     }
     gap = v3_dist(in->oplace[o] + 12, in->oground[o] + 12);
     memcpy(in->oplace[o], in->oground[o], sizeof(in->oground[o]));
+    rest = 1.0f - smooth01((now - in->oground_t[o]) / BLEND_MAX);
+    for (i = 0; i < 3; i++) in->oplace[o][12 + i] -= in->oslide[o][i] * rest;
     return gap;
 }
 
@@ -1087,7 +1229,9 @@ static int wheel_spans(const Inst *in, int o, Seg segs[][SEGS], const int *nseg,
         int works = 0;
         if (!in->man[r].on) continue;
         if (!changed && !old) {
-            /* a new wheel not put on: by its Unused spans, only if its man works on another wheel of his */
+            /* a new wheel not put on: by its Unused spans, only if its man works on another wheel of his, or goes out
+               all the same (his steps made at the call, the tyres taken off the pit menu after it: he carries his
+               wheels out with him, puts them down and takes them back) */
             int q, ww;
             for (q = 0; q < 2; q++) {
                 ww = q ? ro->wheel2 : ro->wheel;
@@ -1095,6 +1239,8 @@ static int wheel_spans(const Inst *in, int o, Seg segs[][SEGS], const int *nseg,
                 ww = in->mirror ? (ww ^ 1) : ww;
                 if (v->started ? in->down[ww] > in->up[ww] : (v->plan_ok ? (v->plan_mask >> ww) & 1 : 1)) works = 1;
             }
+            for (q = 0; q < nseg[r] && !works; q++)
+                if (segs[r][q].step == S_OUT && segs[r][q].a >= 0) works = 1;
         }
         for (k = 0; k < ro->ncarry && nh < 8; k++) {
             const CarryDef *d = &ro->carry[k];
@@ -1166,13 +1312,13 @@ static void old_wheel_frame(Inst *in, int o, const Hold *h, int nh, Seg segs[][S
                 memcpy(T, (const float[16]){1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1}, sizeof(T));
                 base = in->oground[o];
             }
-            man_world_still(in, e->r, e->a, segs[e->r], nseg[e->r], hub, e->d->ca, e->d->ta, PA, 0);
+            man_world_still(in, e->r, w, e->a, segs[e->r], nseg[e->r], hub, e->d->ca, e->d->ta, PA, 0);
             m_inv(I, PA);
             if (now <= e->b && e->own_rate > 0)
-                wh = man_world(in, e->r, now, segs[e->r], nseg[e->r], hub, e->d->ca,
+                wh = man_world(in, e->r, w, now, segs[e->r], nseg[e->r], hub, e->d->ca,
                                e->d->ta + (now - e->a) * e->own_rate, P, Nd);
-            else if (now <= e->b) wh = man_world(in, e->r, now, segs[e->r], nseg[e->r], hub, -1, 0, P, Nd);
-            else wh = man_world_still(in, e->r, e->b, segs[e->r], nseg[e->r], hub, e->d->cb, e->d->tb, P, Nd);
+            else if (now <= e->b) wh = man_world(in, e->r, w, now, segs[e->r], nseg[e->r], hub, -1, 0, P, Nd);
+            else wh = man_world_still(in, e->r, w, e->b, segs[e->r], nseg[e->r], hub, e->d->cb, e->d->tb, P, Nd);
             m_mul(X, P, I);
             m_mul(T, X, T);
             if (now <= e->b) {
@@ -1211,14 +1357,14 @@ static void new_wheel_frame(Inst *in, int o, const Hold *h, int nh, Seg segs[][S
         float P[16], PW[16], Nd[16], wh;
         cw->state = 1;
         if (now <= e->b) {
-            wh = man_world(in, e->r, now, segs[e->r], nseg[e->r], hub, -1, 0, P, Nd);
+            wh = man_world(in, e->r, w, now, segs[e->r], nseg[e->r], hub, -1, 0, P, Nd);
             cw->hold = e->r;
             cw->lift = clip_lift(Nd);
             cw->gw = (1.0f - wh) * near_w(cw->lift, 0.02f, 0.30f);
             if (g_snap) {
                 /* (how far it has moved in his hands since the span took it) */
                 float PA[16];
-                man_world_still(in, e->r, e->a, segs[e->r], nseg[e->r], hub, e->d->ca, e->d->ta, PA, 0);
+                man_world_still(in, e->r, w, e->a, segs[e->r], nseg[e->r], hub, e->d->ca, e->d->ta, PA, 0);
                 in->omove[o] = v3_dist(P + 12, PA + 12);
             }
             wheel_frame(in, w, P, PW);
@@ -1226,7 +1372,7 @@ static void new_wheel_frame(Inst *in, int o, const Hold *h, int nh, Seg segs[][S
                 /* taken from the ground: from where it lies to his hands over BLEND (the car may have come down
                    off its jack meanwhile), his node's motion from the span's start carrying it */
                 float PA[16], I[16], X[16], R[16];
-                man_world_still(in, e->r, e->a, segs[e->r], nseg[e->r], hub, e->d->ca, e->d->ta, PA, 0);
+                man_world_still(in, e->r, w, e->a, segs[e->r], nseg[e->r], hub, e->d->ca, e->d->ta, PA, 0);
                 m_inv(I, PA);
                 m_mul(X, P, I);
                 m_mul(R, X, in->oground[o]);
@@ -1236,14 +1382,14 @@ static void new_wheel_frame(Inst *in, int o, const Hold *h, int nh, Seg segs[][S
                 /* the mount: from the node to the car's wheel on its hub (its frame: hubw, the node's motion to
                    the span's end taken off), so that it lands there exactly */
                 float PB[16], I[16], X[16], R[16], s = (now - e->a) / maxf(e->b - e->a, 1e-3f);
-                man_world(in, e->r, e->b, segs[e->r], nseg[e->r], hub, e->d->cb, e->d->tb, PB, 0);
+                man_world(in, e->r, w, e->b, segs[e->r], nseg[e->r], hub, e->d->cb, e->d->tb, PB, 0);
                 m_inv(I, PB);
                 m_mul(X, P, I);
                 m_mul(R, X, v->hubw[aw]);
                 m_blend(PW, PW, R, smooth01(s));
             }
         } else {
-            man_world_still(in, e->r, e->b, segs[e->r], nseg[e->r], hub, e->d->cb, e->d->tb, P, 0);
+            man_world_still(in, e->r, w, e->b, segs[e->r], nseg[e->r], hub, e->d->cb, e->d->tb, P, 0);
             wheel_frame(in, w, P, PW);
             cw->left = e->d;
         }
@@ -1304,8 +1450,8 @@ static void wheel_journal(Inst *in, int slot, int o, const CrewWheel *cw) {
      left it (its end evaluated on its own clip), the last span's end (the mount's event) on its hub; through that last
      span it is blended from the node to the hub's frame of the car's wheel (it lands on the hub exactly). A span whose end
      the man has not reached yet (a step not timed yet, before the service) holds on. A tyre not changed: its new wheel is
-     shown by its Unused spans (put away, carried back) when its man works on another wheel, else not at all (the clips
-     have no other way for it).
+     shown by its Unused spans (put away, carried back) when its man works on another wheel or goes out all the same (a
+     tyre taken off the pit menu after the call), else not at all (the clips have no other way for it).
    Spans are only those the man plays in this stop (his steps timed, clip_abs). */
 void objects_frame(Inst *in, int slot, Seg segs[][SEGS], const int *nseg, const float hub[4][3]) {
     const CrewView *v = &in->v;

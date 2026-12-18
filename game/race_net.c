@@ -121,6 +121,14 @@ void race_seating(int *count, int *own, int *role) {
 
 /* ---------- The multiplayer's session (net.c; spec_multijoueur 8, 12) ---------- */
 
+void race_net_ai_set(int on) {
+    g_net_ai = on != 0;
+}
+
+int race_net_ai(void) {
+    return g_net_ai;
+}
+
 void race_net_mode(int mode) {
     g_net_mode = mode == 1 || mode == 2 ? mode : 0;
     if (g_net_mode != 2) g_nc_on = 0;
@@ -840,9 +848,9 @@ int race_goto_session(int kind) {
     return 1;
 }
 
-/* The multiplayer's administrator (spec_multijoueur 4.3): /throwyellow, with Flag Rules 2 in a race under way, the
-   full-course caution pending (its laps the number given when over 1); /clearyellow (laps -1) the caution's laps back
-   to 2. 1 done. */
+/* The multiplayer's administrator (spec_multijoueur 4.3): /throwyellow, with Flag Rules 2 and a safety car
+   (cautions_on) in a race under way, the full-course caution pending (its laps the number given when over 1);
+   /clearyellow (laps -1) the caution's laps back to 2. 1 done. */
 int race_net_throw_yellow(int laps) {
     if (!g_active || !race_session_is_race()) return 0;
     if (laps < 0) {
@@ -850,7 +858,7 @@ int race_net_throw_yellow(int laps) {
         else if (g_yel != YEL_NONE) g_yel_n = 2;
         return 1;
     }
-    if (flag_rules() != 2 || !g_green || g_yel != YEL_NONE || g_checkered || ai_checkered()) return 0;
+    if (flag_rules() != 2 || !cautions_on() || !g_green || g_yel != YEL_NONE || g_checkered || ai_checkered()) return 0;
     caution_start();
     g_yel_thrown = laps > 1 ? laps : 0;
     return 1;

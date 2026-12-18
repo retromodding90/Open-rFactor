@@ -17,17 +17,22 @@ import importlib
 import mocap_walk
 import prop_meshes as pm
 from anatomy import Anatomy
-from body import BodySolver
+from body import GRIP_ALONG, GRIP_PALM, PALM_CENTRE, BodySolver
 from car import GT, JACK_LIFT
 from contact import Hands, fingers_out
+from holds import Arms, hold_frames, hold_lines, keep_in_hands, on_way, steady_frames, step_to
 from export import Model, channels_of, frame_times
+from gt_body import DENTS_TAIL
+from gt_drill import belt_again
+from hands import HandShape, hold_measures, report as hands_report, wrap_fingers
 from limits import Guard, best_clavicles, best_swings
 from mathx import axis_angle, ease, slerp
 from mechanic import read_parts
 from motion import EASE_PEAK, FPS
-from props import fixed_nodes, free_nodes
-from ranges import Ranges, within_ranges, wrong_frames
+from props import CONTACTS, TRIGGERS, contact, fixed_nodes, free_nodes
+from ranges import Ranges, hand_depths, subtree, within_ranges, wrong_frames
 from rig import Pose, Rig
+from smooth_steps import Steps, ease_steps
 from style import Style
 
 # the roles in the order the port staggers them out of the garage (crew.c STAGGER apart), each its module
@@ -59,6 +64,11 @@ POP_PASSES = 3   # the pass again (an eased run can leave its edges off the new 
 # frames apart: wider than the median sees; a man's hips never rise or drop that fast)
 POP_JUMP_M = 0.04
 POP_RUN = 6
+# and a few frames the hips, still, hop aside into and back out of, still again (POP_HOP_M or more in a frame each way,
+# at most POP_RUN frames apart, STILL_HOP_M at most in the frames on either side: a man at his work never moves his
+# hips 2 cm in a 30th of a second and back; before 14 December 2026 the solver did, in the kneeling men's presses)
+POP_HOP_M = 0.015
+STILL_HOP_M = 0.005
 
 
 def make_rig(inputs):
@@ -66,13 +76,15 @@ def make_rig(inputs):
     solver = BodySolver(rig)
     # the man stood on his shoes' soles (their mesh reaches a little below the skeleton's ground at rest): his ankles
     # and his hips that much higher
-    sole = min(float(np.min(p.pos[:, 1])) for p in read_parts(os.path.join(inputs, 'mech_pc.glb'), rig, inputs)
-               if p.name == 'shoes')
+    parts = read_parts(os.path.join(inputs, 'mech_pc.glb'), rig, inputs)
+    sole = min(float(np.min(p.pos[:, 1])) for p in parts if p.name == 'shoes')
     solver.foot_drop -= sole
     solver.ball_drop -= sole
     solver.rest_pelvis = solver.rest_pelvis - np.array([0.0, sole, 0.0])
     for name, parent, t, r, free in fixed_nodes(solver):
         rig.add_node(name, parent, t, r, free)
+    # the glove's shape: each finger stops where it touches what its hand holds
+    solver.hands = HandShape(rig, solver.hand_rest, next(p for p in parts if p.name == 'gloves'), PALM_CENTRE)
     # (the car on its wheels or up on its jacks: kept out of both)
     solver.keep_out = lambda pts: np.minimum(GT.body_depth(pts), GT.body_depth(pts, JACK_LIFT))
     # every joint within the human ranges and the limbs clear of one another (limits.py)
@@ -197,7 +209,9 @@ def _solve_start(inputs, only, mocap):
     mocap_walk.use(mocap)
     rig, solver = make_rig(inputs)
     _WORKER['rig'], _WORKER['solver'] = rig, solver
-    _WORKER['clips'] = [clip for st in stories(solver, only) for clip in st.order]
+    sts = stories(solver, only)
+    _WORKER['clips'] = [clip for st in sts for clip in st.order]
+    _WORKER['story'] = {clip.name: st for st in sts for clip in st.order}
 
 
 def _solve_one(k):
@@ -210,9 +224,33 @@ def _solve_one(k):
     # (an elbow or a knee that this pass or the solver turned round its limb's line in a frame: eased over a few, never
     # into the body or out of a joint's range)
     R, P = swing_despike(rig, R, P, solver.guard.an)
+    # (the old piece's man's drill back in its holster from his hips as these passes left them: gt_drill.py)
+    R, P = belt_again(rig, clip, R, P)
+    # (every hand back on what it holds: holds.py)
+    st = _WORKER['story'][clip.name]
+    R, P = keep_in_hands(_WORKER.setdefault('arms', Arms(rig, solver)), st, clip, R, P)
+    # (each hand's fingers closed on what it holds, never through it: hands.py)
+    holds = hold_frames(st, clip)
+
+    def shape_of(thing, s):
+        return contact(thing, s, st.piece_half)
+    R, P = wrap_fingers(solver.hands, rig, R, P, clip.frames, holds, shape_of)
     # (and a hand's fingers on the wheel it holds or touches, never into it)
     R, P = fingers_out(rig, R, P, [b.props.get('wheel') for b in clip.frames], _WORKER.setdefault('hands', Hands(rig)))
-    return clip.name, R, P
+    # (a jerk these passes left, an arm swung onto what it holds where its hold starts and stopped dead there: the
+    # turns of its chain smoothed round it, never a joint out of its range or a limb into the body: smooth_steps.py)
+    R, P, jerks, left = ease_steps(_WORKER.setdefault('steps', Steps(rig.parent, rig.names)), R, P,
+                                   lambda Rw, Pw: wrong_frames(solver.guard.an, Rw, Pw),
+                                   lambda Rw, Pw: hand_depths(solver.guard.an, Rw, Pw),
+                                   [{s for s, _g in b.held.values()} | set(sf) for b, sf in
+                                    zip(clip.frames, steady_frames(clip))])
+    # (a hand still on its way onto what it holds, or away from it, at a hold's ends: not holding it there; the hands'
+    # report of the rest)
+    way = on_way(_WORKER['arms'], st, clip, R, P)
+    held = [{s: v for s, v in h.items() if (f, s) not in way} for f, h in enumerate(holds)]
+    # (the tools': a piece's and a wheel's hands lie on surfaces those shapes do not follow)
+    return clip.name, R, P, way, [(st.role,) + m for m in hold_measures(
+        solver.hands, rig, R, P, held, lambda thing, s: CONTACTS.get((thing, s)), TRIGGERS)], (jerks, left)
 
 
 def _turn_deg(a, b):
@@ -250,8 +288,11 @@ def _ease_pops(rig, R, P):
                 and abs(dy[g]) > POP_JUMP_M * 0.5]
         if back:
             bad[f + 1:back[0] + 1] = True
+    for f, g in _hops(hips):
+        bad[f + 1:g + 1] = True
     bad[0] = bad[-1] = False
     body = [j for j in range(R.shape[1]) if j < rig.bones or rig.names[j] not in rig.free]
+    legs = [[(rig.index[b + s], subtree(rig, rig.index[b + s])) for b in ('thigh_', 'calf_', 'foot_')] for s in 'lr']
     R, P = R.copy(), P.copy()
     f = 1
     while f < n - 1:
@@ -261,13 +302,49 @@ def _ease_pops(rig, R, P):
         a, b = f - 1, f
         while bad[b]:
             b += 1
-        for m in range(a + 1, b):
-            u = (m - a) / (b - a)
-            for j in body:
-                R[m, j] = slerp(R[a, j], R[b, j], u)
-            P[m, body] = P[a, body] + (P[b, body] - P[a, body]) * u
+        _ease_between(rig, R, P, a, b, body, legs)
         f = b
     return R, P, bool(bad.any())
+
+
+def _hops(hips):
+    """The hips' hops aside and back (POP_HOP_M), from still to still: (f, g) each, the hop between frames f and
+    f + 1, its way back between frames g and g + 1."""
+    d = np.diff(hips[:, [0, 2]], axis=0)
+    step = np.linalg.norm(d, axis=1)
+    out = []
+    for f in np.nonzero(step > POP_HOP_M)[0]:
+        if f > 0 and step[f - 1] > STILL_HOP_M:
+            continue
+        back = [g for g in range(f + 1, min(f + 1 + POP_RUN, len(d))) if float(np.dot(d[g], d[f])) < 0.0
+                and step[g] > POP_HOP_M * 0.5 and (g + 1 >= len(d) or step[g + 1] <= STILL_HOP_M)]
+        if back:
+            out.append((f, back[0]))
+    return out
+
+
+def _ease_between(rig, R, P, a, b, body, legs):
+    """Frames a + 1 to b - 1 of R, P (changed in place) eased from frame a to frame b: each body node's turn on its
+    parent eased, the free bones (Root, the hips) in a line, every other node where its parent's turn puts it; then each
+    leg's ankle (legs: holds.step_to's) brought onto the line from its place at a to its place at b, its foot's world
+    turn eased. (Before 14 December 2026 each node's world turn and place were eased apart: the rotations, all the port
+    plays below the hips, put a nose man's stepping foot 12 cm lower than his place said, into the ground, dragged along
+    it; eased on their parents alone, his toes still scraped the ground and a planted foot would slide.)"""
+    for m in range(a + 1, b):
+        u = (m - a) / (b - a)
+        for j in body:
+            p = rig.parent[j]
+            if p < 0:
+                R[m, j] = slerp(R[a, j], R[b, j], u)
+            else:
+                R[m, j] = R[m, p] @ slerp(R[a, p].T @ R[a, j], R[b, p].T @ R[b, j], u)
+            if p < 0 or rig.names[j] in rig.free:
+                P[m, j] = P[a, j] + (P[b, j] - P[a, j]) * u
+            else:
+                P[m, j] = P[m, p] + R[m, p] @ rig.rest_t[j]
+        for leg in legs:
+            fo = leg[2][0]
+            step_to(R[m], P[m], leg, P[a, fo] + (P[b, fo] - P[a, fo]) * u, slerp(R[a, fo], R[b, fo], u))
 
 
 def despike(rig, R, P):
@@ -396,7 +473,8 @@ def solve_all(inputs, sts, only=None):
     """Every clip of the stories solved on the processor's cores (each process making the same stories, from the
     same motion capture: mocap_walk.used; a clip's solution its own alone): {clip name: (R, P)}, each frame's nodes'
     world rotations and places (rig.solve). A clip solved with other frames than sts's stops it (the stories differ
-    from one process to another)."""
+    from one process to another). Each clip's Clip.on_way set (holds.on_way). The hands' report printed (hands.py).
+    """
     clips = [clip for st in sts for clip in st.order]
     # (the longest first: every core busy to the end)
     order = sorted(range(len(clips)), key=lambda k: -len(clips[k].frames))
@@ -404,9 +482,20 @@ def solve_all(inputs, sts, only=None):
     # (one thread of the linear algebra's library a process: its own threads would fight the processes for the cores)
     for name in ('OPENBLAS_NUM_THREADS', 'OMP_NUM_THREADS', 'MKL_NUM_THREADS'):
         os.environ[name] = '1'
+    solved, ways, hands, jerks = {}, {}, [], np.zeros(2, dtype=int)
     with multiprocessing.Pool(workers, _solve_start, (inputs, only, mocap_walk.used())) as pool:
-        solved = {name: (R, P) for name, R, P in pool.imap_unordered(_solve_one, order)}
+        for name, R, P, way, measures, both in pool.imap_unordered(_solve_one, order):
+            solved[name], ways[name] = (R, P), way
+            hands += measures
+            jerks += both
+    print('the clips\' frames with a jerk (smooth_steps.py): %d before smoothing, %d after' % tuple(jerks))
+    # (each hand on what it holds: its palm's middle where it holds it, a handle across the palm, the glove out of it,
+    # the fingers closed on a handle: hands.py)
+    print('the hands on what they hold:')
+    for line in hands_report(hands):
+        print('  ' + line)
     for clip in clips:
+        clip.on_way = ways[clip.name]
         if len(solved[clip.name][0]) != len(clip.frames):
             raise RuntimeError('%s: %d frames solved, the story has %d (the processes\' stories differ)'
                                % (clip.name, len(solved[clip.name][0]), len(clip.frames)))
@@ -533,6 +622,10 @@ AHEAD_X = 1.60
 AHEAD_FAR_Z = 0.80
 BODY_M = 0.30
 AHEAD_END_LEAD = 0.5
+# (a wheel man's walks of a long repair only, crew_steps.c wheel_home: out of the room, a short box's board man stands
+# no farther back for them; before (12 December 2026) the far men's way home round the nose put him 0.75 m back at
+# Brianza_JR, into the near gun man's way out)
+LONG_REPAIR_STEPS = ('Home', 'Rest', 'Fetch')
 
 
 def _ahead(body):
@@ -542,7 +635,7 @@ def _ahead(body):
 
 def ahead_spans(st):
     """His steps' spans ahead of the clips' car (Ahead=Step:from:to in the step's own seconds, to -1: to its end) and
-    the farthest his feet go past its front in front of it (0: never there)."""
+    the farthest his feet go past its front in front of it (0: never there; a long repair's walks left out)."""
     spans, room = [], 0.0
     for step in STEP_ORDER:
         if step not in st.steps:
@@ -553,12 +646,25 @@ def ahead_spans(st):
             continue
         a, b = on[0] / FPS, (max(on[0] / FPS, on[-1] / FPS - AHEAD_END_LEAD) if on[-1] < len(frames) - 1 else -1.0)
         spans.append('%s:%.3f:%.3f' % (step, a, b))
-        room = max([room] + [float(frames[k].ground[2]) + BODY_M for k in on
-                             if abs(float(frames[k].ground[0])) <= AHEAD_X])
+        if step not in LONG_REPAIR_STEPS:
+            room = max([room] + [float(frames[k].ground[2]) + BODY_M for k in on
+                                 if abs(float(frames[k].ground[0])) <= AHEAD_X])
     return spans, room
 
 
-def ini_text(sts, trolley=True):
+def fist_lines(rig, solver):
+    """[Set] FistL=, FistR=: each hand's fist's middle in its bone's frame (where it holds what it holds: the port's
+    hands-on-things check, crew_hold.c)."""
+    out = []
+    for s in 'lr':
+        i = rig.index['hand_' + s]
+        f0, n0, _ = solver.hand_rest[s]
+        p = rig.rest_rot[i].T @ (f0 * GRIP_ALONG + n0 * GRIP_PALM)
+        out.append('Fist%s=%.4f,%.4f,%.4f' % (s.upper(), p[0], p[1], p[2]))
+    return out
+
+
+def ini_text(sts, solver, trolley=True):
     ahead, front_room = {}, 0.0
     for st in sts:
         if any(k in ('Kind=Lollipop', 'Kind=Body') for k in st.keys):
@@ -602,6 +708,9 @@ def ini_text(sts, trolley=True):
             '; rear wing); the port moves those men by the real car\'s own pieces\' middle',
             'PieceFront=%.3f,%.3f,%.3f' % tuple(0.5 * (GT.front_piece[0] + GT.front_piece[1])),
             'PieceRear=%.3f,%.3f,%.3f' % tuple(0.5 * (GT.rear_wing[0] + GT.rear_wing[1])),
+            '; where the rear\'s old piece\'s man mends its dents with no piece to replace: the middle of the car\'s',
+            '; tail under the wing (the port moves him to the real car\'s dents there)',
+            'DentsRear=%.3f,%.3f,%.3f' % tuple(0.5 * (np.array(DENTS_TAIL[0]) + np.array(DENTS_TAIL[1]))),
             '; the clips\' wheel (its node at its centre, its axle the node\'s x): radius, half width',
             'Tyre=%.3f,%.3f' % (GT.tyre_r, GT.tyre_hw),
             '; the skeleton (arms: upper arm, forearm, hand; legs: thigh, shin, foot, the fuel man lowered to a',
@@ -611,7 +720,10 @@ def ini_text(sts, trolley=True):
             "; the joints the port's life turns over the clips (crew_life.c): the sway, the chest, the shoulders, the",
             '; neck, the head', 'Life=spine_01,spine_03,clavicle_l,clavicle_r,neck_01,head',
             '; the meshes the port dresses in each car\'s colours (~Pit Crew Team Colours)', 'TeamSuit=suit',
-            'TeamHelmet=helmet', 'TeamTool=prop_gun']
+            'TeamHelmet=helmet', 'TeamTool=prop_gun',
+            '; each hand\'s fist (its middle in the hand\'s frame): where a hand holds what a role\'s HoldL= and',
+            '; HoldR= name (each a node, then its clips\' spans clip@from-to: crew_hold.c keeps it in that hand)']
+    out += fist_lines(solver.rig, solver)
     for st in sts:
         out += ['', '[Role]', 'Name=%s' % st.role]
         for line in st.keys:
@@ -620,6 +732,7 @@ def ini_text(sts, trolley=True):
             out.append(line)
         if st.role in ahead:
             out.append(ahead[st.role])
+        out += hold_lines(st)
         out.append('Meshes=' + ','.join(list(BODY_MESHES) + st.meshes))
         for step in STEP_ORDER:
             if step in st.steps:
@@ -629,5 +742,6 @@ def ini_text(sts, trolley=True):
 
 STEP_ORDER = ('Garage', 'Out', 'Ready', 'Close', 'Guide', 'Steady', 'Work', 'Hold', 'Screw', 'Signal', 'Move',
               'Work2', 'Hold2', 'Screw2', 'Signal2', 'Mount', 'After', 'Pickup', 'Putaway', 'Steady2', 'Mount2',
-              'Go', 'Plug', 'Fill', 'Unplug', 'Mend', 'Home', 'Match', 'Done', 'Release', 'Await', 'Departed', 'Back',
-              'End', 'Cancel')
+              'Go', 'DentsGo', 'Plug', 'Fill', 'Unplug', 'MendIn', 'Mend', 'MendUp', 'Home', 'Rest', 'Fetch',
+              'Match', 'Done', 'Release',
+              'Await', 'Departed', 'Back', 'End', 'Cancel')

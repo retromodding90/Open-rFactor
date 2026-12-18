@@ -566,6 +566,7 @@ void ffbm_rf_telemetry(FfbRf *rf, const FfbRfSet *s, float rack, float steer, fl
         for (i = 9; i > 0; i--) rf->rack[i] = rf->rack[i - 1];
     rf->rack[0] = rack;
     rf->have = 1;
+    rf->kmh = speed * 3.6f;
     if (grip) rf->grip[0] = grip[0], rf->grip[1] = grip[1];
     /* the standstill model: the rubber the rolling takes away, Kr x the distance rolled in this telemetry */
     roll = (double)speed * s->kr * dt;
@@ -661,10 +662,23 @@ float ffbm_rf_force(FfbRf *rf, const FfbRfSet *s, float game) {
     /* mixed with the game's value; the standstill model's force added after */
     out = (100.0f - s->mix) * game / 100.0f + s->mix * v / 100.0f;
     rf->last = out;
+    if (s->fade && rf->kmh < s->min_speed) {
+        /* ~Real Feel Min Speed: under MinSpeed a part of Real Feel's share, the game's value the rest (the plugin's
+           state above keeps its own mix, so that from MinSpeed on every call is the plugin's again) */
+        float mix = s->mix * ffbm_rf_fade(rf->kmh, s->min_speed);
+        out = (100.0f - mix) * game / 100.0f + mix * v / 100.0f;
+    }
     rf->f_rack = f, rf->f_rf = v, rf->f_still = (float)rf->force;
     out += s->kf * (float)rf->force;
     rf->f_out = out;
     return out;
+}
+
+float ffbm_rf_fade(float kmh, float min_speed) {
+    float x;
+    if (!(min_speed > 0.0f) || kmh >= min_speed) return 1.0f;
+    x = kmh > 0.0f ? kmh / min_speed : 0.0f;
+    return x * x * (3.0f - 2.0f * x);
 }
 
 int ffbm_rf_key(FfbRfSet *s, int key, char *msg, size_t cap) {

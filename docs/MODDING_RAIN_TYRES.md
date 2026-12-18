@@ -40,9 +40,20 @@ every compound of an AI car as it reads it in its `ai vehicle` lines: `(slick)`,
 
 What a slick keeps in the wet: of its dry grip, the share a smooth tyre keeps of a treaded one's on wet asphalt at its
 speed (0.81 at 32 km/h, 0.57 at 64 km/h, 0.50 at 97 km/h and above; Gallaway, Rose, Scott and Schiller 1974, Texas
-Transportation Institute report 138-6), and never more than its own `WetLatLong`. A treaded tyre keeps its
-`WetLatLong` as in the game. The track's `Wet` grip (the TDF) applies to every tyre, as in the game. With the port's
-standing water (`~Aquaplaning`), every tyre that is not a slick also has a tread against hydroplaning.
+Transportation Institute report 138-6), and never more than its own `WetLatLong`. The loss follows the water on the
+road: none on a dry road, a part of it while the water fills only a part of the road's texture (a light rain, a drying
+track), all of it once the texture is full (in the port, from a rain of about 3.7 mm/h on: the game's Raining and every
+heavier rain). A treaded tyre keeps its `WetLatLong` as in the game. The track's `Wet` grip (the TDF) applies to every
+tyre, as in the game. With the port's standing water (`~Aquaplaning`), every tyre that is not a slick also has a tread
+against hydroplaning.
+
+The same reading decides a second port choice, `~Cold Slick Grip` (on by default on the PC and the Vita): a slick
+under the optimum temperature of its own TBC (`Temperatures` or `OptimumTemp`: your window is kept) loses 0.19 % of its
+grip a degree, as published race slick curves do, carried on down to the cold tyre (13 % at 20 °C under an optimum of
+90 °C); the game's own loss (`GripTempPress`'s first value) is kept where it is the larger. A treaded tyre keeps the
+game's rule. So a road tyre named without one of the words above (a brand and a model, `Toyo Proxes R1R`) is taken for
+a slick and loses that grip when cold: put `Street`, `Sport`, `Road` or `Semi` in its name. The manual's section "Cold
+slicks (port choice)" (`docs/PORTING.md`) gives the rule and its sources.
 
 ## What to write
 
@@ -101,7 +112,7 @@ the rain tyre 0.843 of the slick's.
 ISI's stock cars have no rain compound in their files (the port's installer adds one to the stock cars in the copy it
 makes, never to a mod). The rTrainer's `Slicks` compound (`Trainer_Tires_lvl2.tbc`) has `DryLatLong=(1.450, 1.450)` and
 `WetLatLong=(1.450, 1.450)`: in the game it grips in the rain exactly as on a dry track, so no rain tyre could ever be
-quicker. With the port's rule, a wet track (wetness 0.4, Raining) leaves it 0.80 of its dry grip at speed. The rain
+quicker. With the port's rule, a wet track in the rain (Raining) leaves it 0.50 of its dry grip at speed. The rain
 compound made for it by the rules above:
 
 - `Name="Wet Compound"`, `WetWeather=1`;

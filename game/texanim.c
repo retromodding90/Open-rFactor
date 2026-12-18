@@ -9,6 +9,7 @@
 #include <strings.h>
 
 #include "common.h"
+#include "port.h"
 
 typedef struct Clock {
     char name[64];
@@ -20,6 +21,8 @@ typedef struct Clock {
 static Clock *g_clock;
 static int g_clock_n, g_clock_cap, g_due_n;
 static unsigned g_steps;
+/* The game time every frame added (texanim_tick), the one clock of the timed kind (~Timed Texture Animations). */
+static double g_time;
 
 int texanim_clock(const char *material, float rate) {
     int i;
@@ -41,20 +44,22 @@ int texanim_clock(const char *material, float rate) {
     return g_clock_n++;
 }
 
-void texanim_init(TexAnim *a, int clock, int type, const uint8_t *seq, int n) {
+void texanim_init(TexAnim *a, int clock, int type, const uint16_t *seq, int n) {
     memset(a, 0, sizeof(*a));
     a->clock = -1;
     if (clock < 0 || n < 1 || !seq) return;
-    if (n > (int)sizeof(a->seq)) n = (int)sizeof(a->seq);
+    /* The counter is 16 bits: an order is shorter (GMT_ANIM_GUARD). */
+    if (n > INT16_MAX) n = INT16_MAX;
     a->clock = (int16_t)clock;
     a->type = (uint16_t)type;
-    a->n = (uint8_t)n;
-    memcpy(a->seq, seq, (size_t)n);
+    a->n = (uint16_t)n;
+    a->seq = seq;
 }
 
 void texanim_tick(float dt) {
     int i;
     if (!(dt >= 0.0f)) dt = 0.0f;
+    g_time += dt;
     g_due_n = 0;
     for (i = 0; i < g_clock_n; i++) {
         Clock *c = &g_clock[i];
@@ -71,14 +76,33 @@ void texanim_tick(float dt) {
     }
 }
 
+/* The timed kind's port choice (~Timed Texture Animations): its stage plays by the time alone. */
+static int timed(int type) {
+    return (type & 0xF) == TEXANIM_TIMED && port_on(PORT_TIMED_TEXTURE_ANIMATIONS);
+}
+
 int texanim_moves(int type) {
     int mode = type & 0xF;
-    return mode >= 1 && mode <= 4;
+    return (mode >= 1 && mode <= 4) || timed(type);
+}
+
+/* The timed kind: the entry the time is at, floor(t / period) mod n, whether the mesh was drawn before or not. */
+static int timed_drawn(TexAnim *a) {
+    double k = floor(g_time / (double)g_clock[a->clock].period);
+    int c, before = texanim_file(a);
+    if (!(k >= 0.0 && k < 1e15)) return 0;
+    c = (int)fmod(k, (double)a->n);
+    if (c == a->counter) return 0;
+    a->counter = (int16_t)c;
+    g_steps++;
+    return texanim_file(a) != before;
 }
 
 int texanim_drawn(TexAnim *a) {
     int c, n, before;
-    if (a->clock < 0 || a->clock >= g_clock_n || a->stop || a->hold || !g_clock[a->clock].due) return 0;
+    if (a->clock < 0 || a->clock >= g_clock_n || a->stop || a->hold) return 0;
+    if (timed(a->type)) return timed_drawn(a);
+    if (!g_clock[a->clock].due) return 0;
     n = a->n;
     c = a->counter;
     if (c >= n) return 0;

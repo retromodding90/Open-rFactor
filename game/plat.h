@@ -84,6 +84,15 @@ const char *plat_weather_dir(void);
    MenuTheme, which the launcher writes. */
 const char *plat_themes_dir(void);
 const char *plat_menu_theme(void);
+/* The folder of the HUD widgets the program carries apart from the game's Mods/Widgets (hudwidgets.h; port choice ~HUD
+   Widgets: the example widgets; never the game's files), "" none. PC: none: Open-rFactor's installer puts the widgets
+   it ships into the copy's Mods\Widgets, beside the player's (docs/MODDING_WIDGETS.md, "A widget's folder"). Vita:
+   ux0:data/rfvita/widgets when it is there, else the VPK's app0:widgets (no installer writes the console's Mods). */
+const char *plat_widgets_dir(void);
+/* The folder of the port's own fonts (the HUD widgets' panel's, hudwidgets_panel.c: IBM Plex Sans Medium and its
+   licence; never the game's files). PC: fonts beside rfpc.exe (copied there by the build). Vita: the VPK's
+   app0:fonts. */
+const char *plat_fonts_dir(void);
 /* The folder of the player's steering files, one per car (steerfile.h; the launcher's "Steering per car" writes them):
    PC: Steering beside rfpc.exe (in a copy, <copy>\rfpc\Steering, the copy's port folder). Vita: ux0:data/rfvita/
    Steering. Never under the game's files. */
@@ -129,6 +138,10 @@ int plat_read(int fd, void *buf, size_t size);
 int plat_pread(int fd, void *buf, size_t size, uint64_t offset);
 int64_t plat_seek(int fd, int64_t offset, int whence);
 int plat_close(int fd);
+/* A port's own file (never a member of an archive) opened for reading and held, plat_sys_open_held: nothing else may
+   write, rename or delete it while the handle is open (the scene cache, track_cache.c, read back after the graphics
+   device is lost). Read with plat_pread, let go of with plat_close; negative when it cannot be opened. */
+int plat_open_held(const char *path);
 /* 0 when the file or folder is there (*out filled), negative otherwise. */
 int plat_stat(const char *path, PlatStat *out);
 /* A folder's listing: plat_dir_read gives the next entry (> 0), 0 at the end. */
@@ -138,6 +151,10 @@ int plat_dir_close(int dir);
 /* The same on the machine's own files and folders only (each platform's): what modfs.c reads the game's folder and the
    archives with. */
 int plat_sys_open(const char *path, int flags);
+/* A file opened for reading and held: while the handle is open nothing else may write, rename or delete it. PC: shared
+   for reading only; Vita: plat_sys_open for reading (its file system has no sharing modes, and its graphics are never
+   lost). Negative when it cannot be opened. */
+int plat_sys_open_held(const char *path);
 int plat_sys_read(int fd, void *buf, size_t size);
 int plat_sys_pread(int fd, void *buf, size_t size, uint64_t offset);
 int64_t plat_sys_seek(int fd, int64_t offset, int whence);
@@ -162,6 +179,19 @@ const char *plat_mods_disabled(void);
 const char *plat_showroom(void);
 /* Free and total bytes of the device that holds path; 0 when the system does not tell, 1 otherwise. */
 int plat_space(const char *path, uint64_t *free_bytes, uint64_t *total_bytes);
+
+/* ---- libraries ----
+   A library the program opens while it runs: the AI's plugin, one the player names in his profile (ai_plugin.c,
+   docs/AI_PLUGIN.md). The game's own code links none. */
+
+/* The library at that path (as the paths above; its full path is best: what it needs is then taken from its own folder
+   and the system's). Its handle, 0 when there is none or the machine cannot open it. A machine that loads no library
+   (the Vita) gives 0 always: the game then runs as without the plugin. */
+void *plat_lib_open(const char *path);
+/* The library's function of that name, 0 when it has none. */
+void *plat_lib_symbol(void *lib, const char *name);
+/* The library is let go; the handle is not used afterwards. */
+void plat_lib_close(void *lib);
 
 /* ---- clock and dates ---- */
 
@@ -675,6 +705,14 @@ int plat_tcp_state(int h);
 int plat_tcp_send(int h, const void *data, int n);
 int plat_tcp_recv(int h, void *buf, int cap);
 void plat_tcp_close(int h);
+
+/* A small text of a site, read over HTTPS without waiting (the list servers' file: net_listfile.c), one at a time, on
+   a thread of the platform's own: 5 s at most, the certificate checked by the system, no redirection followed, nothing
+   about the player sent. plat_https_start: address ("https://..."; plain HTTP to 127.0.0.1 alone, a test run's
+   server), most bytes at most; 1 started, 0 not on this machine or one is under way. plat_https_take: 0 not over yet,
+   > 0 the bytes read into out, -1 failed (why says it). */
+int plat_https_start(const char *address, int most);
+int plat_https_take(void *out, int cap, char *why, size_t why_cap);
 
 /* ---- sound output ----
    One stereo output of 16-bit samples at `rate` Hz, by blocks of `frames` frames, at the system's full volume.

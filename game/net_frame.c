@@ -12,7 +12,7 @@
 #include "net_internal.h"
 #include "netauth.h"
 #include "netdl.h"
-#include "netfind.h"
+#include "netmet.h"
 #include "netflow.h"
 #include "netrel.h"
 #include "netreplay.h"
@@ -56,13 +56,8 @@ static double g_cut_t0;
 static void client_join_steps(double now) {
     uint8_t pl[NET_PAYLOAD];
     if (g_join_state != NET_JOIN_TRYING) return;
-    /* a join through the rendezvous: the session's way opened first (bounded, below); the same once the session's port
-       stays silent while the list's answered */
-    if (!g_cookie[0] && !g_cookie[1] && !g_cookie[2] && !g_cookie[3]) rdv_join_late(now);
-    rdv_join_steps(now);
-    /* The join page's 8 s: "Join timed out." The same server's other family first (IPv4 after IPv6: 4 s without its
-       answer). */
-    if (now - g_join_t0 > 4.0 && !g_cookie[0] && !g_cookie[1] && !g_cookie[2] && !g_cookie[3] && join_try_alt(now)) return;
+    /* the join's rendezvous and its other family (IPv4 after IPv6), within the join page's 8 s: "Join timed out." */
+    if (rdv_join_steps(now)) return;
     if (now - g_join_t0 > 8.0) {
         str_copy(g_join_why, sizeof(g_join_why), "Join timed out.");
         g_join_state = NET_JOIN_FAILED;
@@ -71,7 +66,7 @@ static void client_join_steps(double now) {
     }
     if (now - g_hello_t < 0.5) return;
     g_hello_t = now;
-    if (!g_cookie[0] && !g_cookie[1] && !g_cookie[2] && !g_cookie[3]) {
+    if (bytes_all_zero(g_cookie, sizeof(g_cookie))) {
         NetHello h;
         memset(&h, 0, sizeof(h));
         memcpy(h.identity, g_identity, 32);
@@ -108,15 +103,15 @@ static void client_join_steps(double now) {
         j.spectator = net_option("Spectator Mode", 0) > 0.5f;
         j.platform = 1;
         {
-            /* protocol 12: this player's key and its list socket as the DHT's nodes see it (the server remembers it) */
-            const uint8_t *key = netfind_player_key();
+            /* protocol 12: this player's key and its list socket as the Internet sees it (the server remembers it) */
+            const uint8_t *key = netmet_player_key();
             PlatAddr me;
             if (key) memcpy(j.key, key, 32);
-            if (netfind_public_family(0, &me) && !me.v6) {
+            if (listclient_seen(LC_QUERY, 0, &me, 1)) {
                 memcpy(j.list4, me.ip, 4);
                 j.list4[4] = (uint8_t)(me.port >> 8), j.list4[5] = (uint8_t)me.port;
             }
-            if (netfind_public_family(1, &me) && me.v6) {
+            if (listclient_seen(LC_QUERY, 1, &me, 1)) {
                 memcpy(j.list6, me.ip, 16);
                 j.list6[16] = (uint8_t)(me.port >> 8), j.list6[17] = (uint8_t)me.port;
             }
@@ -126,9 +121,11 @@ static void client_join_steps(double now) {
             if (key && g_test_retake < 0) {
                 uint8_t m[128];
                 int mn = net_join_signed(&j, 0, m);
-                if (mn) netfind_player_sign(m, (size_t)mn, j.ksig);
+                if (mn) netmet_player_sign(m, (size_t)mn, j.ksig);
             }
         }
+        /* protocol 27: this machine's crew packs' prints (the server refuses other packs) */
+        crews_join(&j);
         send_bare(g_sock, &g_srv.addr, NET_JOIN, pl, net_write_join(pl, NET_PAYLOAD, &j));
     }
 }
@@ -409,7 +406,7 @@ static void test_ends(double now) {
         if (g_quit_t0 <= 0) g_quit_t0 = now;
         if (now - g_quit_t0 > g_test_vanish) {
             net_say("net: test: mpvanish, %.0f s of session at its clock %.3f s, the machine gone without a word", now - g_quit_t0, race_clock());
-            netfind_save();
+            netmet_save();
             plat_exit();
         }
     }
@@ -441,44 +438,16 @@ static void test_ends(double now) {
     }
 }
 
-/* ~DHT At Start: the Internet list's node started in the background at the main menu (the first frames), so that its
-   table is full when the list opens; a test run only with its local DHT ("mpdhtboot="). */
-static void dht_at_start(double now) {
-    static int tried;
-    if (!tried && g_role == NET_ROLE_NONE) {
-        tried = 1;
-        if (port_on(PORT_DHT_AT_START) && port_on(PORT_INTERNET_LIST) && (!g_test_run || g_test_boot[0]) && plat_net_available() &&
-            net_option("Multiplayer Enum Type", 1) > 0.5f) {
-            g_dht_start_t = now;
-            internet_start();
-            if (netfind_running()) net_say("net: the Internet list's DHT node started in the background at the main menu (~DHT At Start)");
-        }
-    }
-}
-
-/* The Internet list: its queries in, its node (moved when its socket changed), its queue, the router's ways. */
+/* The server list and the Internet's ways, whatever the role: the list's answers in, its queries out, the list server,
+   the router, the hosting test, the introductions. */
 static void internet_list_frame(double now) {
-    /* (the DHT's datagrams are larger than the port's: 1,400 bytes read, plat.h's largest) */
     uint8_t d[1500];
     PlatAddr from;
     int n, guard;
     if (g_lsock >= 0) {
         for (guard = 0; guard < 256 && (n = net_recv(g_lsock, &from, d, sizeof(d))) > 0; guard++) query_in(g_lsock, &from, d, n);
     }
-    /* the Internet list's node and the list's queries, whatever the role; the router, the hosting test, the
-       introductions. The node's socket (a server's query socket, else the list's) changed: the nodes see it under
-       another address, its lookups begin again from there (its tokens are the old address's). */
-    {
-        static int last_sock = -1;
-        int ds = g_role == NET_ROLE_HOST && g_qsock >= 0 ? g_qsock : g_lsock;
-        if (netfind_running() && ds >= 0 && ds != last_sock) {
-            if (last_sock >= 0) netfind_moved(now);
-            last_sock = ds;
-        }
-    }
-    netfind_frame(now);
-    list_queue_frame(now);
-    list_done_watch();
+    list_frame(now);
     ways_frame(now);
 }
 
@@ -512,9 +481,8 @@ static int datagrams_in(void) {
         NetHeader nh;
         int noff;
         if (n < 0 || g_test_cut_on) continue;
-        /* the DHT's nodes answering the session socket's reflection (the rendezvous through the DHT) */
-        if (rdv_reflect_in(&from, d, n)) continue;
-        /* the Internet's ways in, outside any connection (a probe, an introduction, a punch) */
+        /* outside any connection: the list server's messages, the Internet's ways in (an introduction, a punch) */
+        if (listclient_input(LC_SESSION, &from, d, n, thread_now_s())) continue;
         noff = net_header_read(d, n, &nh);
         if (noff >= 0 && nh.type == NET_NAT) {
             nat_in(g_sock, 1, &from, d + noff, nh.len);
@@ -528,30 +496,6 @@ static int datagrams_in(void) {
         for (guard = 0; guard < 64 && (n = net_recv(g_qsock, &from, d, sizeof(d))) > 0; guard++) query_in(g_qsock, &from, d, n);
     }
     return 1;
-}
-
-/* The server's signed record for the Internet list, once a second: what a list shows before it answers. */
-static void host_record(double now) {
-    static double rec_t;
-    if (now - rec_t >= 1.0 && netfind_running()) {
-        /* its signed record's information (netfind_server_info: what a list shows before it answers) */
-        NetFindRec r;
-        rec_t = now;
-        build_si();
-        memset(&r, 0, sizeof(r));
-        str_copy(r.name, sizeof(r.name), g_si.name);
-        str_copy(r.track, sizeof(r.track), g_si.track);
-        str_copy(r.rfm, sizeof(r.rfm), g_si.rfm);
-        r.players = g_si.players;
-        r.max = g_si.max_players;
-        r.gport = g_si.public_port ? g_si.public_port : g_si.game_port;
-        r.protocol = NET_PROTOCOL;
-        r.way = g_si.way;
-        memcpy(r.sid, g_si.sid, 8);
-        memcpy(r.key, g_si.key, 32);
-        /* (once its session's port as the Internet sees it is known, or it is reached as it is: a list joins there) */
-        netfind_server_info(port_on(PORT_DHT_RENDEZVOUS) && (g_si.public_port || g_reach == 2) ? &r : 0, now);
-    }
 }
 
 /* The server's own cars sampled into its pool (every 0.01 s; the port at each frame with a step), its safety car
@@ -618,7 +562,7 @@ static void host_peers(double now) {
 /* A frame of the server: its session, its slots and cars, the race's messages, its clients, the downloads. */
 static void host_frame(double now) {
     int k;
-    host_record(now);
+    announce_frame(now);
     /* the dedicated server advances by its own rule (Server Session End Timeout is a player host's): the dedicated
        program's (dedicated.h) */
     if (g_ded) ded_net_frame(now);
@@ -711,7 +655,6 @@ static int client_frame(double now) {
 void net_frame(void) {
     double now = thread_now_s();
     test_ends(now);
-    dht_at_start(now);
     internet_list_frame(now);
     test_reach(now);
     if (g_role == NET_ROLE_NONE) return;

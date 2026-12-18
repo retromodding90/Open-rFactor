@@ -7,15 +7,12 @@
 
 #include <stddef.h>
 
-#define RFM_SEASONS 24
 #define RFM_SCENES 24
-#define RFM_START_VEHICLES 8
 #define RFM_PIT_GROUPS 52
 #define RFM_SCORE_KEYS 72
 #define RFM_CONFIG_KEYS 26
 #define RFM_DRAFT_KEYS 7
 #define RFM_ROOT_KEYS 48
-#define RFM_SEASON_KEYS 96
 
 typedef struct RfmSeason {
     char name[64];
@@ -33,6 +30,13 @@ typedef struct RfmSeason {
     char ses_start[8][10];
 } RfmSeason;
 
+/* A numeric (or true / yes / false / no) key of a Season block, as written, and the season it belongs to. */
+typedef struct RfmSeasonKey {
+    char key[28];
+    float val;
+    int season;
+} RfmSeasonKey;
+
 typedef struct Rfm {
     char path[PATH_CAP]; /* the file, full path (the key lookups of the championship and the career read it) */
     char file[64];
@@ -44,6 +48,7 @@ typedef struct Rfm {
     char vehicle_filter[160];
     char track_filter[128];
     char safety_car[64];
+    unsigned char safety_car_empty; /* the file gives the key with no name: SafetyCar = "" */
     char vehicles_dir[96];  /* ConfigOverrides VehiclesDir, root-relative; empty keeps Config.ini's */
     int max_opponents;
     int min_championship_opponents;
@@ -53,8 +58,10 @@ typedef struct Rfm {
     /* Loading Bar Color (atol of the value, 0xRRGGBB; has_*: the file gives the key; 0xFF9900 without, loadbar.c). */
     long loading_bar_color;
     unsigned char has_loading_bar_color;
-    char starting_vehicles[RFM_START_VEHICLES][96];
-    int starting_vehicle_count;
+    /* Every StartingVehicle line, as many as the file gives (the game walks them all; manual, "The rFm's seasons and
+       starting vehicles: no bound"). A list that only grows: the scan keeps it from one rFm to the next. */
+    char (*starting_vehicles)[96];
+    int starting_vehicle_count, starting_vehicle_cap;
     int drive_any_unlocked; /* 0 own to drive, 1 unlocked to drive (a missing key), 2 drive anything */
     /* Session lengths in minutes: Practice1..4, Qualify, Warmup; 0 when the rFm leaves them out. */
     float session_minutes[6];
@@ -79,8 +86,10 @@ typedef struct Rfm {
     /* DefaultScoring's <Session>Day and <Session>Start as written (TestDay, Practice1..4, Qualify, Warmup, Race),
        "" without: the weather's mode 4 (spec_meteo 8.2). */
     char ses_day[8][12], ses_start[8][12];
-    RfmSeason seasons[RFM_SEASONS];
-    int season_count;
+    /* Every Season block, in the file's order, then those of the *.aos files: no bound, as the game (same manual
+       section); kept from one scan to the next as the starting vehicles. */
+    RfmSeason *seasons;
+    int season_count, season_cap;
     char scenes[RFM_SCENES][48];
     int scene_count;
     /* ConfigOverrides (spec_reglages E.4): the Config.ini [COMPONENTS] keys the game accepts there, the first line of
@@ -97,10 +106,8 @@ typedef struct Rfm {
     char root_key[RFM_ROOT_KEYS][28];
     float root_val[RFM_ROOT_KEYS];
     int root_count;
-    char season_key[RFM_SEASON_KEYS][28];
-    float season_val[RFM_SEASON_KEYS];
-    unsigned char season_of[RFM_SEASON_KEYS];
-    int season_key_count;
+    RfmSeasonKey *season_keys;
+    int season_key_count, season_key_cap;
     char root_ses_start[8][12]; /* the root's <Session>Start as written */
 } Rfm;
 

@@ -246,6 +246,8 @@ with them gives the same `carlog` lines as the same race run headless: 19,200 li
   car whole).
 - `skytest=C,K,S,A` with A ≠ 0 aims the periodic bolts toward the azimuth A (±12°); `skyfrom=T` holds `skytest`'s
   lightning back until the clock T; `testpriv` with `testday`: the private Test Day (an empty track).
+- `expolog=S` (`sky_post.c` `sky_post_test_log`, PC): a line of `~Auto Exposure`'s measure in `log.txt` every S
+  seconds of the frames' times ("The exposure's journal").
 - `skylayers=M` (`sky.c` `sky_test_layers`, `track_sky.c` `track_test_sky_layers`): the sky's layers left out of the
   pictures, bit 1 SKYBOXI's own meshes (all but the SKY dome: distant scenery, horizon, the track's painted clouds),
   2 the middle layer, 4 the high layer, 8 the low layer (the volume); `skylayer=MC,MK,HC,HS`: the middle layer's
@@ -327,6 +329,18 @@ with them gives the same `carlog` lines as the same race run headless: 19,200 li
   run has not, the cockpit's view only, blended without a texture, outside its LOD at 5 m with no other level of its
   instance drawn there, or with another drawn (the game's LOD, not a loss). At the end each cause's cars and count
   (also in `log.txt`). Example: `log nopad rfm=Shift_Street.rfm partsurvey` with `--Headless 1 --Showroom "<pack>"`.
+  Since 16 December 2026 three more causes, the game's rules ("A car's instance line without MeshFile: its keys read
+  whole"): a line holding `MeshFile=` that loads no mesh by the game's key rule (a token written before the key, no
+  value), a mesh read without being drawn by the `Render=` or `Visible=` of its own line, or by its instance's
+  `Render=`; and a fourth, the game's LOD: a part whose `LODOut` is not past its `LODIn`, drawn at no distance
+  (`lod_never`; "What each cause of partsurvey is against the game"). With the port's choice `~Compound Tyre Meshes`
+  a fifth: a compound tyre of another compound than the first, which the census mounts (`cmp_other`; "Compound tyre
+  meshes (port choice)"). `carsurvey` runs the same census on each race
+  model it loads (a `parts:` line of counts in each car's block, the totals by cause at the end; a model loaded
+  already for an earlier car gives its census again), and
+  `tools/carsurvey_parts.py` makes the table by series of one run, or of two with the cars whose counts changed.
+  `partlist` (with either survey): a line for each MeshFile request of a model, its instance and what became of it
+  (its parts drawn at 5 m, or why none is), then a line for each instance with its meshes asked and drawn.
 
 ### The port's telemetry (test word `telem`) (18 November 2026)
 
@@ -642,7 +656,7 @@ The current rFm (`rfm_set_current`) applies its `ConfigOverrides` over `Config.i
 | `cockpit.c` / `cockpit_*.c` / `cockpit_internal.h` | Needles, LEDs, displays, bitmap font, mirror; `cockpit.c` (the faces, the sets of instruments, the drawing of the lists, the mirror), `cockpit_displays.c` (what the displays draw), `cockpit_raster.c` (the needles composed on the processor, the faces' tests); `cockpit_internal.h` is what they share |
 | `track.c` / `track_*.c` / `track_internal.h` | SCN/GDB/AIW/TDF, collision, VisGroups (loading, session, day/night, mirror), PDOOR pits, AIW dry line, draw + LOD, instances with a matrix (free objects, `ROTATE`); one file per system: `track.c` (the scene's state, the frame's steps, the load and the unload, the grid), `track_scn.c` (the scene file), `track_textures.c` (the maps, the animated maps, the steward's lamps), `track_build.c` (the scene's build at the load: batches, lots, the game geometry, casters, chunks), `track_gdb.c` (the GDB and the terrain), `track_water.c` (~Standing Water), `track_ground.c` (the search grid, the ground, the feelers, the triggers), `track_groups.c` (`Group=` and `ReflectionMapper=`), `track_aiw.c` (the AIW, the lines, the nearest waypoint), `track_pits.c` (the pit crew, the grid hostesses, the pits' objects), `track_survey.c`, `track_draw.c` (the drawing, the static shadows, the studio), `track_sun.c` (the dynamic sun shadows, the scene's light), `track_wet.c` (the cars' cover, the wet reflections and mirror view), `track_sky.c`, `track_tod.c` (the time of day, the fog); `track_internal.h` is what they share |
 | `objects.c` | The track's free objects (cones, posts, signs): physics at 40 Hz, sleep, hits with the cars, removal, reset per session, replay events |
-| `physics.c` / `physics_*.c` / `physics_internal.h` | HDV/TBC/engine/gearbox/aero/damage/heat simulation, one file per system: `physics.c` (the loaded car, the shared maths, the placement on the track, the player's step: its commands, the jacks, the integrator; the effects' view of the car), `physics_files.c` (the physics files read), `physics_load.c` (a vehicle's load: hull, feelers, damage file, upgrades), `physics_assembly.c` (the car built from its definition and setup, `phys_apply_settings`), `physics_tyres.c`, `physics_drivetrain.c` (engine, brakes, tank, transmission, aids), `physics_engine_life.c` (wear, failures, starter), `physics_aero.c` (aero and drafting), `physics_head.c` (the driver's head), `physics_line_aids.c` (the aids that follow the AIW line), `physics_collision.c` (the collision pass), `physics_damage.c`, `physics_mb_setup.c` and `physics_multibody.c` (the player's multibody model built, then in motion), `physics_ffb.c` (force feedback), `physics_service.c` (what the game asks of the car and sets on it), `physics_state.c` (the cars' states and what the game reads of them), `physics_ai.c`, `physics_ai_control.c`, `physics_ai_caps.c` (the AI cars' physics, the AI made from a vehicle and Toggle AI Control, the AI's capacities), `physics_prof.c` (`prof phys:` and the solver's trials), `physics_resim.c` (the re-simulation's state), `physics_harness.c` (the harness's own); `physics_internal.h` is what they share |
+| `physics.c` / `physics_*.c` / `physics_internal.h` | HDV/TBC/engine/gearbox/aero/damage/heat simulation, one file per system: `physics.c` (the loaded car, the shared maths, the placement on the track, the player's step: its commands, the jacks, the integrator; the effects' view of the car), `physics_files.c` (the physics files read), `physics_load.c` (a vehicle's load: hull, feelers, damage file, upgrades), `physics_assembly.c` (the car built from its definition and setup, `phys_apply_settings`), `physics_tyres.c`, `physics_drivetrain.c` (engine, brakes, tank, transmission, aids), `physics_engine_life.c` (wear, failures, starter), `physics_aero.c` (aero and drafting), `physics_head.c` (the driver's head), `physics_line_aids.c` (the aids that follow the AIW line), `physics_collision.c` (the collision pass), `physics_damage.c`, `physics_mb_setup.c` and `physics_multibody.c` (the player's multibody model built, then in motion), `physics_ffb.c` (force feedback), `physics_service.c` (what the game asks of the car and sets on it), `physics_state.c` (the cars' states and what the game reads of them), `physics_ai.c`, `physics_ai_control.c`, `physics_ai_caps.c` (the AI cars' physics, the AI made from a vehicle and Toggle AI Control, the AI's capacities), `physics_ai_full.c` (the AI cars on the player's physics, `~AI Player Physics`: docs/AI_PLAYER_PHYSICS.md), `physics_prof.c` (`prof phys:` and the solver's trials), `physics_resim.c` (the re-simulation's state), `physics_harness.c` (the harness's own); `physics_internal.h` is what they share |
 | `mbody.c` | Multibody core of the player's car: bodies, ball joints, hinges, bars, the rows' order and the LDLᵀ programs, the generic solver, the stages |
 | `mbody_unrolled.c` | The multibody solver written out for the three row patterns of the installed cars; written by `tools/gen_mbody_unrolled.py`, never by hand (its `--check` in `tools/check_build.py`) |
 | `mbody_vector.c` | The multibody solver's vector form for the Vita's NEON: layout, rows, LDLᵀ, substitutions ("Vector form of the multibody solver") |
@@ -742,8 +756,15 @@ The x64 PC version in Vulkan (`rfpc`, `platforms/pc`) compiles the common code (
 | Different `.sfx` files kept for the other cars, besides the player's; beyond, a car sounds with the player's ("Sound (the game's rule)") | `~Opponent Sound Banks` (new) | 1 | 0 (each car has its sounds, like the game) | `sound.c` `bank_allowed` |
 | Inside samples of the other cars read when a camera gets into one for the first time | `~Lazy Inside Sounds` (new) | 1 | 0 (read with the car) | `sound.c` `veh_load`, `veh_view` |
 | Ground: lacking memory to build the game's ground, the scene's triangles as planes instead of a refused load ("Curved ground (the game's rule)") | `~Ground Planes` (new; read when a track loads; 1: always the planes, for comparing) | 2 | 0 (the game's ground, otherwise the track does not load) | `track_gdb.c` `ground_load` |
+| `Scale=` on an instance's line: its pose scaled along the model's axes; 0: the key ignored, like the game ("Large scenes: regions, shared meshes, scaled instances and height grids (port choices)") | `~Instance Scale` (new; read when a track loads) | 1 | 1 | `track_scn.c` `scn_scale_line`, `mesh_move` |
+| A GMT file named by several lines of a scene parsed once at the load, each line a copy; 0: read again for each line, like the game (same section) | `~Shared Mesh Files` (new; read when a track loads) | 1 | 1 | `track.c` `load_mesh`, `track_stream.c` |
+| `HeightFile=` lines: a grid of heights made into a mesh at the load; 0: the key ignored, like the game (same section) | `~Height Grids` (new; read when a track loads) | 1 | 1 | `track_hgt.c`, `track_scn.c` `scn_mesh_key` |
+| `StreamRegion=` lines: a scene's regions read when they come near the layout's path; 0: the key ignored, like the game (same section) | `~Stream Regions` (new; read when a track loads) | 0 | 1 | `track_stream.c`, `track_scn.c` `scn_scene_line` |
+| How near the layout's path a region's box comes to load, in metres, when its line gives no `Within` (same section) | `~Stream Margin` (new; read when a track loads) | 0 | 800 | `track_stream.c` `stream_region_wanted` |
 | Side of the shadow maps capped ("Shadows (the game's rule)") | `~Shadow Map Max Size` (new; read at each map) | 128 | 0 (the size written, 32 to 2,048) | `shadows.c` `cell_cap` |
 | Cast shadows per frame at most, the nearest to the camera ("Shadows (the game's rule)") | `~Max Shadows` (new) | 12 | 0 (all those within `MaxShadowRange`) | `shadows.c` `collect_picks` |
+| The distances at which the track's objects and the cars change to a simpler model or are no longer drawn (their meshes' `LODIn` and `LODOut`) times this in every view, the rear view and the reflections included, as a camera's `LODMultiplier` multiplies them; 1: the game's distances (PC manual, "The graphics presets") | `~Detail Distance` (new, 16 December 2026; read when a track loads; the launcher's presets 0.5 from Very low to Medium) | 1 (0.75 and 0.5 measured on Brianza at 960 × 544: as many triangles and draws) | 1 | `track.c` `track_lod_bias` |
+| The GFX files beside a track's SCN read at its load after the series' `ShadersDir`, a shader name already known keeping its block; 0: `ShadersDir` only, like the game ("A track's own shaders: the GFX files beside its scene (port choice)") | `~Track Folder Shaders` (new, 16 December 2026; read when a track loads) | 1 | 1 | `shaders.c` `shaders_track_gfx` |
 | With `Shadows` 4, the fixed `DYNAMIC` shadows on the track's moving receivers, never on the cars ("Shadows (the game's rule)") | `~No Shadows On Cars` (new) | 1 | 0 | `shadows.c` `project`, `shadows_cars_receive` |
 | Shadow maps drawn at each frame for the cast shadows, in a row of one page, centred on its height ("Shadows (the game's rule)") | `~Shadow Maps Each Frame` (new; read when a track loads) | 1 | 0 (maps kept, redone like the game) | `shadows.c` `pool_draw` |
 | Cube maps (reflections) resampled into a longitude / latitude map ("Rendering differences of the Vita") | (no key) `PORT_VITA_CUBE_LATLONG` | 1 | 0 (the six faces) | `gfx_vitagl.c` `gfx_tex_cube` |
@@ -775,7 +796,7 @@ The x64 PC version in Vulkan (`rfpc`, `platforms/pc`) compiles the common code (
 | The last cascade's reach about the eye (m) | `~Dynamic Shadow Range` (new) | 0 | 800 | `track_sun.c` `track_sun_shadows` |
 | The sun's apparent diameter that gives the shadows their penumbra (degrees; 0: every shadow as sharp as the smallest filter) | `~Dynamic Shadow Sun Size` (new, 25 November 2026) | 0 | 0.53 (the real sun) | `track_sun.c` `sun_view_params`, `platforms/pc/src/vulkan/vk_prog_glsl.c` `k_sun_funcs` |
 | The smallest filter's radius about a point (texels of its cascade): the sharpest edge a shadow may have | `~Dynamic Shadow Filter` (new, 25 November 2026) | 0 | 0.85 | `track_sun.c` `sun_view_params`, `platforms/pc/src/vulkan/vk_prog_glsl.c` `k_sun_funcs` |
-| A lightmap (a map multiplied in at another uv pair) fades toward white where the sun is hidden; 0: none | `~Dynamic Shadows Fade Lightmaps` (new) | 0 | 1 | `platforms/pc/src/vulkan/vk_prog_glsl.c` `lightmap_stage` |
+| A track's lightmap (a map multiplied in at another uv pair) fades toward white where the sun is hidden; never a car's map; 0: none, as the game ("A second map multiplied over the first") | `~Dynamic Shadows Fade Lightmaps` (new) | 0 | 0 (1 before 13 December 2026) | `shaders.c` `lightmap_bits`, `platforms/pc/src/vulkan/vk_prog_glsl.c` `fragment_glsl` |
 | The dynamic sky's clouds shade the ground (a map of the sun through them, moving with the wind); 0: none | `~Cloud Shadows` (new) | 0 | 1 | `sky_weather.c` `sky_cloud_shadow_render` |
 | With `~Cloud Shadows`: the clouds' shadow map marched through the view's extinction (40 samples), read through the sun's disc at the clouds' height (its penumbra), the sky's light given back by the clouds over the ground about the camera rather than over its own sun; 0: the first version's shadows ("Cloud shadows that follow the clouds (port choice)") | `~True Cloud Shadows` (new, 3 December 2026; read when the sky's programs are made) | 0 | 1 | `sky_program.c` `tcs_text`, `area_sun`, `sky_cloud_shadow_penumbra`; `vk_prog_glsl.c` `put_sun_funcs` |
 | The port's lit programs in linear light: the sun on each face by the cosine of its angle (no face held at white within some 40 degrees of it), the sky's light by the surface's direction from the dynamic sky's atmosphere (bluer from above, the ground's bounce from below, the overcast's from above), the ambient never more than the sky's share of the light at the sun's height; the night, the lamps and the glows the game's ("Directional light (port choice)"); 0: the game's light | `~Directional Light` (new, 3 December 2026) | 0 | 1 | `sky_atmosphere.c` `sky_dir_light`, `platforms/pc/src/vulkan/vk_prog_glsl.c` `k_dl_funcs` |
@@ -786,10 +807,11 @@ The x64 PC version in Vulkan (`rfpc`, `platforms/pc`) compiles the common code (
 | Drops on the windscreen or the visor in the cockpit views; 0: none | `~Raindrops On Screen` (new) | 0 | 1 | `sky_weather.c` `sky_drops_draw` |
 | A map of the water the track's relief holds and gathers, made at its load from the game's ground over the AIW's corridor (its depressions filled to their spill, its runoff), cached; the rain fills it, it dries with the track, the wheels throw its water out (the value: its cell, m); 0: none ("Standing water, puddles and aquaplaning (port choices)") | `~Standing Water` (new, 24 November 2026; read at a track's load) | 0 | 0.5 | `water.c`, `track_water.c` `water_load`, `race_weather.c` `water_tick` |
 | A wheel in that water: wetter in the water filling the road's texture, lifted (partly, then wholly past the critical speed) and dragged by the water above it; 0: the game's tyre | `~Aquaplaning` (new, 24 November 2026) | 0 | 1 | `physics_multibody.c` `aqua_eval`, `mb_tyre`, `physics_ai.c` `ai_tyre` |
-| A slick (a compound its files do not mark as treaded) on a paved ground in the wet keeps, of its dry grip, the share a smooth tyre keeps of a treaded one's on wet asphalt at its speed (0.81 at 32 km/h, 0.57 at 64, 0.50 at 97 and above; Gallaway et al. 1974), never more than its `WetLatLong`, blended in by the wetness; the player's tyre and the AI's (its tyre, its tables, its weather stops); with `~Aquaplaning` every other compound has a tread; nothing on the dry; 0: the game's tyre ("Slicks in the wet (port choice)") | `~Slicks In The Wet` (new, 25 November 2026; read at a car's load) | 1 | 1 (the user's request) | `physics_files.c` `compound_slick`, `slick_wet`, `physics_tyres.c` `tyre_eval`, `physics_ai.c` `ai_tyre`, `physics_state.c` `phys_slick_table_ratio`; `ai.c` `perf_slick`, `ai_pits.c` `wx_grip` |
+| A slick (a compound its files do not mark as treaded) on a paved ground in the wet keeps, of its dry grip, the share a smooth tyre keeps of a treaded one's on wet asphalt at its speed (0.81 at 32 km/h, 0.57 at 64, 0.50 at 97 and above; Gallaway et al. 1974), never more than its `WetLatLong`, blended in by the road's water (none on a dry road, all of it once the water fills the road's texture: the rain's sheet flow on a reference track of the FIA's rules, or the wetness's water when deeper); the player's tyre and the AI's (its tyre, its tables, its weather stops); with `~Aquaplaning` every other compound has a tread; nothing on the dry; 0: the game's tyre ("Slicks in the wet (port choice)") | `~Slicks In The Wet` (new, 25 November 2026; read at a car's load) | 1 | 1 (the user's request) | `physics_files.c` `compound_slick`, `slick_wet`, `phys_slick_film`, `phys_slick_water`, `physics_tyres.c` `tyre_eval`, `physics_ai.c` `ai_tyre`, `physics_state.c` `phys_slick_table_ratio`; `ai.c` `perf_slick`, `ai_pits.c` `wx_grip` |
 | The game's rain compound ("Wet Compound") shown by one word of the dictionary's language in the garage and the pit menu (French Pluie, German Regen, Italian Pioggia, Spanish Lluvia, Portuguese Chuva, Czech Dest, English Rain) where the game's dictionaries give a phrase (French "Type pour pluie"); any other compound as the game's; 0: the dictionary's text ("Language of the game (the game's rule)") | `~Rain Tyre Name` (new, 25 November 2026) | 1 | 1 (the user's request) | `common.c` `lang_compound`; `garage.c`, `race.c` (pit menu) |
 | The materials `TREAD`, `TREADMED` and `TREADLOW`, whose image follows the compound, stay each car's own (renamed after the car's load as the game's generic materials are): in a mixed field every car shows its own tread images; 0: the game's registry by name, the first car loaded with such a material giving its textures to every later car's ("Rain treads (port choices)") | `~Tread Per Car` (new, 28 November 2026) | 1 | 1 (the user's request) | `matreg.c` `matreg_car_end` |
 | Each wheel's `TREAD` materials show the image of the compound mounted on that wheel (a front and a rear compound may differ); 0: the game's, one image for the car, the compound mounted last ("Rain treads (port choices)") | `~Tread Per Wheel` (new, 28 November 2026) | 1 | 1 (the user's request) | `physics_state.c` `phys_tread_wheels`; `ai.c` `ai_wheel_spin`; `race.c`; `spin_car.c` (`g_spin_tread`) |
+| A tyre instance whose GEN writes one tyre per compound for a third-party plugin (its `LODIn` raised by 10000, so that the game never draws it: WEC 2024-25's hypercars, Shift Street's F1 2014 to 2016) shows the tyre of the compound mounted on that wheel, in the range its line writes once the 10000 is taken off, and changes it with the compound at a stop; drawing only; 0: the game's, those tyres never drawn ("Compound tyre meshes (port choice)") | `~Compound Tyre Meshes` (new, 16 December 2026) | 1 | 1 (the author's choice) | `spin_load.c` `compound_tyres`; `spin_car.c` `part_lod_range`, `part_lod_ok`; `physics_state.c` `phys_wheel_compounds`; `ai.c` `ai_wheel_compounds` |
 | No rain under a roof found in the scene's opaque meshes, those of every Track Detail (garages, bridges, tunnels, grandstands): no water in the map's cells, no streak, splash, ring, puddle or spray, the ground dry to the eye, no new drops on the screen; 0: the rain everywhere | `~Rain Shelter` (new, 24 November 2026) | 0 | 1 | `track_water.c` `water_roof_gather`, `track_scn.c` `scn_water_mesh_line`, `water.c` `water_open`, `sky.c`, `platforms/pc/src/vulkan/vk_prog.c` |
 | The weather's fog no nearer than the visibility of the rain falling (by its rate: Atlas's observed visibility since 26 November 2026), never farther than the dry day's, and the dynamic sky no longer halves it under the rain; 0: the game's fog states (the AIW's planes) | `~Rain Visibility` (new, 25 November 2026) | 0 | 1 | `track_tod.c` `fog_weather` |
 | The map's water drawn as puddles (needs `~Standing Water`); 0: none | `~Puddles` (new; the map's since 24 November 2026) | 0 | 1 | `sky_weather.c` `sky_puddle_at`, `platforms/pc/src/vulkan/vk_prog_glsl.c` `wt_at` |
@@ -803,10 +825,14 @@ The x64 PC version in Vulkan (`rfpc`, `platforms/pc`) compiles the common code (
 | With `~Rain Car Wetness`, the water on the glass of the car the camera follows: the glass unwrapped by the port at a model's load (cached), drops landing with the rain, the speed and the spray, clinging, running with the gravity, the car's accelerations and the air, their trails, film and fog, simulated on the graphics card every frame ("Rain on the cars (the port's own, after a clean-room spec)"); 0: none, the glass as the game draws it | `~Rain Windscreen` (new, 3 December 2026; read at a model's load and each frame) | 0 | 1 | `rainfx_glass.c`, `platforms/pc/src/vulkan/vk_glass.c`, `vk_prog_glsl.c` `glass_vertex_glsl` |
 | With `~Rain Windscreen`, from the cockpit, the scene behind the windscreen bent through its drops (the screen copied once before the glass is drawn); 0: the water seen without bending what is behind it | `~Rain Glass Refraction` (new, 3 December 2026) | 0 | 1 | `vk_prog_glsl.c` `glass_vertex_glsl`, `vk_frame_copies.c` `vk_glass_copy` |
 | With `~Rain Windscreen`, the driver's breath fogs the glass near his mouth while the car stands or creeps (gone toward 40 km/h); 0: none | `~Rain Breath Fog` (new, 3 December 2026) | 0 | 1 | `rainfx_glass.c`, `vk_glass.c` |
-| With `~Rain Windscreen`, the wipers wipe the water: the car's own (`WIPERLEFT`, `WIPERFIGHT`, as the game turns them), else one made by the port from each closed car's windscreen, switched on and off with the rain; the water pushed ahead of the blade, its streaks, the wiped arcs on every car's glass seen from outside; 0: none, the water stays where it lies | `~Rain Wipers` (new, 3 December 2026) | 0 | 1 | `rainfx_glass.c` `glass_wipers_deduce`, `spin_wipers.c` `rain_own_wipers`, `vk_glass.c`, `vk_prog_glsl.c` `car_wipe` |
+| With `~Rain Windscreen`, the wipers wipe the water: the car's own (`WIPERLEFT`, `WIPERFIGHT`, as the game turns them), else one made by the port from each closed car's windscreen (and from an open car's whose driver looks through it), switched on and off with the rain; the water pushed ahead of the blade, its streaks, the wiped arcs on every car's glass seen from outside; 0: none, the water stays where it lies | `~Rain Wipers` (new, 3 December 2026) | 0 | 1 | `rainfx_glass.c` `glass_wipers_deduce`, `spin_wipers.c` `rain_own_wipers`, `vk_glass.c`, `vk_prog_glsl.c` `car_wipe` |
+| The pieces a wiper file moves drawn on both sides, each with its own light (a cockpit's blade is often modelled for the driver's eye alone and shows its missing back once it has turned); 0: the side their material draws, as the game ("A wiper on two arms") | (no key) `PORT_WIPER_BOTH_SIDES` | 1 | 1 | `spin_wiperarm.c` `wf_both_sides` |
 | On the pit branch going in and in the lane, an AI car keeps behind any car in its path (the human player's included) the speed from which it could stop 7 m behind it on half its braking, the car ahead braking at its limit or stopping at its stall (Gipps' law), without the 5 m/s floor; 0: the game's rule, the lane's file at 7 m with the floor of 5 m/s ("AI: the human player in the pit lane") | `~AI Careful In Pit Lane` (new, 23 November 2026; read at each tick of a car there) | 1 | 1 (the user's request) | `ai_traffic.c` `lane_care` |
+| Every AI car of the field but the safety car on the human player's physics: the multibody model and the player's tyre, stepped at the player's 360 Hz, a model of its own built from its own vehicle and setup, the player's automatic box with the auto clutch, driven by the stock AI controller (the wheels' grip read in the AI tyre's meaning, its pedals held at the tyres' peak at each step), the human's grip (docs/AI_PLAYER_PHYSICS.md); a car whose PM the model cannot run stays on the AI's model; online the server's choice for its session ("Multiplayer: the AI the server chooses"); 0: the game's | `~AI Player Physics` (new, 13 December 2026; read at each session's start; off by default, the author's decision of 18 December 2026: the launcher's switch turns it on) | 0 (never on the Vita) | 0 | `physics_ai_full.c`, `ai_field.c` `plant` |
 | In a formation's two files, the car of a row with the later grid place goes at most 2 m ahead of its row partner (the human player's car too while he keeps his place), and the law on the car its row partner follows keeps the gap's sign; under a caution, a car out of the pits takes its place in its file by its place on the track and keeps its next crossing of the line; 0: the game's rule, the heads each 20 m behind the safety car and a distance without a sign, a car out of the pits at the tail with its next crossing taken back ("The places kept in the formation's queue and behind the safety car") | `~Queue Places Kept` (new, 11 December 2026; read at each tick of the formation, at a pit exit and a line crossing under a caution) | 1 | 1 (the author's request) | `ai_formation.c` `row_hold`, `law_on`; `ai_yellow.c` `file_place`, `line_count` |
 | Under a caution, the safety car's place in the queue stays continuous when it passes the AIW's start in the timing sector the caution set (its exit from `[AUX]` 1 before the line): the queue follows it at once, and a car out of the pits under the caution takes its counter; 0: the spec's rule, the head reads it a lap behind and crawls at 5 m/s until it comes round (the same) | `~Safety Car Pickup` (new, 11 December 2026; read at each tick of the safety car) | 1 | 1 (the same) | `ai_formation.c` `sc_lap_seam` |
+| An rFm whose `SafetyCar` line has no name (`SafetyCar = ""`) has no safety car: none in any session, a rolling start's field led by its first car, an incident's local yellow only; 0: the game's rule, the first car of the mod's sorted list ("An empty SafetyCar line, a track without [AUX] 1") | `~Empty Safety Car Is None` (new, 13 December 2026; read at the choice of the car) | 1 | 1 (the user's request) | `apps_field.c` `safety_car_vehicle`, `race_stewards.c` `cautions_on` |
+| On a track whose AIW does not give the safety car's place, the safety car called out starts from the end of the pit lane; 0: the game's, from the world's origin, where it stands parked (the same) | `~Safety Car Starts In The Lane` (new, 13 December 2026; read when it is called out) | 1 | 1 (the origin may have no way to the track) | `ai_formation.c` `sc_start_place` |
 | In the formation and under a caution, a green chevron over the car the player must follow (the "Stay Behind" message's car, the safety car when he heads the queue), above its vehicle label; on an online client the car the server's race control names (protocol 24); 0: the message alone (the same) | `~Formation Guide` (new, 11 December 2026; read at each frame) | 1 | 1 (the same) | `race.c` `race_follow_mark`, `hud.c` `follow_mark_draw`, `race_net.c` `race_net_queue_view` |
 | The AI cars' bodies dented as the game dents every car's: an opponent model keeps the CPU mesh of its deformable parts, each dented car a copy of the parts a dent moved and their buffers; 0: the drawing dents the player's car only (the hulls of every car are dented on both machines: the simulation) ("Deformation of the cars: the game's rule, every car") | `~Deform AI Cars` (new, 23 November 2026; read at a model's load and at each dent) | 0 (memory) | 1 (the game) | `spin_dent.c` `dent_prepare`, `race_replay.c` `dents_take` |
 | The lamps' meshes (head, brake, reverse, rain, warning lights: units and glows) move with the body dented under them, a small one whole (turned and carried by the body's nearest vertices), a larger one vertex by vertex; 0: the game's, they keep their place ("Deformation of the cars: the lights and the other parts follow the body (port choice)") | `~Lights Follow The Body` (new, 24 November 2026; read at a model's load) | 1 | 1 (the user's choice) | `spin_dent.c` `dent_follow_prepare`, `dent_follow` |
@@ -832,6 +858,7 @@ The x64 PC version in Vulkan (`rfpc`, `platforms/pc`) compiles the common code (
 | The hinges: a panel's swing about its hinge (Hz), its damping ratio, the fold that stays (degrees), the fold from flat that breaks a hinge (degrees, where every panel stays held) | `~Soft Hinge Frequency`, `~Soft Hinge Damping`, `~Soft Hinge Yield`, `~Soft Hinge Break` (new, 24 November 2026; they replace `~Soft Piece Frequency`, `~Soft Piece Damping`, `~Soft Piece Yield`) | 8, 0.1, 6, 120 | 8, 0.1, 6, 120 | the same |
 | The opening (metres) of a seam that stays, past which it tears: a join of two groups of a piece's triangles across a hinge, away from its axis, opened by the hinge's set; a group no join that holds ties any more to what holds the piece comes off and falls; 0: a seam never tears (only a hinge that breaks parts them) ("Nothing hangs on nothing: pieces and panels without a support (port choice)") | `~Soft Seam Tear` (new, 25 November 2026; read every frame) | 0 (the panels stand) | 0.03 | `spin_soft.c` `soft_settle`, `soft_join_gap` |
 | While a car's headlights are on in the dark, its instruments lit from behind: the faces of the gauges with their needles, the readouts and the LCD the cockpit info names, the screens, dials and clusters its model names so, its switches softer; the light as strong as the scene is dark by the game's own measure (none by day), a material's own emissive kept when larger ("Lit instruments with the headlights (port choice)"); 0: the game's | `~Lit Instruments` (new, 24 November 2026; the value: the light at night, a share of the face's picture) | 0.6 | 0.6 (the user's wish) | `spin_meshes.c` `lit_class`, `shaders.c` `backlight_of`, `shader_light_block` |
+| A picture of the cockpit or of the steering wheel made as the head lamps' glows (a base map of several images, its animation mode 0, not an instrument the cockpit drives) shows image 1 while the car's headlights are on, image 0 otherwise, by the glows' own rule ("Lit cockpit pictures with the headlights (port choice)"); 0: the game's, image 0 always | `~Lit Cockpit Pictures` (new, 14 December 2026) | 1 | 1 (the user's wish) | `spin_meshes.c` `head_image_part`, `spin_car.c` `part_image` |
 | Each headlight beam a light added to what it reaches: the receiver's own colour x the lamps' illuminance (a dipped beam's profile, 1 / d^2 from the car's lamps, N.l) x the eye's exposure of the hour, the projector's picture as its stencil, the fog, the water's reflection on a wet ground; 0: the game's projection, a screen of the picture ("Headlight beams as light (port choice)") | `~Beam Light` (new, 24 November 2026; the value: each lamp's peak intensity, cd) | 0 | 20000 (the user's wish; a dipped headlamp's) | `lights.c` `lights_view_pass`, `beam_exposure`, `shaders.c` `shader_proj_light_text` |
 | With `~Beam Light`, the beams seen in the air: the weather's mist and the air scatter the lamps' light toward the eye (the rain's glow of the head lamps then left to it); 0: none | `~Beam In Air` (new, 24 November 2026) | 0 (no screen pass of the sky's) | 1 | `lights.c` `lights_air_draw` |
 | With `~Beam Light`, each car's lamps the colour its mod gave its projector picture: the mean colour of its lit texels, when it is not a white, tints the warm white as it stands against the stock white picture, at the same luminance; read at the car's load; 0: the warm white for every car ("Headlight beams as light (port choice)") | `~Beam Colour From The Mod` (new, 26 November 2026) | 1 (no cost a frame; `~Beam Light` 0) | 1 | `spin_projectors.c` `beam_colour`, `lights.c` `car_colour` |
@@ -851,6 +878,7 @@ The x64 PC version in Vulkan (`rfpc`, `platforms/pc`) compiles the common code (
 | The GiB the servers' copies of `Mods/Servers` may take: above it, the least recently read deleted first until they are back under it (never a download refused for it); 0: no limit (the same) | `~MP Server Copies Max` (new, 5 December 2026; the same) | 10 | 10 | the same |
 | A server's race waits for its drivers (protocol 23): each says Ready (DRIVE at the monitor or the band's READY button; a driver in his car is ready), every ready driver gets into his car at the same moment once all are (never before 3 s ahead of the game's own start: 32 s standing, 35 s formation or rolling), and a driver not ready at the countdown's end stays in his garage, disqualified; a joiner during the countdown gets a car; the server's own choice for every platform; 0: the game's start on the session's clock, a race's joiner refused a car ("Multiplayer: the race's joiner and the start when every driver is ready") | `~MP Ready Start` (new, 11 December 2026; the author's request of 7 December 2026; hidden in the launcher, the host's page and the launcher's Dedicated page) | 1 | 1 | `net_ready.c` `host_session`, `host_decide`; `net_cars.c` `host_ready`; `race_session.c` `race_start_drive` |
 | With `~MP Ready Start`, the countdown's seconds, 10 to 600 (the host's page cycles 30, 60, 90, 120, 180, 300) | `~MP Ready Countdown` (new, 11 December 2026; the same) | 90 | 90 | `net_ready.c` `countdown_s` |
+| A server's sessions draw the whole animated pit crew on every machine, whatever each player's `~Animated Pit Crew` (protocol 27); the stops the same either way; 0: each player's own choice ("The crew switched off, a server's forcing and the same pack online") | `~MP Force Pit Crews` (new, 17 December 2026; the author's request of the same day; hidden in the launcher, the host's page and the launcher's Dedicated page) | 0 | 0 | `net_crews.c` `crews_host_start`, `crews_session`; `crew_load.c` `crew_drawn_level` |
 | Colour of a `Clear=False` view of the SCN filled with the fog's colour (the game leaves it undefined); 0: left as the machine has it ("Keys of the scene, reflections and animated instances") | (no key) `PORT_VIEW_NO_CLEAR` | 1 | 1 | `track_draw.c` `track_draw` |
 | A mesh of the scene's texture `MIRROR.BMP` drawn inside the rear view itself shows the game's grey (the game reads the map it draws into, undefined); 0: the map read all the same ("Mirrors: the texture MIRROR.BMP, not a material's name; Toggle Mirror's key (the game's rule)") | (no key) `PORT_MIRROR_IN_MIRROR` | 1 | 1 | `cockpit.c` `cockpit_mirror_shown` |
 | The player's multibody model in float (24 bits, NEON); 0: in double, like the game ("Multibody in double precision on the PC") | (no key: a type, chosen by the build: `MB_DOUBLE`, `RFV_DEFINITIONS_PC`) `PORT_MULTIBODY_FLOAT` | 1 | 0 | `mbody.h` `mbreal`; `port.c` `port_report` |
@@ -1460,7 +1488,7 @@ A `MeshFile` used by two instances is loaded **twice**. The AE86 puts `Trueno_Bo
 
 ### Watched car: steering wheel, arms, livery (November 2026, `spec_cameras.md` §5)
 
-**Steering wheel.** All the cars turn their `WHEEL` instance, seen from inside as from outside: angle **s · R / 2** degrees around `SteeringWheelAxis` (cockpit info, default (0, 0, 1)), R = "Steering Wheel Range" of the controller file **of the local player** (default 270) for all the cars. s is the driver's steering: for the player his steering **input** (before: the angle of the wheels reduced by the speed sensitivity), for an AI its **steering command of the tick** (`ai_steer_input`, bounded to ±1, without smoothing; before, an AI took the player's input of the previous frame). No HDV or VEH key comes in. The PLR option "Steering Wheel" (1 fixed wheel, 2 without wheel) only holds for the player's car seen from its cockpit: the PLR's comment, "in cockpit only while player-controlled", is confirmed by the exe. The game's 400 m gate (beyond it, the steering wheel is no longer animated) is not reproduced, without visible effect. Safety car: straight steering wheel (no steering command in its simplified model).
+**Steering wheel.** All the cars turn their `WHEEL` instance, seen from inside as from outside: angle **s · R / 2** degrees around `SteeringWheelAxis` (cockpit info, default (0, 0, 1)), R = "Steering Wheel Range" of the controller file **of the local player** (default 270) for all the cars. s is the driver's steering: for the player his steering **input** (before: the angle of the wheels reduced by the speed sensitivity), for an AI its **steering command of the tick** (`ai_steer_input`, bounded to ±1, without smoothing; before, an AI took the player's input of the previous frame). No HDV or VEH key comes in. The PLR option "Steering Wheel" (1 fixed wheel, 2 without wheel) only holds for the player's car seen from its cockpit: the PLR's comment, "in cockpit only while player-controlled", is confirmed by the exe. The game's 400 m gate (beyond it, the steering wheel is no longer animated) is not reproduced, without visible effect. Safety car: its own steering command, as an AI's, since 13 December 2026 ("The safety car's steering wheel turns"; a straight steering wheel before).
 
 **Arms.** The game shows `ARMS` on the watched car only and animates it by its `CATSTEER` sequence at time s + 0.975; it does not turn the arms with the steering wheel. The port hides `ARMS` on the other cars and does not read `CATSTEER` (no installed car has an `ARMS` instance).
 
@@ -1956,7 +1984,7 @@ Rule followed: the picture stays the game's; what follows is either a game rule 
 **2. Cars** (`spin_draw.c`: `draw_part_tex`, `spin_draw_car`, `spin_load_body`).
 - **game**: after the LOD, each mesh is tested against the view's planes on its bounding sphere (`spec_perf` §3.2; before: a single test per car). Margin of 0.5 m for a wheel or a steering wheel that turn, plus the maximum deformation for a dented piece.
 - **game**: an AI of the same GEN as the player is loaded at the `Opponent Detail` level with `<DASHLOW>` (`sub_58C300`, `spec_cameras` §5.2.3), with the player's textures shared by their name; before, it took the player's model again (`Player Detail`, `<DASHHIGH>`). The physics still reads the player's model (`physics_body`: wheels, front, ride height).
-- **port**: a piece whose program already holds the same material (same model, material, base map, colour, lighting) does not send it again; the model-view matrix is sent again to a program only if it has changed since its last piece of the same car.
+- **port**: a piece whose program already holds the same material (same model, material, base map, colour, lighting) does not send it again; the model-view matrix is sent again to a program only if it has changed since its last piece of the same car (remembered by program, not by shader entry, since 13 December 2026: "A steering wheel drawn at a tyre's place", below).
 
 **3. Mirror** (`race.c` `draw_mirror`, `track.c`, `cockpit.c`): it benefits from points 1 and 2. Its rules have been checked again against `spec_perf` §1: each frame, before the main view, LOD × 0.5 fixed, planes of the SCN or `Rearview_Front_Clip` / `Back_Clip`, `Rearview Cull` (bit 32), horizontal field deduced from the target, without shadow, particles according to `Rearview Particles`, same selection of cars (`Max Visible Vehicles`, already ported), its own car absent. **game**: the target takes the size of the `MIRROR` texture read at loading (1024 × 64 for `MIRROR.BMP`), instead of a fixed size. Since the console fixes (see below), the target is sampled with wrapping, like any map.
 
@@ -2000,6 +2028,23 @@ Rule followed: the picture stays the game's; what follows is either a game rule 
 - `prof gpu:`: draws and triangles per view, `track` and `lots in draws`; `swap` of `perf:` outside the cockpit (the GPU: mips and triangles);
 - the look of the far surfaces (mips) and of the dials (needles to the pixel);
 - the GPU memory (line `body …: gpu free`), with the mips and the opponent model of the player's GEN.
+
+### A steering wheel drawn at a tyre's place (13 December 2026, public issue 8)
+
+A player of a 1950 F1 mod saw his steering wheel hang in the air in front of the car's nose and jitter, in the TV
+Cockpit view, while the AI drove him out of the pits. **Cause** (`spin_draw.c`): the matrix memory above went by shader
+entry (`RMat.prog`), but every entry of a mod's block (with its alpha test or without, its uv pairs, the omni lights)
+draws with the block's one program, and the matrix is the program's. A tyre drawn with one entry left its own matrix in
+the program, and the next part of another entry, whose matrix was the one this entry remembered, was drawn at the tyre's
+place. It takes a part standing exactly as the car's body after a turned one, so it showed with the steering wheel only
+when its angle was exactly 0: the AI in the pit lane gives that 0 in 14 to 40 frames of 120, the safety car's steering
+wheel is always drawn straight, and a real steering wheel never rests on it. Shift Street's Supra with its blades turned
+(a wiper file) lost its seats and its trims the same way. **Now** `program_modelview` remembers by program:
+`shader_program_of` gives the first entry that draws with it. The other memories were read: a material is remembered for
+the last draw only, and the shadows', lamps' and pit crew's draws send their matrix each time. A full grid of 26 cars,
+the same paused frame: 1,948 matrices sent instead of 1,964, 340 frames a second before and after (RTX 4090). Cars
+without such a pair of entries are the same to the pixel, the message box aside (F1 2000, GTPC, RallyWorld, OrF_Historic,
+the stock open wheeler, the 997; three views).
 
 ### Console fixes of the rendering optimisation (13 November 2026)
 
@@ -2415,7 +2460,7 @@ Starting measurement, on the real Vita (`mesures_vita\log_vita_2026-11-13_run5.t
 | newlib heap at 117 MiB out of 128 | the track's batches, taken one by one from the heap, left 70 MiB of holes there in 1,700 pieces: each big file read afterwards raised the top of the heap (120 to 129 MiB reached in Vita3K, stop) |
 
 **1. Budget (port choice; `glview.c` / `glview.h`: `glview_mem_category`, `glview_budget_begin`, `glview_budget_level`, `glview_budget_end`, `room_for`).** The game does not have this limit: everything that follows plays only when the console cannot hold everything. With room, the game's settings decide alone (level added 0).
-- **Count**: each texture, buffer and target that the port sends is counted under a category: menu, essentials, geometry and textures of the track, of the player's car, of the opponents, opponents' liveries, showroom.
+- **Count**: each texture, buffer and target that the port sends is counted under a category: menu, essentials, geometry and textures of the track, of the player's car, of the opponents, opponents' liveries, showroom. The counts by object (`glview.c` `acct_find`) are a table that grows with the objects, at most half full (since 16 December 2026: its 16,384 fixed slots left the objects past them out of the counts on a large scene, and a table full of freed marks was searched whole for each new object).
 - **Order of a race loading** (`race_load`, `main.c`):
   1. the menu gives back its pictures (`ui_release_pictures`) and the showroom its car (`spin_release_showroom`), then a few frames of the loading screen pass: vitaGL gives back the memory only after three or four swaps;
   2. **essentials**: the HUD (`hud_load`, before `race_load`), the mirror's target, then the sounds (`sound_car_load`, `sound_track_load`, read first; the tyre wall's sample follows the TDF after the track, `sound_tdf_coll`);
@@ -4368,7 +4413,7 @@ None of it reaches the simulation (the harness's 32 outputs and the smokes uncha
 
 ### Force feedback: Real Feel (1 December 2026)
 
-The user's request (1 December 2026), after the PXN tester's report on the port's model ("it's like it's soft locking every transition causing it to clank"; he drives the real game with Real Feel and finds it good on his wheel): "put a recreation of Real Feel in place of ours; at worst set ours aside for now and leave only Real Feel". Port choice `~Force Feedback Model` 2 (`port.h`: PC 2 since 1 December 2026, Vita 0; 1 the port's model, "Force feedback: the port's model", kept and chosen in the launcher; 0 the game's force, unchanged bit for bit); `ffbmodel.c` (`ffbm_rf_*`: pure functions, the harness runs them), `ffb.c` (`rf_config`, `rf_step`, `rf_keys`).
+The user's request (1 December 2026), after the PXN tester's report on the port's model ("it's like it's soft locking every transition causing it to clank"; he drives the real game with Real Feel and finds it good on his wheel): "put a recreation of Real Feel in place of ours; at worst set ours aside for now and leave only Real Feel". Port choice `~Force Feedback Model` 2 (`port.h`: PC 2 since 1 December 2026, Vita 0; 1 the port's model, "Force feedback: the port's model", kept and chosen in the launcher; 0 the game's force, unchanged bit for bit); `ffbmodel.c` (`ffbm_rf_*`: pure functions, the harness runs them), `ffb.c` (`rf_config`, `rf_step`, `rf_keys`). Its own port choices: `~Real Feel Car Sign` (PC manual §56.6) and `~Real Feel Min Speed` (point 7).
 
 **1. Where it comes from.** Real Feel (`RealFeelPlugin.dll`, TechAde, its build of 18 October 2011, free, no source published) is a force feedback plugin of the game; its standstill model comes from Leo Bodnar's `LeoFFB.dll`. Both were read from their machine code, statically, for their behaviour only, as `assist.lua` was (never run, never loaded): nothing of them is copied, no DLL is in the repository, the reading's notes stay outside it. The game's side, read in the executable: once a frame while the player drives, `sub_4AA060` hands each plugin `input max` × a (a the steering force at point 8 of spec_pc_entrees 5.4, before the bound) and, when the plugin answers, takes its value over `input max`, held to [−1, 1], as effect 0's offset (point 9); the plugins get the player car's telemetry one step in four (1/90 s, at the end of the step, spec_ai_physics 21), with the step's rack force (spec_multicorps 9.3, the steering bars' multipliers, in N), the raw steering command, the speed, the front wheels' grip and ground.
 
@@ -4378,17 +4423,36 @@ The user's request (1 December 2026), after the PXN tester's report on the port'
 - `SteeringDamper` is no damper: it limits how far the value may grow away from zero in one call (`SteerForceInputMax`'s units); back towards zero it is free, and across zero it passes through zero;
 - mixed with the game's value: (100 − P) % of the game's and P % of Real Feel's, P = `FFBMixerRealFeelPercent` (each car's key; [General]'s key of that name is not read);
 - plus the standstill model's force `Kf` × S: below 45 / `Kr` m/s (the share of rubber that rolling takes away in a telemetry, the speed × `Kr` × 1/90 s, under one half) the steering's position p = `Ks` × the raw command stretches a rubber from an anchor: S follows a curve from 0 (slope (2A − 1)/A) to 1 within one unit of p (`A` its shape), the anchor dragged along past it, unloading linear back towards it (an elasto-plastic rubber with its hysteresis); rolling relaxes the anchor towards p at each telemetry; S softened on grass (× 0.7), dirt (0.8), gravel (0.9), a rumble strip (0.95) under each front wheel. Above that speed S is 0. Moderately slow, it is a damping of the wheel's rate that fades with the car's speed; at rest a stiff spring of 1/`Ks` of the travel, then a slide;
-- `MinSpeed` is read and written back by the plugin and acts on nothing.
+- `MinSpeed` is read and written back by the plugin and acts on nothing; its unit is the km/h, and the port choice `~Real Feel Min Speed` gives it a use (point 7).
 
 Its keys, read at each call: the right or the left Ctrl with the numeric keypad (smoothing ±1: `.` and 0; `MaxForceAtSteeringRack` ±100 or ±1,000: 9 and 7, towards zero without crossing it; reversed: right Ctrl 8; the damper ±115 or ±1,150, at the input max or at 0: 4, 6, 5; the mix ±10 %: 1 and 3; on and off: 2), one action a press (none of them held for `KeyRepeatDelay`). The plugin speaks its words (Windows' speech) and prints its values in a console; the port shows the words in the message centre and logs the values (no voice, no console). Toggle use of hardware plugins switches it off (the game's force), as the game's `DisableHardware`.
 
-**3. Its settings: the player's `RealFeelPlugin.ini`**, where the plugin reads it: the game's folder (its own `.\`; in a copy made by the installer, the copy's folder), read when the player gets into the car (after a session's start and after he left the car, as the plugin), never written. The plugin writes its keys' changes into it when the player leaves the car; the port keeps them in memory for the program's run. [General]: `RealFeelIsOn`, `SteerForceInputMax` (the controller file's `input max` it is made for: the two equal, the value over the game's input max is F / `MaxForceAtSteeringRack`), `KeyRepeatDelay`, `MinSpeed`, `VehicleDelimiterSize`, the `Default…` of every car's key. A car's section: its `MaxForceAtSteeringRack`, `SteeringDamper`, `FFBMixerRealFeelPercent`, `SmoothingLevel` (0 to 9), `FrontGripEffect`, `Kf`, `Ks`, `A` (1 at least), `Kr`, each else [General]'s default. The section's name: the game gives the plugins the car's class field (31 characters, `sub_47FD30` fills it from the car's classes), cut to `VehicleDelimiterSize`; what that field holds for a mod's car is not settled (M): the port looks for the VEH's `Team` (the PXN tester's sections are the `Team` of cars of this installation), then the car's first class, the first the file has. A car without a section gets [General]'s defaults (the plugin writes the section with them). Without a file, the plugin's own values: `MaxForceAtSteeringRack` 1,500, `SteeringDamper` 11,500, `SmoothingLevel` 1, `FrontGripEffect` 0, the mix 100 %, `Kf` 4,000, `Ks` 7, `A` 1.5, `Kr` 3, `SteerForceInputMax` 11,500. The log says the file, the section and every value (`ffb: Real Feel:`).
+**3. Its settings: a `RealFeelPlugin.ini`**, where the plugin reads it: the game's folder (its own `.\`; in a copy made by the installer, the copy's folder; the player's own, else the one the chosen series' mod puts there: point 8), read when the player gets into the car (after a session's start and after he left the car, as the plugin), never written. The plugin writes its keys' changes into it when the player leaves the car; the port keeps them in memory for the program's run. [General]: `RealFeelIsOn`, `SteerForceInputMax` (the controller file's `input max` it is made for: the two equal, the value over the game's input max is F / `MaxForceAtSteeringRack`), `KeyRepeatDelay`, `MinSpeed`, `VehicleDelimiterSize`, the `Default…` of every car's key. A car's section: its `MaxForceAtSteeringRack`, `SteeringDamper`, `FFBMixerRealFeelPercent`, `SmoothingLevel` (0 to 9), `FrontGripEffect`, `Kf`, `Ks`, `A` (1 at least), `Kr`, each else [General]'s default. The section's name: the game gives the plugins the car's class field (31 characters, `sub_47FD30` fills it from the car's classes), cut to `VehicleDelimiterSize`; what that field holds for a mod's car is not settled (M): the port looks for the VEH's `Team` (the PXN tester's sections are the `Team` of cars of this installation), then the car's first class, the first the file has. A car without a section gets [General]'s defaults (the plugin writes the section with them). Without a file, the plugin's own values: `MaxForceAtSteeringRack` 1,500, `SteeringDamper` 11,500, `SmoothingLevel` 1, `FrontGripEffect` 0, the mix 100 %, `Kf` 4,000, `Ks` 7, `A` 1.5, `Kr` 3, `SteerForceInputMax` 11,500, `MinSpeed` 10. The log says which file (the player's, the mod's or none: point 8), the section and every value, and `MinSpeed` with whether the fade of point 7 acts (`ffb: Real Feel:`).
 
 **4. What the port keeps around it.** First what Real Feel itself does with the game: the game's effects as the game makes them (effect 0 a periodic effect, Real Feel's value in its offset once a frame; the friction, the damper, the springs, the jolt and the rumble strip of the controller file at their levels, spec_pc_entrees 5.1 to 5.4). Then, of the port's own, only what does not change its feel: the game's gain (`FFB Gain`, the force slider) carried by the effects' values, the device's gain at full ("Force feedback: the game's slider carried by the levels": the same on a firmware that applies DirectInput's gain, and the slider acts on one that does not); "FFB CLIP" (`~FFB Clipping Shown`) while the value is past ±1; the recorder (a tick a frame: the value sent, the rack force, Real Feel's parts, `realfeel` events). Not applied, since they would change it: the port's thread and loop, the calibration's corrections (the lead of a wheel's filter, the notch, the curve's inverse, the dead zone's fill), `~FFB Minimum Force`, `~FFB Wheel Strength`, `~FFB Damping`, the soft stop and the power steering of "The steering wheel's rotation and the power steering of each car" (the axis is still scaled to the car's rotation). A rumble pad with the pad's steering column (`~Pad FFB Steering`) keeps the port's model, which drives it.
 
 **5. The PXN tester's recordings replayed** (PC manual, "Real Feel, the PC's force feedback"): Real Feel with his own `RealFeelPlugin.ini` (`SteerForceInputMax` 11,500, mix 100 %, the 180SX without a section: 4,500 N, the damper 6,450, no smoothing nor grip effect, Kf 4,000, Ks 7, A 1.5, Kr 3) on the steps of his four sessions: it never takes the sign opposite to the simulation's own steering torque by more than 20 N m but 0.1 to 0.34 % of the driving time (the port's model: 2.4 to 7.6 %), and none of its changes of more than 40 N m within 75 ms comes while that torque stays steady (the port's model: up to 3 a recording). The game's own force gives this car nothing: its HDV's `SteeringFFBMult` is 0, as the mods made for Real Feel (spec_pc_entrees 5.5).
 
 **6. What remains.** The car's class field the game gives the plugins (above, M); the plugin's first second of a session (until the game's first scoring update it runs with its object's start values: 1,500 N, the damper 2,500), not made; LeoFFB's own force (its tyre model, its bumps) is not made: with both plugins the game asks them in turn and LeoFFB ignores the value it gets, the order deciding (M); the voice and the console.
+
+**7. Port choice `~Real Feel Min Speed`: `MinSpeed` used (14 December 2026).** A player's request, passed on by the user: "Can you make the new realfeel plugin use the minSpeed? It was not doing anything in the original plugin. Some cars have weird shocking FFB at low speeds. It would be great to gradually go from 0% realfeel to 100% at a minSpeed value set in the config file." `port.h`: PC 1 (the default is the user's to decide), Vita 0; the launcher's switch right under the model (PC manual §56.8).
+- **Its unit, the km/h.** At each telemetry the plugin computes the car's speed from the three axes of its local velocity times 3.6 and keeps it in its object beside `MinSpeed`; neither is read anywhere else. The fade compares that same speed, the last telemetry's (`ffbm_rf_telemetry`: the step's speed × 3.6), with `MinSpeed`.
+- **Where the jolts come from**, measured first (the harness's physics in double, `ffbm_rf_*` on its steps, Real Feel without a file; the Formula IS and the Virtua_LM mod's 500SEC, the mod's car with the strongest jolts of twelve cars tried; at rest wheels braked, at a walking pace, from rest to 2 × `MinSpeed` with the steering held or weaving, and to 120 km/h): the rack force Real Feel reads. The steering moves once a frame, and the first step after each move carries the force that turns tyres that hardly roll: with the steering moving, the rack force spreads over 4,700 to 6,000 N within a frame under 10 km/h, 3,100 N at 10 to 24 km/h, 2,300 N at 24 to 40 km/h, 1,000 N past 100 km/h (the Formula IS); at rest, wheels braked, it reaches 6,500 N as Real Feel reads it, four times `MaxForceAtSteeringRack`. Real Feel reads one step in four (1/90 s) and the game asks it once a frame: the step it read last changes from one frame to the next, and those peaks come out as a rattle at half the frame rate. The level's change from one frame to the next (rms, the steering moving): 0.36 at rest, 0.24 to 0.27 under 10 km/h, 0.22 to 0.24 at 10 to 24 km/h, 0.10 at 60 to 100 km/h (the Formula IS); 0.30 to 0.35 under 10 km/h and 0.53 to 0.58 at 10 to 24 km/h, with jumps of a whole range, for the mod's car. The standstill model changes by 0.07 a frame at most (it follows the steering's position) and the game's force by 0.002 to 0.004: neither is the source.
+- **What it does** (`ffbm_rf_force`, `ffbm_rf_fade`): under `MinSpeed`, Real Feel's share P (`FFBMixerRealFeelPercent`) becomes P × s, s = 3x² − 2x³ of x = the speed over `MinSpeed` (0 at rest, 1 at `MinSpeed`), and the game's value takes the rest, (100 − P × s) %. The standstill model's force is added as before, not faded: it is LeoFFB's own force for a car at rest, and not the jolts' source. The curve is smooth at both ends: under a third of `MinSpeed`, where the rattle is the strongest, it lets about half as much through as a straight line would (0.024 against 0.043 at 0.5 to 2 km/h), and the force's slope never changes at once when the car passes `MinSpeed` or comes to rest; between half `MinSpeed` and `MinSpeed` it lets 6 to 8 % more through than the line. The plugin's own state (the value its growth limit starts from) keeps its unfaded mix, so that from `MinSpeed` up every call gives the plugin's value to the bit, the first one after passing it too. `MinSpeed` 0 or less: no fade.
+- **Measured** (the same bench, `MinSpeed` 10, the steering moving, the choice off → on): the rattle at rest 0.36 → 0.02 (the Formula IS) and 0.35 → 0.02 (the mod's car), at 2 to 5 km/h 0.26 → 0.09 and 0.31 → 0.09, at 5 to 10 km/h 0.24 → 0.18 and 0.30 → 0.24; from 10 km/h up unchanged. The jolts above `MinSpeed` stay (0.22 to 0.58): there the plugin's own remedies are `SmoothingLevel`, `SteeringDamper` or a higher `MinSpeed`. With the `RealFeelPlugin.ini` of the plugin's archive (`MinSpeed` 16, `Kf` the whole input max): at rest 0.64 → 0.06 and 0.73 → 0.06.
+- **To the bit**: the choice off, every frame of six runs (the Formula IS, the mod's car and the Hammer without a file, the first two with the archive's file (16), the Formula IS with the PXN tester's file (0); 4,200 frames each) identical to `main`'s; the choice on, every frame at or above `MinSpeed` identical to the plugin's.
+- **For a player who never opened his `RealFeelPlugin.ini`**: without a file (the installer copies none; nor one at the root of the chosen series' mod, point 8) `MinSpeed` is the plugin's 10 km/h, and Real Feel fades in from rest to 10 km/h; with the file of the plugin's archive, 16 km/h. The PXN tester's file has `MinSpeed=0`: nothing changes for him. The switch off (in the launcher, or `~Real Feel Min Speed=0`) gives the plugin's force at every speed.
+- The log's line `ffb: Real Feel:` ends with `MinSpeed 10 km/h: Real Feel's share faded in under it (~Real Feel Min Speed)` (or `unused as in the plugin`, or `no fade`); the recorder's `realfeel` event gives `min_speed` and `fade`; the harness's `ffbreplay` takes `RF_MIN` and `RF_FADE`.
+
+**8. Which `RealFeelPlugin.ini` (14 December 2026).** At the user's the fade of point 7 never acted: his log named a `RealFeelPlugin.ini` in his copy's folder, with `MinSpeed 0`, for every car of every series, and his copy has no such file. The one read was HistorX's, at the root of his mod `Mods\Series\OrF_Historic.zip` (`MinSpeed=0`). The mods' archives show their files under the game's folder whatever the series ("Mod archives (port choice)"): a file the game's folder lacks is read from the last archive that has it, and the series' archive's file before the game's own. So that file was read with every series, and while its series was chosen it even came before a file the player put there himself. The author's decision: the mod's file while the mod's series is chosen, and the player's own whenever he put one at the root of his game. The rule (`ffb.c` `rf_file`), at each reading of point 3:
+- the `RealFeelPlugin.ini` the player put at the root of his game's folder, the machine's own file (`fsutil.h` `find_ci_disk` and `read_file_disk`, which never see a mod's file), for every car whatever the series;
+- else the one the chosen series' mod puts at its root (its archive or its folder: the series' archive, `modfs_selected`; `modfs_archive_file` says which archive the file is read from), only while that series is chosen;
+- else none: the plugin's own values (`MinSpeed` 10 km/h).
+
+Another mod's file at the root is left aside. Nothing else of Real Feel changes: the file is read as before (its sections, values and keys), and a series is chosen, as before, before the player gets into the car.
+- **The log** (`ffb: Real Feel:`) starts with `the player's file <its path> (read, never written)`, or `the mod's file (OrF_Historic.zip, the series chosen): its RealFeelPlugin.ini, <the archive's path> (read, never written)`, or `no file (none at the root of the game's folder nor of the series' mod; OrF_Historic.zip's left aside: not the series chosen): the plugin's own values` (the archive left aside named when there is one). The `prof ffb:` line ends with `Real Feel playing (the player's file)`, `(the mod's file)` or `(its own values)`; the recorder's `realfeel` event's `file` is 0, 1 (the player's) or 2 (the mod's).
+- **Proofs** (`rfpc` on a test copy: rFactor's own content, a copy of `OrF_Historic.zip` in `Mods\Series`; `race drive log track=Brianza_JR walldrive ffblog=LogitechG27 nopad` with `rfm=HISTORIC?GT.rfm` or `rfm=OWChallenge06.rfm`; `main` 13da9ed7, then the branch): (a) the series HISTORIC GT, no player's file: `main` the mod's file under the copy's own path, the branch `the mod's file (OrF_Historic.zip, the series chosen)`, `MinSpeed 0: no fade`, the same values; (b) OWChallenge06: `main` still the mod's file (`MinSpeed 0`, `VehicleDelimiterSize` 18: the car `[rFactor Academy Ra]`, `MaxForceAtSteeringRack` −1000), the branch `no file (…; OrF_Historic.zip's left aside: not the series chosen)`, `MinSpeed 10 km/h: Real Feel's share faded in under it`, the plugin's values (`[rFactor Academy Racer]`, −1500); (c) a player's file at the root (`MinSpeed=16`): with HISTORIC GT `main` read the mod's (`MinSpeed 0`), the branch the player's (`MinSpeed 16 km/h: … faded in`); with OWChallenge06 the player's in both.
+- **The other files at the root of a mod** (the user's 13 mods surveyed, nothing changed): the same rule of the archives shows them under the game's folder whatever the series, but the port reads none of them outside its series. `Music\<a folder>\` (HISTORIC GT's, F1 1951's, GTPC's, RallyWorld's, SSTR's) and `MovieFiles\<a folder>\` are read only through the `MusicDir` and `MovieDir` of the series that names them (the music's list does not go into sub-folders); `Support\Languages\HistoricGT_*.dic` only when a `LanguagesFile` names one; `Plugins\` (F1 1951's `GrindingTranny.ini`, its DLLs) is read by nothing; readme files, `HistoricGT_misc\`, `EXTRA\`, `UnInstall\`, SSTR's `4gb_patch.exe` and championship manager, never. `Config.ini`, read at the root too, is in no mod of his: the game's own is read before any archive's but the chosen series'.
 
 ### Commands: where each acts in the car, in the pause, at the monitor and in an instant replay, checked key by key (the game's rule) (23 November 2026, `spec_commandes.md` §22)
 
@@ -4737,7 +4801,7 @@ Read again in the exe (copy `p1_susp`): the search grid (`searchgrid.cpp`), the 
 
 ### Invisible walls: `Render=False` on the line of an instance (the game's rule) (18 November 2026, `spec_circuits` §10.8 corrected)
 
-**The defect.** Since commit 5cb5d21 (16 November 2026, "Detached parts like the game…"), the port read `Render=` only on a `MeshFile` line. Yet almost all the installed scenes hide their collision walls and their triggers through a line of the instance: `Render=False VisGroups=(32)` alone on its line, before the `MeshFile` (Brianza_JR: `Collision_01` to `Collision_11`; Nürburg: 17 `Collision_NN`; RallyWorld: the `objc_N`, 95 scenes). Census of the 150 installed SCN (base game and RallyWorld): 122,935 instances in 134 scenes have `Render=False` on an instance line, all the scenes of the base game included; 103 `MeshFile … Render=False` lines; no `Visible=False`; no `Render=False` on the `Instance=` line itself; two after a `MeshFile` (triggers of `R-DESERT`); four hidden instances have a child (`skyboxi` → `Sky` at Peyregrosse and Targa Florio). The walls could be seen in the port's tests (the grey and blue walls that blocked the view from the grid of Brianza_JR). No installed car GEN (2,642) puts `Render=` on an instance line.
+**The defect.** Since commit 5cb5d21 (16 November 2026, "Detached parts like the game…"), the port read `Render=` only on a `MeshFile` line. Yet almost all the installed scenes hide their collision walls and their triggers through a line of the instance: `Render=False VisGroups=(32)` alone on its line, before the `MeshFile` (Brianza_JR: `Collision_01` to `Collision_11`; Nürburg: 17 `Collision_NN`; RallyWorld: the `objc_N`, 95 scenes). Census of the 150 installed SCN (base game and RallyWorld): 122,935 instances in 134 scenes have `Render=False` on an instance line, all the scenes of the base game included; 103 `MeshFile … Render=False` lines; no `Visible=False`; no `Render=False` on the `Instance=` line itself; two after a `MeshFile` (triggers of `R-DESERT`); four hidden instances have a child (`skyboxi` → `Sky` at Peyregrosse and Targa Florio). The walls could be seen in the port's tests (the grey and blue walls that blocked the view from the grid of Brianza_JR). No installed car GEN (2,642) puts `Render=` on an instance line (on 18 November 2026; since 13 December 2026 a GT mod does: "A car's instance line without MeshFile: its keys read whole").
 
 **What the game does** (read again in the exe, copy `p2_2`):
 - `sub_5DFD30`, the reader of an instance block (SCN and GEN), reads each line: a line that has `MESHFILE` sets that mesh (`VISIBLE`, then `RENDER`: other than `TRUE` sets the mesh's flag 0x1000000, `TRUE` clears it); **any other line** sets the instance (`Pos`, `Orient`, `Moveable`, `Stamp`, `Billboard`, **`RENDER`**: other than `TRUE` sets the instance's flag 0x40000, `TRUE` clears it; `ReflectPlane`, `Planes`, `Special1/2`, `Actor`, `Response`). `VISIBLE` is read only on a `MeshFile` line. The reading of 16 November had seen only the first of the function's two references to `RENDER`. **H**
@@ -4745,7 +4809,7 @@ Read again in the exe (copy `p1_susp`): the search grid (`searchgrid.cpp`), the 
 
 **In the port**:
 - `track.c`: an instance line with `Render=` sets or clears `unrendered` of the block; a `MeshFile` read afterwards is not drawn (collision, ground, shadow and object kept); when the block closes, the instance's meshes read before the line are hidden too, not those of the children. The `scene keys:` line of the journal counts these instances (`Render=False on an instance line N (not drawn)`).
-- `spin.c`: the same rule for the GENs (no installed file uses it).
+- `spin.c` (`spin_gen.c` since then): the same rule for the GENs. Its `Render=` was found anywhere in the line's text until 16 December 2026, when one car's line that only holds the word inside another key hid its body: it is now read as the game reads every key ("A car's instance line without MeshFile: its keys read whole").
 - Before 5cb5d21, the port also hid the children: the `Sky` of four RallyWorld scenes would not have been drawn.
 
 **Checked** (PC, copy of `rfpc`, 1280 × 720 window, user's profile copied, sound at 2 %, words `race drive nopad camdrive=6 shotevery=3`, the same test with the build without and with the fix):
@@ -4771,6 +4835,80 @@ Read again in the exe (copy `p1_susp`): the search grid (`searchgrid.cpp`), the 
 - The draws of the launch (the game's table ν) and of the damage draw (table u) are the port's (`rnd01`): the table is shared with the effects, read at each frame; same law, other sequence ("The port's own draws"). Ported since: the game's shared tables ("Player physics: what remains of work item 10").
 - The sound value of the instance's material (`sub_558980`, +320 of the material, 0.04 × (1 + 0.1 ν)): field not identified, no reading found that uses it.
 - The axes of a part: those of the car through the game's angles (`sub_593310` then `sub_633D80`) come back to the car's matrix up to rounding; the port gives the matrix.
+
+### A car's instance line without MeshFile: its keys read whole (the game's rule) (16 December 2026, `spec_shared` §2.2, `spec_modeles_voiture` §3.3)
+
+**What the player saw** (the author, 16 December 2026): in Shift Street ("SSTR"), the Bugatti Veyron Grand Sport (`Bugatti_VeyronGS`) on track misses many parts. Seen in the port (Brianza_JR, chase, side, front and cockpit views): the body's shell over the cabin and the engine, the windows, the glass of the head and tail lamps, the outside mirrors gone; the paint skins, bumpers, wings, wheels and cockpit there.
+
+**The cause.** The GEN's root block `SLOT<ID>` holds, after `MeshFile=WCCARBODY.gmt Render=False ...`, a line that names a mesh and its keys without the `MeshFile=` key: `bugatti_veyron_gs_collision.gmt Render=False CollTarget=true  HATTarget=False LODIn=(0.0) LODOut=(0.0)`. The port looked for `RENDER=` anywhere in an instance's line (`spin_gen.c` `gen_instance_line`, a text search) and found it inside the line's first key: it set the instance's `Render=False` (the game's instance flag, "Invisible walls: `Render=False` on the line of an instance (the game's rule)") and hid every mesh of `SLOT`, those before the line included: the 9 meshes the car draws there (`bugatti_veyron_gs_body_loda` and `_lodb`, `_lightglass`, `_lights_loda` twice, `_cpit_belt`, `_cpit_seats`, `_body_win_on_loda`, `_mirror_ext`), kept for the feelers only. The children of `SLOT` stayed drawn. The upgrades were not the cause: the tokens of the `<STARTUPGRADES>` ... `<STOPUPGRADES>` block (`<BODYSKIN>`, `<FWING>`, `<RBUMP>`, `<ROOFSPIN>`, `<COCKPIT>`, `<LFTIRE>`...) take the installed level of `Bugatti_VeyronGS_Upgrades.ini` (level 0 of each type, none being installed: "Single Color", "Grand Sport" wheels, "Closed" hardtop), every mesh they name is found, and the GEN uses no `GenString` token (its VEH's `GenString=` is empty); the `SearchPath` `<VEHDIR>rFactory\rFactory\Bugatti_VeyronGS\` names a folder that does not exist, which the game ignores (`spec_shared` §2.1).
+
+**The game's rule** (`spec_shared` §2.2, read on 7 December 2026: the scene reader, `sub_5E0AF0` → `sub_5DDD60`; an instance's keys are asked of the same reader, `sub_5DFD30`): on a line of several `=`, the keys are read in order, the first from the line's start up to its `=`, a value up to the next blank, the next key from there up to its `=`; a key is taken only whole. That line's first key is `BUGATTI_VEYRON_GS_COLLISION.GMT RENDER`, no key of the game's: the line has no `MeshFile` key (it loads no mesh) and sets nothing on the instance. `SLOT`'s meshes are drawn.
+
+**In the port** (`spin_gen.c`): an instance line's `Render=` and a `MeshFile` line's `Render=` and `Visible=` are read by the game's key rule (`gen_value` over `gen_key`, which `MeshFile=` and `MASFile=` follow since 7 December 2026: "The scene's window without a bound, and its keys as the game reads them"). The other keys of an instance's line (`Moveable=`, `VisGroups=`, `Pos=`, `Orient=`, `Instance=`) and of a `MeshFile` line (`LODIn`, `LODOut`, `CollTarget`, the shadows', `Reflect`) are still found in the line's text, unchanged. A text survey of the installation's 4,517 GENs (each line normalized as the game does; the game's key rule against a search of the text, at a word's start) finds no other line where `Render=` or `Visible=` is in the text but not a whole key; for the other keys, a few lines outside those a token starts (whose text is the token's value): `LODIn` / `LODOut` after a value cut by a blank (`HATTarget=FALSE (0.0) LODOut=(10.0)`, RallyWorld's `GTO.gen` and `corsa.gen`, 5 lines), `CollTarget` after a tab or on a line without the `MeshFile` key (17 lines), `Reflect` and `ShadowReceiver` (one line each), `} Instance=DEBRIS1` (7 lines of OrF_Historic's Escort and 911 GENs). Reading those whole would change a LOD, a feeler or a block, not a part hidden: left for a decision of their own (whether a tab ends a value is not in `spec_shared` §2.2). The tracks' scenes (`track_scn.c` `scn_find`: a key is a word without a blank before its `=`) were surveyed the same way: none of the installation's 311 SCN files holds a key with a blank in it (one `_output.scn` left in an SSTR car's folder does, read by nothing).
+
+**The survey of every car** (`carsurvey`, with the census of each race model's meshes since the same day: "The trailer's tools (test words)", `partsurvey`; `tools/carsurvey_parts.py`; the test copy's root with every series of the author's installation, headless, sound at 2 %). The cars by series, those with a mesh read without being drawn by its instance's `Render=` (`off_inst`), before and after:
+
+| Series (the survey's) | Cars | Meshes hidden by their instance's `Render=` (cars) | By their own line's `Render=` / `Visible=` | Lines without a `MeshFile` key | Meshes not found | Not read as a GMT | Window lines that found nothing |
+|---|---|---|---|---|---|---|---|
+| All Tracks and Vehicles | 1,287 | 337 → 337 | 1,241 | 0 | 1 | 0 | 4 |
+| 1951 Formula One World Championship by ORM | 62 | 0 | 62 | 0 | 0 | 0 | 0 |
+| F1 2000 RVR v1.1 | 23 | 0 | 23 | 0 | 0 | 0 | 0 |
+| Flat6 Series by EnduRacers | 343 | 0 | 343 | 0 | 0 | 0 | 0 |
+| OrF Historic GT & T.C | 927 | 0 | 0 | 0 | 0 | 0 | 19 |
+| RALLYWORLD 4.0 | 1,977 | 0 | 1,974 | 20 | 0 | 15 | 31 |
+| RALLYWORLD 4.0 Raid | 235 | 0 | 235 | 0 | 16 | 10 | 0 |
+| SCC 2001, 2002, 2003 v1.3 | 148 | 0 | 148 | 0 | 0 | 0 | 0 |
+| Shift Street Mod | 1,330 | **1 → 0** | 1,260 | 37 | 0 | 2 | 474 |
+| Virtua_LM GTPC | 410 | 0 | 410 | 391 | 0 | 0 | 0 |
+| WEC Series'24 - Rafael Beloto | 72 | 0 | 72 | 0 | 0 | 0 | 72 |
+| All | 6,814 | 338 → 337 | 5,768 | 448 | 17 | 27 | 600 |
+
+Only the Grand Sport changed (`tools/carsurvey_parts.py`, "cars whose counts changed": 1): its model's meshes drawn 48 → 57, its parts at 5 m 98 → 125, its meshes hidden by an instance 9 → 0. The 337 cars left with meshes hidden by their instance are a GT mod's (13 December 2026), whose GENs write `Moveable=True Render=False` on the line of an instance (`DETAILEDENGINE`, a second engine the game does not draw): a whole key, hidden as the game hides it. The other columns are the game's rules too, the same before and after: the lines a GEN token the car does not define opens (`<IF_LC182>MeshFile=...` of GTPC, `<ISRAIN>`, `<GEARSDISPLAY>`, `<MIN>` of Shift Street and RallyWorld: "The scene's window without a bound, and its keys as the game reads them") or whose `MeshFile=` has no value; the meshes a mod does not hold (a token left undefined, `<SPOTSON>` of RallyWorld's Raid cars, 51 files of one car) or holds in a form not read as a GMT; the `SearchPath` and `MASFile` lines whose folder or archive is not there, which the game passes over.
+
+**Checked** (PC, the test copy, 1280 × 720 window, the author's profile copied, sound at 2 %; `race drive log track=Brianza_JR nopad rfm=Shift_Street.rfm veh=<VEH> opponents=0 steps=1 weather=0 wseed=7 starttime=780 raceshots=1,1,2` with `camfix=3 camfixnow` and `viewat=` for the chase, side and front views, `camfix=0 camfixnow` for the cockpit): the Grand Sport before (main efb94ade) and after: its body's shell, windows, head and tail lamps' glass and outside mirrors are drawn; nothing doubled or floating; the cockpit view the same. The three other Veyrons of Shift Street (`Bugatti_Veyron_01`, `Bugatti_VeyronSS`, `Bug_Veyron_83`), front and cockpit: the same pictures before and after (the first two to the pixel; `Bug_Veyron_83`'s differ by the HUD's page and the driver's head, the car the same: the author's profile, copied at each run, changed between the runs, as the Grand Sport's formation lap message shows), as their surveys say. The simulation's lines of the smoke runs are those of main (the change is in the model's load and the surveys only).
+
+### What each cause of partsurvey is against the game (16 December 2026, `spec_modeles_voiture` §3.1, §3.4, §3.5, §4.3, `spec_shared` §2.2)
+
+**What the player saw** (the author, 16 December 2026, after "A car's instance line without MeshFile: its keys read whole"): parts still missing on track, as the tyres of the Aston Martin Valkyrie of WEC Series'24 - Rafael Beloto (`Aston_Martin_Valkyrie_LMH`, `AMRVLMH.gen`). Seen in the port (Brianza_JR, chase, side, front and cockpit views): the four rims, discs and callipers drawn, no tyre around them.
+
+**The Aston: the game's own LOD.** Each of the GEN's four wheel instances (`LFTIRE` ... `RRTIRE`) holds three tyres, one for each compound of its TBC (`amrvlmh_tyre_s24_lf.GMT`, `_m24_`, `_h24_`: Soft, Medium, Hard), each written `LODIn=(10000.00) LODOut=(600.0)`, then the rim and its blurred copy (`LODIn=(0.0) LODOut=(300.0)`) and the disc. The game keeps both values as the line writes them and draws a mesh only between them (`spec_modeles_voiture` §3.5): a range that ends before it starts is drawn at no distance. The game draws the rims and no tyre; so does the port, which keeps the values as the game does. Nothing in the game moves a mesh's LOD afterwards: the compound in use changes only the tread's image. The car's showroom GEN (`AMRVLMH_Spinner.gen`) writes its soft tyre `LODIn=(0.0) LODOut=(600.0)`: the showroom shows tyres, the race does not. Such GENs were written for a third-party plugin of the real game: Shift Street's F1 2014 writes its tyres the same way (its `<OPTION>` tyres at `LODIn` 0 and 125 m drawn, its `<PRIME>`, intermediate and wet tyres at 10000 and 10125 m never), its GEN marked "for RFE Plugin Series purpose only" and its TBCs "ready for RFE weather Plugin"; RFE's tyre plugin (by others, no longer kept) shows the tyre of the compound in use. What that plugin does is in no specification of this project, and the port does not invent it: drawing the compound's own tyre would be a port choice of its own, for the author to decide, its rule read from the plugin first. WEC's archive holds no plugin and names none.
+
+**The census tells these parts apart** (since the same day: `partsurvey` and `carsurvey`, the cause `lod_never`, "LOD, drawn at no distance (LODOut not past LODIn)"; `spin_draw.c` `ps_part_cause`). Until then they were counted among the parts outside their LOD with "another level drawn (the game's LOD, not a loss)", their instance's rim being drawn: that is why the census of "A car's instance line without MeshFile: its keys read whole" did not show the Aston. The cars that hold such parts, by series (`carsurvey` before and after, every installed series; the other causes the same in both runs, this change being in the census only; since the port's choice `~Compound Tyre Meshes` of the same day, the compound tyres of WEC's hypercars and of Shift Street's F1 2014 to 2016 are drawn once mounted and the others counted apart, `cmp_other`: "Compound tyre meshes (port choice)"):
+
+| Series (the survey's) | Cars | Cars with parts drawn at no distance (`lod_never`) | What those parts are |
+|---|---|---|---|
+| All Tracks and Vehicles | 1,287 | 24 | a GT mod's Porsche 997 RSR: a collision hull drawn by its line, `LODIn=(0.0) LODOut=(0.0)` |
+| OrF Historic GT & T.C | 927 | 927 | each car's collision hull, written the same |
+| RALLYWORLD 4.0 | 1,977 | 8 | the Peugeot 106's and the Fiesta hill climb's spot lamps and glows at `LODOut=(0.0)`; the Mini Cooper S's other levels of its mirrors |
+| Shift Street Mod | 1,330 | 78 | the compound tyres of the F1 2013 to 2016 (`<PRIME>`, intermediate, wet); the collision hulls of its historic GTs and of a few others; the Evo VIII's exterior steering wheel; the Tron Light Cycle's tyres; the Tesla Model S's right rear calliper; low levels of skirts written `LODIn=(110.0) LODOut=(110.0)` |
+| WEC Series'24 - Rafael Beloto | 72 | 36 | the hypercars' compound tyres, `LODIn=(10000.00) LODOut=(600.0)`, 12 parts a car: Alpine A424 4, Aston Martin Valkyrie 2, BMW M Hybrid V8 4, Cadillac V-LMDh 3, Ferrari 499P 6, Lamborghini SC63 1, Peugeot 9X8 4, Porsche 963 8, Toyota GR010 4 |
+| The 7 other series (F1 1951, F1 2000, Flat6, RallyWorld Raid, SCC 2001 to 2003, Virtua_LM GTPC) | 1,221 | 0 | |
+| All | 6,814 | 1,073 | |
+
+The other causes of the census are the same in both runs (all the cars: lines without a `MeshFile` key 448, meshes hidden by their own line 5,768, by their instance 337, not found 17, not read as a GMT 27, window lines that found nothing 600, no race model 45); the parts outside their LOD at 5 m with no level drawn went from 3,985 cars to 3,975, with another level drawn from 207,353 parts to 205,478: those are the parts `lod_never` now names.
+
+**Every other cause, against the game.** Each was read again in the executable on 16 December 2026 (not against the port: the rule cited for each), the census of every installed car giving the cars it touches:
+
+- **A line holding `MeshFile=` that loads no mesh** (`no_mesh`, 448 cars): an unknown GEN token written before the key (`<IF_...>` of Virtua_LM's GTPC; `<ISRAIN>`, `<MIN>`, `<DEBRIS3>`, `<GEARSDISPLAY>`, `<...EXISTS>` of Shift Street and RallyWorld), which the car's upgrade file does not define at its installed level (a script over the installed upgrade files: the token is in none of the file's levels, or only in a level above the one installed). The game's rewriting has no token of the weather, the rain or the tyre compound (`spec_modeles_voiture` §3.1): the line becomes another key and sets nothing (`spec_shared` §2.2). Likewise a key with a tab and a slash before it (`/<TAB>MESHFILE=`, 8 cars) and a `MeshFile=` left without a value by a token whose value is `//` (5 cars: "No value, no key"). The game's rule; the port does the same.
+- **A mesh not found** (`missing`, 17 cars): RallyWorld 4.0 Raid's 16 Samurai cars name in their VEH an upgrade file that does not exist (`Upgrades=samuerai_Upgrades.ini`), so their `<SPOTSON>` and `<WRCSPOTS>` are undefined and name meshes that do not exist (`unknown_token_SPOTSON...`); the pace car of the historic GT (`1968_Chevrolet_Camaro/Pacecar`, "All Tracks and Vehicles") names two archives that are not there. In the game a mesh it cannot load fails its instance, every instance above it and the GEN's reading, and the car is then drawn as the multiplayer's stand-in (`spec_modeles_voiture` §3.4, "A mesh that cannot be loaded"); a `MASFile` not found stops the GEN at its line (`spec_shared` §2.2). The port passes over the one mesh or archive: it shows more of these cars than the game, not less. Not changed (it would take these cars' models away in the port too): `docs/ROADMAP.md`, "A MAS or a mesh the game cannot load: the game stops reading the scene".
+- **A mesh not read as a GMT** (`refused`, 27 cars): `207_FLAP1.GMT` (RallyWorld's Peugeot 207 S2000, 14 cars) and `wrc_spotlights_NO.gmt` (13 cars: RallyWorld's Raid and Group A6, Shift Street's UAZ), files of 744 bytes, a valid header, no primitive and no material library. The game reads their count of materials past the file's end (`spec_modeles_voiture` §4.3, **M**). Neither has a triangle to draw: no visible part either way.
+- **A `SearchPath` or `MASFile` line that found nothing** (`absent`, 600 cars): `SearchPath` lines naming folders that do not exist (Shift Street 474 cars, WEC 72, RallyWorld 31, OrF Historic 19, "All Tracks and Vehicles" 1), which the game passes over (`spec_shared` §2.1); a `MASFile` not found (3 cars of "All Tracks and Vehicles", the pace car above among them), the roadmap's item above.
+- **The parts outside their LOD at 5 m, the cockpit's own parts, the instances switched off, the meshes a `Render=` or `Visible=` hides**: the game's rules (`spec_modeles_voiture` §3.3 to §3.8), the port's the same.
+- **The player's cockpit: a port's gap, corrected.** There the port measures no distance: its near LOD (`spin_car.c`, the driver's own cockpit and its mirrors, a detached piece's shadow) draws the meshes whose `LODIn` is 0, where the game tests each mesh's LOD from the eye (`spec_modeles_voiture` §3.8.6, difference 3). It drew a mesh of `LODIn` 0 whatever its `LODOut`, a `LODOut=(0.0)` included, which the game draws at no distance: Shift Street's Evo VIII drew its exterior steering wheel (`evo8_steeringwheel_loda.gmt`, `LODIn=(0.0) LODOut=(0.0)`) in the cockpit's own (`_cpit`, 0 to 2 m). The near LOD now leaves out a mesh whose range is empty, as the game's test does from any eye (`spin_internal.h` `part_near`). In the race GENs, 205 lines hold a mesh of `LODIn` 0 and `LODOut` 0 drawn by their line: 189 the collision hulls of the root `SLOT`, which the cockpit's view does not draw (`spec_modeles_voiture` §3.8.3, mode 1), the lamps' glows, helmets and debris, also off there, and 7 lines of 4 GENs, 13 cars of Shift Street, in instances the cockpit's view may draw: the Evo VIII's steering wheel (5 cars), the Tesla Model S's right rear calliper (3), the Tron Light Cycle's four tyres (4) and the Alfa Romeo Tipo 33's dummy front wing (1). The rest of difference 3 is left: 37 instances of the race GENs hold meshes whose `LODIn` is above 0 and at most 3 m and none of `LODIn` 0, which the port's cockpit never draws: 33 exterior steering wheels (`WHEELEXT` and two of other names), whose `LODIn` of 0.5 to 1 m is there so that they vanish near the driver's eye, as they do in the port; Shift Street's Hotrod's `ENGINE` (0.7 m; its cockpit holds its own engine), the Chevelle 454's passenger-side head and brake lamp glows (1 m) and the M23's steering column (3 m). Whether the game draws these four from the driver's eye depends on that eye's distance to each mesh's sphere: not measured in the real game, not changed.
+
+The port loses no visible part the game draws, by any cause of the census; of the parts it shows that the game would not, the cockpit's are corrected, those of a mesh or an archive the game cannot load are the roadmap's.
+
+**Checked** (PC, the test copy with every series of the author's installation, 1280 × 720 window, the author's profile copied, sound at 2 %; `race drive log track=Brianza_JR nopad rfm=WECSeries'24-RafaelBeloto.rfm veh=WEC25007_THOR.veh opponents=0 steps=1 weather=0 wseed=7 starttime=780 raceshots=1,1,2`, chase, side, front and cockpit views as in "A car's instance line without MeshFile: its keys read whole"): the Aston before (main 32e394fa) and after: the same pictures, rims and no tyres, as the game's LOD says (the chase, side and front views the same to the pixel; the cockpit's the same but for the formation lap's message, on screen in one run and not the other). The Evo VIII (`rfm=Shift_Street.rfm veh=EVOVIII_02.veh`): the chase, side and front views the same but for that message; in the cockpit's view, 330 pixels below the steering wheel's rim changed: the exterior wheel, no longer drawn with the cockpit's, hid the column's shroud there. The census of every car (`carsurvey`, headless) before and after: the table above. The simulation's lines of the smoke runs are those of main (the changes are in the census and in the cockpit's drawing); their `prof` lines, measured alone, the same within the noise (the steps 1.01 and 1.05 ms a frame, the drawing 0.28 and 0.29 ms, the code of the steps unchanged).
+
+### Compound tyre meshes (port choice) (16 December 2026, `spec_modeles_voiture` §3.10)
+
+**What the player saw** (the author, 16 December 2026): WEC 2024-25's Aston Martin Valkyrie without its tyres. The game draws none either ("What each cause of partsurvey is against the game"): each wheel instance holds one tyre per compound written `LODIn=(10000.00) LODOut=(600.0)`, for a third-party plugin of the real game. The author chose that the port shows them, as that plugin did, as a choice of its own.
+
+**The rule read** (`spec_modeles_voiture` §3.10, with its sources: the installed GENs, the RFE Plugin Series' public manual and its tyre plugin's developer guide; the plugin's code not read, its package not downloaded). In a tyre instance (`LFTIRE` ... `RRTIRE`) such a mod writes one run of lines of one mesh per compound, in the order of the car's TBC; a raised run is an ordinary range with 10000 added to its `LODIn`; the first compound's run is the one the game draws just before them when there is one (Shift Street's F1 2014 to 2016: `<OPTION>`, then `<PRIME>`, intermediate, wet), else the first raised run (WEC's hypercars: soft, medium, hard). The sources say that the plugin keeps each tyre's compound and changes it at a stop, not how it picks the mesh: that the mounted compound's run is drawn with the 10000 taken off and the others are not is the GENs' reading alone.
+
+**The choice** `~Compound Tyre Meshes` (`port.h`, PC 1, Vita 1; hidden from the launcher, the author's rule). At a car's load (`spin_load.c` `compound_tyres`, before `lod_chains`) each part of such a run gets its compound, the count of its instance's runs and its range once mounted, the run's levels chained as the game chains an instance's (`spec_modeles_voiture` §3.5); nothing else of the load changes, the game's ranges stay as written. At each draw (`spin_car.c` `part_lod_range`, `part_lod_ok`: the car's parts, their omni lights' lists, the tyres in the crew's hands, the shadow casters) a compound tyre takes that range while its compound is the one mounted on its wheel (`SpinWheels.compound`: the player's from `phys_wheel_compounds`, as `~Tread Per Wheel` reads it, each AI car's and the safety car's from its last tick, `ai_wheel_compounds`), and is not drawn while another is. A compound beyond the instance's runs, or the choice at 0, leaves the GEN's ranges: the game's. At a stop the tyre changes when the compound does, when the service starts (`phys_pit_tyre`), the moment the tread's image changes too, not when the port's crew puts each wheel on. A car drawn without its wheels' state (the showroom, the car tool) and the census mount the first compound. The simulation reads none of it.
+
+**What changes, and only there** (`carsurvey` before and after on every installed series, `tools/carsurvey_parts.py`): 41 cars of 6,814, the others' counts the same in every column. WEC 2024-25's 36 hypercars draw their four tyres (12 parts a car drawn at no distance before; now 4 drawn, the first compound's in the census, and 8 other compounds' tyres, `cmp_other`); Shift Street's five F1 2014 to 2016 (its three 2014 Red Bulls, the 2015 and 2016 ones) draw as before the first compound's tyre, `<OPTION>`, and the 60 parts of their `<PRIME>`, intermediate and wet tyres once mounted. Shift Street's F1 2013 (`F1LRCLUB2013`) hides its other compounds otherwise (`LODIn=(400.00)` over a smaller `LODOut`, `<COMPOUNDn>` tokens): not this convention, left as the game draws it. Seen in the port (`carparts_work/captures`): the Aston Martin and the Porsche 963 on their medium tyres from the side, the front and behind; at a stop where the pit menu asks the hard compound on the front axle, the Aston's front tyres change from M to H when the service starts, the rear ones stay M; Shift Street's 2014 Red Bull goes from its red super softs to its yellow softs the same way. The tyre a crew man carries is the car's at that moment: the compound mounted, not the one taken off. Its cost is in the noise (the smoke's race run with the WEC series, the Aston and nine AI cars, twice each way, measured alone: the drawing 0.22 to 0.24 ms a frame before and after, the cars' 0.12 to 0.13 ms, 273 to 285 parts drawn; the simulation's lines the same).
 
 ### Free objects: the game's integration (the game's rule) (16 November 2026, night, `spec_circuits.md` §12)
 
@@ -6360,12 +6498,14 @@ between its dry compound and the rain compound the preparation would take (the g
   against the stop's C s`, `... stays out on ...`, `... at its stall: ... fitted for ...`.
 
 **With `~Slicks In The Wet`** (since 25 November 2026, "Slicks in the wet (port choice)"): a slick's AI grip in the
-first rule is its grip in the wet at the car's lap's mean speed (the track's length over its last lap), its dry grip times
-the share a smooth tyre keeps (0.50 above 97 km/h), never more than its `WetLatLong`. The stock cars' slicks whose
-`WetLatLong` is close to their dry grip (SRGP Race, Rhez 2005 Race, rTrainer Slicks) no longer win in the rain: the
-rain tyre the port's installer adds to the stock cars (a `Wet Compound` at 0.843 of the slick's dry grip, its wet grip
-the same) wins from w = 0.31 on at Brianza's speeds, and the AI keeps it; with the choice at 0 the rule wants the slicks
-back even at w_on 0.80 (measured there).
+first rule is its grip in the wet at the car's lap's mean speed (the track's length over its last lap), its dry grip
+times the share a smooth tyre keeps (0.50 above 97 km/h), never more than its `WetLatLong`, blended in by the road's
+water (since 14 December 2026: the whole share once a rain fills the road's texture, "Slicks in the wet (port choice)").
+The stock cars' slicks whose `WetLatLong` is close to their dry grip (SRGP Race, Rhez 2005 Race, rTrainer Slicks) no
+longer win in the rain: the rain tyre the port's installer adds to the stock cars (a `Wet Compound` at 0.843 of the
+slick's dry grip, its wet grip the same) wins from w = 0.31 on at Brianza's speeds (measured with the wetness's blend of
+25 November; in a rain of 3.7 mm/h or more the slick's share is now whole from the first wet lap), and the AI keeps it;
+with the choice at 0 the rule wants the slicks back even at w_on 0.80 (measured there).
 
 **Test word `raintyre`** (port tool, never in play): every TBC without the game's `Wet Compound` gets one, its compound
 0 made a rain tyre by the ratios of the installed one (FiaGT's `Wet Compound` against its `Soft Compound`, front:
@@ -7321,7 +7461,7 @@ takes its height from its AI physics' wheel (its suspension), with its turn and 
 - `ai_wheels` takes index -1 for the safety car, as `ai_wheel_spin` and `ai_disc_temps` already did;
 - `capture_cars` draws the safety car's wheels from it (each wheel's steer, turn and hub offset), and in a replay from
   its replayed state (`rp_wheels`);
-- `rp_car` and `race_net_car` record its suspension (`sc_susp`), so that a replay and a client draw it the same way;
+- `rp_car` and `race_net_car` record its suspension (`sc_driving`), so that a replay and a client draw it the same way;
 - `rp_entry` names the VEH it loaded (`spec_replay.md` §8.3).
 
 The AI cars' wheels (index 0 and up) are drawn as before.
@@ -7342,7 +7482,67 @@ The lowest point of each drawn tyre over the road, in metres:
 | The session's AI cars within 40 m | −0.024 to +0.025 (unchanged) | −0.033 to +0.013 (unchanged) |
 
 The pictures, low beside the car (parked, then rolling and braking under the caution next to the F1s or the rF3s), show
-its tyres on the road and its nose dipping under braking.
+its nose dipping under braking.
+
+**Drawn 13 to 21 cm too high: corrected on 13 December 2026.** Those measures are of its place, and the picture was not
+drawn there. `race_capture.c` added the height of the car's origin over its tyres (`spin_ground_lift`) to that place, for
+the car and for its shadow: right while the safety car was a point moved on the ground, wrong since it has the AI's
+physics (12 November), whose place already holds that height. It is now drawn at its place like an AI car, and its shadow
+too; its headlights' beams, its name and its contacts were already there. `wheelgap` now measures what is drawn.
+
+| Lowest point of its drawn tyres over the road, in metres | before | now |
+|---|---|---|
+| F1 (2000) RVR, the Mercedes | 0.121 to 0.132 | −0.006 to +0.004 |
+| OWChallenge06, `Hammer_PC` | 0.146 to 0.156 | −0.006 to +0.004 |
+| F1 (1951) ORM, the Fiat | 0.200 to 0.222 | −0.012 to +0.011 |
+
+(Brianza_JR: parked, leading the formation and a caution, going in, back at its place; the Fiat also on a copy of the
+track without `[AUX]` 1. The AI cars beside it: −0.024 to +0.036.) An instant replay and an online client give the same
+heights. At the world's origin of a track with no ground there (C1), it stands at its height over y = 0.
+
+### The safety car's steering wheel turns (the game's rule) (13 December 2026, `spec_cameras.md` §5.1, `spec_safetycar.md` §3.3.2)
+
+**Finding**: the steering wheel of the safety car stayed straight in the port, in the corners too. Read in the game the
+same day: it turns there. The steering wheel of any car with a `WHEEL` instance follows that car's steering command,
+by its controller type and never by its slot; the safety car's replay and network samples carry the command as any
+car's; waiting at its place (parked, or outside a race), it gets a steering of 0 at each tick.
+
+**Port before**: the safety car has had an AI's controller and physics since 12 November, so a steering command, but the
+drawing still passed 0, the replay recorded 0, the server sent nothing, and a client left the command it received out.
+
+**Port now** (nothing changes in the simulation, the replay's and the network's formats are the same):
+- `ai_steer_input` takes index -1 for the safety car, as `ai_wheels` and `ai_wheel_spin` do; `capture_cars` reads it once
+  a frame (`DrawnPieces.sc_steer`), or the replay's in a replay, and `draw_ai_exec` draws its steering wheel by it;
+- `control_parked` gives it the game's 0 while it waits;
+- `sc_driving` (`race_replay.c`) samples its wheels' spin, its suspension, its steering and its front wheels' lock for the
+  replay (`rp_car`) and for the clients (`race_net_car`);
+- on a client, `remote_driving` (`ai_tick.c`) gives the safety car what it gives any remote car: the received command, and
+  its front wheels' angle from it.
+
+In a replay and on a client its front wheels now steer too: they took their angle from the same missing command. A
+replay recorded before keeps straight ones.
+
+**Which cars show it.** A steering wheel turns where the model has a `WHEEL` instance: F1 (2000) RVR's Mercedes (all
+black on black), F1 (1951) ORM's Fiat, `Panoz_PC`, Shift Street's `Camaro_PC`, HISTORIC GT's `pace.veh`, GTPC's
+`lm1982_pag1.veh`. `Hammer_PC` (OWChallenge06 and others), RallyWorld's and Sports Car Challenge's have none: nothing can
+turn there, in the game as in the port.
+
+**Measured** (PC build, Brianza_JR, the formation lap, the same instants and camera before and after; s x 270 / 2
+degrees, to the right when positive):
+
+| | F1 (1951) ORM, the Fiat | `Panoz_PC` |
+|---|---|---|
+| Straight line | s 0.0000, 0.0° | s 0.0002, 0.0° |
+| Right-hand corner | s +0.1790, +24.2° (front wheels +4.5°) | s +0.2749, +37.1° (front wheels +9.1°) |
+| Left-hand corner | s −0.1062, −14.3° (front wheels −2.7°) | s −0.1927, −26.0° (front wheels −6.4°) |
+| Parked, before the start and after its service | s 0, 0.0° | s 0, 0.0° |
+| Before, in the four cases | 0.0° | 0.0° |
+
+It turns around its hub, between the driver's hands (the `DRIVER` instance does not move, as in an AI car). An instant
+replay gives the recorded command, in steps of 1/63 (Panoz: +35.4° and −25.7° at the same instants). Online, a
+client draws the command its server sent: at the same session clock, +30.0° on the client for +29.9° on its server
+(right-hand corner), straight before. Besides the steering wheel and what it casts or hides, the pictures are the same
+to the pixel, an AI car's and the player's own cockpit included.
 
 ### The safety car in every session (the game's rule) (10 December 2026, `spec_safetycar.md` §3.3.10)
 
@@ -7431,6 +7631,39 @@ with `session=1` for the qualifying):
 - replay: the instant replay of a practice alone (`softreplay=15,5,8`) shows it parked; the practice's file (`Save All
   Replay Sessions` 1 in the run's profile, `wingshots=10,12,14 wingstudio=20 watchcar=0`) holds it (`replay: slot 104
   Hammer_PC.veh`), and the studio, following it with the swingman, draws it parked at its place.
+
+### An empty SafetyCar line, a track without [AUX] 1 (13 December 2026, public issue 9, `spec_safetycar.md` §3.3.1, §3.3.3)
+
+A player wrote `SafetyCar = ""` in his rFm to have no safety car; the port put one on the main straight, at the pit
+exit, in every session. He says the real game shows none, with an empty name or with one the mod does not have.
+
+**The game's rule.** It has no case for an empty name: it takes the first car of the mod's sorted list, as for a name
+not found (F1 (2000)'s Mercedes, F1 (1951)'s Fiat). But on a track whose AIW has no `[AUX]` 1, that car stands at the
+world's origin, seldom in sight: that is most likely why he saw none. The port parked it at the end of the pit lane.
+
+**As the game now**: without `[AUX]` 1 its place is the world's origin (`track_aux`, `lead_places`), parked, at each
+session's start and at the end of its service; it goes in as far as the second pit's stall, then is put there. An AIW's
+`[AUX]` places are read by their `LocationIndex`, no longer by their order in the file. With `[AUX]` 1 nothing changes:
+in a race of F1 (1951) with a rolling start and a caution, the log's lines of every car are the same.
+
+**Two port choices** (`port.h`, hidden in the launcher):
+- `~Empty Safety Car Is None` (the user's decision): a `SafetyCar` line there with no name (`""`, nothing, blanks)
+  means no safety car. Without the line, or with a name the mod does not have, the game's rule stays. None of the 28
+  rFms read has such a line. Nothing then leads a caution, counts its laps or frees the track: an incident gives its
+  local yellow only, as with `Flag Rules` under 2 (`cautions_on`), and `/throwyellow` does nothing. A rolling start's
+  formation is led by the first car of the grid. The game itself has no race without a safety car to copy.
+- `~Safety Car Starts In The Lane`: called out on a track without its place (a formation, a caution), it starts from the
+  end of the pit lane, as the port did before; a track without a pit lane either (MetropolitanExpress) has none, as
+  before. From the origin, the game's place, it may have no ground under it or no way to the track, and the whole field
+  waits for it: at C1, whose road is 1.8 km away, it never moves and the formation never ends.
+
+**Tries** (F1 (1951) with rFms of its own: an empty line, blanks, no line, a name not found, an F1's name; Brianza_JR and
+a copy of it without `[AUX]`). `sessiontest`, Practice 1 to the race: none with an empty line or blanks; with the others
+one at `[AUX]` 1, or at the origin in the copy. Races with a rolling start and the caution of the word `yellow`: with
+the empty line the field starts behind its first car, no caution, the race ends; in the copy the formation, the caution
+and both returns run to their end. Online, a host and a client: no safety car on either. A car outside the `Vehicle
+Filter` is not in the mod's list unless its class is `PaceCar` (`spec_shared.md` §1.1.6): the Fiat with the classes
+`51_SC,NO_AI` is passed over, with `PaceCar,51_SC,NO_AI` it is taken.
 
 ### The places kept in the formation's queue and behind the safety car (port choices) (11 December 2026, `spec_formation.md` §3.5, `spec_drapeaux.md` §3.4.6, `spec_safetycar.md` §3.5)
 
@@ -9500,6 +9733,7 @@ The user's request: "they come on, but not properly". The port put a textured qu
 - `~Max Beams` (Vita 4, PC 0): beams per view at most, below `Max Headlights`.
 - `~No Beams On Cars` (Vita 1, PC 0): on the console, the beams light only the track. Reason measured in Vita3K (Brianza_JR, night, 12 RallyWorld 4.0 AIs on the grid): with the cars, 4.4 beams per frame redraw 2,089 parts, **3.3 million triangles** (each beam contains all the cars in front of it, within 100 m); without them, see the measurements below.
 - `~Lit Instruments` (Vita 0.6, PC 0.6; 24 November 2026): while the headlights are on in the dark, the car's instruments are lit from behind ("Lit instruments with the headlights (port choice)"); the game lights them only by their materials.
+- `~Lit Cockpit Pictures` (Vita 1, PC 1; 14 December 2026): a cockpit or steering wheel picture of several images and the animation mode 0, made as the head lamps' glows, shows its image 1 while the headlights are on ("Lit cockpit pictures with the headlights (port choice)"); the game switches the glows' images only, and shows no lamp from the cockpit.
 - `~Beam Light` (Vita 0, PC 20000) and `~Beam In Air` (Vita 0, PC 1; 24 November 2026): each beam a light added to what it reaches, with a realistic fall from the car's own lamps, the projector's picture as its stencil, and the beams seen in the weather's mist ("Headlight beams as light (port choice)"); at 0 the game's projection above. Since 26 November 2026 each lamp at its own place, the stencil smoothed, and `~Beam Colour From The Mod` (Vita 1, PC 1): the mod's colour of its picture.
 
 **Remaining differences** (known, noted):
@@ -10032,6 +10266,28 @@ Work item 13 of the inventory. Everything was read again in the exe (copy `p2_4`
 
 **What remains**: the brake that the game holds at full on an AI with the engine stopped below 5 m/s during its start (`sub_597890`, +0x293C at 1: the port's car stays motionless anyway, without torque); the relay of the AIs' friction (unmerged branch above); remaking the lost Vulkan device (`rfpc`).
 
+### The spotter at a standing start's green and a trackside camera's ListenerPos (the game's rule) (14 December 2026, public issue 11, `spec_son` §20)
+
+A player compared the two games with F1 1951 by ORM and F1 2025 in TV view: in the port the spotter said "Green, green" at the start, which rFactor 1 never did, and on a track converted from rFactor 2 (`Melbourne_25`, whose cameras carry `SoundParams=(1.000,1,15)`) the cars were almost silent in the trackside cameras a few metres from the camera, where rFactor 1 kept them loud.
+
+**What the game does** (copy `p2_issue11`, `spec_son` §20) [H]:
+- **The spotter** is never quieted by a view: the sound's frame runs it at every frame, in the car, at the monitor, in any camera (`sub_54AFC0` → `sub_54F1E0`). `GreenFlag` is asked in three places only, each with "Green Flag!": the rolling or fast rolling start's green (`sub_488900` phase 3) and the yellow cycle's state 0 when the phase is not already the green's, and its state 6, the restart (`sub_488180`). A standing start's green, the lights going out (`sub_4843A0`), asks nothing: with a standing start the game's spotter says nothing at the green.
+- **The listener of a track camera**: the camera manager (`sub_43C7B0`) takes the camera's `ListenerPos` when the file sets one, else its stored position, and negates it: a set `ListenerPos` is in the frame of `Position`. The level is its `ListenerVol`; the distance law is the car's `.sfx`'s (`spec_son` §2.3), the same in every view.
+- **`SoundName`, `SoundParams`, `RainVol`**, rFactor 2's camera lines that a converted `.cam` keeps, are not in `rFactor.exe` (no such name in it, in any case, ASCII or UTF-16): the game reads none of them.
+
+**What the port did**: `race_start.c` `go_green` asked `GreenFlag` at every race's green, a standing start's included; `race_cameras.c` `load_track_cams` negated `Position`, `ActivationLocation` and the control points but not a set `ListenerPos`: the listener stood at the camera's point mirrored through the track's origin. The port never read `SoundParams` either.
+
+**Ported**: `go_green` asks `GreenFlag` with "Green Flag!" at the rolling and fast rolling green only (a multiplayer client's green goes through it too; the restart's, `race_stewards.c`, unchanged); `load_track_cams` negates a set `ListenerPos` as `Position`. No port choice touches either.
+
+**Measured** (PC, headless, sound at 2 %, `rfpc.exe` of main fbfc6e6f before and of this work after; F1 1951 by ORM, `Fangio_51.veh`, 5 AI, the player's car handed to the AI at 3 s; the track `C1` of the installed `C1_outer.zip`, whose 67 `TrackingCam`s and 2 `StaticCam`s all carry `SoundParams=(1.000,1,15)`, rFactor 2's `SoundName`, `RainVol` and an unset `ListenerPos`; `race drive log track=C1 rfm=F151.rfm veh=Fangio_51.veh opponents=5 nopad steps=1 cmd=Toggle_AI_Control@3 camseq=8:4 soundlog=10 camlog spotlog`, 12,000 frames, the trackside cameras from 8 s to the end, 200 s; three copies of the track: as installed, without its 69 `SoundParams` lines, and with each camera's `ListenerPos` set to its own `Position` line):
+- **`SoundParams`** changes nothing: with and without it, before and after, the cars' audible voices (a level of 0.001 or more) are the same to the byte over the 8,352 sound lines the five runs share (installed and without, before and after; set, after) (the voices of the pool at 0.000, cars more than a kilometre away, vary with the mixer thread's timing from one run to the next). The watched car's engine layers follow the game's law with its `.sfx`'s `EngineRange=120`, `EngineAmbient=3`, `EngineShape=1` (level over the asked level, divided by the law at the line's distance: 3.157 to 3.234 over 901 lines from 2.7 to 222 m of the trackside part, the three decimals of the log), its `Other` sounds the same with 55, 1 and 0.9. The engine at 50 to 75 m is 0.30 of its level at the camera, at 100 to 150 m 0.13, at 200 to 300 m 0.05: the law of the car's own file, the same in the game.
+- **`ListenerPos` set**: before, in the whole trackside part of the run the nearest car 5,455 m from the listener (the camera's point mirrored through the track's origin) and the loudest voice at 0.001: the cars silent; after, the run is the installed track's to the byte (the listener at the camera).
+- **The spotter** (`spotlog`): before, `GreenFlag` asked and played at the standing start's lights out, in the trackside camera (C1, 9.58 s) and in the cockpit (Brianza_JR, `OWChallenge06`, 11.40 s); after, nothing asked at a standing start's green, in the trackside camera or the cockpit (F1 1951 at C1 in the cockpit too), and the spotter still speaks in the cockpit (`PlayerLaptime` asked and played at 80.55 s at Brianza_JR); at a rolling start (`form2`, Brianza_JR, the trackside camera from 5 s) `GreenFlag` asked and played at the green, 89.62 s, before and after. Whether a later phrase finds the spotter's stream free varies from run to run: the stream plays in real time and a headless run goes about twelve times faster.
+
+**What remains**: `Melbourne_25`'s own `.cam` was not read for this work; that a set `ListenerPos` is what silenced its cameras is to be confirmed with that file (no installed `.cam` sets one). The game's two lists of 128 cameras: roadmap, "More than 128 track cameras: the game's two lists of 128".
+
+**Checks** (`tools/check_all.py`, main fbfc6e6f then this work against it): VPK and PC built without a warning; harness, float and PC, 32 outputs of 32 identical to main's (`wall` `0.187 m, 8 impacts, engine dead 0, final x -222.82 (wall -252.9)`, PC `-222.27 (wall -252.4)`); smoke `544179a9f69b` as main's, 0 and 2 workers identical, the rain's smoke `06d76c420a26` as main's; `check_build.py` 381 sources, `code_quality.py --check` no figure above its reference, `doc_refs.py` 0 broken, `site_stats.py`, `gen_ui_data --check` (no text changed). Cost: the smoke's steps 0.297 and 0.285 ms per frame on main, 0.291 and 0.278 here (the machine's noise), `prof` sound 0.003 ms in both; the mixer's streams 0.7 on average in the smoke's first `prof sound` line on main, 0.4 here: the standing start's `GreenFlag` no longer plays. No simulation file is touched (`tools/simscan.py` not run: neither function is reached by the AI's passes).
+
 ### Weather outside rendering: what remains (the game's rule) (16 November 2026, `spec_meteo.md` §12, work item 11)
 
 - **`Weather` block** (`sub_5C26A0`): names tried for a session: its own, then Qualify / Practice1 depending on the session, and **Race last** (the test day: its own then Race); among the blocks of the same name, the first, or a later one whose value ("Race = 50", without a value 100) is at least round(100/s) and smaller than the one kept, s the session's time factor (`RaceTimeScale` of the race or of the test day, whatever `TimeScaledWeather`). Keys of the block: the first of each name; `TrackWetness` then `OnPathWetness` / `OffPathWetness`; without `Conditions`: 0.30. Steps: from the first `Minute` (otherwise from the first `Lap`), each with the values of the previous one and those of its braces; another key of the block between two steps stops the chain; `Lap = n` is worth n reference laps (+0xD8 of the line, `ai_ref_lap`, between 16 and 1,024 s, otherwise 92 s).
@@ -10285,6 +10541,26 @@ Continuation of "Bink videos" (point 11) and of "Display: what step D2 left open
 - Harness: exact `wall` line, 32 outputs identical to `refs_base`.
 
 **Cost on the Vita**: the omni cost only on the tracks that have some, at night (lamps) or always (omni without a lamp name): six light rounds at the vertex for the lit materials (100 to 170 draws per frame at Jacksonville); to be measured on the console with the `omni:` part of `prof track:`.
+
+**Many lights** (16 December 2026, port; `omni.c` `omni_index`, `track_build.c` `oset_for`): the port's table of the
+scene's lights held 512 (installed scenes have at most 70) and each search looked at every light; a large scene's
+street lamps are thousands (a large test scene: 11,038). The table now grows with the scene; once its lights are all
+read (`prepare_groups`, before the meshes), an index is made: the plan cut into cells of 64 m, each omni light in the
+cells its sphere's square reaches (one reaching over more than 16 cells, or with a `Range` below 0, in a list looked
+at always), and the night lamps by name. A search goes through the cells of the mesh's square, and through every light
+when those cells outnumber the lights; the lights found are put in the scene's order, so the answers are those of
+the search over every light, in the same order: a mesh's candidates (all of them, no longer cut at 512), the game's
+six nearest, a glow's lamp (the first of its name). The sets of six candidates or fewer that meshes share are found
+by their candidates' hash instead of a look at every set. The index is read only once made: the regions' builders
+read it beside the main thread (see "Regions seen while driving").
+
+- **Checked**: main's module and this one built apart with a test of 40 random scenes (1 to 500 lights, 50 m to
+  20 km wide, ranges below 0, of 0, up to 9 km, every type, lamps and other names, on and off, Moveable or not):
+  12,000 spheres (radius 0 to 30 km; 2,290 of them with more than six candidates) and 8,000 glow names give the same
+  candidates, lists and lamps, byte for byte; Jacksonville500 and Brianza_JR at 22:00 (`steps=1`, a fixed camera
+  behind the car, clear sky, the clouds' layers left out, `rec=`): the branch's frames differ from main's as much as
+  two runs of main differ from each other (Jacksonville: 163,223 pixels by at most 3 levels against 189,411 by at
+  most 61 between two runs of main; the run's noise), the `lights:` line the same.
 
 **What remains**: the omni registers in the mods' HLSL shaders (`hlsl.c` still gives i0 = (0, 0, 1, 0) and does not fill c72 / c136): RallyWorld's shaders that read them (`VS20_BLINN…`) are taken by no drawn material ("Shaders of the mods…", what remains); detached parts of the cars without omni; rare DX8 forms (`CmapLerpAlphaReflect`, alpha of `CmapSpecMap`); reading of registers left by the previous draw (impossible to reproduce, spec §3.5).
 
@@ -10553,6 +10829,28 @@ kept outside the repository, `captures/showroom_background/`):
 **To look at in the real game** (`docs/ROADMAP.md`, "The showroom's sky against the real game"): in the Shift Street
 showroom, the yellow Alpine A110 no. 22 (`110022.veh`) turned until the test track's trees are behind it: the sky
 there (its clouds, its colours, how bright) against the port's.
+
+### A track's own shaders: the GFX files beside its scene (port choice) (16 December 2026)
+
+**What the game does**: its shaders are read once, at the start of its rendering, from the series' `ShadersDir` (the
+GFX the folder lists, then `coreshaders.mas`; "A big mod's shaders: files below ShadersDir, every block, every define,
+entries named by a macro (the game's rule)"). A track that brings a shader of its own needs its GFX copied into the
+`ShadersDir` of every series it is driven with: a series has its own (`GAMEDATA\SHARED\SSTR\`, `RW\`...), and a
+track whose GFX is missing there has its materials drawn at their lower level, without the shader.
+
+**The port's choice** `~Track Folder Shaders` (1 on both machines; 0 as the game; read when a track loads): the GFX
+files beside the track's SCN are read at its load (`shaders.c` `shaders_track_gfx`, from `track_scn.c` `parse_scn`
+after `shaders_init`), after the series' `ShadersDir` and the core's: a shader name already known keeps its block (the
+first block of a name wins, the game's rule between two GFX), the others are added, and their mod shaders compiled
+then, at the load, as those of `ShadersDir` are at the start ("shaders: X beside the track's scene: N shaders added",
+then the usual "shaders: mod ..." lines in `shaders.txt`). A block's `File=` is found as every shader file is (the
+game's folder, then `ShadersDir`, then the core MAS). The blocks added stay until the series' shaders are let go of
+(`shaders_series_reset`, `~Series Refresh`): another track that loads later finds them known, and the first track's
+block of a name keeps it. So a track carries its shaders in one copy, beside its scene, for every series.
+
+The table of blocks keeps a pointer for each block, allocated on its own (`def_add`; a block's place in `ShDef.index`):
+the table grows at a track's load while the mod shaders read before keep the address of their block (`HlslShader.def`).
+Without a GFX beside the scene nothing changes: the blocks, their order and the programs are those of `ShadersDir`.
 
 ### The SSTR 360's paint and dials, and a cube stage's 2D file (the game's rules) (28 November 2026, `spec_shaders.md` §13.2, `spec_aiguilles.md` §1.1, `spec_materiaux_textures.md` §9.2)
 
@@ -11159,6 +11457,59 @@ the inventory and the D3DX measurements in the evidence folder, kept outside the
   255: its uncompressed DDS (the `Blank_*` colours, the sky's) drawn as stored instead of their DXT.
 - `tools/filefuzz` 900 s (the DDS, TGA and BMP targets through every new reader, `image_describe`, the band decoder at
   levels 0 to 3): no fault. `check_build`: 167 compiled, 0 failed.
+
+### A second map multiplied over the first, kept in the shade (the game's rule) (13 December 2026, `spec_shaders_restes.md` §4.1, §4.2)
+
+**Seen by a player**: in some cars of a WEC 2024-2025 mod, the Corvette Z06 GT3.R among them, parts of the cockpit
+without their textures: dashboard, steering wheel, headrest, roll cage and panels a plain pale blue-grey, their real
+look only in the patches the sun reaches.
+
+**What the game does**: the shaders named `T0xT1` (`L2DiffuseT0xT1`, `L2SpecularMapT0xT1`, `L2CMapT0xT1`,
+`L2BumpT0xT1`...) multiply the second map over the first at every pixel, lit or not: `D × (T0 × T1) × V`. A material's
+file says nothing of what each map is.
+
+**What the port did**: on the PC, `~Dynamic Shadows Fade Lightmaps` took every map so multiplied, read at another uv
+pair than the first, for a track's lightmap, and made it white where the sun is hidden. On these cars the first map is
+a baked occlusion, pale, and the second is the **colour** (the alcantara, the carbon, the switches); a cockpit is
+nearly all in the shade, so only the occlusion was left. No file was missing, and `log.txt` had nothing to say.
+
+**Ported**:
+- Never on what moves: the description of a program says which of its maps fade (`GfxProgFeat.lightmaps`), and only a
+  track's material sets it (`shaders.c` `shader_resolve` with `SHADER_TRACK`, `lightmap_bits`); a car's, the crew's
+  and the showroom's car's programs (`SHADER_MODEL`) have none. What is painted on a car turns with it: it holds no
+  shadow of the sun.
+- On a track, `~Dynamic Shadows Fade Lightmaps` is 0 on the PC as it was on the Vita: the survey below found no
+  lightmap to fade, only maps the game keeps in the shade.
+
+**Survey** (every GMT of the user's `Mods` archives and of a clean rFactor, read only; the materials whose drawn shader
+multiplies a second map):
+| What | Materials (those of every mesh file) | What the second map is |
+|---|---|---|
+| the WEC mod | 536 in 18 car folders of 22 | colours: alcantara, carbon, grilles, dashboards, lamps, mechanicals; none in the Ferrari 499P, the Porsche 963 and two safety cars |
+| Shift Street (SSTR) | 501 in 78 folders | trims, carbon, alcantara, underbodies, wheels |
+| RallyWorld's cars | 69 in 19 folders | mirrors' dirt, wheels, underbodies |
+| GTPC, Sports Car Challenge | 234 in 11 folders | dashboards, carbon |
+| the stock cars, F1 1951, F1 2000, EnduRacers, OrF_Historic | 0 | |
+| the stock tracks | 1,281 | a repeated detail of the grass or the road (`GRASS_MULT*`, `ROAD_MULTA`), two ground maps at Essington |
+| Le Mans (GTPC) | 705 | the grass' detail; the pit boxes' **team colours** (`LMPBCOL*`) |
+| Bryce Canyon | 191 | the ground's **colour map** (`TERRAIN_COLORMAP`), the rocks' and the road's details, occlusion maps (`*_AO`) |
+| RallyWorld's tracks | about 11,000 | the ground's repeated detail; Pocketeers' occlusion maps |
+
+58 names of maps on the tracks, read one by one: none is a lightmap with the sun's shadows. The occlusion maps are the
+sky's light kept out of a corner: they count in the shade most of all.
+
+**Checked** (Brianza_JR, the same sky and sun before and after, eight views of every cockpit and four of the outside,
+22 car models of the WEC mod): the cars with no second map (Ferrari 499P, Porsche 963) are the same to the pixel; the
+others change where they were pale: the whole cockpit of the Corvette, the Ferrari 296, the Mustang, the Lexus, the
+Porsche 992 and the hypercars, the steering wheel and the dashboard of the Huracan, the McLaren and the Aston Vantage,
+the grilles and the undertrays outside. Shift Street's Carrera has its carpet and its loudspeakers' grilles back, and
+no longer solid bars where its seams are. Bryce Canyon's road, pale blue under a cloud, is asphalt again; the grass of
+Le Mans and Toban keeps its detail in the shade. No file was missing: `matsurvey` finds every map of the mod's 72 cars.
+
+**Cost** (`tools/perf_bench.py`, 2,560 x 1,440, 8 samples, the mod's Corvette among nine others, the smallest time of
+three or four runs each, before / after): the card's time a frame at Brianza_JR 2.39 / 2.42 ms in the cockpit, 1.96 /
+1.97 TV cockpit, 2.27 / 2.31 trackside; at Bryce Canyon 2.21 / 2.24, 2.53 / 2.54, 2.11 / 2.08: the spread of two runs of
+the same program. The loads are the same.
 
 ### Remaining effects: sparks, compact state, shape, flow, rubber (the game's rule) (16 November 2026, `spec_effets_restants.md`)
 
@@ -13766,6 +14117,72 @@ Read in the exe (copies `p2_1` and `p2_4`, behaviour only; the spec gives the de
 - The deformation of the AI cars: the game records only that of the local player (`sub_5A5250`); the port's AI cars are drawn from opponent models that are never dented and keep no CPU copy of their meshes ("Car model memory: models kept from one session to the next, balance, loading peak", **Fix**), their live deformation is not the subject of this work item.
 - The 14-byte form of the line crossings: written by a network client only.
 
+### A car placed elsewhere in a replay, the samples' own motion and the thinning (the game's rule) (13 December 2026, `spec_replay.md` §3.1, §3.2, §6.5)
+
+**Finding**: in the instant replay the safety car turned a full turn on itself for about 2 s right after it was put in
+front of the field (F1 (1951) ORM's Fiat, Brianza_JR, formation lap). Live it stands and drives off.
+
+**What the game does** (read again the same day):
+- a sample holds the car's **own** velocity and angular velocity, never worked out from two poses; a car just placed has
+  both at 0;
+- between two samples of a **car** it does not use the angular velocities at all (that is the free objects' case): the
+  place follows the cubic that leaves one sample and reaches the next with their velocities, the axes take the shortest
+  turn at a constant rate;
+- **a car placed elsewhere jumps**: when the way between two samples asks for more than the larger of their two speeds
+  + 25 m/s, the later sample is used at once; more than 5 s apart, the car stays at the earlier one;
+- the thinning looks at **each sample once**: so never more than about half a second between two samples in Full.
+
+**Port before**, three faults added up:
+- the velocity (safety car) and the spin (AI cars, safety car) came from two successive poses: the sample after a jump
+  of 75 m and 34° said 256 m/s and 4 rad/s, the ends of the file's fields;
+- the thinning looked again and again at the samples it had already thinned: up to 12 s between two samples of a car,
+  1.9 s after the Fiat's jump;
+- the playback carried the car's axes by the mean of the two recorded spins: 2 rad/s for 1.9 s, then the return to the
+  next sample, a full turn. A car whose next sample was kept (`Panoz_PC` in the same test) did not turn: chance.
+
+**Port now** (nothing changes in the simulation, the replay's and the network's formats are the same):
+- `ai_motion` (`ai.c`) gives the recorder and the multiplayer a car's pose at the end of the steps, its own velocity and
+  its own spin, AI car or safety car, 0 for a car standing in its garage, on the grid or at its stall; `rp_car` takes
+  them, `race_net_car` is `rp_car`; `ReplayCar.no_spin` and the recorder's deduction are gone, the spotter hears every
+  car's spin (`spec_son` §10.7);
+- `interp_sample` (`replay.c`) is the game's rule: `join_share` (the share of the way, the jump, the 5 s), `join_place`
+  (the cubic), `join_axes` (the shortest turn); the thinning checks itself with it, so both samples around a jump stay;
+- `thin_slot` looks at each sample once.
+
+**The replays recorded before** (port choice, `decode_at` and `old_pair` of `replay_playback.c`): up to its version
+0.8.1 the port left up to 12 s between two samples of a car that drove on, thinned against a straight way. Two samples
+more than 2.5 s apart, which the recorder never leaves now, are joined straight and without the 5 s limit, in a
+recording of the port only (its own events, class 7, tell it); a velocity at the end of its field is taken as 0. The
+game's own files follow the game's rule.
+
+**Left out**: the car raised to the ground when the state found is under it, the recorded acceleration (the port's is the
+difference of two velocities), the game's extrapolation after a car's last sample.
+
+**Measured** (PC build, Brianza_JR, the replay against the same car live at the same instant, every frame; the live poses
+of every car are the same before and after, 95,723 records):
+
+| | Before | After |
+|---|---|---|
+| The Fiat after its placement (4.03 to 7 s): yaw travelled, 6.0° live | 355.7° | 5.9° |
+| its largest angle error | 178.8° | 0.7° |
+| `Panoz_PC` after its placement: largest angle error | 0.5° | 0.3° |
+| AI cars put back in their garage (4 cars, 6 m, 98°): wrong for | up to 9.2 s, 93°, 11.5 m | 2 frames at the jump |
+| AI cars over 167 s (F1 (1951), 5 cars): angle, mean / largest | 0.146° / 1.70° | 0.133° / 0.71° |
+| their place, mean / largest | 3.5 cm / 48 cm | 0.4 cm / 9 cm |
+| An AI car spun (456° travelled in 10 s): angle, mean / largest | 0.157° / 3.29° | 0.189° / 3.07° |
+| its place, mean | 2.1 cm | 0.4 cm |
+| The safety car on a client, against its server: angle, mean / largest | 0.547° / 2.68° | 0.030° / 0.12° |
+| Samples kept, the same 167 s (6 cars and the safety car) | 6,081 | 8,692 |
+| of which an AI car | 488 to 518 | 878 to 923 |
+| The longest time between two samples of a car | 12.4 s | 0.50 s |
+| The `.Vcr` file, 119.5 s of the same race (gzip 9) | 170,663 bytes | 241,382 bytes |
+| The recorder's memory for the thinning | 262 KiB | 10 KiB |
+
+The file is 41 % larger: the old thinning took out more than the game does, at the price of the errors above.
+In a spin the mean angle error is a little higher than before, inside the tolerance of the thinning (0.69° in Full): the
+game's turn between two samples is at a constant rate. The jump itself comes one sample early at most (1/24 s), as in the
+game. A replay recorded by the port before this change, read now: the Fiat's largest angle error is 2.2° (178.8° before).
+
 ### Freeze of the Vita with Record Replays: the setvbuf buffer given back by newlib (16 November 2026)
 
 **The defect.** With `Record Replays` at 1 on the Vita (word `replaytest`, or the profile), the next session stopped after "planting the field": nothing more in the journal, 1 frame/s in Vita3K. Without recording, the race started; on the PC, the recording worked. The `mem` lines showed it: "heap in use 59407 KiB" at the end of the first session, then "heap in use 988757 KiB … free below the peak: 3268617 KiB" at the start of the next one, out of 131072 KiB (main 62504b4, Vita3K; the same with 71bdddc, journals of the replay's agent).
@@ -13791,7 +14208,7 @@ Read in the exe (copies `p2_1` and `p2_4`, behaviour only; the spec gives the de
 
 **Cost and memory** (Vita3K, 60 frames/s, grid of 13 cars, fidelity 4, stream on disk).
 - Recorder: 0.032 to 0.038 ms a frame, longest pass 0.08 to 0.27 ms (the first block: 4.9 ms, the first slices allocated), 300 to 1,100 elements/s, 4.5 to 27 KiB/s to the stream (almost nothing while the grid is stopped), slices written 0.02 to 0.21 ms. The console's figure will come from its `prof replay` line.
-- Memory held: 1.6 to 2.7 MiB during the race (thinning tables 262 KiB fixed, elements waiting, index of the frames: 12 bytes per frame, about 25 frames/s, i.e. about 1 MiB per hour); instant replay 494 KiB; a file of 118 s read in the studio 712 to 1,108 KiB. The console holds them.
+- Memory held: 1.6 to 2.7 MiB during the race (thinning tables 262 KiB fixed until 13 December 2026, elements waiting, index of the frames: 12 bytes per frame, about 25 frames/s, i.e. about 1 MiB per hour); instant replay 494 KiB; a file of 118 s read in the studio 712 to 1,108 KiB. The console holds them.
 - What it does not hold: `Record To Memory` 1 (the stream in memory, "at your own risk" in the game) at 25 KiB/s, i.e. 90 MiB per hour, doubled at each enlargement, when the large-block space already rises to 91.6 MiB out of 92 at the start of a race (even without recording). Hence **`~Replay Memory Limit`** (`port.h`, Vita 8192 KiB, PC 0: the game's rule): a work stream in memory (the recording, a file read in the studio) that exceeds it goes on in its `_vcr*.tmp`, same bytes and same positions. Checked with `Record To Memory` 1 and a limit of 256 KiB for the test: stream moved to disk (354 KiB in `_vcr3.tmp`), `.Vcr` written and read again (1,324 frames, 9,870 elements, 0 bytes left over).
 
 **Found on the way, outside this work item.** In Vita3K, a **second loading of a track** in the same launch (word `seq=GTONE_01.veh,GTONE_01.veh`, or `replaytest`, which reads the file again) stops the emulator at the creation of the shadow page of 1,024 × 128: `sceGxmCreateRenderTarget returned SCE_GXM_ERROR_DRIVER`, then "EXCEPTION_ACCESS_VIOLATION" in Vita3K. The same with main fd3433d, without recording or this fix (at the first loading, the same page is made, destroyed when it moves to 2,048 × 128, then this one too on leaving the track): a defect of the shadows' rendering on vitaGL or of Vita3K, to be settled by the rendering's work item. That is why the studio is checked by `studiotest` (the replay's track at the first loading). **Fixed** on 16 November 2026: see "Second loading of a track in Vita3K: render targets; large-block space" (a refusal of Vita3K, whose error comes from its own renderer).
@@ -13847,9 +14264,9 @@ Behaviour notes: `docs/specs/spec_replay.md`, completed by `replay/notes_replay.
 **Recording** (like the game):
 - at every start of a session if `Record Replays` **or** `Record Hotlaps` is 1; one pass per session step when the clock has moved on by more than 0.01 s; per slot, a counter that exceeds the interval of `Replay Fidelity` (1/6, 1/8, 1/10, 1/12, 1/24 s) goes back to 0 and a sample is taken; slot 0 our car, 1 + i the AI i;
 - **difference** (12 November 2026; closed on 16 November 2026: the recorder passes at every frame, like the game, see "Replay Studio and the game's files (the game's rule)"): the port made its passes at the session's fixed step (60 Hz), not at every frame; the rate was therefore the game's at 60 frames/s (Full = 20 Hz) whatever the frame rate;
-- the game's 50-byte sample (notes A): flags (headlights, brake > 0.025, pit lane), engine speed in rad/s × 7, parts present (wheels, wings and `DEBRIS` still on the car, from the physical state of each car: `phys_parts_gone`, `ai_parts_gone`; at the reading, the mask of the drawn car), world speed, angular velocity (car frame: the physics for us, computed between two poses for the AI), accelerations x and z (difference of speeds between two samples), suspension and rotation of the wheels, steering in 1/63, throttle in 1/31, position and three angles; subtype = 8 + gear;
+- the game's 50-byte sample (notes A): flags (headlights, brake > 0.025, pit lane), engine speed in rad/s × 7, parts present (wheels, wings and `DEBRIS` still on the car, from the physical state of each car: `phys_parts_gone`, `ai_parts_gone`; at the reading, the mask of the drawn car), world speed, angular velocity (car frame: the physics for us, the AI's own; computed between two of its poses until 13 December 2026, see "A car placed elsewhere in a replay"), accelerations x and z (difference of speeds between two samples), suspension and rotation of the wheels, steering in 1/63, throttle in 1/31, position and three angles; subtype = 8 + gear;
 - the car is read through an interface (`ReplayCar`, filled by `rp_car` with the public accessors `phys_*` and `ai_*`), never in the physics' structure;
-- thinning: one slot out of 12 per pass, its last 12 samples waiting (9 at least); a middle sample leaves when the playback's interpolation between its kept neighbours finds it again within the tolerance (position with the vertical gap × 2.5: 0.26 to 0.04 m; angle: 0.078 to 0.012 rad); parts changed: kept (fidelity 3 and 4); `Super Player Replay`: our car never thinned;
+- thinning: one slot out of 12 per pass, its last 12 samples waiting (9 at least); a middle sample leaves when the playback's interpolation between its kept neighbours finds it again within the tolerance (position with the vertical gap × 2.5: 0.26 to 0.04 m; angle: 0.078 to 0.012 rad), each sample looked at once (since 13 December 2026, "A car placed elsewhere in a replay"); parts changed: kept (fidelity 3 and 4); `Super Player Replay`: our car never thinned;
 - buffer of 256 slices, one per interval; the oldest is written as frames (elements within 0.02 s, offset in 1/4000 s) into the work stream: `_vcr<n>.tmp` of `ReplayDir` (under `plat_own_root`: the game's root on the Vita, `run/` on the PC), or the memory with `Record To Memory`;
 - identity of the cars every 0.15 s (driver, VEH);
 - events: **the port's own**, in class 7 (which the game neither records nor distributes): messages of the message centre (penalties, flags, safety car) and bodywork hits (point, speed); the payloads of the game's events (classes 1, 2, 3, 5) were not followed. Since 13 November, the track's **free objects** in class 0, types 0 to 5, like the game (the port's payload; see "Tracks: scene, materials and objects").
@@ -13858,7 +14275,7 @@ Behaviour notes: `docs/specs/spec_replay.md`, completed by `replay/notes_replay.
 
 **Instant replay**: command `Instant Replay` of the controller file, by default **the front touch screen** (all the buttons are already used in a race; bit `CTL_FRONT_TOUCH_BIT` set by `main.c`, bindable like a button in the controls page); message "Instant Replay: Front Touch" at the first getting into the car of the session. The session is **paused**: `race_update` only moves the replay on (no physics, clock or AI), without touching the loop of `main.c`. Window [max(t − `Instant Replay Length`, start of the recording); t], bounded; black bars of 10 % of the height each, closed in 0.75 s (if `Allow Letterboxing`), opened in 1.125 s at the end (time caught up, or the command again, or Start), then return of the camera and of the real pose. The game's keys (`sub_44AEC0`, fixed keys, not commands): on the PC the keyboard's arrows and Ctrl, read in the game's order (up pause; left rewind, ×4 with a Ctrl, ×1/8 with down; down slow motion ×1/8; right fast forward ×4; none plays), a gamepad's d-pad doing nothing there (until 24 November 2026 the PC's instant replay from the car followed the gamepad's d-pad); on the Vita (`~Vita Pad Bindings`) the d-pad, L or R standing for the Ctrl. Banner (`sub_4371A0`): a white frame of one-pixel lines from 5 to 95 % of the screen's width, its top at 0.92 H − 3.5, 7 px, four rows of orange (240, 64, 0) 2 px inside it as long as the progress; the keys and their actions in `RFACTORFTHUD` at the scale W / 1024, each piece through the dictionary (the game's "Left Arrow:", "Rewind"... on the PC, the Vita's button names there), the keys ending at 29 % and 70 % of the zone's width, the actions from 30 % and 71 %, three rows centred on 94, 96 and 98 % of its height (until 24 November 2026 a filled bar, the Vita's names on the PC too, at the zone's scale). Driving HUD hidden during the replay. Cameras: the camera commands work during the replay; the sound follows the replayed state (engine speed, pedals, speed, hits).
 
-**Reading a file**: "Check, then goto replay" (`sub_4BE390`) sets game mode 6 and opens `REPLAY MINIMIZED` (settings, list of the `.Vcr`, description); session already loaded: confirmation of leaving; replay loaded: `REPLAY STUDIO PAGE`. PLAY REPLAY loads the track (GDB of the SCN's name), our car (the player's VEH, otherwise the chosen car) and the other installed cars as the field of opponents (`apps_replay_prepare`), in a frozen session (`race_replay_mode`), then the file decompressed into the work stream, indexed; pause at the start. Buttons `APP_BUTTON_RF_*` (play, backwards ×1, pause, ×4, rewind ×4, ×1/8 in both directions, start and end), older `APP_BUTTON_REPLAY*` (pause, ×4, play), `REPLAYCHANGEVEHICLE` (next car), Delete. Speeds −4, −1, −1/8, 0, 1/8, 1, 4. Linear positions, orientation by quaternions carried by the mean of the recorded angular velocities then reset on the next sample (the port's scheme on the note's description), cars set again when ⌊40 t⌋ changes; events of the last 1.667 seconds crossed (1023 at most). Looping at the ends with `Replay Wraparound`, otherwise stop and pause. Cameras: those of the monitor (the port's buttons and Triangle), on the studio's picture and on `REPLAY STUDIO MAXIMIZED`; texts current time, driver, speed, engine speed, gear.
+**Reading a file**: "Check, then goto replay" (`sub_4BE390`) sets game mode 6 and opens `REPLAY MINIMIZED` (settings, list of the `.Vcr`, description); session already loaded: confirmation of leaving; replay loaded: `REPLAY STUDIO PAGE`. PLAY REPLAY loads the track (GDB of the SCN's name), our car (the player's VEH, otherwise the chosen car) and the other installed cars as the field of opponents (`apps_replay_prepare`), in a frozen session (`race_replay_mode`), then the file decompressed into the work stream, indexed; pause at the start. Buttons `APP_BUTTON_RF_*` (play, backwards ×1, pause, ×4, rewind ×4, ×1/8 in both directions, start and end), older `APP_BUTTON_REPLAY*` (pause, ×4, play), `REPLAYCHANGEVEHICLE` (next car), Delete. Speeds −4, −1, −1/8, 0, 1/8, 1, 4. A car between two samples: the game's rule since 13 December 2026 ("A car placed elsewhere in a replay"; before, the port's scheme: linear positions, orientation carried by the mean of the recorded angular velocities), cars set again when ⌊40 t⌋ changes; events of the last 1.667 seconds crossed (1023 at most). Looping at the ends with `Replay Wraparound`, otherwise stop and pause. Cameras: those of the monitor (the port's buttons and Triangle), on the studio's picture and on `REPLAY STUDIO MAXIMIZED`; texts current time, driver, speed, engine speed, gear.
 
 **Settings**: `RECORD REPLAYS` (`APP_TOGGLEBUTTON_REPLAY` tied to `Record Replays`, Off / On), instant replay in steps of 1 s ("20 Seconds"), fidelity "Minimum, Low, Medium, High, Full", hot laps "Off / On" (follows `Record Replays` if the key is missing).
 
@@ -14261,7 +14678,7 @@ at the monitor and, as it stood, in an instant replay: "The crew in every view, 
 
 | Line | Vita | PC | Effect |
 |---|---|---|---|
-| `~Animated Pit Crew` | 2 | 2 | 0: the game's crew; 1: only the roles `Lite=1` (the lollipop man); 2: the whole crew. Without a set installed, the game's crew, whatever the value. Read at the track's load |
+| `~Animated Pit Crew` | 2 | 2 | 0: the game's crew; 1: only the roles `Lite=1` (the lollipop man); 2: the whole crew. Without a set installed, the game's crew, whatever the value. The picture only since 17 December 2026: the sets are loaded and a stop's length made from the whole crew whatever the value; the launcher's switch "Animated pit crew" (2 or 0); online a server may draw the whole crew on every machine (`~MP Force Pit Crews`; "The crew switched off, a server's forcing and the same pack online" below). Read at each frame |
 | `~Pit Crew Low Model` | 1 | 0 | 1: the set's `ModelLow` (fewer triangles and bones, a smaller map) instead of its `Model`. Read at the track's load |
 | `~Pit Crew CPU Skinning` | 0 | 0 | 1: the vertices turned by the processor; 0: by the GPU (skin programs), the processor only if such a program cannot be made. Read at the track's load |
 | `~Pit Crew Car Kind` | 1 | 1 | 1: each car's crew is the set of its kind (`[Set] Kind`: open-wheeler or closed car, measured on the car's own model) and the fuel man's place comes from the car's model (open-wheeler: behind the driver; closed: over the rear wheel), see "What the game reads about the car's kind" below; 0: the first set for every car, the fuel man at the HDV's `FuelTankPos`. Read at each stop |
@@ -14276,7 +14693,7 @@ at the monitor and, as it stood, in an instant replay: "The crew in every view, 
 
 Two text keys of `rfvita_options.ini` choose the sets (no `port.h` line: they name folders): `~Pit Crew Folder` (the folder of the sets) and `~Pit Crew Set` (one set, by its folder's name).
 
-**Where the port looks for the sets.** The folder of the sets is `~Pit Crew Folder`, else the machine's (`plat_pit_crew_dir`): on the Vita `ux0:data/rfvita/pitcrew` (beside the port's own files) when that folder is there, else `app0:pitcrew`, the pack the VPK carries; on the PC the key `PitCrewDir` of `rfpc.ini` (or `--PitCrewDir`), absolute or relative to `rfpc.exe`, by default `pitcrew` beside `rfpc.exe`, where the build copies the pack, and none when the key is given empty (`docs/PORTING_PC.md` §34). A set is a subfolder of it that holds a `crew.ini`. `~Pit Crew Set` names the one to load; else, at the track's load, the port loads the first subfolder by name and, with `~Pit Crew Car Kind`, the first one of each car kind (`[Set] Kind`), each once: one folder may hold an open-wheel set, a closed-wheel set and a stock-car set side by side, and each car gets the set of its kind (none of its kind: the first set). No path is written in the code. The journal says what was found: `pitcrew: animated crew: no set (folder "..."): the game's crew`, or `pitcrew: animated crew: N sets loaded, each car's crew by its kind: <name> (<kind>), ...`.
+**Where the port looks for the sets.** The folder of the sets is `~Pit Crew Folder`, else the machine's (`plat_pit_crew_dir`): on the Vita `ux0:data/rfvita/pitcrew` (beside the port's own files) when that folder is there, else `app0:pitcrew`, the pack the VPK carries; on the PC the key `PitCrewDir` of `rfpc.ini` (or `--PitCrewDir`), absolute or relative to `rfpc.exe`, by default `pitcrew` beside `rfpc.exe`, where the build copies the pack, and none when the key is given empty (`docs/PORTING_PC.md` §34). A set is a subfolder of it that holds a `crew.ini`. `~Pit Crew Set` names the one to load; else, at the track's load, the port loads the first subfolder by name and, with `~Pit Crew Car Kind`, the first one of each car kind (`[Set] Kind`), each once: one folder may hold an open-wheel set, a closed-wheel set and a stock-car set side by side, and each car gets the set of its kind (none of its kind: the first set). No path is written in the code. The journal says what was found: `pitcrew: animated crew: no set (folder "...", Mods/PitCrew): the game's crew`, or `pitcrew: animated crew: N sets loaded, each car's crew by its kind: <name> (<kind>), ...`.
 
 **A set's format** (format 1). A set's folder holds its `crew.ini` and the models it names. `crew.ini` is text, `Key=Value` lines in sections (`[Set]`, then one `[Role]` per man); a line starting with `;` or `#` is a comment; keys and the names of steps are read without case. A key the port does not know is skipped, so an older `crew.c` reads a newer set, and a set without the later keys behaves as before. Every point is in the set's frame, the glTF's: right-handed, Y up, metres, the stall's mark at the origin, the car's front towards +Z, its left towards +X.
 
@@ -14290,7 +14707,12 @@ Two text keys of `rfvita_options.ini` choose the sets (no `port.h` line: they na
   - `Filler=x,y,z`: the reference car's fuel filler (where the clips put the hose's nozzle at the plug);
   - `Tyre=<radius>,<half width>`: the clips' wheel (the wheel node at its centre, its axle the node's x);
   - `Hips=<node>`: the skeleton's hips (a man's feet's room is measured below them); `ArmL`, `ArmR` and `Spine` are read and no longer used;
-  - `Livery=<slot>,<material>[,<material>...]`: the model's materials that wear the car's livery map of a pit crew's slot (`pitbody`, `pithelmet`, `lollipop`, `refueler`) in place of their own ("The crew in every view, and the team colours" below).
+  - `Livery=<slot>,<material>[,<material>...]`: the model's materials that wear the car's livery map of a pit crew's slot (`pitbody`, `pithelmet`, `lollipop`, `refueler`) in place of their own ("The crew in every view, and the team colours" below);
+  - `Complete=Missing|None|<families>` (a set of the `Mods` folder only): the men of the port's own set that complete it ("Pit crews from the Mods folder" below);
+  - `LentPlace=<family>,<along>,<out>` (a set of the `Mods` folder only, a line per family): where the lent men of a family stand, moved from the port's set's place ("Pit crews from the Mods folder" below);
+  - `RepairPlace=<who>,<along>,<out>` (a line per man or new wheel): in a stop that repairs the car only, where one of the set's men stands or one of the new wheels his hands lay down lies, moved from the clips' place ("Pit crews from the Mods folder" below, "Places in a repair");
+  - `StopLength=Gestures` (a set of the `Mods` folder only): its stops as long as its gestures take, offline and online, online never shorter than the pack's set's ("Pit crews from the Mods folder" below, "A stop's length");
+  - `Version=<text>`: the set's own release, said in the journal at the load (printable ASCII, 31 characters at most; a set of the `Mods` folder: `pitcrew: Mods/PitCrew/GT/<name>: set <Name>, version <text>`, `(no Version line)` without it).
 - a `[Role]` per man (16 at most):
   - `Name`;
   - `Kind=Wheel|Gun|Carrier|Lollipop|Fuel|Screen|Jack|Body|Corner`: a wheel man (one wheel); the gun man and the wheel carrier of one side, two wheels each in turn (a crew of two men a side: "Two men a side" below); the lollipop man; the fuel man; the GT set's windscreen man, air-jack man, damage crew and corner men, with their own keys ("The GT set's windscreen, air jack and damage crews" below);
@@ -14300,8 +14722,9 @@ Two text keys of `rfvita_options.ini` choose the sets (no `port.h` line: they na
   - `Meshes`: the names of the model's meshes he wears and carries; `Props=` those of them shown only in the steps of `PropsSteps=` ("Props shown out of the garage" below);
   - `Tool=<moved node>,<tip node>` (a wheel gun) and `Hose=<nozzle node>,<fixed node>` (the fuel hose): where his tool meets the car ("The men on the real car" below);
   - `Trolley=`, `TrolleyLow=`, `TrolleyAt=` and `TrolleyYaw=` (a fuel man): a sealed fuel trolley in place of his props when the build opens it ("The fuel trolley of a private build" below);
-  - `WheelNode=<node>`, `Carry=` and `Unused=`: the car's own wheels in his hands ("The car's own wheels in the crew's hands" below); `Appear=` is read and no longer used;
+  - `WheelNode=<node>`, `WheelNode2=<node>`, `Carry=` and `Unused=`: the car's own wheels in his hands ("The car's own wheels in the crew's hands" below); `Appear=` is read and no longer used;
   - `ReleaseAt=<s>` and `UnplugAt=<s>`: the moment of a step's clip that gives the departure, or takes the nozzle out of the filler ("The stock-car set and the stock cars");
+  - `RepairOutAtTurn=1` (a gun man or a carrier): in a stop that repairs the car only, he waits in the garage and comes out at his turn, as `OutAtTurn=1` has him do in every stop ("Pit crews from the Mods folder" below, "A wheel man out at his turn in a repair");
   - `FreeAt=<s>`, `FreeAt2=<s>`, `OnAt=<s>`, `OnAt2=<s>` (a carrier) and `DoneAt=<s>`, `DoneAt2=<s>` (a gun man): a side's wheel work overlapped, the carrier's Mount started that far into his gun man's Work, the new wheel home that far into the Mount, the gun man's part of his Work over ("The wheel's pace: the new one on as the old one is off");
   - then, for each step, its list of clips (the names of the model's animations, comma-separated, 6 at most): `Garage`, `Out`, `Ready`, `Close`, `Guide`, `Steady`, `Work`, `Signal`, `Done`, `Release`, `Await`, `Departed`, `Go`, `Plug`, `Fill`, `Unplug`, `Back`, `End`, `Cancel`; a two-wheel man's `Hold`, `Screw`, `Move`, `Work2`, `Hold2`, `Screw2`, `Signal2`, `Mount`, `After`, `Pickup`, `Steady2`, `Mount2`, `Putaway`; a lollipop man's `Match`. The steps `Garage`, `Ready`, `Steady`, `Done`, `Await`, `Fill`, `End`, `Hold`, `Hold2`, `After` and `Steady2` loop; the others play their list once. A clip the model does not have is reported in the journal and left out.
 - the models: **binary glTF 2.0** (`.glb`), read by cgltf (MIT, `game/third_party/cgltf.*`, its licence shipped in the VPK and beside `rfpc.exe`):
@@ -14362,7 +14785,7 @@ The port fits each man onto the real car: his anchor on the reference car is mov
 - `pitstopgo`: likewise, with a stop/go of 10 s given first;
 - `crewmirror`: the crew mirrored, whatever the garage's side.
 
-More test words of the crew, in the sections below: `crewpics=` (pictures of the stop, in the car or at the monitor), `crewescape=`, `crewdrive=`, `crewnext=`, `nextat=`, `recreplays`, `crewlogall`, `crewground` ("A wheel on the ground stays where it lies"), `fuelat=`, and `pitdrive=` (a stop driven in, "A stop that does not start" in "Pits: crew, lane agent, ground outline, menu, service and drivers (the game's rule)"; with `pitstopgo`, a stop/go: "A stop that ends early").
+More test words of the crew, in the sections below: `crewpics=` (pictures of the stop, in the car or at the monitor), `crewescape=`, `crewdrive=`, `crewnext=`, `nextat=`, `recreplays`, `crewlogall`, `crewground` ("A wheel on the ground stays where it lies"), `crewmove` ("Pit crews from the Mods folder"), `fuelat=`, and `pitdrive=` (a stop driven in, "A stop that does not start" in "Pits: crew, lane agent, ground outline, menu, service and drivers (the game's rule)"; with `pitstopgo`, a stop/go: "A stop that ends early").
 
 ### The crew pack in `pitcrew/` (23 November 2026)
 
@@ -14400,10 +14823,375 @@ The author's decision of 11 December 2026: until the generator of `tools/pitcrew
 set of their own, the pack holds the `gt` set alone, and it serves every car. The `f1` and `stock` sets of the table
 above are out of `packs/pitcrew/`, so out of the PC's `pitcrew` folder and the VPK. Nothing in the code changed: the
 rule of the sets' choice already gives a car whose kind has no set the first set by name (`crew_load.c` `find_set`,
-`set_for`), so an open-wheeler and a stock car take `gt`, its 16 men and its order (`TyresAfterFuel`: the tyres once the
+`crew_mods.c` `set_for`), so an open-wheeler and a stock car take `gt`, its 16 men and its order (`TyresAfterFuel`: the tyres once the
 nozzle is out, with `~Pit Crew Sets The Minimum Stop`). A player's own set of a kind (`PitCrewDir`) is still taken for
 that kind first. An update from 0.8.0 removes the two sets' files from the player's copy: they are in the copy's
 `install.files` and not in the new version (`install.c` `unpack`).
+
+### Pit crews from the Mods folder (16 December 2026)
+
+The author's wish of 16 December 2026: a crew set is installed as a mod is, in the game's `Mods` folder, and it takes
+the place of the port's own set of its kind; the men it does not have are lent by the port's set. For players and
+modders: `docs/MODS.md`, "Pit crews". Without a set there, nothing changes: the same sets, the same pictures, the same
+race.
+
+**Where** (`game/modfs_rooms.c`, the shelves; `modfs.h` `modfs_pit_crew`). `Mods/PitCrew/GT`, `Mods/PitCrew/F1` and
+`Mods/PitCrew/NASCAR`: the crews of the closed cars, the open-wheelers and the stock cars. In a kind folder a set is a
+folder holding a `crew.ini` at any depth (the shallowest one's folder is the set's), or a zip that holds one (mounted,
+its set's files alone, under `Mods/PitCrew/<kind>/<its name>/`, as a showroom's under `Mods/Showrooms`: never under the
+game's folders, so never a mod), or the kind folder itself holding a `crew.ini` (`Mods/PitCrew/GT/crew.ini`). A folder
+is read in place, offline or online (it is a crew, not a mod: `~Mod Folders` does not apply). One set a kind: the kind
+folder's own, else the first by name (Windows' order); the journal lists every pack found (a folder: `mods: PitCrew/GT/<name>/: a pit crew,
+read in place: its crew.ini in ...`; a zip: `mods: PitCrew/GT/<name>.zip: a pit crew: its crew.ini in <its folder in
+the zip>, read as ...`). `PitCrew` is one of Open-rFactor's own folders: never a mod, never sent online, never
+listed or sorted by the launcher (`modfs_folders.c` `own_folder`, `orf_modview.c` `mv_own_folder`); the launcher and
+`rfpc` make the four folders in an Open-rFactor copy (`app.c` `showrooms_make`, `main.c` `pit_crew_folders_make`), never
+in the player's own installation.
+
+**Loaded** at the track's load after the pack's sets (`crew_load.c` `crew_load`, `crew_mods.c` `crew_mods_load`), each
+by the same reader (`set_load`), into the same table (`SETS_MAX` 8: the pack's four and the three kinds). A set without
+a `[Set] Kind` takes its folder's (GT `Closed`, F1 `Open`, NASCAR `Stock`). A set that fails (no `crew.ini`, no
+`Model`, a model that cannot be read) is said and left out; its kind keeps the pack's set:
+`pitcrew: Mods/PitCrew/GT/<name>: not loaded (above): the port's own crew serves its cars`. Nothing stops.
+
+**Which set a car takes** (`crew_mods.c` `set_for`): the set of `Mods/PitCrew` of its kind; else the pack's set it
+would take without the mods ("One crew set for every car" above), and in its place the set of `Mods/PitCrew` of that
+set's kind if there is one. The pack's `gt` set serves every car, so a set in `Mods/PitCrew/GT` serves every car too,
+until a set of `F1` or `NASCAR` is there for its own cars. A stock car without a set of its kind takes the closed
+cars', as before.
+
+**The men it lacks: `[Set] Complete=`** (format 1, read for a set of `Mods/PitCrew` only; `crew_mods.c`
+`crew_complete_line`, `crew_complete_roles`). Comma-separated words, without case:
+- `Missing`: each family of men the set has none of is lent by the port's set of its kind (the pack's set the car would
+  take without the mods);
+- a family: `Wheels` (the wheel men, gun men and carriers; `Wheel`, `Gun` and `Carrier` name it too), `Lollipop`,
+  `Fuel`, `Screen` (the windscreen man), `Jack` (the air jack's man), `Body` (the damage crews), `Corner` (the corner
+  men): the port's men of that family, the set's own men of it left out (`Complete=Missing,Fuel`: the port's fuel man
+  with his trolley in place of the set's);
+- `None`, `0`, or no key: the set alone. An unknown word is said and skipped; a set of the pack with the key is said and
+  read without it.
+
+The lent men are a second crew of the same car, its **mate** (`crew_internal.h` `Inst.mate`; `crew.c` `crew_set`): an
+instance of the port's set made at the first call that needs it, fed the same view as the car's own, showing only the
+lent roles (`Inst.roles_on`, `crew_steps.c` `man_in_stop`). Its men play their own set's clips at their own anchors, in
+the same stop; they are drawn with the others, they wear the team's colours (`crew_colours.c`), their carried wheels and
+pieces are the car's (`crew_early_end.c` `crew_wheel_carry`, `crew_jobs.c`), and the two crews of one car are one car's
+for the checks (`crew_bodies.c`, `crew_feet.c`: `inst_car`): neither crew yields to its own car as to another's.
+The mate knows its car by its car's own instance (`Inst.owner`), kept from one frame to the next: every crew instance
+is therefore a block of its own, made when its slot is fed the first time and never moved until the track's crews go
+(`crew.c` `inst_of`, `crew_load.c` `free_insts`); only the table of the slots grows as AI cars with higher slots make
+their first stops. Until 17 December 2026 the instances lay side by side in that table, which moved as it grew: the
+mate's car was then read from the freed block, and the author's game stopped at his second stop with a completed set,
+after AI cars of higher slots had stopped (the journal's line of the mate read the set's name at that place: the set's
+name is now read through `crew_mods.c` `crew_lent_to`, which checks the set's number as `crew_lent_shift` does). The
+test word `crewmove` (port tool) moves the table to a new block at each growth, fills the old one and keeps it until
+the track's crews go, so that a pointer kept into it reads the filling, never a block the heap has given again
+("Checked" below).
+
+**Where the lent men stand: `[Set] LentPlace=`** (format 1, read for a set of `Mods/PitCrew` only; `crew_mods.c`
+`crew_lent_place_line`, `crew_lent_shift`; `crew_frame.c` `anchor_delta`). `LentPlace=<family>,<along>,<out>`, a line
+per family (the families' names as in `Complete=`): the lent men of that family stand `<along>` m from the port's
+set's place along the car (towards its front) and `<out>` m out from it on their side (the side of their clips'
+place), their anchor's place on the real car moved by that much in every step (their walks out and home with it).
+Their own reach is the port's as before: the windscreen man's cloth and free hand are laid on the real glass from
+there as far as his arms and his lean take them (`crew_jobs.c` `glass_reach`). A set's own man of a family it does not
+borrow, a family the pack does not lend it, and a set of the pack are not moved (the journal says it). The author's
+case (16 December 2026): a set whose far wheel man knelt at the front wheel through the fuel, where the port's
+windscreen man stands to clean the glass; the author kept the windscreen man and had that set's far wheel man do his
+rear wheel first, so that set needs no `LentPlace=` (the key tried on it: "Checked" below).
+
+**Places in a repair: `[Set] RepairPlace=`** (format 1, any set; `crew_mods.c` `crew_repair_place_line`,
+`crew_repair_places`, `crew_repair_shift`, `crew_repair_wheel`; `crew_frame.c` `anchor_delta`, `ground_keep`). A stop
+that repairs the car (`JobStop.level` > 0, `jobs_view`: `CrewView.repair_level`, the pit menu's DAMAGE line or the AI's
+stop's repair, known from the request and kept from the service's start) brings the pack's damage crews to the car's
+ends and its corner men to the front wheel arches for the repair's length (minutes, "The GT set's windscreen, air jack
+and damage crews"), where a set made for the tyres and the fuel may have a man wait or lay its new wheels down.
+`RepairPlace=<who>,<along>,<out>`, a line per man or wheel (20 lines at most; a later line for the same one replaces
+it), is read in those stops only: the others are as without it.
+- `<who>` a man of the set, by the `Name` of his `[Role]` (once `Complete=` has left out the men it names; the pack's
+  lent men are placed by `LentPlace=`): his anchor's place on the real car moved `<along>` m along the car (towards its
+  front) and `<out>` m out from it on his side (his anchor's side in the set's frame; at its middle, `Front`, `Rear`,
+  `Middle`, the car's left, +X), in every step of the stop as `LentPlace=` moves a lent man: his walks out and home with
+  it (`home_weight`), his turn before a garage's front from there (`front_turns`), his props in his hands. His hands
+  reach for the real car as before, as far as his arms go, and his box keeps him in as any man (`keep_in_box`: never
+  towards the fast lane past his clips' own place, so that `<out>` towards the lane side is taken off where the lane
+  is known).
+- `<who>` a new wheel, as `Carry=` names it (`nFL`, `nFR`, `nRL`, `nRR`, the set's wheels): each time it lands in that
+  stop (`ground_keep`: where the span that left it put it, kept in the world until a hand takes it again) its place
+  is moved `<along>` m along the car and `<out>` m out on its hub's side, in the crew's frame at that moment (the
+  stall's before the service, `base_frame`); it slides there from where it was let go over `BLEND_MAX`, and the hand
+  that takes it again takes it from there (its blend from where it lies to his hands over `BLEND`, as after the car
+  came down off its jack): his hands go where the clips laid it, so a wheel moved more than about half a metre is seen
+  to jump into them (the test below: 1.7 m, his hands on the bare ground, the wheel in them 0.25 s later; 0.45 m, his
+  hands on its tyre's edge). An old wheel is not moved.
+An unknown name, a line that is not `<who>,<along>,<out>` or a move over 10 m (`REPAIR_PLACE_MAX_M`) is said in the
+journal and skipped. The journal says each line at the load (`pitcrew: set <Name>: RepairPlace=board: in a stop that
+repairs the car, 0.90 m along the car (towards its front), 0.00 m out from it`) and, at a repair's service start, the
+places it takes (`pitcrew: crew 0: a stop that repairs the car: RepairPlace= read for board, nFR, nRR`).
+
+**A wheel man out at his turn in a repair: `[Role] RepairOutAtTurn=1`** (a gun man or a carrier, any set; `crew_steps.c`
+`at_turn`, `side_out`, `crew_out_turn`). In a stop that repairs the car only, he waits in the garage and comes out at
+his turn, as `OutAtTurn=1` has the pack's GT wheel men do in every stop ("The wheel men out at their turn, and the men
+out of the moving cars' ways" below): he leaves so that his way out and his Close are over as his side's first wheel
+goes up (`out_at_turn`), never before the car stands (until then he is in the garage, `turn_segments`); a carrier with
+an `OutAfter` that long after his gun man. When his turn comes after the car stands (a stop whose fuel goes first,
+`TyresAfterFuel`), his work's times do not change: they begin at his wheel's lift either way (`side_times`). A lift
+sooner than his way out and his Close take from the car's standing has his work begin that much later, and the minimum
+stop holds the jacks up for it (`crew_min_stop`, the repair known by `CrewStop.repair_t`), as it does for the pack's men
+out at their turn: the stop is longer only when its repair is shorter than the wheels' work then. It is for a man whose
+way out at the crew's call, or a new wheel he lays down on it, comes where the corner men kneel for the repair's first
+minute: his way out then meets the men at work around the car at that time (the fuel man at the filler until the fuel is
+in, the rear damage crew at the tail for the whole repair, the corner men leaving the front wheels), so it suits the man
+whose way meets fewest of them. The journal says him in the garage at the service's start (`pitcrew: crew 0 places:
+gun_far in the garage at the stop, out at his turn 50.5 s after it, at his place 64.3 s after it`).
+
+The case (17 December 2026): a converted set whose lollipop man waits in front of the car's nose, where the pack's front
+damage men cross and work, whose near wheel man lays his new wheels down beside the wheel arches before the car stops,
+where the near corner man walks back and the fuel man comes to the filler, and whose far wheel man, crossing behind the
+car before it comes, lays his new front wheel where the far corner man kneels for a minute (the car stopped 0.35 m off
+its mark in the test, towards the lane side: the wheels laid in the stall's frame, the men working on the car's). In a
+repair only: `RepairPlace=board,-0.30,-2.30` (the garage's side of the car's front, where the pack's own lollipop man
+stands then; towards the lane, `<out>` was taken off by the box, and straight ahead his board met a car standing in the
+next stall), `RepairPlace=nFR,0.35,0` and `RepairPlace=nRR,0.35,0`, and `RepairOutAtTurn=1` for the far wheel man: the
+new front left wheel moved 0.45 m left the corner man's foot in it (3,473 frames), moved 1.70 m it jumped into the hands
+that took it again; both wheel men at their turn, the near one's way out crossed the fuel man at the filler and the near
+corner man ("Checked" below).
+
+**A stop's length: the pack's set's, unless the set asks for its own (`[Set] StopLength=Gestures`).** Without the key
+`~Pit Crew Sets The Minimum Stop` reads only the pack's set of the car's kind (`crew_mods.c` `crew_min_stop_set`,
+`crew_steps.c` `crew_min_stop`): the same race with or without a mod set. The pack's men (a mate's) keep their set's
+pace; the mod set's men play their clips fitted into the stop's windows (as with the choice off: sped up to fit, 1 to
+3 times), so a set whose gestures are longer than the port's is quickened, never waited for.
+
+The author's decision of 17 December 2026 (a set's gestures at their real speed, the stop as long as they take: "Vraie
+vitesse, arrêt plus long", knowing it lengthens the stops and changes the races): a set of `Mods/PitCrew` with
+`[Set] StopLength=Gestures` (format 1; any other value, or the key in a set of the pack, is the rule above; the pack's
+is said in the journal) makes the stop's length itself, as the pack's sets do (online: below). `crew_min_stop_set` gives the
+set the car takes then, and `crew_min_stop` reads it in two parts (`StopPart`): the set's own men at its pace
+(`set_pace`: its `[Set] Pace=`, 1 the clips' own speed) and the pack's men lent to it (`crew_stop_mate`: its mate's set
+and `Complete=`'s roles) at their own set's pace and side, each family's times by the same rules as before (the fuel
+man's plug and unplug, the air-jack man's lance and the corner men before the jacks' law, the wheels' work at the set's
+`TyresAfterFuel`, the damage crews, the lollipop man's release). Both instances of the car are then paced (`crew.c`
+`crew_call`: `Inst.paced`): every gesture at its set's pace, the jacks held up and the release waited for. The player's
+stop and the AI's (with `~AI Pit Crews`) by the same rule, as for the pack's sets.
+
+Online too (the author, 17 December 2026: "non en ligne aussi on garde les durées de l'anim"), with a floor. Each
+machine serves its own cars' stops (a client its car, the server its player's and its AI cars') and sends their times
+to the others (`net_cars.c` `stops_frame`, protocol 15's `NET_EV_STOP`: the call, the approach, the service's start
+and release, each wheel's jacks, the fuel's flow), whose crews of that remote car follow them; nobody else computes
+that stop, and the server does not judge stops (its re-simulation of a client leaves the pits out: `netreplay.h`). So
+the length a set makes travels as the release it already sends: the protocol and its parsers are unchanged. The floor
+(`crew_min_stop`, `net_active`): online a stop made from a set of `Mods/PitCrew` is made from the pack's set too
+(`crew_pack_set`), on the service's same times, and the later release kept, the whole result of that set (its jacks,
+its flow, its release; the journal's set `GT: the online floor`): a set's own speed is its player's cost, never a gain
+over the others (the pack is the same in every copy of a version), and a player cannot shorten another's stop (only
+the car's own machine makes it). A remote car's crew of a set of `Mods/PitCrew` is fitted into the times it receives
+(`crew.c` `crew_call`: not paced for `ai_remote`'s cars): at the clips' own speed when that machine made them from the
+same set, quicker (1 to 3 times) in shorter ones, waiting in longer ones; the pack's men (a mate's) keep their pace, as
+their own needs are the same on both machines. A machine without a set of `Mods/PitCrew` shows such a stop with the
+pack's crew, paced as before (its stops are never shorter than the pack's would be: the floor). The cost: two players
+with different sets stop for different times (each his set's); imposing one set's stops on everyone (the server's)
+would mean sending its whole timing model (each man's steps, their clips' lengths and moments, its sides, its lollipop
+man's release, a damage crew's rounds) in a new message: not done. The author's answer (17 December 2026): the set
+will be served by his own server and fetched by the launcher at its update, so that every player has the same one (a
+later piece of work); `[Set] Version=` says in each player's journal which set and release he has. Since 17 December
+2026 a server refuses a player whose packs are not its own ("The crew switched off, a server's forcing and the same
+pack online" below), so that two players of a session have the same sets.
+
+**The journal** at the track's load: `pitcrew: set <Name>: Complete=: the pack's men of its kind complete it: Fuel,
+Screen (0 of its own men left out: none)`, then `pitcrew: Mods/PitCrew/GT/<name>: set <Name> for the closed wheels, in
+place of the pack's GT; completed by the pack's men: Fuel, Screen (2 men)`, and the sets' line; at each call a crew's
+line names its set (`set <Name>`), and the mate's `set GT: the men it lends to <Name>`. With `LentPlace=`: `pitcrew: set
+<Name>: LentPlace=Screen: the pack's men of that family -0.40 m along the car (towards its front), 0.00 m out from it`
+(or why it is not read). With `StopLength=Gestures`: `pitcrew: Mods/PitCrew/GT/<name>: StopLength=Gestures: its stops as
+long as its men's gestures (with ~Pit Crew Sets The Minimum Stop); online never shorter than the pack's GT makes them`
+at the load; at each call of a car's crew `pitcrew: crew 0: set <Name>: StopLength=Gestures read: the stop as long as
+its men's gestures and its lent men's` (`online: ..., never shorter than the pack's set's`; a remote car's: `the stop
+its machine made, its men's gestures fitted into it`); and the stop's line names the set its length was made from:
+`pitobj: t=... the crew's minimum stop (set <Name>, GT's men lent, its gestures at 1.00x)` (`aicrew: ... ai3: ...` for
+an AI car's; `set GT: the online floor` when the pack's set made it longer online).
+
+**Checked** (16 December 2026; PC, a test copy whose `Mods` holds only GTPC and the test sets, sound at 2 %, the autotest
+words `race drive log track=Brianza_JR nopad steps=1 rfm=VLM_PTC.rfm veh=LM1983_JollyClub63.veh opponents=9
+pitdrive=60,0,0 fuelat=1,5 crewlogall crewlift camfix=3 camfixnow` with eight `crewpics=` of the stall from above,
+`~Dynamic Sky` 0):
+- without a set in `Mods/PitCrew`: `main` and the branch give the same crew journal (its 919 `pitcrew:` lines alike but
+  their times in milliseconds) and the same pictures: what differs between them is the light of two launches (no pixel
+  of the difference less its 31-pixel blur above 24 levels, as between two launches of `main`); the smoke's `sim` lines
+  identical to `main`'s, dry and in the rain, `workers=0` and `workers=2` alike;
+- a set as a folder and the same set as a zip (its `crew.ini` two folders down): each replaces the pack's `GT` on the
+  closed car, `Complete=Missing` lends the fuel man (with his trolley), the windscreen, air-jack and damage crews and
+  the corner men, drawn with the set's own board man and wheel men;
+- a set without `Model`: said, the pack's crew drawn; a set with its own fuel man and `Complete=Missing,fuel,Bogus`: its
+  fuel man left out for the pack's, `Bogus` said and skipped; a set without `Complete=`: its five men alone;
+- `tools/filefuzz` (its new target, a crew set's `crew.ini` read by `crew_load.c` and `crew_mods.c`) 60 s without a
+  fault.
+
+**Checked** (17 December 2026; the same copy and words, `~AI Pit Crews` on; a converted set of `Mods/PitCrew/GT` with
+`StopLength=Gestures`, `Version=10` and its men's clips at their own speed; each man's pace from his steps in the
+journal; a stop's length from the service's start to the release):
+- without a set: the crew journals of `main` (4a0f9d35) and of the branch alike, the full stop's 919 lines and the
+  tyres alone's 374, but their times in milliseconds and the load's count of each wheel man's spans (the `Unused=`
+  lines now read: the GT set's gun men 5 instead of 4, its tyre men 7 instead of 5); the smoke's `sim` lines identical
+  to `main`'s, `workers=0` and `workers=2` alike;
+- the player's stops, the pack's set then the converted set: fuel and four tyres 77.22 s then 84.91 s, four tyres
+  19.31 then 22.03, fuel alone 67.47 then 68.01 (no jack), a repair 813.44 both (the repair's own time is the
+  longest); the AI's (nine cars): four tyres 19.31 then 22.03 (one car 23.43), fuel and four tyres 19.3 to 19.9 then
+  25.6 to 27.6, the player's car under the AI 77.60 then 85.29, the longest fuel 80.14 both; every man of the set and
+  every lent man at 1.00x in every stop, the set's wheel men's step between their two wheels included (before: those
+  men fitted into the pack's windows, up to 1.9x);
+- the same set with `Pace=3` (a copy): its men at 3.00x, the full stop 72.00 s offline, shorter than the pack's 77.22
+  (no floor offline);
+- a fuel-only stop whose four tyres leave the pit menu after the call, the set's wheel men already out with their new
+  wheels: no jack; each new wheel carried out, put down by the car and left there through the stop (68.01 s), where
+  before the `Unused=` fix and the rule of a man who goes out all the same it vanished from his hands as its tyre
+  left the menu (his hands 45 m from it); the pack's men, who wait in their garage, still lose theirs there;
+- online, two copies on one machine (`OWChallenge06.rfm`, the server and a client, each player's car driven by the AI,
+  `mppit=60`):
+  - the same set on both: each car's stop made by its own machine, 25.79 s (the pack's set's 19.31), the other's
+    crew of it on the same times to the hundredth (service start, jacks, flow, release), every man at 1.00x;
+  - the set on the server only: its stop 25.79 s, the client's 19.31 (the pack's); the server's crew of the client's
+    car quickened to fit (its wheel men 1.56x and 1.75x), the client's pack crew of the server's car at 1.00x, waiting;
+  - the `Pace=3` copy on the server, the set on the client: the server's stop made 19.31 s by the floor (`set GT: the
+    online floor`, its men at 3.00x waiting for the pack's times), the client's crew of it quickened (1.56x, 1.74x);
+    the client's stop 25.79 s, the server's crew of it at 1.00x;
+  - the journal's `set <Name>, version 10` and, for the copy, `set <Name> Fast, version 10-fast-test` on each machine;
+- `LentPlace=Screen` on copies of an earlier conversion (its far wheel man kneeling at the front wheel through the
+  fuel): said at the load; the windscreen man's cloth on the glass in 1,876, 1,823 and 58 of his 3,816 frames by the
+  car at -0.65 m, -0.65 m and 0.20 m out, -0.90 m (1,280 without the key); the set converted since (the rear wheel
+  first) needs none: its men and the lent men into each other in the full stop: none;
+- the VPK without a warning; `tools/check_build.py`; `tools/filefuzz` 60 s without a fault.
+
+**Checked** (17 December 2026, `[Set] RepairPlace=` and `[Role] RepairOutAtTurn=`; the same copy and words; a converted
+set of `Mods/PitCrew/GT` with `StopLength=Gestures`, `RepairPlace=board,-0.30,-2.30`, `RepairPlace=nFR,0.35,0`,
+`RepairPlace=nRR,0.35,0` and `RepairOutAtTurn=1` on its far wheel man; the repair with the car's nose and rear wing
+knocked off, the pack's own repair test):
+- without a set: the crew journals of `main` (b6f98f08's crew code) and of the branch alike in the full stop (919
+  lines), the tyres alone (374) and the repair (8,390), but their times in milliseconds and microseconds; the smoke's
+  `sim` lines identical to `main`'s, `workers=0` and `workers=2` alike;
+- the set's three other stops as before the keys: fuel and four tyres 84.91 s, fuel alone 68.01, four tyres 22.03 (from
+  its zip), every man at 1.00x, the men's steps and the journal's lines of the bodies and of the car's ways unchanged
+  line for line;
+- the player's repair: 813.44 s, the jacks 99.42 to 115.82 s, both as before, every man at 1.00x; the journal says the
+  three places at the service's start; the lollipop man at the front's garage side, clear of the front damage men and of
+  the corner men; the far wheel man in the garage at the stop, out 50.5 s after it, his new front left wheel laid down
+  2.1 s after the far corner man's work there ends (before: the corner man's foot 201 mm into it for 3,473 frames, 58
+  s); the near new wheels off the near corner man's foot (185 mm, 26 frames before) and the fuel man's shin (151 mm, 33
+  frames); left: the far wheel man and the new rear left wheel he carries behind the car through the rear damage crew at
+  work (45 to 95 mm, 26 to 28 frames each, three pairs); in the garage, 16 s before the car stops, the near wheel man's
+  way out past the far one waiting there with his wheels (their hands, wheels and guns 25 to 222 mm, 4 to 35 frames,
+  four pairs) and the lent fuel man's hand by his front wheel (64 mm, 10 frames); the near wheel man's arm and the near
+  corner man's at the service's start (116 mm, 10 frames, as before); the new wheels as their men take them (1 frame
+  each; the old rear right 7);
+- the player's car under the AI (`aipit`, damaged as above), nine AI cars with the set's crews, before the keys then
+  with them: every stop as long (the player's car's repair 810.41 s, its jacks alike; the AI's repairs 91.55, 93.08,
+  76.55 and 72.63 s; their tyres and fuel 22.03 to 27.56 s), every man at 1.00x; the four AI repairs, whose jacks lift
+  2.7 to 7.8 s after the car stands, held their jacks 11.86 s longer (6.76 s with 2.7 s of fuel) for the far wheel man
+  out at his turn;
+- the PC and the VPK without a warning; `tools/check_build.py`; `tools/filefuzz` 60 s without a fault (its crew set with
+  both keys); `tools/code_quality.py --check`; `tools/doc_refs.py`.
+
+**Checked** (17 December 2026, the instances that never move; PC, a test root outside the repository whose
+`Mods/PitCrew/GT` holds a copy of the author's set completed by the pack's men (`Complete=`), sound at 2 %; `race drive
+log nopad steps=1 track=Brianza_JR rfm=OWChallenge06.rfm crewlogall opponents=5 laps=30
+cmd=Toggle_AI_Control@5,Toggle_AI_Control@330,Toggle_AI_Control@336 fuelat=2,3,335 aifuelat=200,3`, 60,000 frames): the
+player's car under the AI stops at 82 s (its crew and its mate called), the five AI cars at 258 to 260 s (the table
+grown from 1 slot to 6), the player's car again at 374 s:
+- before (`main`'s crews with the two test words): no fault, but at the second stop the mate's line says "the men it
+  lends to GT" (its car read from the freed table) and its checks take its own car for another crew's ("into another
+  crew's car" 1,613 frames, 422 mm at the deepest, and "the neighbours' cars coming in" with it); with `crewmove` and the
+  old table kept filled, the access violation of the author's log, at the same place of ucrtbase.dll, at the second
+  stop's call (the address read: the name of `g_crew_sets` at the filled set number);
+- after, with and without `crewmove`: no fault, the men it lends to another set at both stops, "into another crew's car:
+  none"; the crews' journals alike with and without `crewmove` but their times, and alike before but for those lines;
+  the stops' service and release times (`pitobj`) identical before and after;
+- the smoke's `sim` lines identical to `main`'s and to the reference, `workers=0` and `workers=2` alike; the PC and the
+  VPK without a warning; `tools/check_build.py`; `tools/code_quality.py --check`; `tools/doc_refs.py`;
+  `tools/site_stats.py --check`.
+
+### The crew switched off, a server's forcing and the same pack online (17 December 2026)
+
+The author's decision of 17 December 2026 (the stops are not the players' choice: a player may take the animated crew
+away, which only takes its picture away, every player has the same crew pack, and a server may show the crews to
+everyone). Three parts:
+
+**The launcher's switch, the picture only** (`~Animated Pit Crew`, shown since this day on the Graphics page, group
+"Pit crew", "Animated pit crew", ticked by default: ticked writes 2, the whole crew; unticked 0). Unticked: no animated
+crew is drawn, neither the player's car's nor the AI cars' nor the men a set borrows; the game's still crew
+(`STARTBOX.GMT`) is drawn in its place, as in rFactor. Every stop lasts as long: the sets are loaded at the track's load
+whatever the value (`crew_load.c` `crew_load`), and a stop's length is made from the whole crew whatever is drawn
+(`crew_steps.c` `crew_min_stop`, `min_stop_from`: `CREW_STOP_LEVEL`, the value 2's roles). Before, the value 0 left the
+sets unloaded and the stops the game's, and 1 counted only the light crew's gestures (the lollipop man's): a player who
+chose either stopped for less time than the others. The value now reaches only the picture: `crew.h`
+`crew_drawn_level` (the value, 2 in a session whose server forces the crews) and `crew_drawn` (a set loaded and drawn),
+read by the men's poses (`crew.c` `inst_set`), the capture (`race_capture.c` `capture_crew`, `capture_ai_crews`,
+`crew_wheels`, `capture_crew_pieces`, the team colours of `crew_kinds_journal`) and the drawing (`track_draw.c`,
+`track_sun.c`); the stops (`race_pits.c` `pit_min_stop`, `crew_stop_hook`; `crew_car_ends`) read `crew_active`, a set
+loaded. Unticked, the sets still cost their memory and their load. The journal's lines of the load and of the stops
+are the same (each set's line says the value: `~Animated Pit Crew 0`); with the value 0 no crew is called, so no
+`pitcrew: crew N` line.
+
+**A server's forcing** (`~MP Force Pit Crews`, port.h; 0 by default on both machines; hidden in the launcher: the host
+ticks "Animated pit crews for every driver" on the creation page, `main_mp.c` `mpcreate_crews_box`, a dedicated server
+"Animated pit crews shown to every driver" on the launcher's Dedicated page). Ticked, every machine of its sessions
+draws the whole animated crew (2), whatever its player's value: the server says it in its information (protocol 27,
+`NetServerInfo.crews_forced`; `docs/MULTIPLAYER.md`, "The pit crews online"), the client takes it with the session
+(`net_crews.c` `crews_session`: `net: the session's pit crews: shown on every machine (the server's ~MP Force Pit
+Crews)`, and in the chat box `Pit crews: shown by the server`), the host from its own choice at its opening
+(`crews_host_start`), and a client that takes the server over keeps the session's. Nothing of the stops changes.
+
+**The same pack online.** A crew pack of `Mods/PitCrew` ("Pit crews from the Mods folder" above: one per kind, `GT`,
+`F1`, `NASCAR`) makes the stops of the cars of its kind when it asks for it (`StopLength=Gestures`), and its men's
+gestures are its own: two players with different packs stop for different times. The author's rule: the pack is on
+every player's machine (the launcher fetches it at its update) and a server refuses a player whose packs are not its
+own, as it refuses another version. Each kind's pack is named by its name (its file's or folder's), its set's
+`[Set] Version=` and its print (`crew.h` `crew_pack_id`, `modfs.h` `modfs_pit_crew_print`): SHA-256 of an archive's
+bytes (the file the launcher fetches and checks); of a folder's files under its base (the folder of its `crew.ini`;
+names starting with a dot left out), by their names relative to it in byte order, each its name, a zero byte, its bytes
+and their count in 8 bytes, least significant first. The server reads its own at its opening, a client its own at its
+join's start (`net_crews.c`, said in the journal: `net: this machine's crew packs: GT <name> version <v> (<print's
+first 8 bytes>), F1 none, NASCAR none`). The server names its packs in its information (`NetServerInfo.crew`), the
+client gives its three prints in its JOIN (`NetJoin.crew`), and the server compares them print by print (no pack on
+both sides is the same): another one is refused with `NET_REFUSE_CREW`, "The server has another pit crew pack: update
+Open-rFactor." (the client's failure page, in its language: `porttext.c`), and the server's journal names the kind and
+both prints (`net: <address>'s GT crew pack (<print>) is not this server's (<print> <name> version <v>)`). The print,
+not the name or the version: the same bytes are the same gestures, where one name may be two packs. At the JOIN, as the
+platforms' refusal, once the client has answered the cookie: the HELLO keeps the version's check. Offline nothing
+changes: a pack serves as before, and without one the port's own (`packs/pitcrew`) serves. The port's own pack is not
+compared: it is the version's (every copy of a release has it).
+
+**Checked** (17 December 2026; the logs and pictures outside the repository; a test copy of a crew pack of
+`Mods/PitCrew/GT`, a zip of 4.3 MB whose set asks for its own stops, `StopLength=Gestures`, version 12):
+- **Offline, the same stops** (`rfpc` without a window, Brianza_JR, `OWChallenge06.rfm`, 5 AI; words `race drive log
+  nopad steps=1 simlog opponents=5 pitdrive=60,0,0 fuelat=1,5 aifuelat=1,3 crewlogall`: the player's car and the AI
+  cars stop). Without a pack in `Mods/PitCrew`: main's build (`52e0ca03`) and this one at 2 and at 0 give the same
+  5994 simulation lines (`f07ad46a497c`), the player's stop 22.23 s; main's and this one's journals at 2 are the same
+  line for line (15,252 lines of the race, the crews and the network) but for five of the crews' fuel hoses' costs in
+  microseconds; at 0, the same journal without its crews (no `pitcrew: crew N` line, 11 crews called at 2) and with
+  the game's crew loaded (`STARTBOX.GMT`). With the pack: main's at 2 and this one's at 2 and 0 give the same 5994
+  lines (`2496227e0fac`), the player's stop 29.92 s (the pack's gestures), the crews called 22 at 2 and none at 0.
+  Main's build at 0 (before): no set loaded and another race (`e956f8cf42a7`), the stops the game's: the switch at 0
+  made the stops shorter there.
+- **Smoke** (`tools/smoke.py`, 0 and 2 workers): 3320 `sim` lines, `5b41c3defaf9`, as main's.
+- **Online, the forcing** (the loopback, the host's `rfpc` and a client's in windows, both with the pack, 3 AI,
+  practice, both players' cars driven by the AI and sent to their stall at 60 s, `mppit=60 crewlogall`): the host at
+  `~MP Force Pit Crews` 1, the client's `~Animated Pit Crew` 0: the client's log "the session's pit crews: shown on
+  every machine (the server's ~MP Force Pit Crews)", its crews called 12 times (the host's car, its own, the AI
+  cars'), its pictures the animated men at work on the host's car (one kneeling at a wheel with his gun). The host
+  at 0: "each player's choice", the client's crews called 0 times, the game's still crew by the host's car in its
+  pictures. Both stops as long either way: the host's car 25.80 s, the client's 25.80 s and 25.79 s.
+- **The dedicated server** (`dedicated.exe +dedicated` without a window, `~MP Force Pit Crews="1"` in its profile's
+  `rfvita_options.ini`, the client at 0): the same line on both sides (no stop in that trial: the server's cars were
+  not sent to their stalls).
+- **The refusal**: the host with the pack, a client without one: the server's log `net: 127.0.0.1:62452's GT crew pack
+  (none) is not this server's (f7b171a011cb3261 TestCrew version 12)`, the client's `net: join refused: The server has
+  another pit crew pack: update Open-rFactor.` and its failure page with it. The pack's print in both logs is the
+  zip's own SHA-256 (`sha256sum`).
+- **The creation page** (`mpcreatetest page`, the box ticked): "Animated pit crews for every driver" under "Start when
+  every driver is ready", both between the panel's title line and its first field, nothing covered.
+- `tools/netfuzz` (the server's information with its packs, the JOIN with its prints) and `tools/filefuzz` (the crew
+  target reads the set's `Version=` as the network names it) without a fault; the launcher's texts in their boxes in
+  the 27 languages (`--check-fit`).
 
 ### The animated crew's props, carried wheels, departure and filler (22 November 2026)
 
@@ -14421,8 +15209,14 @@ Four additions to the set's format 1 (an older set without these keys behaves as
 - **The car's own wheels in the crew's hands.** `[Role] WheelNode=<node>` (the node the hands carry a wheel with,
   part of the skeleton the clips move even when no mesh is skinned to it), `Carry=<obj>,<clipA>@<tA>,<clipB>@<tB>` (the
   wheel object in his hands from clip A's time tA to clip B's tB, clips of his own steps; `oFL`..`oRR` the old wheels,
-  `nFL`..`nRR` the new ones) and `Unused=` (the same for a new wheel whose tyre is not changed: put away, carried back).
-  `Appear=` is still read and no longer used. What the clips of `packs/pitcrew/` do with their one wheel node, step by step (read
+  `nFL`..`nRR` the new ones) and `Unused=` (the same for a new wheel whose tyre is not changed: put away, carried back;
+  read as such since 17 December 2026: before, `carry_read` kept them as `Appear=` lines, so that such a wheel was
+  never shown, the GT set's included; a role takes up to 16 `Carry=` and `Unused=` lines together, `CARRY_MAX`, more
+  are named in the journal). `Appear=` is still read and no longer used. `WheelNode2=<node>` (16 December 2026, for the Mods folder's sets): a
+  two-wheel man (`Wheel=<first>,<second>`) who carries both wheels at once, one in each hand: his second wheel's spans
+  follow that node, his first wheel's his `WheelNode` (`role_wheel_node`, crew_load.c; the hub's turn, the hands held on
+  a wheel and a wheel picked up from the ground go by it too). Without it nothing changes: `WheelNode` carries both.
+  What the clips of `packs/pitcrew/` do with their one wheel node, step by step (read
   22 November 2026): the open-wheel set's wheel man holds the NEW wheel in his garage idle, carries it out
   (`Out`), holds it standing by his hand (`Ready`), lays it flat at its own place (`Close`, "r-drop"); the dismount
   takes the OLD wheel off the hub and lays it flat at another place (FL 0.74 m farther out); the mount takes the new
@@ -14441,7 +15235,10 @@ Four additions to the set's format 1 (an older set without these keys behaves as
     the stall's frame, before the car is there): in his hands during a span, resting where a span left it, on its hub
     after the last span's end (the mount's event), blended through that last span from the node to the car's wheel on
     its hub (it lands there exactly). A span whose end is in a step not timed yet (before the service) holds on. A tyre
-    not changed: its new wheel by its `Unused` spans when its man works on another wheel of his, else not shown (the
+    not changed: its new wheel by its `Unused` spans when its man works on another wheel of his, or goes out all the
+    same (17 December 2026: his steps are made at the call, so a tyre taken off the pit menu after it leaves him
+    walking out with that wheel; a set of the `Mods` folder whose men leave with the call, before the pit menu is
+    settled: the wheel stays in his hands, is put down and taken back, where before it vanished), else not shown (the
     open-wheel set's clips have no other way for it: the man walks out empty-handed);
   - a span's end is evaluated on its own clip (`man_world`'s clip): the dismount's end and the mount's start are the
     same instant of the same step (`Work` plays unscrew, dismount, mount, screw), and the step's clip at that instant is
@@ -14480,7 +15277,10 @@ Four additions to the set's format 1 (an older set without these keys behaves as
   set's exporter now writes `Move`, `Pickup` and `Putaway` per carrier. They are timed together
   (`side_times`): each wheel's work (unscrew, dismount, mount, screw) inside its jacks' window, one to three times
   faster when it is shorter; the carrier mounts once the old wheel is off, the gun man screws once the new one is on;
-  the rear after the front.
+  the rear after the front. A gun man without a carrier (no `Partner`: a Mods folder's set whose wheel man does
+  everything at his wheels, 16 December 2026) who changes both his wheels takes one pace for the two, over the time
+  from his first wheel's lift to his second one's drop less his `Move` (one to three times faster): before, his first
+  wheel took its whole window at ease and his second one was squeezed into what was left.
 - **The set by the car's kind.** `[Set] Kind=Open|Closed` (and `Stock` since 22 November 2026: "The stock-car set and the
   stock cars"); with `~Pit Crew Car Kind`, the set of the player's car's kind
   (`spin_car_kind`, measured when its model loads, after the track's crew) replaces the one loaded, between two stops
@@ -14656,13 +15456,14 @@ The service lasts the longer of the game's own time (everything the game counts:
 driver, a stop/go) and the time the crew's gestures need; a long service (heavy damage, a big refuel) keeps its full
 length. Only the minimum changes:
 
-- **What the crew needs** (`crew_steps.c` `crew_min_stop`, from the set of the car's kind, at the speed it plays its gestures,
-  only the roles the stop shows: a stop/go's `StopGo` roles, `~Animated Pit Crew` 1's `Lite` ones): each man walks out at
-  the crew's call (`STAGGER` apart, his `Out`); a wheel man's close starts at the service's start or at his arrival, his
-  work once his wheel is lifted (its window's start) and his close is done; the two men of a GT side are timed by
-  `side_times` itself, the windows left open; the fuel man is plugged (`Go`, `Plug`) before the flow and unplugged
-  after it; the lollipop man waves the car in from its approach and lifts the lollipop (`Release`) once every wheel's
-  work and the unplugging are done.
+- **What the crew needs** (`crew_steps.c` `crew_min_stop`, from the set of the car's kind, at the speed it plays its
+  gestures, the whole crew's roles whatever is drawn: a stop/go's `StopGo` roles; until 17 December 2026 `~Animated Pit
+  Crew` 1 counted its `Lite` ones only, "The crew switched off, a server's forcing and the same pack online"): each man
+  walks out at the crew's call (`STAGGER` apart, his `Out`); a wheel man's close starts at the service's start or at his
+  arrival, his work once his wheel is lifted (its window's start) and his close is done; the two men of a GT side are
+  timed by `side_times` itself, the windows left open; the fuel man is plugged (`Go`, `Plug`) before the flow and
+  unplugged after it; the lollipop man waves the car in from its approach and lifts the lollipop (`Release`) once every
+  wheel's work and the unplugging are done.
 - **What the service then does**: each wheel the game's law lifts is held up, at its full lift, from the law's drop
   until its man's work is done + 0.1 s (`race_pits.c` `pit_jacks`, `ai.c` jack step: the steps end the work 0.1 s before the
   drop); the fuel's flow starts once the nozzle is in (its length kept); the release comes once the work is done. Every
@@ -14752,7 +15553,9 @@ details of each wheel, tool and prop only for the player's crew, or every crew w
 `crewposeall` the same and every crew posed every frame, seen or not (the census of every stop: until 11 December 2026
 a crew out of the views was not posed, and the census of Le Mans said nothing of its crews 2 to 5). Test
 word `fuelat=T,L` (the player's tank set to L litres at the session's clock T: an AI stop of the player's car soon after,
-`cmd=Toggle_AI_Control@5`).
+`cmd=Toggle_AI_Control@5`); `fuelat=T,L,T2` sets it again at T2, the player driving then (a second stop of the player's
+car: `cmd=Toggle_AI_Control@5,Toggle_AI_Control@T2-5,Toggle_AI_Control@T2+1`, the car the player's again 3 s after
+the second press, the game's count, and the AI reading the tank as it takes the car again).
 
 **Checked** (PC, sound at 2 %, the sets `f1` and `gt` of `packs/pitcrew/`):
 
@@ -15634,9 +16437,10 @@ hanging from the call until the service starts; an end's men come only when the 
 has some of its pieces.
 - the new piece is in the lead's hands from the garage until his fit (`FitAt` in his `Go` clip; over its last 0.3 s it
   goes from his hands onto its place on the car), then on the car;
-- a hanging piece is taken off the car by the old piece's man at `GrabAt` (his `Plug` clip) and stays in his hands, laid
-  down and brought home, until he is back in the garage; the car's own hanging piece is left out of its drawing from
-  then;
+- a hanging piece is taken off the car by the old piece's man at `GrabAt` (his `Plug` clip), laid down beside the
+  garage and left there: he walks home beside it, his hands free, and it stays drawn there through his `Back` and his
+  `End` (before, 15 December 2026: he took it up again on his way home and stood in his `End` with nothing drawn in his
+  arms); the car's own hanging piece is left out of its drawing from then;
 - the game's repair is unchanged: the player's car is mended at its service's end (`service_repair`), an AI car at its
   service's start (`phys_ai_repair`); until the men fit its piece, an AI car's mended piece is left out of its drawing
   and its old piece drawn on the car for them to take off. A remote car of the multiplayer gives no repair: no damage
@@ -16638,9 +17442,15 @@ when, their steps):
 - each man's longest step out of a moving car's way (`crew_feet.c` `feet_yields`).
 
 Its lines: `pitcrew: crew N bodies: <what>: <n> pairs, <n> frames`, then one line per pair (`<role> (<part>, <step>)
-into <role> (<part>, <step>) <mm> mm at t=<s>, <n> frames`), or `none`. The author's rule for the men themselves
-(0.6 m at least between any two, or one waits for the other) is the clips' (`crew_jobs.c` `JackWalks`, the steps'
-times): **The author's second review**, above.
+into <role> (<part>, <step>) <mm> mm at t=<s>, <n> frames`), or `none`; into another crew's man, its frames and the
+deepest, then one line per man of this crew (`<role> (<part>, <step>) into another crew's <role> (<part>) <mm> mm at
+t=<s>, <n> frames (set frame <x>,<z> and <x>,<z>)`: with a set of `Mods/PitCrew` and the pack's men that complete it,
+whose place troubles whom, and where the two stood); another crew's wheel off its hub into a man of this one, only
+when one was (`another crew's wheel into a man: <n> frames`, then a line per man: `another crew's new FL wheel
+resting into <role> (<part>, <step>) ...`, or `in the hands of its <role>`): the wheels a set of `Mods/PitCrew` lays
+down before its car comes in are in the lent men's way as much as in its own men's (`other_wheels`). The
+author's rule for the men themselves (0.6 m at least between any two, or one waits for the other) is the clips'
+(`crew_jobs.c` `JackWalks`, the steps' times): **The author's second review**, above.
 
 #### The air lance on the car
 
@@ -16699,7 +17509,8 @@ delay. When it rains, the drops fall on every track, and the rain is heard.
   noise); about 2,500 stars above the horizon, turning about the world's axis with the hour (the game's `Latitude` and `NorthDirection`),
   twinkling, under the sky's light; the clouds (below); the bolt; then the exposure (the zenith's light brought most of
   the way to a fixed level: the eye's adaptation), a tone curve and the display's gamma, and the game's own veil of the
-  dome by the scene's fog (its fog at the dome's distance, whole at the horizon, a third at the zenith).
+  dome by the scene's fog (its fog at the dome's distance, or at the scene's `SkyFogDistance` ("Large scenes"), whole
+  at the horizon, a third at the zenith).
 - **The clouds**: a march through the layer's shell (its base and top by the kind of cloud) of `~Sky Cloud Steps`
   samples, empty space crossed twice as fast; the density is a Perlin-Worley shape carried by a height profile per kind
   (stratus, cumulus, cumulonimbus), cut at a threshold that leaves the coverage's share of the sky covered (thresholds
@@ -17003,10 +17814,12 @@ backend makes no cascade and its programs read none). The user's wish (23 and 24
   lamps in the rain and splashes (the port's own)"); the basic program and the unlit materials do not.
 - **The game's shadows**: with the cascades the game's projected maps are not drawn (`shadows.c`, as at night); the
   blots of its casters (the dark patch under a car) stay.
-- **Baked shadows** (`~Dynamic Shadows Fade Lightmaps`): a map the program's combination multiplies in at another uv
-  pair than the base map (a lightmap) fades toward white where the sun is hidden (the cascades or the clouds), so that
-  its baked shadow does not darken the dynamic one twice. The shadows baked in the base maps and in the vertex colours
-  (most of the ISI tracks) cannot be told from the rest of the picture: they stay.
+- **Baked shadows** (`~Dynamic Shadows Fade Lightmaps`, 0 since 13 December 2026): on a track, a map the program's
+  combination multiplies in at another uv pair than the base map (a lightmap) can fade toward white where the sun is
+  hidden (the cascades or the clouds), so that its baked shadow does not darken the dynamic one twice. Nothing in the
+  files tells such a lightmap from a colour, a detail or an occlusion map, and no installed track has one ("A second
+  map multiplied over the first"): the choice is for a track known to be made with them. The shadows baked in the base
+  maps and in the vertex colours (most of the ISI tracks) cannot be told from the rest of the picture: they stay.
 
 **Stable and sharp shadows** (25 November 2026; the user's report: "the dynamic shadows vibrate or show steps; we want
 ultra-sharp shadows"). Measured on frames captured one by one (test words `rec=`, `campath=`, `watchcar=`, `steps=1`;
@@ -17085,7 +17898,7 @@ over and smaller, a darker rim, a highlight of the sky); soft-edged (the eye loo
 | `~Dynamic Shadow Range` | 0 | 800 | the last cascade's reach (m, 100 to 3,000); the four others 1/100, 3/100, 9/100 and 3/10 of it |
 | `~Dynamic Shadow Sun Size` | 0 | 0.53 | the sun's apparent diameter (degrees, 0 to 5) giving the penumbra; 0: as sharp as the smallest filter |
 | `~Dynamic Shadow Filter` | 0 | 0.85 | the smallest filter's radius (texels, 0.5 to 3): smaller, sharper with the map's steps showing; larger, softer |
-| `~Dynamic Shadows Fade Lightmaps` | 0 | 1 | the share a lightmap fades where the sun is hidden (0 to 1) |
+| `~Dynamic Shadows Fade Lightmaps` | 0 | 0 | the share a track's lightmap fades where the sun is hidden (0 to 1; 1 before 13 December 2026) |
 | `~Cloud Shadows` | 0 | 1 | the clouds' shadows on the ground (needs the dynamic sky) |
 | `~Rain Streaks` | 0 | 1 | the port's rain in the air; 0: the game's drops |
 | `~Wet Track Look` | 0 | 1 | the wet ground's look and the drops' impacts |
@@ -17777,7 +18590,7 @@ saturate(ambient + diffuse x cos)), so a white card under a light reads min(ligh
 | `~Sky Haze` | 0 | 1 | the air between the eye and the scenery (aerial perspective): along each pixel's ray, a step each 80 m (3 to 12, the depth's copy gives the length), `sky.c`'s Rayleigh and Mie at the step's height, lit by the sun (clear of clouds, times their share at the camera) and the sky's light (isotropic, the ground's 15 % albedo under it), integrated exactly over each step (Hillaire 2016); the surface's light times the air's transmittance plus that light; the haze grown by the humidity (relative humidity 0.5 + 0.3 cover + 0.15 rain, at most 0.95; Brock et al. 2016: f(RH) = (1 - RH)^-0.5), the sky's own air thicker with it; and the sky's multiple scattering (Hillaire 2020: Psi of the second and later orders, a table of 32 heights x 32 sun angles for 4 hazes made once with the atlas, about 0.1 s) |
 | `~Sun Shafts` | 0 | 1 | with `~Sky Haze`: the sun at each step seen through the sun's cascades (one comparison) and the clouds' shadow map (`~Cloud Shadows`, `~True Cloud Shadows`), without the map the clouds' share at the camera: the shafts are the shadows in the air (Mitchell 2007 for what they are; marched as Wronski 2014); a sky pixel, whose air the sky's program holds lit, darkened by the shadows' share of the sun's light in its air as far as the clouds' base (8 km at most), times the air's share of the pixel as the dome draws it (1 - exp(-D / its clouds' aerial distance)): a share, never a light taken off, so a near deck or a low ragged cloud keeps its colour |
 | `~Lens Flare` | 0 | 1 | what the sun does to a camera's lens, and only the sun seen (redone on 5 December 2026: "The lens flare redone" below). **The sun seen**: the share of its disc the picture shows, 32 readings over it (at least 2 pixels about its centre; a reading past the picture's edge takes the edge's pixel), a reading seeing the sun where the depth is the sky's or where the light passes 8 times the game's white (the sun through a glass that writes the depth), that share smoothed over 0.12 s; its light into the lens (the irradiance, pi times the scene's sun) through the clouds as the scene's light takes it (`sky.c`'s march to the sun and the deck's cover) and through the hood: whole within the centre picture, fading to nothing 10 degrees out of it, none behind the camera. **The glare** (the lens's veiling glare): about the sun by each pixel's angle from it, A / (theta^2 + theta0^2) x (1 - (theta / 30 deg)^2)^2, theta0 the sun's angular radius, carrying 1.5 % of that light (ISO 9358's index of a coated lens, 1 to 2 %; the law of a glare spread function, Talvala et al. 2007; its fall as 1 / theta^2, Stiles and Holladay, CIE 146:2002): A = 0.0006, a third of it within 1 degree, 60 % within 3, nothing past 30; in every main picture by its own rays (an ultra-wide picture or three screens alike). **The ghosts**: a declared onboard camera's lens, a protective window (N-BK7, flat, 2 mm), 8 mm of air, a biconvex singlet (N-BK7, radii 31 mm, 4 mm: f about 30 mm) with the stop at its front (f/4), its four faces with a broadband anti-reflection coating of three layers (quarter-half-quarter: Al2O3, ZrO2, MgF2 at 550 nm, 0.04 to 0.2 % across the visible; Lockhart and King 1947, Macleod), and the sensor's uncoated cover glass (4 %). Each ghost is light reflected at a later face and back at an earlier one (10 pairs): its paraxial matrix gives its centre on the line from the axis to the sun and its radius (the stop imaged), its radiance R_a R_b of that light over its disc (Hullin et al. 2011, Lee and Eisemann 2013), at 610, 550 and 465 nm (N-BK7's Sellmeier coefficients); a ghost the brightest sun leaves under 2^-12 is not drawn (13 of 30 remain, 0.01 to 0.03 % of the light together); worked out once, drawn in the centre picture. Nothing else adds light: no veil over the picture, nothing from a hidden sun, an overcast sky or the night |
-| `~Auto Exposure` | 0 | 1 | the picture's exposure from its histogram: 64 x 32 cells of the scenery (the sky is a light, not a surface: a reflected-light meter), weighted as a camera's centre-weighted meter (75 % within the central circle of a third of the half height), 64 bins of a quarter EV, the mean of the log between 40 % and 95 % of the weight (the darkest and brightest left out; Vlachos 2008); the exposure takes back the game's share a of the difference with the scene's 18 % grey card under its light (the game's law of adaptation: the picture as the light's power 1 - a, a about 0.83; "Headlight beams as light (port choice)"), bounded by the pupil's range (2 to 8 mm: two stops either way, Watson and Yellott 2012): the night stays a night; reached exponentially, a third of a second toward the light and 1.7 s toward the dark (the pupil closes in about 1 s, opens in about 5 s; Pattanaik et al. 2000). `~Tone Mapping Exposure` stays its scale (a scene at its own grey keeps it) |
+| `~Auto Exposure` | 0 | 1 | the picture's exposure from its histogram: 64 x 32 cells of the scenery (the sky, and every reading past the natural light's white, are lights, not surfaces: a reflected-light meter; "The exposure that only brightens"), weighted as a camera's centre-weighted meter (75 % within the central circle of a third of the half height), 64 bins of a quarter EV, the mean of the log between 40 % and 95 % of the weight (the darkest and brightest left out; Vlachos 2008); the exposure takes back the game's share a of the difference with the scene's 18 % grey card under its light (the game's law of adaptation: the picture as the light's power 1 - a, a about 0.83; "Headlight beams as light (port choice)"), never under the game's picture and two stops over it at most (the pupil's range, 2 to 8 mm: Watson and Yellott 2012), less as the lights the game shows nearly white take the picture (none once they take 5 % of it): it only brightens, the night stays a night, the road in the beams stays the game's; reached exponentially, a third of a second toward the light and 1.7 s toward the dark (the pupil closes in about 1 s, opens in about 5 s; Pattanaik et al. 2000). `~Tone Mapping Exposure` stays its scale (a scene at its own grey keeps it) |
 | `~Sky Grading` | 0 | 1 | the picture's colour as an eye in the scene sees it: its surfaces adapted, CAT02's von Kries gains from the scene's white (the ambient and the sun on level ground, through the clouds) to the clear noon's (the GDB's full day), by CIECAM02's degree of adaptation D at the adapting luminance (a fifth of the white's) times the cones' share of the eye's response (CIE 191:2010's mesopic coefficient m, for an S/P ratio of 1: 0 at 0.005 cd/m2, 1 at 5; the night's blue is the rods', not a light the cones adapt to), one matrix on the scenery's pixels in the effects' pass (the sky is a light, not a surface under the scene's light; a pass without the depth's copy, a mirror, takes it whole); the colourfulness by the light's level against the clear noon's (the Hunt effect: F_L^(1/4); CIE 159:2004), baked into the tone curve's table (Selan 2005) again when it moves by 1 %, at most every 0.25 s; the contrast is the air's (`~Sky Haze`); with `~Grade Light Colour` its degree, its scene's white and the white aimed at are the colour grading's, with `~Grade Saturation` its colourfulness is shared out by tone ("The colour grading, bloom and glare (port choices)") |
 | `~Grade Curve` | 0 | 1 | the tone curve changes with the scene's light as a weather mod's grading changes it (Uchimura's curve and a minimal AgX), added after GT7's curve as that change alone: deeper blacks on a clear day, a softer overcast, the night's shadows opened; 1 its shape only (the mean grey kept), 2 its brightness too; "The colour grading, bloom and glare (port choices)" |
 | `~Grade Saturation` | 0 | 1 | the colours by tone (a brightness with the green and blue weights swapped, cubed, against a threshold), `~Sky Grading`'s colourfulness shared out by tone: at night the dark tones lose their colour, the lamps keep theirs; baked into the table |
@@ -17828,6 +18641,128 @@ dark the picture's sRGB curve reads 3 to 8 times more, and the night went two st
 card as the game shades it.
 
 The cost on the graphics card: the PC manual's "The sky's effects: costs".
+
+### The exposure's journal
+
+A port tool (the test word `expolog=S`, PC): every S seconds of the frames' times summed, the frame's measure (the
+adaptation's two texels and the histogram's 64 bins, 1,056 bytes) is copied into the frame's arena after the
+adaptation's pass and read when the frame's slot comes back, its fence reached (`vk_post.c` `journal_take`,
+`vk_post_journal_read`; nothing waits, as the wet look's probe), then said in one line of `log.txt`:
+
+```
+expo: 29.77 s (frame 1830): exposure +0.00 EV, aimed +0.00 (its bound 0.00); the trimmed mean -10.59, the grey -9.50
+(share 0.83), median -11.12, 95th -9.37; weight 966.0, past the natural white (0.0031) 85.5 %, the lights the game
+shows nearly white 55.5 %; the sun seen 0.07, its facing 0.000
+```
+
+the exposure applied (log2) and the one the measure aims at (its bound in brackets), the trimmed mean of the log2 of the
+light the measure counted and the scene's grey (both log2 of the picture's linear light), the game's share a, the
+histogram's median and 95th percentile, the weight counted, the shares of the scenery's weight left past the natural
+light's white (a white card facing the clear sun under the scene's ambient, the game shading in clamped values: 1 by
+day, the night ambient's white at night; with `~Directional Light` its own white facing the sun when larger, a high
+sun's about 1.3: `GfxPost.expo_white`, `sky.h` `sky_dir_light_info`) and of the lights the game shows nearly white (from
+two stops under its white to that white, the bound given back to them), then the share of the sun's disc seen and
+`~Grade Sun`'s facing. The copy is made only on the frames the journal takes; the picture is not changed. The line
+above: MetropolitanExpress at 22:00, the road ahead in the car's beams, 55.5 % of the scenery nearly white: no
+brightening ("The exposure that only brightens").
+
+### The exposure that only brightens
+
+18 December 2026, the user's reports of the same day: at night on a lit track "the auto exposure lowers the brightness
+even at night, so it is dark for nothing as soon as a light is in view"; "it touches every track, sometimes it gets too
+dark even in full daylight".
+
+**What the measure did** (the journal above, `expolog=0.25`, 1,280 x 720, the TV cockpit's camera, then the cockpit,
+then the track's cameras; the exposure in EV over the game's picture, which is `~Auto Exposure` 0):
+
+- **By day, the scene's grey fell with the clouds at the camera, not in the picture.** Brianza_JR at 12:00, clear: the
+  grey (the target, from the light at the camera: `sky_post.c` `post_lights`, the clear sun times its share seen through
+  the clouds at the eye) went from -2.47 to -5.30 (2.8 EV) where `sky.c`'s march found the sun behind a layer (seen
+  0.01) while the picture's own shadows lit the scenery in full sun: the trimmed mean about -2.6 against -5.2, the
+  exposure at its bound -2.00 (52 s of 127 under -0.1 EV; at 46 s the picture's centre 44.6 of 255 against the game's
+  89.8). MetropolitanExpress at 12:00 the same (-2.00, 48 s of 110); Brianza_JR in the rain at 13:00 -1.20 at most (52 s
+  of 104 under -0.1: the wet scenery brighter than the rain's grey, -5.5 to -5.9). The sun low (17:30): never under
+  -0.06.
+- **At night, the lamps.** A lamp-lit track (street lamps along its straight) at 22:00: the
+  night's ambient makes a white card 0.0031 (the grey -9.50); on the grid among the lamps, 67 to 94 % of the measure's
+  weight lay past that white (the lamps' glows, their cones, the pools they light), the trimmed mean -4.1 to -4.8: -2.00
+  EV for 22 s. The camera turned from a wall to the straight and its lamps (`campath`): -0.55 to -2.00 EV within a
+  second (32 % of the weight past the white, then 70 %). MetropolitanExpress at 22:00 (the car's own beams, `~Beam
+  Light`): 60 % of the weight past the white on average, the exposure under -0.1 EV for 109 s of 122. No lamp's glow
+  passed the game's white (0 %): only the night's own white tells them from the surfaces.
+- `~Grade Sun` (up to 11 % darker facing the sun) was not what the user saw: its facing stayed under 0.010 in these
+  runs, the sun out of the picture; it is unchanged.
+
+**The rule** (the user's, 18 December 2026; `vk_post.c` `k_lum_fs`, `k_adapt_fs`; `sky_post.c` `post_exposure`):
+
+1. The measure reads only the light the surfaces reflect of the scene's natural light: every reading past the natural
+   white (a white card facing the clear sun under the scene's ambient, in the game's clamped shading; with `~Directional
+   Light` its own white facing the sun when larger: `GfxPost.expo_white`, `sky.h` `sky_dir_light_info`) is a light and
+   left out, as the sky was: a lamp, a glow and its cone, a lit sign, a glint, a reflection, the sun through a glass.
+   The bloom and the glare come after the measure (they never counted).
+2. The exposure never goes under 0, the game's picture: it only brightens a scene darker than its own grey, by two stops
+   at most (the pupil's range), less as the lights the game shows nearly white take the picture (below), at the same
+   times (a third of a second toward the light, 1.7 s toward the dark); with no surface measured (lights and sky only),
+   0.
+3. So a lamp brought into the picture at night counts for nothing: the exposure follows the surfaces the night lights.
+
+**What it cannot tell.** The pool a lamp or the car's beams throw on the road is past the night's white too, and left
+out with the lamp: by its light alone a lamp-lit road is not told from a glow (neither passes the game's white). At
+night the exposure is then the dark surfaces', and the lit parts are brightened with them: the grid of the lamp-lit
+track +0.68 EV over the game's picture (its centre 52.5 of 255 against 39.8).
+
+**The lights the game shows nearly white** (the author's choice, 18 December 2026: "do not whiten"; `vk_post.c`
+`k_lum_fs`, `k_adapt_fs`, `EXPO_TOP`). With the rule alone, the road in the car's beams (MetropolitanExpress at 22:00,
+`~Beam Light`) went +0.8 to +1.0 EV over the game's picture, nearly white, its grain gone (the picture's centre 131.9 of
+255 against the game's 114.5 at 30 s, 96.0 against 75.8 at 45 s). The brightening never carries to white what the game
+already shows nearly white: the measure counts the lights (past the natural white) from two stops under the game's white
+(the bound's reach) to that white (1: 235 of 255 on the screen through the tone curve at `~Tone Mapping Exposure` 2.5),
+and the bound is given back in their share of the scenery, none left once they take the share the trimmed mean leaves
+out at its top (5 %): the bound is 2 x max(0, 1 - share / 0.05) EV. By day there are none (the natural white is the
+game's own white or more: Brianza_JR at noon 0.0 % over its whole lap); the street lamps of the lamp-lit track take at
+most 1.0 % of it (0.5 % on its grid), the lit dials of a cockpit at night 0.8 to 1.2 %, the road in the beams up to 59 %
+(55 % at 30 s, 36 % at 45 s). A light already past the game's white is not counted: the brightening cannot make it
+whiter.
+
+**The checks** (the same races and words before and after; the pictures, journals and curves kept outside the
+repository). The exposure over the game's picture, its least, mean and
+greatest, and the seconds under -0.1 EV:
+
+| Run | Before | After |
+|---|---|---|
+| Brianza_JR 12:00, clear (127 s) | -2.00 / -0.11 / +1.80, 52 s | 0.00 / +0.43 / +1.81, 0 s |
+| MetropolitanExpress 12:00 (110 s) | -2.00 / +0.14 / +2.00, 48 s | 0.00 / +0.57 / +2.00, 0 s |
+| Brianza_JR 13:00, rain (104 s) | -1.20 / +0.05 / +1.21, 52 s | 0.00 / +0.24 / +1.21, 0 s |
+| Brianza_JR 17:30, the sun low (139 s) | -0.06 / +0.67 / +1.54, 0 s | +0.01 / +0.67 / +1.54, 0 s |
+| The lamp-lit track, 22:00 (92 s) | -2.00 / -0.14 / +1.24, 25 s | 0.00 / +0.95 / +1.64, 0 s |
+| MetropolitanExpress 22:00 (122 s) | -2.00 / -1.60 / +1.18, 109 s | 0.00 / +0.22 / +1.30, 0 s |
+| The lamp-lit track, 22:00, a lamp brought in (12 s) | -0.55, then -2.00 | +1.63, then +1.07 |
+
+The ordinary clear noon is the same (Brianza_JR at 112 and 124 s: +0.85 and +0.02 before, +0.85 and +0.03 after; at 10 s
++0.50 and +0.61). MetropolitanExpress at 12:00, the rain and the low sun were measured before the lights nearly white
+were counted, which changes nothing there (by day none: the natural white is 1 or more; the low sun's lights take at
+most 0.8 % of its scenery, its bound stays over 1.68 against its greatest 1.54). In the beams the picture is the game's:
+at 30 and 45 s the exposure 0.00 (55 % and 36 % of the scenery nearly white), the centre 114.5 and 75.8 as the game's
+(at 30 s 208 pixels of the car ahead differ, by up to 49 levels: not traced, the exposure there 0.00); on the rest of
+that lap +1.29 at 10 s, +0.96 at 120 s. On the lamp-lit track the grid at 7 s is the same (+0.68) and the cockpit at 60
+s 0.40 EV under the rule alone (+1.60, its lit dials 0.8 %; the centre 35.9 against 41.4, the game's 19.8). The lamp
+brought in gives the same pictures to the pixel as the rule alone: it moves the exposure by 0.5 EV because the surfaces
+measured changed (a dark wall at -11.6, the road at -10.8), not the lamp (70 % of the weight left out, none of it nearly
+white). With `~Auto Exposure` 0 the pictures are the game's (b260ca21's): the lamp-lit track's 4 and the lamp's 3
+identical to the pixel, Brianza_JR's 6 within the difference the same exe makes from one run to the next (at most 1 or 2
+levels of 255 on 3 of them, as b260ca21 run twice).
+
+**The cost** (`tools/perf_bench.py`, an RTX 4090, 1,280 x 720, 7 opponents, its three views: Brianza_JR by day and at
+night with the High preset's settings and with the Low's, the user's lamp-lit track at night with the High's; b260ca21's
+exe, then this one, one run at a time, nothing else running): the exposure's zone 0.02 to 0.06 ms a frame before, 0.02
+to 0.05 after (two comparisons more a reading); the card's frame 0.65 to 2.13 ms before, 0.64 to 2.06 after (the mean of
+the 15 views 1.13 and 1.08, a view within 0.33 ms either way: the runs' noise); the processor's frame 2.36 to 5.84 ms
+before, 2.35 to 5.75 after (means 3.22 and 3.27); the longest driving frame 7.4 to 48.6 ms before (a pipeline made at a
+draw), 7.5 to 10.3 after. Counting the lights nearly white adds one comparison a reading and one texel read in the
+adaptation's pass (not measured again).
+
+**Left as it was.** The grey's fall by day comes from the camera's march through the clouds (`sky.c`) disagreeing with
+the picture's shadow map; with the floor it can only cost a brightening (the picture is then the game's).
 
 ### The lens flare redone
 
@@ -19319,20 +20254,62 @@ Race fitted at w_on 0.80).
 **The rule** (`physics_files.c` `phys_slick_share`, `slick_wet`, `slick_ground`, `physics_tyres.c` `tyre_eval`, `physics_ai.c` `ai_tyre`, `physics_multibody.c` `slick_ai_ratio`,
 `phys_ai_slick_tables`, `phys_slick_table_ratio`; `ai.c` `perf_slick`, `wx_grip`). A slick on a paved ground in the wet
 keeps, of its dry grip, the share a smooth tyre keeps of a treaded one's on wet asphalt at its speed, never more than its
-own `WetLatLong`; the wetness blends it in as the game blends `WetLatLong`:
-- the player's tyre: μ = p (Dry − w (Dry − min(Wet, Dry k(v)))) on each axis, w the wheel's wetness (the game's, with
-  the water of `~Standing Water` in the texture), v the hub's speed over the ground;
-- the AI's tyre: its grip factor's blend (D + (H − D) w, `spec_ia_pneus` §3.4) with min(H, D k(v)) for H, v the
-  contact's speed, at the wetness its grip factor was set with (or the water's, deeper);
+own `WetLatLong`; the road's water x blends it in (since 14 December 2026, "The road's water x" below; from 25 November
+the wetness w did, as the game blends `WetLatLong`):
+- the player's tyre: μ = p (Dry − x (Dry − min(Wet, Dry k(v)))) on each axis, x the road's water at the wheel's wetness
+  w (the game's, with the water of `~Standing Water` in the texture), v the hub's speed over the ground;
+- the AI's tyre: its grip factor (its blend D + (H − D) w, `spec_ia_pneus` §3.4) times (D + (min(H, D k(v)) − D) x) / (D
+  + (H − D) w), v the contact's speed, w the wetness its grip factor was set with (or the water's, deeper), x the road's
+  water at w;
 - the AI's tables: their capacities read at a speed (the corner speed, the braking, the drive, the curvature table)
-  times the same ratio at that speed, from the wheels' grips and the wetness the tables were built with: the AI drives
-  for the grip its tyre has (it brakes earlier and corners slower: it does not plan with a grip its tyre lacks);
-- `~AI Weather Tyre Stops`: a slick's AI grip at the car's lap's mean speed (track length over its last lap);
+  times the same ratio at that speed, from the wheels' grips, the wetness the tables were built with and the road's
+  water then: the AI drives for the grip its tyre has (it brakes earlier and corners slower: it does not plan with a
+  grip its tyre lacks);
+- `~AI Weather Tyre Stops`: a slick's AI grip at the car's lap's mean speed (track length over its last lap) and the
+  road's water at the wetness it weighs;
 - `~Aquaplaning`: every compound but a slick has a tread (a road tyre's new tread is as deep as a rain tyre's, 10/32
   inch); with the choice at 0 only a `WetWeather=1` compound has one, as before.
 Only on a paved ground (a TDF block that sounds dry, wet or rumble: asphalt, concrete, kerbs; the materials
 `~Standing Water` fills) or none (the game's grip 1): the measurements are on asphalt; grass, gravel and dirt keep the
 game's wet grip.
+
+**The road's water x** (`physics_files.c` `phys_slick_film`, `phys_slick_water`; 14 December 2026, the user's request: a
+slick kept too much of its grip in the rain). Gallaway's pairs were run under the rain simulator with the pads'
+texture already full, less than 1 mm of water over it: k(v) is the share on a road whose texture is full. Where the
+texture holds less water the asperities stand dry above it and a smooth tyre loses less; on a dry road it loses nothing.
+The share is taken in proportion to the water: x, the water in the road's texture over the texture's depth
+(`WATER_MTD_MM`, 0.457 mm, the port's dense asphalt), from 0 on a dry road to 1 once the texture is full, and k(v) whole
+from there on. The water is the deeper of two:
+- the wheel's wetness w as the port counts it in the texture (w × MTD, `water.h`): the track drying after the rain, and,
+  with `~Standing Water`, a pond's water raising the wheel's w;
+- the sheet flow the rain h keeps on a reference track (`water.c` `water_film_mean_mm`): PAVDRN's depth y = K (a
+  I)^0.4956 S^-0.3 (`water.h`; I = 50 h^2.381 mm/h, `water_rain_mmh`) averaged over the drained width L (its integral
+  over the width: y(L) / 1.4956), on a track built to the bounds of the FIA's circuit rules: 12 m wide (FIA
+  International Sporting Code, Appendix O, 2023, art. 7.3: a track width of at least 12 m) and drained across that whole
+  width at a cross-fall of 1.5 % (art. 7.5: a cross-fall not less than 1.5 %, between the two edges of the track or from
+  its centreline to an edge).
+
+That track's texture is full from h = 0.334 on (3.7 mm/h: the game's Raining, 0.4, and every heavier rain); a rain of h
+0.1 (0.2 mm/h) fills a quarter of it (x 0.24), h 0.2 (1.1 mm/h) a little more than half (x 0.55). Why a reference track
+and not the runoff `~Standing Water` draws: the game's ground has no drainage cross-fall of its own (Brianza_JR's paved
+cells, a median slope of 0.4 %), and the depths its geometry would give are not its track's ("Standing water, puddles
+and aquaplaning (port choices)"); the reference stands for a track as the rules build it, the same on every track, with
+no map. The rule is written once (`phys_slick_water`) and read by the player's tyre, the AI's tyre, its tables and the
+weather stops; when the rain stops x is w again, the rule as it was. The weather's rain reaches it with the rest of the
+weather (`phys_set_weather`, between the steps: the AI's passes only read it). Measured on the bench (the player's tyre
+as the port computes it, 4 kN, the peak of its lateral force over its dry one, the road's own loss left out; rain h =
+w):
+
+| SRGP Hammer, Race (WetLatLong 0.90 of its DryLatLong) | x | 30 km/h: w's blend → x's | 100 km/h: w's blend → x's |
+|---|---|---|---|
+| w = h = 0.10 | 0.24 | 0.981 → 0.955 | 0.950 → 0.879 |
+| w = h = 0.36 | 1.00 | 0.933 → 0.813 | 0.819 → 0.496 |
+| w = h = 0.70 | 1.00 | 0.869 → 0.813 | 0.647 → 0.496 |
+| w = h = 1.00 | 1.00 | 0.813 → 0.813 | 0.496 → 0.496 |
+
+A slick whose own `WetLatLong` is below the share keeps that one, by the same x. The rain tyres and the road tyres do not
+change (their grip at the same points identical to the hundredth before and after), nor anything on the dry (x is read
+only on a wet wheel). The AI's grip is its blend at w times the ratio: at each point above it is the player's share.
 
 **The share k(v)**, measured: Gallaway, Rose, Scott and Schiller 1974, "Influence of water depths on friction properties
 of various pavement types", Texas Transportation Institute research report 138-6 (Texas Highway Department and FHWA),
@@ -19397,7 +20374,8 @@ the AE86 mod's `Biasply`); a name in another language than those words is not re
 | rTrainer Street (1.000), Esperante Street (0.89), a rain compound | treaded: the TBC's, unchanged | | |
 
 **The values** (`port.h`): PC 1 and Vita 1. A rule of the simulation the user asked for, the same on both machines so
-that a car drives alike on both; it needs no map (the game's wetness, `~Standing Water`'s water when there is one) and
+that a car drives alike on both; it needs no map (the game's wetness and rain, `~Standing Water`'s water when there is
+one) and
 costs a few multiplications a wheel and a table read, only in the wet with a slick (the AI's `prof:` cost in an rTrainer
 race in Raining 0.23 to 0.24 ms a frame with it, 0.22 to 0.23 without; none on the dry, where the code is not entered).
 
@@ -19447,6 +20425,11 @@ tyre's at 1 (at 0 the same to a few hundredths but for the field's traffic):
 | FBMW07 mod, slicks only to the AI (Hard 0.94) | 38.37 | none | 39.79 (+3.7 %) → 43.14 (+12.4 %) | none | 45.31 (+18.1 %) → 66.68 (+73.8 %) | none |
 | rTrainer Street (road, 1.00: treaded) | 64.12 | none | 65.50 → 65.50 | none | 67.38 → 67.62 | none |
 | Esperante (BF Goodrich Street, road, 0.89: treaded) | 63.11 | none | 65.22 → 65.11 | none | 69.75 → 69.75 | none |
+
+These races were run on 25 November 2026, the share blended in by the wetness. With the road's water (14 December
+2026, "The road's water x" above) a slick's tyre in Raining and in Monsoon (rains that fill the texture) keeps k(v)
+whole: 0.50 of its dry grip at 97 km/h and more, where the wetness's blend left it 0.80 and 0.60; the races were not run
+again.
 
 - **The dry**: for each of the fifteen fields (the nine test series, and the six stock ones again with their rain
   compound in the TBC) the race at 1 and at 0 gives `sim` lines identical byte for byte (17,988 lines each, to step
@@ -19510,6 +20493,168 @@ lines, the classification of the installed compounds, the source's 44 pairs).
 Compound (the pit menu lists it in a race); the same with an SRGP Hammer; the feel of the slick at speed (the straight's
 end, the fast kerbs) against the slow hairpin; the AI staying on its rain tyres; the same with `~Slicks In The Wet="0"`
 in `rfvita_options.ini` to feel the game's slick.
+
+## Cold slicks (port choice)
+
+15 December 2026. **This is not the game's** (`spec_pneu_joueur` §4.7: the tread's grip falls with its distance to the
+optimum temperature as 1 − ½ (`GripTempPress[0]` ΔT / T_opt)², T_opt in kelvins, the pressure's term added inside the
+square; `spec_ia_pneus` §3.3: the game's AI starts from the same term at its start temperature, Θ₀). The author found a
+cold slick and a hot one grip almost alike, in every series. His choice of 15 December 2026: below its optimum a slick
+loses grip as published race slick curves give it, carried on down to the cold tyre. One named choice, `~Cold Slick
+Grip` (`port.h`; 0 the game's tyre).
+
+**Why** (the physics harness, a local mode outside the repository: the tread and the carcass at one temperature, the
+pressure set cold, a load of 3000 N, the force's peak in % of its peak at the optimum). The game's law is a square: flat
+near the optimum. A slick of a GT mod (all its 297 dry compounds: `GripTempPress` 2.25, an optimum of 90 °C,
+34 of them 80 °C, a start at 20 °C) keeps 99.4 % at 80 °C, 97.4 % at 60 °C, 94.3 % at 40 °C, 90.2 % at 20 °C; ISI's
+Formula IS (optimum 105 °C) 98.3, 96.0, 88.6 and 77.8 %; the AE86's tyre (`GripTempPress` 0.9) 98.1 % at 20 °C. A race
+slick's published curve loses about twice as much between 40 °C and its window (below).
+
+**The rule** (`physics_tyres.c` `tyre_cold_share`, `tyre_after`, `tyre_ai_cold`). For a slick (`physics_files.c`
+`compound_slick`, the reading of "Slicks in the wet (port choice)", kept in the tyre at its load) under the optimum
+T_opt of its own TBC (`Temperatures` or `OptimumTemp`: every mod keeps its window), with ΔT = T_opt − T in degrees:
+- the grip the temperature alone leaves, the game's G_T = 1 − ½ min(1, e_T)² (e_T the temperature's term of §4.7),
+  becomes min(G_T, 1 − 0.0019 ΔT): 0.19 % of the grip a degree under the optimum, never less loss than the game's; the
+  rule is a share s = min(1, (1 − 0.0019 ΔT) / G_T) of the game's grip;
+- the player's tyre: Φ = (1 − ½ g²) WG s, g = min(1, e_T + e_P) and WG the game's: a pressure off its optimum adds its
+  own loss as in the game and does not steepen the slope;
+- the game's AI (`spec_ia_pneus` §3.3): Θ₀ s at its start temperature (`tyre_ai_cold`), its rise Θ the game's; the same
+  Θ₀ for a new set's cold grip that `~AI Weather Tyre Stops` weighs (`phys_compound_ai_grip`, `ai_pits.c` `wx_pays`);
+  with `~AI Player Physics` each AI car runs the player's tyre and its rule above.
+The first version of the same day put the rule's term inside the game's square (√(2 × 0.0019 ΔT) in the place of e_T):
+with the pressure's term e_P of 0.05 to 0.10 the loss just under the optimum grew to 0.4 to 0.8 % a degree (2.3 % at
+5 degrees under it instead of 0.95 %), so the rule became the share above.
+Over the optimum, the pressure's term, the wear and the heating stay the game's; a treaded or rain compound keeps the
+game's rule. Cold, the loss is 13.3 % at 20 °C under an optimum of 90 °C (the GT mod), 9.5 % at 40 °C, 5.7 % at
+60 °C, 1.9 % at 80 °C; under an optimum of 105 °C (the Formula IS) the game's own loss stays the larger below about
+25 °C (77.8 % at 20 °C), the rule's above it.
+
+**The slope's sources** (the curves set on the tyre's optimum; read 13 to 15 December 2026):
+- R. West and D. Limebeer, "Optimal tyre management for a high-performance race car", Vehicle System Dynamics 60(1),
+  2022, figure 2(a): the grip of a soft F1 tyre against its temperature, 1.00 from 90 to 105 °C, 0.983 at 80 °C, 0.945
+  at 60 °C, 0.907 at 40 °C (a straight line of about 0.19 % a degree), 0.986 at 120 °C and 0.951 at 160 °C (read in
+  the PDF's vector paths). The curve is called representative, its data's origin unsaid. Confidence medium to low.
+- P. Symonds, Autosport, 8 December 2024: a peak near 105 °C, 1 % lost at 100 and at 115 °C, "typical" figures; the
+  same slope (0.2 % a degree). Confidence medium to low.
+- Pirelli, "Seeing through the window", 2017: each F1 compound has a window of about 30 °C, its peak over 100 °C for
+  the high-range ones; no figure of loss. Confidence good for the window.
+- D. Harsh and B. Shyrokau, "Tire Model with Temperature Effects for Formula SAE Vehicle", Applied Sciences 9(24),
+  5328, 2019, figures 5 and 6: a Formula SAE tyre measured on the track from 40 to 65 °C, its grip changing by a few
+  percent. Confidence medium (measured, on a short range).
+Over the optimum the game and the curve agree (at 120 °C the mod's slick keeps 98.9 % in the game, the curve 98.6 %):
+nothing changes there.
+
+**The extrapolation, the author's choice.** The last sourced point is about 50 °C under the optimum (West and
+Limebeer's 40 °C). **Carrying the slope further down, to the cold tyre, is an extrapolation the author chose** on 15
+December 2026; no published measurement of a GT or single-seater slick's grip from 20 °C to its window was found (the
+makers keep theirs, the Formula SAE Tire Test Consortium's data are for its members). His reasons:
+- rubber's friction follows one bell-shaped master curve of the sliding speed, which the temperature shifts by the WLF
+  law (K. A. Grosch, "The relation between the friction and visco-elastic properties of rubber", Proceedings of the
+  Royal Society A 274, 1963); a slick's compound puts that bell's peak at its working temperature, and on its cold side
+  the friction keeps falling as the compound nears its glass transition, it does not level off (Michelin, "The tyre:
+  Grip", 2001, pages 15 and 16: ten times the frequency is 7 to 8 °C colder, a tread's glass transition from −60 to
+  0 °C at 10 Hz; B. Lorenz, B. N. J. Persson et al., European Physical Journal E 34:129, 2011: 10 °C about a decade);
+- B. N. J. Persson, "Rubber friction: role of the flash temperature", Journal of Physics: Condensed Matter 18, 7789,
+  2006, equation 9b and figures 22 and 25: the friction against the temperature, its fall on the cold side of the peak
+  as steep as on the hot side; and the hysteresis alone falls from 40 to 100 °C (E. Fina, PhD thesis, University of
+  Surrey, 2016), so the cold loss is the contact's and the adhesion's, which the slope stands for;
+- the drivers' accounts of slicks run cold: Le Mans Hypercars without blankets lost "more than 15 seconds" (Coletta)
+  and "20 to 30 seconds" (Ye) a lap until the tyres were warm, half a lap or more to warm them (Motor Sport, 15 June
+  2024); F1 tyres started without blankets, Pirelli's data: on a cold track the first lap 2 s slower and up to 0.6 s
+  the next, the window reached after two laps, one on a hot track (A. Harrington, Sports Illustrated, 18 August 2023).
+  Losses of that size need a cold grip well under the game's 90 % at 20 °C; the straight line gives 86.7 %.
+The straight line is the simplest continuation of the sourced slope; its loss at 20 °C stays within what the physics
+and the accounts give.
+
+**Which compounds.** A slick by `compound_slick`: not `WetWeather=1`, not one of the game's rain names, no word of a
+tread in its name (the list of "Slicks in the wet (port choice)", `docs/MODDING_RAIN_TYRES.md`). **Limits**: a road
+tyre named by its brand and model alone is read as a slick and loses that grip when cold: Shift_Street's `Used Standard
+Tire` (optimum 60 °C), `Toyo R1R`, `Yokohama AD08`, the AE86's `Biasply` (optimum 95 °C, at 20 °C 98.1 % by the game,
+85.6 % with the rule). A treaded name keeps the game's tyre: ISI's SRGP `Street` compounds (the Hammer, measured: the
+same to the digit). `docs/MODDING_RAIN_TYRES.md` asks the modders to name a road tyre with a word of a tread.
+
+**The values** (`port.h`): PC 1 and Vita 1, the author's decision of 15 December 2026, the same on both machines so that
+a race is the same; read at each car's load (`physics_load.c` `hub_rule_read`), and carried in the re-simulation's copy
+of the port's choices (`physrp_keys.h`). Not in the launcher, as the other choices that change the race (the author's
+words: the game is this way); a line `~Cold Slick Grip=0` written in `rfpc.ini` by hand gives the game's tyre.
+
+**The out lap.** The heating stays the game's (`spec_pneu_joueur` §4: the tread warms by its slip and its load, the
+carcass and the air behind it); a car leaves its garage at its TBC's start temperature (the GT mod's 20 °C, the
+stock cars' 20 to 35 °C), so the rule weighs most on the out lap, the standing start's lap and the laps after a stop.
+Measured below: on the game's AI tyre (the game's AI, and the player's car under Toggle AI Control) the warm-up Θ is at
+0.88 at the end of the first lap (after the formation lap) and at 1 after the fourth (`spec_ia_pneus` §3.3): the GT
+car loses 0.36 s on its first lap, about 0.2 s on the next two, nothing after. On the player's model (the player, and
+the AI with `~AI Player Physics`) a tread that settles under its optimum keeps the rule's loss for the whole stint:
+0.04 to 0.23 s a lap at Brianza_JR for an rF3, where the game's flat law cost almost nothing ("The heating, measured").
+
+**The heating, measured** (15 December 2026, test word `heatlog`: at each car's line one `heatlap:` line in the log,
+the lap's means of each tread (its three zones) and carcass, the zones at the line and the grip Φ's mean, or on the AI
+tyre its warm-up Θ; `ai_tick.c` `heat_note`, read only: the smoke the same to the byte with the word). The AI cars on
+the player's model, the AI driving; the game's own heating with each mod's values:
+- the rF3 at Brianza_JR (optimum 80 °C, start 35 °C, a standing start, no formation lap): the treads' means 60 to 71 °C
+  over the second lap, 67 to 81 °C over the fourth, then steady: the fronts 69 to 78 °C, the rears 78 to 84 °C, Φ 0.97
+  to 0.99;
+- the GT mod at its Monza 2003 (optimum 90 °C for every car, start 20 °C, a formation lap): at the end of
+  the first racing lap the zones 59 to 89 °C in front, 85 to 127 °C behind; steady from the third lap: the GT cars
+  (Ferrari 550, Viper, Saleen) 81 to 99 °C in front and 110 to 132 °C behind, the N-GT cars (Porsche 996, Ferrari 360)
+  69 to 86 °C in front and 96 to 110 °C behind: their right front 13 to 21 °C under the optimum all race (the rule's
+  loss there 2.5 to 4.0 %, the game's 0.3 to 0.8 %), the rears 6 to 42 °C over it;
+- the game's AI tyre (the player's car under the AI): Θ's share of the grip 0.91 to 0.92 at the end of the GT
+  car's first racing lap, 0.97 to 0.98 after the second, 1 from the sixth; the rF3's 0.91 to 0.92, then 0.92 to 0.94,
+  0.98 to 0.99 after the tenth.
+So the game's tread reaches a steady temperature in one to three laps, as a real slick without blankets (F1, Pirelli's
+data: its window after one lap on a hot track, two on a cold one, A. Harrington, Sports Illustrated, 18 August 2023;
+the Le Mans Hypercars without blankets in 2024: half a lap or more, Motor Sport, 15 June 2024; a Formula Student tyre
+measured by infrared: +12.6 °C in 3.5 minutes on average, T. Stroud, K. H. Du Preez, T. I. van Niekerk, R&D Journal
+SAIMechE 31, 2015). Where it settles is each mod's: its TBC (`Heating`, `Transfer`, one optimum for every compound in
+the GT mod) and its setups (pressures, cambers). The real championship let the teams preheat their tyres in a
+heating cupboard and took them to the grid without thermal protection (its 2008 and 2009 sporting regulations, articles
+66 g and 117); no temperature is given, and the mod starts them at 20 °C.
+
+**Measured** (15 December 2026; the harness's local mode of "Why"; the races with the branch's `rfpc.exe`, the words
+`race drive log nopad steps=1 seed=1`, the player's car handed to the AI at 2 s, `cmd=Toggle_AI_Control@2`, closed by
+Restart Race, then the same with `--~Cold Slick Grip 0`; each car's lap against its own with the choice off, the median
+over the field):
+- the grip's peak in % of the optimum's, off / on: the GT mod's Viper's front (optimum 90 °C) 90.2 / 86.4 at 20 °C,
+  94.3 / 89.7 at 40 °C, 97.4 / 93.5 at 60 °C, 99.4 / 97.7 at 80 °C, the same at the optimum and over it (its rear 85.9
+  at 20 °C, the rule on); the Formula IS (105 °C) 77.8 / 77.8 at 20 °C, 88.6 / 85.8 at 40 °C, 96.0 / 91.9 at 60 °C,
+  98.3 / 95.0 at 80 °C; the rF3's `Dry` (80 °C) the same to 40 °C (86.5), 91.8 / 90.5 at 50 °C, 95.7 / 94.0 at 60 °C,
+  98.5 / 97.1 at 70 °C; the SRGP Hammer's `Street` the same to the digit. Against the peak the loss is the rule's
+  share times the game's own loss at that temperature, its pressure's term with it (the pressure set cold here);
+- the player's car driven by the AI alone (`opponents=0`; the AI's tyre and its warm-up Θ): the GT mod's
+  Ferrari 550 at its Monza 2003 +0.36, +0.18, +0.19 and +0.04 s on its laps 1 to 4 (105 s); the rF3 at Brianza_JR the
+  same to the millisecond (its game's cold grip Θ₀, 0.901 at its start temperature of 35 °C, is already under the
+  rule's 0.915);
+- one AI car on the player's model beside it (`opponents=1`): an rF3 +0.08 s on its first lap, then +0.04 to +0.23 s on
+  each of the seven others (48 s: 0.1 to 0.5 %); the GT mod's Ferrari 360 (N-GT) +0.06 to +0.69 s on its laps 2 to 5
+  (114 s; its first lap 3.7 s quicker, the start's own events);
+- full fields (27 GT cars at Monza, 10 rF3s at Brianza_JR): a lap moves by up to 2 s with the race's own events
+  whichever the choice; each car's best lap against its own, the median: GT +0.56 s (the AI on the player's model),
+  −0.06 s (the game's AI, `aiphysics=0`), rF3 +0.47 s.
+
+**Checks** (15 December 2026, `tools/check_all.py` against main d3910bb7):
+- the Vita and PC builds without a warning; check_build, the Python tools, doc_refs, gen_ui_data (279 choices, 0 to
+  translate) passed; site_stats fails as on main (the site's figures, written at the merge); `code_quality.py`: no
+  figure over its reference (the long lines 10586 on main, 10584);
+- simscan: the AI's worker code (`phys_ai_ahead`) reads and writes what main's does; the rule runs on the main thread
+  only (the cars on the player's model never go to a worker, `g_cold_slick` is set at the load);
+- the harness: 28 of its 32 outputs the same to the byte; the four others are slicks under their optimum: `mbrest` of
+  the National Stock Car, the Formula BMW and the AE86 (a car set down at rest on its cold tyres: it settles within
+  0.2 mm of main's place), `mbtime` of the National Stock Car (189.4 km/h after 20 s instead of 189.2);
+- the smoke (`runsmoke`'s UserData): 0 and 2 workers the same; with `--~Cold Slick Grip 0` the same to the byte as
+  main's reference 308a9519c9c0; its new reference 5b41c3defaf9, the first difference at step 1140 (19 s) on ai1, an
+  rF3 on the player's model (`~AI Player Physics`): its tread over 41 °C, where the rule's loss passes the game's for
+  the rF3's `Dry` (optimum 80 °C); with the root UserData b8fade63c075 became bb5274b5a079 (step 1260, ai1), in the
+  rain dd5628fbd327 became 355bfbf562f7 (step 8280, the player's car, the only one on slicks);
+- prof: the physics 0.85 to 0.88 ms a frame off, 0.85 to 0.86 ms on, the tyres 0.27 to 0.29 ms both;
+- the network id: eb063880 became 72dc83d2 (no online play with main's build).
+
+**What remains.**
+- The heating: measured ("The heating, measured"), the game's kept; the GT mod's N-GT fronts under their optimum
+  and its rears over it are the mod's values (its TBC, its setups), for the author to decide in his mod.
+
+**To ask the user**: a run of the GT mod at Monza from the garage on cold tyres, the first two laps against the
+third.
 
 ## Rain treads (port choices)
 
@@ -20047,22 +21192,27 @@ spec's numbers); with the Golf's programs taking the rain they show on its roof,
 
 The rule, one for every car (no car, file or material named): a car's part whose program does not read the rain (a mod's
 own shader, a program of the port's lit by no light: a cockpit's `L0NoLighting` faces and mirrors) has it drawn over
-each of its draws by the port's own program (`vk_prog_glsl.c` `rain_over_vertex_glsl`, `vk_frame_rain.c` `vk_rain_over`; `gfx.h`
-`gfx_prog_reads_rain`): right after the draw, the same vertices and indices, the part's model-view and the view's frame
-(which the common code now gives a mod's program too, `shaders.c` `rain_over_on`), the part's exposure, heat and class
-as the lit programs fetch them; the lit programs' own terms of the water (`car_rain_terms`: the share of the surface's
-colour the water keeps, the light it adds) premultiplied over what the draw left, through the fog as the lit programs'
-fog takes them; the depth tested as the part's, not written, two steps nearer (a mod's vertex shader makes its
-position from its own registers). Only where the material draws (`gfx.h` `gfx_rain_part_cover`): its base map's alpha
-cut by the material's alpha test, and on a blended part the water weighted by it as the blend weights the lit
-programs' own. The windscreen's water is drawn over a mod's glass the same way (its position from the layout's first
-array). A part that is light, not a surface, takes no water whatever its program (`GFX_RAIN_LIGHT`, `spin_rain.c`
-`rain_expo_prepare`): a lamp's glow (a blended part of an instance the game switches as a light) or a part blended by
-adding its light (its destination's factor one: the Golf's flares `FLARER`, `FLAREF`, its `REARGLOWR2`); before, the
-lit programs gave such quads a wet sheen, and the water drawn over them showed their whole rectangle (seen on the
-Golf's rear, corrected). Drawn only while the car holds water or the rain falls on it (its mean, I or a cell of its
-map); a triangle none of whose vertices sees the sky takes none (cut before the sun's share is read). In the dry nothing
-more is drawn; at 0 (`~Rain Car Wetness`), nothing is made.
+each of its draws by the port's own program (`vk_prog_glsl.c` `rain_over_vertex_glsl`, `vk_frame_rain.c` `vk_rain_over`;
+`gfx.h` `gfx_prog_reads_rain`): right after the draw, the same vertices and indices, the part's model-view and the
+view's frame (which the common code now gives a mod's program too, `shaders.c` `rain_over_on`), the part's exposure,
+heat and class as the lit programs fetch them; the lit programs' own terms of the water (`car_rain_terms`: the share of
+the surface's colour the water keeps, the light it adds) premultiplied over what the draw left, through the fog as the
+lit programs' fog takes them; the depth tested as the part's, not written, two steps nearer (a mod's vertex shader makes
+its position from its own registers). Only where the material draws (`gfx.h` `gfx_rain_part_cover`): its base map's
+alpha cut by the material's alpha test, and on a blended part the water weighted by it as the blend weights the lit
+programs' own. The common code names the base map's uv pair by its number, as `gfx.h` asks (`shaders.h`
+`rvert_base_pair`); until 14 December 2026 it gave the pair's offset in the vertex (28 bytes), which the backend refused
+as no pair: no part had its cover, and the water was drawn over the whole of each drawn triangle, the transparent texels
+of a blended or tested part included (the user's capture of the GT mod's Ferrari 550 at rest in the rain: a wet
+rectangle where its exhaust's flame, a blended picture empty while it does not fire, is drawn; corrected). The
+windscreen's water is drawn over a mod's glass the same way (its position from the layout's first array). A part that is
+light, not a surface, takes no water whatever its program (`GFX_RAIN_LIGHT`, `spin_rain.c` `rain_expo_prepare`): a
+lamp's glow (a blended part of an instance the game switches as a light) or a part blended by adding its light (its
+destination's factor one: the Golf's flares `FLARER`, `FLAREF`, its `REARGLOWR2`); before, the lit programs gave such
+quads a wet sheen, and the water drawn over them showed their whole rectangle (seen on the Golf's rear, corrected).
+Drawn only while the car holds water or the rain falls on it (its mean, I or a cell of its map); a triangle none of
+whose vertices sees the sky takes none (cut before the sun's share is read). In the dry nothing more is drawn; at 0
+(`~Rain Car Wetness`), nothing is made.
 
 **The cars surveyed** (`matsurvey matrainonly`, each series' cars loaded as a session loads them, the user's mods read
 in place: rFactor's own 308 cars under `ANY_DEV_ONLY.rfm`, Shift Street's 1,330, RallyWorld's 1,977; 3,615 race models):
@@ -20759,7 +21909,9 @@ after, 0.37 to 0.71 ms from the chase cameras in both runs (their scatter; `docs
 
 **One rule for the blade's line** (`spin_wipers.c` `wiper_line`; the tool reads it through `spin_wipers_line`): for a turned
 piece (the game's `WIPERLEFT`, `WIPERFIGHT`, a wiper file's pieces), its vertices (its triangles', the nearest level of
-detail, else every level), each where it is drawn at the blade's first angle (`wt_lay_point`, then the file's `Move=`
+detail, else every level; a triangle without area draws nothing and is left out since 12 December 2026,
+`drawn_corner`: the Export leaves such triangles in a blade's mesh), each where it is drawn at the blade's first angle
+(`wt_lay_point`, then the file's `Move=`
 and `Turn=`), across the axis through the pivot; the reach the wiper file's (else 35 to 100 % of the farthest vertex,
 the port's rule); in 16 rings along the reach the vertices within 15 mm of the lowest toward the glass (the side of the
 glass's nearest point, `rainfx_glass_nearest`: the rubber lies on the glass, the arm rides above it), their mean one
@@ -21013,6 +22165,244 @@ toolbar's Cockpit blade 2; **Remove this version** gave blade 1 back to both vie
 blade 2 back in the cockpit; the file saved `View=Outside` for blade 1 and `View=Cockpit`, `OutsideBlade=1` for blade 2,
 and opened again it linked them the same way. The test word `porttexts`: 353 texts in 7 languages, none that does not
 fit.
+
+### A sweep's start and end, either way round (12 December 2026)
+
+**Why** (the user's wish of 12 December 2026: "a way to swap the start and the end of the wipers, for some may go the
+other way"). A blade always started from the smaller of its two angles: the file's reader sorted them, the panel raised
+a second angle typed below the first up to it (a sweep of 0 degrees), and only the
+hand gesture could turn a blade the other way, by turning its axis over. Two blades modelled at opposite ends of their
+pass could not go up together.
+
+- **The file's angles are its start, then its end** (`wiperfile.h` `WiperBlade.angle`), the end above the start or below
+  it. The reader no longer sorts them, the panel takes them as typed, the gesture writes the sweep as turned and leaves
+  the axis alone. A file the tool wrote before has its smaller angle first: it reads as it did.
+- **The game's rule kept** (`rearview.c` `rv_wiper_step`, `spec_retros_cockpit` 5: from the smaller angle up to the
+  larger). `wiper_blade_turn` gives a blade's turn as the game has it: for an end below the start, the opposite axis and
+  both angles' signs changed, the same turn. `wf_place` keeps that axis and those angles in the model (`wiper_over` 1),
+  so that the turning, the drawing, the rain's wiped surface and the blade's line know one way only; the tool reads the
+  file's own way back (`spin_wipers_now`, `spin_wipers_pose`, `spin_wipers_line`).
+- **Swap start and end** (`wipertool.c` `blade_swap_ends`): the two angles exchanged, the cockpit version's or the
+  outside blade's with them while both turn alike, every blade back at its start, one step of the history.
+- **The ends named on the car** (`wipertool_view.c` `sweep_ends_draw`): the wiped surface's first edge in green,
+  "Start", its last in orange, "End", at every step but Glass.
+- **The axis's buttons keep the blade's way** (`axis_along`): "Axis across the glass", "The car's up" and a Ctrl+click
+  lay the axis on the side it already points to; a blade whose axis points into the car (the port's drawn blade, a
+  sweep the former gesture turned over) kept its angles but went the other way.
+- **The Export** (`wipertool_export.c` `wiper_game_angles`): the game starts every wiper from its angle 0, so a sweep
+  from -80 to 0 degrees began at its end. A first angle below 0 is written a whole turn further on (280 to 360), the
+  same places, and the game puts the blade at its start at its first step.
+
+**Verified** (12 December 2026, a marked test copy with RallyWorld's Impreza 2001 and Shift Street's Golf alone in
+`Mods`, the user's wiper file of the Impreza copied; Car Tool driven by its test script; pictures kept outside the
+repository):
+- nine sweeps (from 0 to 82 to -80 to -10, both ways round) written, read back, then turned by the game's rule from its
+  angle 0: the first step puts the blade at the sweep's start and the next ones take it toward its end, on the axis and
+  angles of the export;
+- the Impreza's second blade, 0 to 82: after "Swap start and end", 82 to 0, the blade at the top of its sweep, "Start"
+  and "End" exchanged on the car; Play: it comes down while the first goes up; Ctrl+Z and Ctrl+Y; -82 typed as the end
+  is kept;
+- the Golf: the cockpit's version of its blade and the outside blade swapped together from the tab Cockpit; swapped and
+  exported, its cockpit info gets `WiperAngles=(4.7124, 6.2832)` (270 to 360 degrees) and its GEN the opposite axis;
+- a race of the Impreza with both blades swapped: in the rain the two sweep the whole arc and the windscreen is wiped;
+  in the dry they stay where the car's model has them, as before;
+- `porttexts`: 367 texts in 7 languages, 0 that do not fit.
+
+**Open** (seen in these tests, there before): a car opened from its exported files shows the port's own blades only;
+after "Undo the export" the editor still holds these, and a Save then writes the player's file without the game's two.
+
+### A blade made of faces of several meshes (12 December 2026)
+
+**Why** (the user's wish of 12 December 2026: "let us select faces that come from several different meshes for the
+wiper"). A modeller may put the arm in one GMT and its blade or its rubber in another; the tool refused the second one
+("Faces of one mesh only").
+
+- **The blade's faces** (`wiperfile.h` `WiperBlade`, `WiperMesh`): one list, a run for each mesh in the order the meshes
+  came, each run sorted; 16 meshes (`WIPER_MESHES`) and 4096 faces (`WIPER_FACES_MAX`) at most. Every reader goes through
+  `wiper_mesh_find`, `wiper_mesh_faces`, `wiper_has_face`, `wiper_face_add` and `wiper_face_remove`; a mesh's name is
+  compared in one place (`wiper_mesh_eq`).
+- **The file**: the first mesh keeps `Mesh=` and `Faces=`, the next ones are `Mesh2=` and `Faces2=` to `Mesh16=` and
+  `Faces16=`. A blade of one mesh is written as before, byte for byte; 0.8.1 and before read the first mesh of the others.
+- **The model** (`spin_wipers.c` `wf_split`, `wf_blade_instance`): as each mesh loads, the faces each blade has of it go
+  into that blade's one instance, whatever the order of the meshes, so that the turning, the wiped surface, the blade's
+  line and the cockpit's view know one blade as before.
+- **The tool** (`wipertool.c` `edit_faces`, `faces_picked`): Ctrl+click and Shift+click take any mesh; a blade that is an
+  instance is made of that instance's faces first, every LOD of it (`instance_as_faces`); a click on a face the blade
+  has takes it, or its joined piece, off. Refused and said: a window (a click beside a thin wiper falls on the
+  windscreen behind it; `pick_on_window`: see-through and longer than 1.3 m, which no wiper is, for a thin blade drawn
+  with a see-through texture is glass for the rain too), the car's body (a piece longer than that, be it in the blade's
+  own mesh: a bonnet, a door; or one of 4096 faces and more, `piece_is_body`), a piece another blade has (the message
+  names that blade), a piece of the cockpit's model in an outside blade and the other way round, a mesh or a face too
+  many (the blade then as it was; a piece is asked for with one face more than a blade holds, so that a larger one is
+  refused, never taken cut). One step of the history a click. Ctrl or Shift and a click at another step say that this is step
+  2's: at step 1 the click chose another piece in place of the blade's.
+- **From the driver's seat** (`pick`) the clicks that add a piece pass the windscreen: a wiper lies behind it, and
+  hiding the windscreen in the list may hide the wiper with it (one mesh for both on Shift Street's 1969 Shelby).
+- **The wiped surface follows the piece** (`reach_measured`): the reach was measured when the piece was chosen and when
+  its pivot was set, so that a rubber added to its arm afterwards was not wiped along its whole length. It is measured
+  again at each piece added or taken off, unless it was set by hand (it then differs from the one the piece gives).
+- **A joined piece found at once** (`spin_wipers.c` `mesh_faces_join`): the search compared every corner with every other
+  one; a Shift+click on the cabin of a detailed car (28,786 triangles in one mesh), or its tab Cockpit, held Car Tool
+  for a minute. The corners are now sorted along one axis and meet their neighbours only: the same pieces, in
+  milliseconds.
+- **The Export** (`wipertool_export.c` `blade_faces`, `wiper_gen_add`): one instance a blade, a `MeshFile=` line for each
+  mesh it has faces of, each with its mesh's LOD range; each mesh of the GEN replaced by its copy without any blade's
+  faces, once. A mesh only an upgrade's tokens name is not the GEN's to change: the save says so, and the player's file
+  turns the blade.
+- **The files of an export have no fixed number** (`wipertool_export.c` `stage_put`, `orf_wiperarc.c` `StageList`,
+  `note_lists`, `car_note`): a blade brings two files a mesh, 256 for eight blades of 16 meshes. The list of the save
+  was a text of 4096 bytes, written past its end from about 50 files (Car Tool stopped at "Save"), the zip's reader took
+  the first 64, and the note that names a car's new files was cut at 4096 bytes. The lists now grow, the note is read
+  where it lies in the zip; a note longer than a zip's field can hold (64 KB) refuses the export and says why.
+- **The faces' numbers on a car whose pieces the deformation cuts** (`spin_soft.c` `soft_clip_part`; a defect found here,
+  there before for one mesh). The soft pieces cut a part's triangles along its panels after the load, so that a triangle's
+  rank was no longer its number in the file: the faces chosen on such a car (the Golf's front wiper, 96 faces, 156 once
+  cut) were others at the next load. Each piece now keeps its triangle's number (`WT_TRI`, kept while the tool is on, or
+  for a part already cut for a blade) and counts once.
+- **The rain wiped after the Export too** (`spin_wipers.c` `tri_empty`, `drawn_corner`; there before for one mesh). A
+  blade's exported mesh keeps every triangle of the mesh it comes from, those that are not the blade's made of one
+  corner three times at their old place (`gmt_edit_faces`: the numbers stay the file's). The blade's line was measured
+  on them too, so on the whole body: the 1969 Shelby's driver's wiper reached from 0.91 to 2.59 m instead of 0.20 to
+  0.56 m, its way far from the blade's; it turned and the rain stayed. A triangle without area draws nothing: it no
+  longer counts in the line nor in a piece's box, so that the cars exported before wipe without another Export; nor
+  among a whole mesh's faces (`mesh_faces_out`: an exported blade of 62 faces took no other piece, "At most 4096 faces
+  for one blade"). Seen on the Shelby and, exported by the program before, RallyWorld's 135i, X6, G37, RS5, Impreza,
+  Clio Cup and F40 and Shift Street's 360 Modena; the line of a mesh without such a triangle is the same to the last
+  digit. A blade cut inside a strip by single faces (Ctrl+click; never a joined piece) keeps slivers that are drawn,
+  the Export's to correct: no wiper of the installed cars is in a strip.
+- **The exported car's new meshes where the game looks for them** (`wipertool_export.c` `stage_export`, `stage_found`;
+  `wiperfile.c` `wiper_gen_search`). The Export put its new meshes into the GEN's folder, which the game searches only
+  when a `SearchPath` of the GEN names it: else the car lost its body in a race, in rFactor 1 too (Shift Street's
+  Barracuda, `SearchPath=<VEHDIR>` alone; the Porsche 906, whose `<TEAMDIR>` is each VEH's folder). Read in the window
+  of each VEH, 595 of the 1,884 GENs that the author's cars draw are so. Each new mesh is now looked for in the exported
+  GEN's window, for the car loaded and for every VEH of the catalogue that draws that GEN (`spin_gen_folders`,
+  `carlist_gen_vehicles`: the reading of a car's load, not a copy of it), and must be the first file of its name there.
+  When one is not, the export is made again with the meshes in `<GEN name>_orw` beside the GEN and one `SearchPath` line
+  for it before all the others; the search is done again, and a mesh still not found refuses the export. Not the GEN's
+  own folder added to its window: files loose beside the GEN would then come before the mod's MASFiles (46 of those
+  GENs have some, 10 cars would read another file). Not a path in `MeshFile=` (a blank ends it, and the port keeps 63
+  characters of it). Not a folder already searched: it is the whole series' (1,411 mesh names are in several cars).
+  A car whose meshes were found before exports the same files, byte for byte (the Shelby, the 997 GT3, the Mini).
+- **An export undone in the tool**: the mods are mounted again and the car opened again (`cartool_reopen`). The model in
+  memory was still the exported one, without the meshes the player's file names: a Save wrote that file without its
+  faces, and the next Export took the old files. The exports an earlier version made are searched too, when the car is
+  opened (its state says it) and when they are ticked in the Export's window (refused).
+
+**Verified** (12 December 2026, the test copy of the section above):
+- unit checks of the list and the file: added and taken off in any order, two blades on one mesh, 16 meshes and 4096
+  faces at their limits, written and read back, the keys in any order; the user's twelve wiper files and eleven GENs
+  through the former code and this one: the same texts;
+- the Golf: its front wiper (an instance of three LODs) and Shift+click on the other one: 296 faces of 4 meshes (96, 72
+  and 32, then 96: the files' own counts), off again 200 of 3, one face off 295, Ctrl+Z and Ctrl+Y; the bonnet and the
+  cockpit's copy refused; saved, the car opened again: the same;
+- a race of it in the rain, seen from in front: the two wipers turn as one about the one pivot, the third stays; from
+  the driver's seat the cockpit's version made of two meshes does too;
+- the Impreza's first blade with a face of the front bumper and one of the rear wing: exported, its GEN holds three
+  `MeshFile=` lines in `WIPERLEFT` and three `_orwrest` meshes; the car opened from the zip is complete; the same for a
+  blade of the port's only, by its shipped file;
+- Shift Street's 1969 Shelby GT500, whose arm, frame and clip are in one mesh and whose rubber is in another, outside as
+  in the cockpit: each of its two wipers made of 106 faces, piece by piece, the cockpit's copy of the driver's of 128;
+  the windscreen and the bonnet refused; one face and one piece taken off, Undo and Redo, saved, opened again, exported
+  (nine files, every mesh the GEN names is there), raced in the rain: nothing of them stays behind, outside or from the
+  driver's seat (the passenger's wiper's own copy in the cockpit was not set: it stays there, as the tab Cockpit says);
+- the same car's file written four ways (its angles in order, the same sweep by the opposite axis, the ends swapped, the
+  opposite axis with a negative start, one blade over 200 degrees), each raced from the player's file and from its
+  export: the blades take the same places and go the way the file says;
+- the Endurance Series' 997 GT3, whose one wiper stands upright in the middle of the windscreen, the end of its pass,
+  and is there three times in the model (outside, the TV cockpit, the cockpit) and once more in the cockpit's body: its
+  two ends by hand, swapped, the cockpit's copy of three pieces, saved, exported, the export undone; raced from the file
+  and from the export: one blade, the wiped surface on its side, outside and from the driver's seat;
+- RallyWorld's Mini Cooper S: its two wipers by the parts list, saved, exported, raced; its ends swapped, then the car
+  left without saving: the file as it was;
+- `porttexts`: 375 texts in 7 languages, 0 that do not fit.
+
+### A wiper on two arms (13 December 2026)
+
+**Why** (the user's wish of 13 December 2026: "a small function that can be ticked for the wipers that have a double
+arm for the blade; those are jointed: the blade takes no rotation as it sweeps"). A wiper turned in one block lies down
+on the glass; on the Porsches 904 and 906 and the Ferrari 330 P two arms hold the blade upright, on the Fiat-Abarths and
+one Simca Rallye 2 a bar joins two blades, one arm each: the same motion.
+
+- **One motion** (`wiperarm.c`, pure geometry, no file, no model): the first arm turns by the sweep's angle about its
+  pivot; the carried part (the blade and its mount, or two blades and their bar) goes with that arm's end and keeps its
+  direction; the second arm turns about its own pivot and reaches its own hold on the carried part. Everything that
+  draws, wipes, casts a shadow, shows in the tool or measures such a wiper asks `wiper_arms_matrix`.
+- **The linkage.** Two arms and their holds are a four-bar linkage. With arms alike and parallel the carried part does not
+  turn at all. The models are some millimetres off, with holds only 2 to 5 cm apart, and the true linkage of such a model
+  turns the blade by a lot or jams. So the linkage is used when it closes over the whole sweep and turns the carried
+  part by less than 5 degrees (`LINK_TURN_MOST`); else the blade keeps its direction, what the user asked, and the
+  second arm's length gives. `Linkage=1` (the tool's second box) asks for the linkage all the same, when it closes.
+- **The file** (`wiperfile.c`, `docs/MODDING_WIPERS.md` "The file"): `DoubleArm=1`, `FirstArm=`, `SecondArm=`, `Pivot2=`,
+  `End=`, `End2=`, `Linkage=`. Any number of blades: the list grows (`wiper_file_room`), 64 at most (`WIPER_BLADES_MAX`), the
+  model's slots too (`WiperSlot`, `wslots_room`); only the blades whose meshes the car has are drawn and wiped. 0.8.1 and
+  before skip the keys they do not know and turn the wiper in one block; of more than 8 blades they read the first 8.
+- **On a curved windscreen** (`wiper_arms_lay`, `spin_wiperarm.c` `wf_arms`). The blade's rubber is found on the carried part
+  (the longest straight run of its points, twice for two blades), nine points of it, and the glass under each, at 33
+  steps of the sweep: the carried part is raised, tipped along the blade and rolled about it so that the rubber keeps
+  the distance the model gives it, 0.5 mm at least (a rubber modelled inside its glass is raised out of it). The second
+  turn of the arms' ends follows.
+- **What it wipes** (`spin_wiperarm.c` `wslot_wiped`, `rainfx.h` `RainWiper.arm`, `rainfx_wiper_line`; the programs
+  `vk_glass.c` `wipe_at`, `vk_prog_glsl.c` `car_wipe_arm`): the band of a line that goes with an arm's end without turning, not a
+  sector. One more sum a fragment for such a wiper, none for the others.
+- **The box** (`wipertool_arms.c`; "Double arm: the blade does not turn"). From the piece chosen the tool takes every slim
+  piece nearer than 8 mm, one after the other; the straight ones of 15 cm and more are bars; two bars alike, one end
+  of each held by the rest, are the arms, the bar between them or beside them the blade. Two arms modelled as one piece
+  are cut between them (`piece_cut`). The pivots' caps go with the arm whose free end is nearest. The farther levels of
+  detail take the roles of the near one. A click corrects a piece, Ctrl+click a face; a click takes of a piece only what
+  has the role clicked. The cockpit's own two-arm wiper is found whole, from the outside blade's place; a cockpit that
+  models one arm alone (the 330 P's) gives the bar held by another whose free end is nearest the outside's pivots.
+- **The Export**: the game knows one turn about one axis, so `WIPERLEFT` holds the whole wiper and turns in one block in
+  rFactor 1; the modder's file beside the GEN names the arms, and the port moves them.
+- **Both sides of the blades** (`PORT_WIPER_BOTH_SIDES`, `spin_wiperarm.c` `wf_both_sides`). A cockpit's blade is often a
+  sheet modelled for the driver's eye; turned, it showed its missing back. The parts a wiper file moves get their
+  second side as faces of their own with their normals turned over, so that their light is right, once at the load. A
+  face of something solid (another face behind it within 3 cm, turned the other way) stays alone. No state of the
+  renderer changes, and nothing else of the car is touched.
+
+**The rain on the glass**, defects found with the same cars:
+
+- **Windscreens without drops** (`spin_rain.c` `rain_expo_prepare`, `rain_roof_over_cockpit`, `glass_auto`). The car's
+  collision mesh, never drawn, was counted as a roof over it: 49 models of one mod had a dry windscreen. A mesh the game
+  never draws is now neither a roof nor a glass.
+- **Dry dashboards** (`rainfx_expo.c` `rx_try`, `rx_pieces_dry`). With that hull gone, the top of some dashboards took
+  water: a vertex was tried 2 cm out along its normal, which is past the glass at a windscreen's foot, and a dashboard
+  that reaches out of the body by a corner let the water run in along its triangles. What a closed cockpit's view draws
+  is now tried at 2 mm as well, and a piece of it whose mean exposure is under a quarter takes none. An open car's
+  cockpit takes the rain as before.
+- **A roadster's wiper.** The same mesh made roadsters closed cars; they are open again, and the port's own wiper was for
+  closed cars only. An open car has one when its driver looks through the windscreen (the level line ahead from his eye
+  meets it: `rainfx_glass.c` `windscreen_before_eye`), so not a single-seater nor a low prototype.
+- **The port's own wiper in the mirror** (`spin_draw.c` `dv_screen_seen`). The mirror's view of the watched car leaves its
+  body out, as the game does; the port's drawn wiper, which is no instance of the model, did not know it and hung
+  across the mirror. It is now drawn where the body is.
+
+**Verified** (PC, 13 December 2026; races in the rain on copies, the pictures and the logs outside the repository):
+
+- **The tool** on nine models of one mod (the 904, the 906 and its Targa Florio version, four Fiat-Abarths, the Simca, the
+  330 P), each by one click on the wiper and the box: both arms, both pivots and the blade found, outside and in the
+  cockpit. A piece corrected with the mouse, Ctrl+Z, the save, the Export to a zip made for the test and its Undo, a
+  race with the exported zip.
+- **The motion**, measured on the model's own vertices at five angles of the sweep: the blade's direction changes by 0.02
+  degrees at most outside on the 904, 0.10 on the 906, 0.78 on the 330 P, 0.57 at most in a cockpit; the second arm
+  stays within 0.06 mm of its pivot and of its hold. Its length changes by 9 mm outside on the 904 (52 mm in its
+  cockpit), 5 mm on the 906, 3 mm on the 330 P, 1 mm on the Fiat-Abarths, not at all on the Simca. The rubber stays 0.1
+  to 13 mm over the outside glass, as the models lay it.
+- **The true linkage** of those models (what `Linkage=1` gives): it jams on the 904 (the direction kept); it turns the blade
+  by 10.6 degrees at most on the 906 and the 330 P, by 0.2 on the Fiat-Abarths, by 0.3 on the Simca.
+- **The races**: the five cars at six instants, outside and from the driver's seat, the glass wiped under the rubber; a
+  left-hand drive Jaguar E-Type with a file of 12 blades, its three wipers turning.
+- **Files from before**: the author's twelve files and five more cars: the wipers at the same pixels as with the build
+  before. The 906's new file read by the build before: the wiper in one block, no error.
+- **The rain**: the survey (`matrainonly`) of 675 cars of seven installs of series, the same glass with drops and the same
+  open or closed cockpits; 113 cars of the mod at fault changed, all as wanted. After the dry dashboards 496 cars were
+  surveyed again: the same glass and cockpits, only pieces inside the closed cars drier.
+- **The cost**: 13 cars in the rain, 1920 x 1080, from a 906's seat: a frame of 3.57 ms before and after; the graphics card
+  2.68 ms, then 2.78 (the windscreens and bonnets that now take the rain).
+- `tools/simtest`: 32 of 32 outputs in float and in double, walls -222.82 and -222.27. The smoke at 0 and 2 workers and the
+  smoke in the rain the same as `main`'s (`544179a9f69b`, `3f95893ad350`). filefuzz's new target (`wipers.c`): 537,173
+  files, no fault. `porttexts`: every text of the box fits in the 7 languages.
+- Not done: two meshes of one car under one name (a far level of detail of some models): the mesh's name is the key of
+  the file, of the tool's picking and of the Export alike.
 
 ## Car Tool (the port's own)
 
@@ -21736,6 +23126,120 @@ both, `_pair_cockpit` the cabin):
 - A material without a program (the fixed pipeline's fallback) keeps the scene's light only.
 - The Vita: not looked at in Vita3K nor on the console (the same programs; nothing added to draw).
 
+## Lit cockpit pictures with the headlights (port choice)
+
+14 December 2026. **This is not a feature of the game**: the user's wish ("use the same method already working in the
+original rFactor"), for a mod whose screens have a lit picture (a mod's converted cars: their `MOTECNL` beside
+`MOTECL`). A named choice, `~Lit Cockpit Pictures`; at 0 the game's.
+
+**What the game does** (`spec_phares.md` §1.1, §5.1 to §5.3; `spec_aiguilles.md` §5; `spec_retros_cockpit.md`
+§3.2):
+- The headlights change the image of two meshes only: the first mesh named `HLGLO_DS` in the first instance named
+  `HLIGHTDS` of the whole car, the same for `HLGLO_PS` (the mesh's name is its `MeshFile`'s). A material whose base
+  texture has several images (`<base>00`, `<base>01`) shows image 1 while the headlights are shown, image 0 otherwise.
+- From the cockpit (display mode 1) the game hides the car's root with all it holds, then shows again, each alone (not
+  its children): the front wing, the rear wing and rear tyres (by option), the front wheels, spindles and suspension
+  (`FrontWheelsInCockpit`), `ARMS`, `WHEEL`, `COCKPIT`, the damage variant. A lamp's instance stays hidden there, and so
+  does any instance inside `COCKPIT`: no mesh of a mod's can be a glow seen from the seat.
+- The only instances a mod's files can switch in the cockpit are the damage variant's (`DeactivateInstance` /
+  `ActivateInstance`, the root's children), shown while the car is damaged: a wing, a wheel or a debris part gone.
+- The cockpit's own pictures with images are its LEDs (the cockpit info's `RPMLED` row, `LEDLF`... on `COCKPIT` and
+  `WHEEL`), driven by the engine, the pit request and the flags; nothing follows the headlights.
+
+So the game cannot show a lit screen from the seat with the headlights: the port's choice gives the glows' rule, and
+nothing else, to the pictures made as theirs where the driver sees them.
+
+**What the port does with the choice** (`spin_meshes.c` `head_image_part`, `part_files`, `part_clock`; `spin_car.c`
+`part_image`, `headlights_shown`):
+- **Which parts**: a part of the instance `COCKPIT` or `WHEEL` (the instances the game's LEDs are on; not their
+  children) whose material's base stage has several images and the animation mode 0 (none), and that is none of the
+  instruments the cockpit drives: an LED, a gauge's face, a readout's or the LCD's face, the mirror. As the LEDs, only
+  where the instruments are bound: the player's car, an opponent's with Load Opponent Cockpits.
+- **Why the mode 0**: the glows' own stages carry the modes 5 and 6 (`spec_circuits.md` §11.0: no step, the lights the
+  code sets), and so do the cabins' LEDs and shift lights that the cockpit info does not name, which the game leaves at
+  image 0. Taken with the modes 5 and 6, the rule lit them all at night: 1 628 materials in 456 car GENs of the mods
+  installed on the test machine and of rFactor's own cars (14 December 2026, every cockpit and steering wheel mesh read:
+  rFactor's cars 588, rFactor SSTR 369, RallyWorld 202, a GT mod as then installed 219, OrF_Historic 160,
+  WEC2425 80, GTPC 8, Sports Car Challenge 2). The mode 0, no animation at all, is the one mark of the format no
+  installed cabin's picture carries: 0 materials, against 27 in 25 GENs of the converted cars' screens (each
+  screen's lit copy laid over it, written so for this choice: MODS.md). Not counted: the 4 903 models of 31 727 that
+  cannot be read (encrypted).
+- **Which image**: the glows' rule, the car's own counter: image 1 while its headlights are shown (the player's
+  switch, the steward's, an AI car's rule, a replay's byte), image 0 otherwise; a picture of one image shows it always
+  (an image past the playback order changes nothing, `spec_phares.md` §5.1).
+- **Not changed**: every other part, the lamps' meshes, the materials' light (a picture keeps its material's own
+  emissive; `~Lit Instruments` leaves a part with images alone, as an LED).
+- **The mods**: a car without such a picture is drawn as before.
+- **For a mod author**: [MODS.md](MODS.md), "A cockpit picture lit with the headlights (for modders)".
+- **Journal**: `lit cockpit pictures (~Lit Cockpit Pictures): <materials>` (or `none`) after the `lit instruments` line,
+  at each race model's load (`of body N` for an opponent's).
+
+| Line | Vita | PC | Effect |
+|---|---|---|---|
+| `~Lit Cockpit Pictures` | 1 | 1 | a cockpit or steering wheel picture of several images (mode 0) shows image 1 while the headlights are on; 0 the game's (image 0 always) |
+
+## Full cockpit displays (port choice)
+
+14 December 2026. **This is not a feature of the game**: the author's wish for the screens of cars made for another game
+(the converted cars: a MoTeC of 70 bars along the revs, its fuel, the session's word), which the game's instruments
+cannot all show. A named choice, `~Full Cockpit Displays`; at 0 the game's.
+
+**What the game has** (`spec_aiguilles.md` §4, §5; `spec_lcd_tableau.md` §1): 32 RPM LEDs (the cockpit info's `RPMLED`
+row, lit by the revs over the rev limit's span), the status LEDs, the readouts of the gear, the speed, the place and the
+laps, and the LCD's pages. No fuel readout (the fuel is a needle, `FuelLevel`, and a line of the LCD's page 3), no word
+of the session, no lamp past the 32nd. A screen with more lamps can only share the 32 (several bars on one LED), and its
+fuel and words have no place.
+
+**What the port does with the choice** (`cockpit_full.c`; `cockpit.c` `cockpit_parse`, `bind_local`, `cockpit_frame`;
+`cockpit_displays.c` `fuel_items`, `readout_items`, `cockpit_lap_time`, `cockpit_update`; `race_draw.c`
+`instruments`), from keys of the cockpit info that the game does not read:
+- **Rows of lamps**: `RPMBar=<prefix>`, `RPMBarCount=n`, `RPMBarRange=(low, high)`, and the same three with `RPMLight`.
+  Lamp k is the material `<prefix>NN` (two digits: a row holds 100 names); it shows its image 1 from
+  `low + k (high - low) / n` revs while the electrics are on, its image 0 otherwise. While a cockpit names a row or the
+  limit light, the game's 32 RPM LEDs stay at their image 0: the screen's own lamps show the revs.
+- **The limit light**: `RPMLimitLight=<material>` shows its image 1 while the game's last RPM LED would be lit (the
+  rule of `spec_aiguilles.md` §5.2, the chaser included), image 0 otherwise.
+- **Words**: `DisplayWords=<prefix>`: the headings `<prefix>FUEL`, `<prefix>SPEED`, `<prefix>LAPTIME` and
+  `<prefix>GEAR` show their image 1 always (written on such a screen at all times); `<prefix>PRACTICE` (a practice or
+  a test day), `<prefix>QUALIFY`, `<prefix>WARMUP` and `<prefix>RACE` during that session while the electrics are on.
+- **The fuel readout**: `FuelFont`, `FuelBackground`, `FuelScale`, `FuelAlphaColor` as the game's `Gears` readout
+  (`spec_lcd_tableau.md` §1.1), and `FuelAlign=LEFT`, `CENTER` or `RIGHT`: the text at the left of the readout's
+  picture, its middle or its right edge (in the picture's pixels, as the standings' mode places its texts). The text is
+  the fuel as the port's HUD writes it (`hud_fuel_amount`: whole litres, gallons to a tenth with the imperial units),
+  of the player's car only, with the electrics on (the game gives an AI car's fuel gauge a fixed 0.5, `spec_aiguilles`:
+  it knows no AI car's fuel there), not in a replay (no fuel recorded). Its background needs no render target: the game,
+  which does not read the key, would show a target it never draws in.
+- **Second readings** (14 December 2026), for a car whose two screens (the wheel's and the dashboard's) both show the
+  gear, the speed or the lap time, which the game's single readouts can show on one of them only: `Gears2`, `Speed2`
+  and `LapTime2`, each with the four keys of the game's `Gears` readout (`Font`, `Background`, `Scale`, `AlphaColor`).
+  `Gears2` and `Speed2` write the very texts of the game's `Gears` and `Speed` readouts (`cockpit_displays.c`
+  `readout_items`: the gear's glyph, "R" or "N", the speed on three digits in the units of `Speed Units`), while the
+  electrics are on; `LapTime2` the time of the LCD's first line on page 0 (`CURRENT:`, `hud.c` `text_standard`: the
+  lap just done for 15 s after the line, else the running timed lap), whatever page the LCD shows, for the player's
+  car or a watched AI car, powered, as the LCD shows its page 0, not in a replay; all at the readout's pen origin as
+  the gear's. Their backgrounds, as the fuel's, need no render target.
+- **Choice off**: the lamps', limit light's and words' keys are still read, so that their materials stay the cockpit's
+  (never a picture the headlights light, `~Lit Cockpit Pictures`), and show their image 0; the readouts' keys (the
+  fuel's and the second readings') are not read.
+  The game's 32 LEDs work as the game's.
+- **In the game itself** none of these keys is read: a mod made for both keeps every such material's image 0 a picture
+  of nothing (alpha 0, the stage marked for the alpha test of reference 1) and the port's readouts' backgrounds
+  pictures of nothing; the game then shows the screen with its 32 LEDs as before. The game takes a line of its cockpit
+  info by its whole key (`sub_60B1B0`: the text before `=`, compared whole without case to each of its names), so no
+  key of the port's is read there.
+- **Not established** (the other game's executable is not read): the words' places of the session have no font
+  parameters in its files (the converter writes them in the large font from their left); the screens' `Modes` (111
+  cars) are not shown, what is written there is not known; 19 cars of the source write `Display1RPMBarRange` for
+  `Display1RPMBarsRange`: how the other game reads it is not known, the converter leaves those bars unlit and says so.
+- **For a mod author**: [MODS.md](MODS.md), "A full screen in the cockpit (for modders)".
+- **Journal**: the cockpit's report (`cockpit displays: ...` at each race model's load) names the fuel readout when it
+  is bound and ends with `full displays (~Full Cockpit Displays on|off): RPMBar <prefix> count n from low to high rpm;
+  ... lamp materials, limit light ..., words ...` when the cockpit has any.
+
+| Line | Vita | PC | Effect |
+|---|---|---|---|
+| `~Full Cockpit Displays` | 1 | 1 | a cockpit info's rows of lamps, limit light, words and fuel readout drawn (the game's 32 RPM LEDs then held off); 0 the game's (those materials at image 0, no fuel readout) |
+
 ## Mod archives (port choice)
 
 (28 November 2026; the player's wish of 27 November 2026; `~Mod Archives`; `modfs.c`, `modarc.c`, `plat.h`; the launcher's Mods page: `docs/PORTING_PC.md`, "Installer and launcher"; for players: [MODS.md](MODS.md).)
@@ -22149,6 +23653,84 @@ theme's own input (the main menu's launch, the track, DRIVE, the car, the monito
 session called on the way. `themesizes` draws the theme at any size off the screen: at the window's size the same pixels as
 the screen (clips counted in the target's rows, its tiles copied without blending). `themefail=error|loop|memory` give the
 game's menus back with their lines in `log.txt`.
+
+## HUD widgets (port choice)
+
+(17 December 2026; the author's wish, as Assetto Corsa's apps; `~HUD Widgets`; `hudwidgets.c`, `hudwidgets_panel.c`,
+`hudwidgets_lua.c`, `hudwidgets_text.c`, `luabox.c`, `theme_gfx.c`, `theme_api.c`; the mirror's target in `cockpit.c`;
+for players and widget authors: [MODDING_WIDGETS.md](MODDING_WIDGETS.md).)
+
+**Not the game's.** The game draws its driving HUD at fixed places: the stats bar, the tachometer, the MFD, the icons,
+the message centre, the Automap and Show Seating (`hud.c`), the virtual mirrors (`race_draw.c`). With `~HUD Widgets`
+(1 on both machines) each of them is a widget the mouse moves, resizes and turns off from a panel at the screen's right
+edge, and widgets written in Lua add what the game does not draw. `~HUD Widgets 0`: the game's HUD, no panel, no
+pointer, no Lua widget, nothing of this section runs.
+
+**The game's parts, to the pixel.** Each part is drawn by the game's own code in a zone of its own (`hudw_part`): the
+screen's zone while it was never moved, so the screen is the game's to the pixel; once moved, that zone scaled (the same
+scale across and down, from 0.5 to 3) and moved so that the part's box lands where the player put it, never off the
+screen. The virtual mirror enlarged gets its own target at the size shown (`hudw_mirror_eighths`,
+`cockpit.c`): 1024 x 64 at x 1 as the game's (`MIRROR.BMP`), as many times larger in eighths up to 3 times and 4096
+pixels across, never past `~Rearview Target Limit` (the PS Vita's 1024: its mirror stays 1024 x 64). Its switch in the
+panel is the game's own (Rearview, Toggle Mirror).
+
+**The mouse and the panel** (PC): moved, the system's pointer shows for 3 s; at the right edge the panel slides in
+(TrueType text in the game's language, IBM Plex Sans as the theme Desk's; a part's icon from the HUD's icon font where
+it has one, a Lua widget's own `Icon`, else a letter no row above shows; a greyed row is a part the game does not
+draw now, its switch still acting); "Game layout" puts every part back and turns the Lua widgets off. Over a widget, its frame; a drag moves it, its corner's grip resizes it. Nothing
+pauses. In the free view and the drone camera the mouse is the camera's. The PS Vita keeps the layout and the Lua
+widgets but has no panel: its front touch is a control the player binds (`CTL_FRONT_TOUCH_BIT`), so a finger there
+cannot also move widgets.
+
+**The layout** is kept per profile in the port's folder (`widgets_data/layout/<profile>.txt`, the store's format of
+`themestore.h`, its reader fuzzed: `tools/filefuzz` target `widget`): each widget's place and height as fractions of the
+screen and its switch; a part never moved has no place there. Written whole beside, then in its place, at each change.
+
+**Lua widgets.** Those of `Mods/Widgets` (a folder read in place, or a zip mounted as `Mods/Widgets/<name>/` and never
+as a mod: `modfs.c`'s shelf `MODFS_SHELF_WIDGETS`, `modfs_widget`): the player's and, on the PC, the program's, which
+Open-rFactor's installer puts there (PORTING_PC.md, "The HUD widgets in the copy's Mods\Widgets"; nothing of them
+beside `rfpc.exe`, `plat_widgets_dir` empty); on the PS Vita first the program's own folder (`plat_widgets_dir`:
+`ux0:data/rfvita/widgets` when it is there, else the VPK's `app0:widgets`: no installer writes the console's `Mods`).
+The panel's font is the port's own, not a widget's (`plat_fonts_dir`: `fonts` beside `rfpc.exe`, the VPK's
+`app0:fonts`; `cmake/widgets.cmake` `RFV_FONT_FILES`). Each widget is described by
+its `widget.ini` (`hudw_desc_read`), listed after the game's parts, off until the player turns it on. `Mods/Widgets` is
+read again at each track's load when its listing changed (`modfs_widgets_changed`: names, sizes and dates; offline only,
+online at the next start). Each widget on runs in its own Lua state, the menu themes' sandbox (`luabox.c`: Lua 5.4.8,
+base, string, table, math and utf8; its own files only; its store in `widgets_data/store/`), with the themes' drawing in
+its own units scaled to its box (`theme_gfx_frame`) and the game's readers of what the player sees (`theme_api.c`
+`theme_api_open_widget`: no `ui`, `car`, `game.watch` nor anything that acts). Its limits: 16 MiB of Lua state on the
+PC, 4 MiB on the PS Vita; its start 1 s, a call 50 ms; on average over 2 s, 1 ms per frame drawn on the PC and 2 ms on
+the PS Vita for one widget, 3 ms and 5 ms for all of them (past it the slowest stops); the time counted is its whole
+call, its store's writes included. A widget in error or too slow stops alone: its line in `log.txt` with the traceback,
+its row red in the panel; the game and the other widgets go on. Online nothing changes: a server never sends nor asks
+for a widget, the protocol is the same.
+
+**The examples** (the repository's `widgets/`, built into `dist/rfpc/Mods/Widgets` and the VPK's `app0:widgets`): `map`,
+`relative`, `pedals`, `tyres`, `delta` (MODDING_WIDGETS.md, "The examples").
+
+**Verified** (17 December 2026; Brianza_JR, OW Challenge 2006, 20 cars; the author's PC, an RTX 4090). The screen
+while nothing is moved, against the build before the widgets, the same words and seed, 8 shots each (cockpit, TV
+cockpit with the three virtual mirrors, nose, swingman, the MFD's pit page, the display mode): 1280 x 720 with
+WidescreenUI 1 and 0, 1024 x 768 with WidescreenUI 1, 1600 x 900 with WidescreenUI 0, and `~HUD Widgets 0`: 0 pixels
+differ in the 40 shots. The 7 menu themes: themetest's 158 pages and its lines, themeflow's steps, the same as the
+build before; no picture differs where two runs of the build before agree (the ones that differ hold an animated
+control or the turning car). The smoke's `sim` lines: identical byte for byte with 0 and 2 workers and with the build
+before. The virtual mirror enlarged is sharp: its target 1792 x 112 at x 1.75, 3072 x 192 at x 3 (1024 x 64 at x 1);
+the graphics card's frame 1.51 ms at x 1, 1.53 ms at x 1.75 and x 3, the offscreen passes 0.18 ms in the three. The
+cost at 1600 x 900 (`log.txt`'s "perf drive" and "prof" lines, 4000 frames, one run at a time): the game's parts as
+widgets cost nothing measurable (the HUD's 0.08 ms with `~HUD Widgets` 1 and 0; the drawing on the processor 2.24 and
+2.29 ms, the build before's 2.32 ms; with the launcher's Low preset 1.82 and 1.83 ms); the five examples on together
+0.20 ms of Lua a frame (`map` 0.15, `delta` 0.020, `tyres` 0.018, `relative` 0.014, `pedals` 0.003), the HUD's
+0.30 ms; each started in 0.1 to 0.2 ms in the loading screen, the drive's first frames as long as the build before's
+(the longest 15.5 to 16.1 ms in every run, 15.8 ms before). A widget that raises an error and one of 3 ms a frame
+stopped alone, their line in `log.txt`, their row red; a widget's sandbox has no `ui`, `car`, `game.watch`, `io` nor
+`os`; a zipped widget reads its own files. The limits, in one run of three sessions: a widget asking more than its
+16 MiB stopped ("out of its memory"); four of 0.85 ms each (3.41 ms together) stopped the slowest of them, the three
+others went on; an `on_draw` that loops stopped at 50 ms (one frame of 55 ms), an `on_load` that loops at 1 s in the
+loading; a widget put into `Mods/Widgets` between two sessions ran from the next track's load, and taken out was gone
+at the one after, without a restart. The reader of the layout and of `widget.ini`: `tools/filefuzz` target `widget`,
+35 million inputs, no fault. The PS Vita: the VPK builds without a warning; in Vita3K (not on a console) the saved
+layout is read (the tachometer and three widgets moved) and the five examples run, each in its 4 MiB state.
 
 ## Change of series (port choice)
 
@@ -23030,6 +24612,14 @@ the server to every file it offers):
   32-bit sizes), any other file 80 MiB (`fsutil.c` `read_file` reads no larger file: it would not be read anyway); no limit
   per server (the author's answer of 1 December 2026), the free space checked first.
 
+The server names each of its files by its plain path before the check (`netdl_host.c` `rel_of`, `fsutil.c`
+`path_tidy`: `/` between the parts, no empty or `.` part, a `..` taking back the part before it, as the game resolves a
+path, `fsutil.c` `resolve_from`). A GEN's `SearchPath=<VEHDIR>\Rhez\2005Rhez\` before `MASFile=Rhez.mas` (the game's own
+Rhez) made the candidate `GameData/Vehicles//Rhez/2005Rhez//Rhez.mas`; until 18 December 2026 the check refused its
+empty parts, the item held a file it could not send and every client refused the join: the dedicated server on its
+default series, `SRGrandPrix05`, took no player (`docs/MULTIPLAYER.md`, "The server's list: plain paths"). The check
+itself is unchanged.
+
 ### The readers of a downloaded file, fuzzed (1 December 2026; `tools/filefuzz`)
 
 A downloaded mod is read only through the readers that read an installed one; each of them now has a fuzz target
@@ -23048,86 +24638,31 @@ a cockpit and a shader, fuzzed").
 
 ## The Internet list (step 4)
 
-Step 4 of `docs/MULTIPLAYER.md`: the server list fills by itself from the Internet, without any service: no server of
-the project, no account, no relay, no rendezvous. The author's words of 1 December 2026, after a race with a friend who
-had to type an address: "avoid typing an IP, the list must fill by itself". The game's Internet list came from ISI's
-matchmaker (`match.rfactor.net`, `spec_multijoueur` §16), closed; the port finds its servers in BitTorrent's DHT, the
-network every BitTorrent program shares (port choice `~Internet List`, PC and Vita 1), and asks each server directly,
-as the game asks its list's servers (§3.2). Only addresses come from the DHT; what the list shows is what each server
-answers. The code: `game/netdht.c` (the DHT), `game/netfind.c` (the port's use of it), `game/netgate.c` (the player's
-router), `net_internet.c`'s "the Internet list" and "the Internet's ways in" (the list's queries, the Hosting Test, the
-introductions).
+Step 4 of `docs/MULTIPLAYER.md`: the server list fills by itself from the Internet. The author's words of 1 December
+2026, after a race with a friend who had to type an address: "avoid typing an IP, the list must fill by itself". The
+game's Internet list came from ISI's matchmaker (`match.rfactor.net`, `spec_multijoueur` §16), closed. The port first
+found its servers in BitTorrent's DHT (its own node, 1 to 13 December 2026); a list server of the project's own has
+taken its place, since an antivirus takes the DHT's nodes for Trojans: "Multiplayer: the list server" (port choice
+`~Internet List`, PC and Vita 1). The port asks each server directly, as the game asks its list's servers (§3.2): what a
+row shows in the end is what its server answers. The code: `game/net_list.c` (the list), `game/netgate.c` (the player's
+router), `game/net_internet.c` (the open servers that introduce a player).
 
-### The DHT (BEP 5), the port's own
-
-`netdht.c` is a node of BitTorrent's mainline DHT (BEP 5: Kademlia over UDP, KRPC messages in bencoding; IPv6 by BEP 32
-since "Multiplayer: the connection without setting anything"), written
-for the port rather than taken from jech's `dht` the plan named (MULTIPLAYER.md, "Libraries considered", says why: one
-reader fuzzed to the project's rules, the platform's addresses only, no socket in common code). It answers the four
-queries every node answers (`ping`, `find_node`, `get_peers`, `announce_peer`), keeps a routing table of 160 buckets of
-8 nodes (a node good while it answered one of ours in the last 15 minutes; a full bucket pings its oldest questionable
-node and keeps the nodes that stay; a newcomer that queried us is pinged at once), keeps the addresses announced to it
-30 minutes under at most 256 keys of 32 addresses, gives tokens made from a secret changed every 5 minutes (SipHash of
-the asker's address) and takes an announce only with one of the last two secrets', and runs lookups: a key's closest
-known nodes asked 4 at a time, a query given up after 2 s, until the 8 closest answered, then, for an announce,
-`announce_peer` to those 8 with their tokens. It answers at most 10 queries a second from one address (20 at once) and
-400 in all (a forged sender gains little), and adds BEP 42's `ip` to its answers (the asker's address as seen); its own
-address is what two answers agree on. Every message is read into a fixed table of 200 bencoded values, 6 levels deep at
-most, nothing allocated from it, each field checked (an identifier and a key 20 bytes, a token at most 20, a compact
-node 26 bytes, a peer 6); one out of the rules is dropped and counted (the first five named in the log). No socket in
-`netdht.c`: the caller gives it each datagram and sends what it gives; in a test run (loopback) it never keeps or sends
-to an address outside 127.0.0.0/8, and `net.c` drops any such datagram again.
-
-### Where the port's DHT node lives and what it keeps
-
-- **One node per program**, started at the multiplayer's first page (the list, the creation of a server, the Hosting
-  Test), on the list's socket of a client or the query socket of a server (`Query Port Start`): a datagram beginning
-  with `d` (a bencoded dictionary) is the DHT's, one beginning with the port's magic its protocol's. It runs until the
-  program ends.
-- **Its caches** (in the port's folder, `plat_port_dir`: `run/` on the PC): `dht_nodes.txt`, its identifier and the
-  good nodes it knows (300 at most, the freshest first), written every minute and at the end of a session; and
-  `servers_seen.txt`, the query addresses of the servers that answered (128 at most, one forgotten after 10 list
-  openings without an answer). Both are read back bounded (64 KiB, lines of 200 bytes, an address `a.b.c.d:port` and
-  nothing else).
-- **The first start** (the author's decision of 1 December 2026): only when `dht_nodes.txt` has no node, the public
-  bootstrap nodes of the BitTorrent programs are asked (`router.bittorrent.com`, `router.utorrent.com`,
-  `dht.transmissionbt.com`, `dht.libtorrent.org`, `dht.aelitis.com`: several, none indispensable; their names resolved
-  on a thread of their own, the frame never waits). From then on the node starts from its cache and the servers already
-  seen (each server is a DHT node too), never the public nodes again: deleting `dht_nodes.txt` is the only way back to
-  them. The list's last line says it: "First start: the BitTorrent programs' public DHT nodes were asked this once; from
-  now on, this PC's own cache".
-- **The keys** (SHA-256's first 20 bytes): a version's key from the port's name, its network identity and its
-  protocol's version, split into 4 shards (`Open-rFactor|servers|<identity>|protocol 8|shard N`); the key of every
-  version (`Open-rFactor|servers|every version`), so that a server of another version shows in the list with its
-  version (its join refused, "Incompatible game versions.", as step 3 lists the LAN's); the introducers' key (below).
-
-### The server: announced, again before it is forgotten
-
-A server (`net_host_start`) announces its query port under its shard (chosen from its node's identifier) and the key of
-every version, from its query socket with BEP 5's implied port (the port its datagrams leave from as the DHT's nodes see
-it: a home router's mapping), again every 15 minutes (the DHT's nodes keep an address 30 minutes); once its router's
-ports are open, the router's public port instead. It stops announcing at its end. The log: "dht: announce under its
-shard: 8 node(s) took this server's address".
-
-### The list: filling fast (`Concurrent Server Updates`, the shards, the caches)
+### The list: filling fast (`Concurrent Server Updates`)
 
 - **Opening** (the JOIN tab, Refresh; the game's update of the list's type, `sub_535950`, `Multiplayer Enum Type`: 1
-  the Internet, the game's default, 0 the LAN alone): the LAN search, the favourites, the servers already seen, and the
-  lookups of the 4 shards and of the key of every version, all at once (`net_list_refresh`). The game refreshes at the
-  page's activation only with the LAN type and `Gamelist AutoRefresh (LAN)` (`sub_4DE380`); the port's Internet list
-  fills by itself at the page's activation too (`~Internet List`).
-- **The queries**: every address found (DHT, cache, favourite, typed) goes to one queue asked `Concurrent Server Updates`
-  at a time (400 by default; more when three times the declared download rate exceeds it, 65535 at most, the game's
-  `sub_538AC0`), each asked again after a second, three times; a server is listed as it answers, its ping measured from
-  its own query. The list keeps the query address it answered from, the session port it gives, and where its address
-  came from (the log: "from the DHT", "from the servers already seen"...).
-- **The first server shown** is logged with its delay and its source ("net: list: the first server shown 270 ms after
-  the list opened (its address from the DHT's key of every version)"). Measured (tools/netdht's local DHT of 60 nodes
-  whose datagrams leave 20 to 150 ms late, a server announced; "How it was tried" below): a first start 270 ms, through
-  the bootstrap node; a second start from the caches alone, no bootstrap node given, 1 ms (the server already seen,
-  asked at once: one round trip to it; on the Internet, its own ping), the DHT's lookups over in 0.2 to 0.4 s. The real
-  DHT has millions of nodes: a lookup there takes a few seconds (more hops, nodes that do not answer), which is what the
-  cache of the servers seen is for.
+  the Internet, the game's default, 0 the LAN alone): the LAN search, the favourites, the servers already seen and the
+  list server, all at once (`net_list_refresh`). The game refreshes at the page's activation only with the LAN type and
+  `Gamelist AutoRefresh (LAN)` (`sub_4DE380`); the port's Internet list fills by itself at the page's activation too.
+- **The queries**: every address (the list server's, a favourite, a server seen, one typed) goes to one queue asked
+  `Concurrent Server Updates` at a time (400 by default; more when three times the declared download rate exceeds it,
+  65535 at most, the game's `sub_538AC0`), each asked again after a second, three times; a server's ping is measured
+  from its own query. The list keeps the query address it answered from, the session port it gives, and where its
+  address came from (the log: "from the list server", "from the servers already seen"...).
+- **The first server shown** is logged with its delay and its source ("net: list: the first server shown 3 ms after the
+  list opened (its address from ...)").
+- **The servers seen** (`servers_seen.txt` in the port's folder, `plat_port_dir`: `run/` on the PC): the query addresses
+  of the servers that answered, 128 at most, one forgotten after 10 list openings without an answer; read back bounded
+  (64 KiB, lines of 200 bytes, an address and nothing else).
 
 ### The list: sorts, Stop, status, the platforms, other versions (`spec_multijoueur` §3.2)
 
@@ -23166,82 +24701,67 @@ logged with its code (718: another machine holds the port). A router whose own p
 (10/8, 172.16/12, 192.168/16, 100.64/10: another router or the provider's NAT in front) is said: its ports are open on it,
 not on the Internet.
 
-### The Hosting Test, made by the port
+### The Hosting Test, made by the list server
 
 The game's Hosting Test (`MPSETTINGS`, `APP_BUTTON_TESTFIREWALL`, `sub_529A30`) opened its ports and asked its
 matchmaker to connect back: "Your connection should work with rFactor", "Please verify that your firewall is setup
-correctly", or "Could not determine the status of your connection". The port asks another node of the port instead
-(the `NAT` message, protocol 8): from a socket of its own (so that the test opens no way itself) it asks up to three
-reachable port nodes (the introducers found in the DHT, the servers that answered the list directly) to send a probe to
-its two ports at the address they see it from; both probes arriving is "should work", an answer without the probes
-"Please verify...", no node to ask "Could not determine..." (the first server around). A helper probes only the asker's
-own address, one test per address every 5 s. A server runs it at its opening (after its router's answer), the network
-settings' button any time (the ports opened for the test only, and the router asked with the box). A server whose router
-opened its ports and that has no other node to ask is taken at its router's word.
+correctly", or "Could not determine the status of your connection". The port asks its list server, as the game did its matchmaker: from a socket of its own (so that the test opens no way
+itself) it asks for a probe to its two ports at the address it is seen from; the list server sends them from a third
+port, to which this machine never sent anything. Both probes arriving is "should work", the test taken without the
+probes "Please verify...", no list server answering "Could not determine...". One test per address every 5 s. A server
+runs it at its opening (after its router's answer), the network settings' button any time (the ports opened for the test
+only, and the router asked with the box). Without a list server, a server whose router opened its ports is taken at its
+router's word.
 
 ### UDP hole punching through a port node (introducers)
 
 A server that cannot be reached (its Hosting Test failed) keeps in touch with up to three **introducers**: servers of the
-port that can be reached, found in the DHT under the introducers' key (a reachable server announces itself there). From
-both its sockets it registers with them every 20 s (a home router keeps a UDP way open about 30 s), which tells them its
-two addresses as the Internet sees them. A client whose query to a server found in the DHT goes unanswered three times
-asks its introducers known (`INTRO_ASK`); the introducer that has the server registered tells the server the client's
-address (`INTRO_PEER`) and the client the server's (`INTRO_OK`); the server sends three empty datagrams towards the
-client from the socket asked (its router opens the way back), the client queries again and the server answers. The join
-does the same from the client's session socket, its introducer asked again each second while the join waits. An
-introducer passes addresses only, never traffic; it keeps 64 registrations, each 60 s, and answers 50 introductions a
-second at most; a server punches only towards an address one of its own introducers gave.
+port that can be reached, whose addresses the list server gives it; they go on when the list server stops. From both its
+sockets it registers with them every 20 s (a home router keeps a UDP way open about 30 s), which tells them its two
+addresses as the Internet sees them. A client whose query to a server goes unanswered asks its introducers known
+(`INTRO_ASK`); the introducer that has the server registered tells the server the client's address (`INTRO_PEER`) and
+the client the server's (`INTRO_OK`); the server sends empty datagrams towards the client from the socket asked (its
+router opens the way back), the client queries again and the server answers. The join does the same from the client's
+session socket. An introducer passes addresses only, never traffic; it keeps 64 registrations, each 60 s, gives 50
+introductions a second at most, and answers nobody who has not returned its cookie; a server punches only towards an
+address one of its own introducers gave. Since 13 December 2026 the list server does the same first ("Multiplayer: the
+list server"); the introducers are the last way, tried after 6 s.
 
 **When it fails** (said in the list's last line: "N server(s) found on the Internet could not be reached, not even
 through another Open-rFactor PC: their router lets nobody in"):
-- no reachable port node anywhere (two players alone, neither router opening its ports): there is no introducer; one of
-  them forwards the ports by hand, or the other one hosts;
 - a NAT that gives a new port for each destination (symmetric: some mobile networks and carrier-grade NATs): the address
-  the DHT and the introducer saw is not the one the client would reach; such a player can join servers that can be
-  reached, not host for the Internet. The server sees it when two introducers report two ports for its session socket:
-  it says so ("Your router changes the port for each address: this server cannot be reached from the Internet") and
-  stops announcing itself.
+  the list server saw is not the one the client would reach; such a player can join servers that can be reached, not
+  host for the Internet. The list server's two ports show it: the host's page and log say so ("Your router changes the
+  port for each address: this server cannot be reached from the Internet").
 
 ### Security (step 4)
 
-Only addresses come from the DHT, never information; a flood of false addresses under a key costs only queries, limited
-by `Concurrent Server Updates` and three tries each; the DHT's answers are rate-limited per address and in all; no
-address outside the loopback in a test run; the router: the default gateway only, every answer bounded and fuzzed, its
-addresses checked against the gateway's; the `NAT` message bounded (its kind 1 to 10, ports 1025 to 65535 for a probe),
-fuzzed; the helpers and the introducers send only to the address that asked; nothing of it touches the simulation. The
-fuzz targets (`tools/netfuzz`): `nat`, `dht` (a node fed as on the network: queries, and answers with their transaction
-number put back to the one it sent), the router's SSDP, HTTP, XML, SOAP, NAT-PMP and PCP readers.
+The router: the default gateway only, every answer bounded and fuzzed, its addresses checked against the gateway's; the
+`NAT` message bounded (ports 1025 to 65535 for a probe), fuzzed; the introducers send only to the address that asked; no
+address outside the loopback in a test run; nothing of it touches the simulation. The list server's part: "Multiplayer:
+the list server". The fuzz targets (`tools/netfuzz`): `nat`, the router's SSDP, HTTP, XML, SOAP, NAT-PMP and PCP
+readers, the list server's messages and its client.
 
 ### How the Internet list was tried (1 December 2026)
 
-On this PC, on 127.0.0.1 only: no request to the real DHT, no public node named or asked, no UPnP towards the real
-router (a test run binds every socket to the loopback, and `netdht.c` and `net.c` drop any address outside it).
-- **The local DHT** (`tools/netdht/dhtlab.c`: N nodes of `netdht.c` in one process, node 0 in the public nodes' place,
-  `--delay` for the Internet's round trips): 60 nodes, an announce taken by 8 nodes, a lookup from the farthest node
-  finding it in 31 ms (153 ms with 20 to 150 ms delays).
-- **Two `rfpc` and the local DHT** (test words `mpdhtboot=127.0.0.1:P`, `mplist`, `mpjoin=list[:NAME]`): a server and a
-  client with empty caches: the client's first start through the stand-in, the server found in the DHT, listed and joined;
-  the client again with its caches and no bootstrap node: "started from the cache: 37 node(s)... the public bootstrap nodes
-  are not used", the server shown from the servers seen in 1 ms.
+On this PC, on 127.0.0.1 only: no UPnP towards the real router (a test run binds every socket to the loopback, and
+`net.c` drops any address outside it).
 - **The router** (`tools/natsim.py` as the router alone, `mpgateway=127.0.0.1:P`, the Hosting Test `mpreach`): UPnP
   (SSDP, the description in chunks, AddPortMapping, GetExternalIPAddress, DeletePortMapping at the end), PCP, NAT-PMP
   (asked in PCP first, answered in NAT-PMP), a router that refuses (718 / not authorised) and one that does not answer.
 - **NATs and hole punching** (`tools/natsim.py`'s NAT: `mpnat=127.0.0.1:P`, an `rfpc` behind it as behind a home router;
   cone or symmetric): an introducer whose router opened its ports; a server behind a NAT without its router (its Hosting
-  Test "Please verify that your firewall is setup correctly", registered with the introducer); a client behind another NAT
-  that finds it in the DHT, is introduced and joins it; a server whose router opens a NAT-PMP mapping (reachable, its
-  Hosting Test "should work") joined at its router's public port; behind a symmetric NAT the introduction fails, the
-  list says so, and the server, which two introducers see under two ports, says it cannot be reached from the Internet
-  and stops announcing itself.
-- **Fuzzing**: `tools/netfuzz` with the new targets (the NAT message, KRPC, SSDP, HTTP, the description's XML, SOAP,
-  NAT-PMP, PCP): 300 s, 166 million inputs over every reader (11 million KRPC messages, 16 million NAT messages, 4 to 5
-  million for each of the router's readers), no fault.
+  Test "Please verify that your firewall is setup correctly", registered with the introducer); a client behind another
+  NAT is introduced and joins it; a server whose router opens a NAT-PMP mapping joined at its router's public port;
+  behind a symmetric NAT the introduction fails and both sides say so.
+- **Fuzzing**: 300 s, 166 million inputs over every reader, no fault.
+- The list server's trials: "Multiplayer: the list server".
 
 ## Multiplayer: the rest of steps 3 and 4
 
 (1 December 2026; `docs/MULTIPLAYER.md`, "Step 3: the rest" and "Step 4: the rest"; protocol 9.) What steps 3 and 4 left:
 the vote page's Setup, the server's fixed setups, the server's replay on request, the last readers fuzzed, the router's
-public port, BEP 42's node identifiers, where IPv6 stands, and the port's own texts in the game's language. Read again in
+public port, where IPv6 stands, and the port's own texts in the game's language. Read again in
 a private copy of the executable (`spec_multijoueur` §3.6, §6.3, §14 completed; `spec_garage_moniteur` §3.8, §6.7).
 
 ### A test run never reaches the real router
@@ -23279,22 +24799,9 @@ another public port than the one asked. The port now:
 refused), `--range LO-HI` (a shared address: 501 Action Failed and PCP's NO_RESOURCES outside the range),
 `GetSpecificPortMappingEntry`. Tried on 127.0.0.1: a test host without a gateway (not asked); `--igd 2 --range
 40000-40099` (UPnP 501, then AddAnyPortMapping 40000 and 40001; PCP NO_RESOURCES, then 40000 and 40001); `--igd 1`
-behind its NAT (the table has no entry: refused and given back); `--igd 2` behind its NAT with a local DHT of 30 nodes and
+behind its NAT (the table has no entry: refused and given back); `--igd 2` behind its NAT with
 an introducer: AddAnyPortMapping 55838 and 55839, the Hosting Test reached them, the server announced, a client found it
-in the DHT and joined it at 127.0.0.1:55838; a server's quit gave its mappings back.
-
-### BEP 42: the node's identifier made from its address
-
-A DHT node may be kept out of the tables of the nodes that enforce BEP 42 unless its identifier is made from its public
-address. Once two answers agree on this node's public address (their `ip`), `netdht.c` makes an identifier that is not
-made from it again: its first 21 bits the CRC-32C of the address masked with 0x030F3FFF and the last byte's three bits,
-its last byte random, the other bits kept; the routing table is made again around it (each node in the bucket of its
-distance to the new identifier) and the cache of nodes keeps it for the next start ("BEP 42: this node's public address
-...: a secure identifier made from it"). A local network's address (10/8, 172.16/12, 192.168/16, 169.254/16, the
-loopback) changes nothing, as BEP 42 leaves it free. The others' identifiers are checked and counted (the list's lookup
-line), not refused: most BitTorrent programs do not make theirs so, and refusing them would empty the port's table.
-`tools/netfuzz`'s self-test checks BEP 42's five examples (each identifier's 21 bits and last byte, each refused for
-another address, a local address always taken) and a node given two answers whose `ip` is 198.51.100.7.
+and joined it at 127.0.0.1:55838; a server's quit gave its mappings back.
 
 IPv6 was not built in this part (`plat.h`'s address was IPv4); it is since the same day, on the PC: "Multiplayer: the
 connection without setting anything".
@@ -23369,7 +24876,7 @@ given alone. The Linux CI (`.github/workflows/build-check.yml`) runs the readers
 AddressSanitizer and UBSan (120 s) and the standalone UBSan run (60 s), beside the protocol's. Tried: 60 s from the
 written seeds (about 727,000 inputs per target) and 120 s, then 600 s, from the game's own Barcelona and Brianza scenes
 and AIWs, two cockpit files and a VSH/PSH pair: no fault, nothing to correct. The protocol's new readers (`NET_SVM`'s
-parts and their assembly, the setup's text, the SOAP value, BEP 42's node) are `tools/netfuzz` targets: 60 s, 19.9
+parts and their assembly, the setup's text, the SOAP value) are `tools/netfuzz` targets: 60 s, 19.9
 million inputs, no fault.
 
 ### The port's texts in the game's language
@@ -23418,28 +24925,24 @@ On this PC, on 127.0.0.1 only (no address outside it in any log), Brianza_JR, th
 (1 December 2026; `docs/MULTIPLAYER.md`, "Step 4: the rendezvous", "Step 4: IPv6", "Step 4: Windows' firewall" and "Step
 4: how the connection was tried"; protocol 10.) The author's request of the same evening: play with a friend, each at
 home, without setting anything (no port to forward, no address to type), his box refusing UPnP (PCP "NO_RESOURCES",
-UPnP IGD v2 error 501), his line having IPv6; the DHT alone, no central server, no rendezvous service, no relay. Nothing
-of it touches the simulation: the harness, the smoke run and the rain run are the same.
+UPnP IGD v2 error 501), his line having IPv6; no relay. Nothing of it touches the simulation: the harness, the smoke
+run and the rain run are the same.
 
-### The rendezvous through the DHT (port choice)
+### The rendezvous (`net_rendezvous.c`)
 
-`~DHT Rendezvous` (PC and Vita 1): two machines behind two routers that let nobody in meet in the DHT itself (`game/
-netfind.c`, `netdht.c`, `net_rendezvous.c`'s "the rendezvous through the DHT"). A server reads, every few seconds, the key made of
-the port's name, the network identity and its query address as the DHT's nodes see it; a client that its question does
-not reach (three tries) announces its list socket's address there and asks again every half second; the server sends
-towards each address it reads (a datagram every 0.25 s for 10 s) and both routers let the other in (hole punching). The
-join's session sockets meet the same way through the list's way just opened (`RDV_JOIN`, `RDV_OK`): the client's session
-socket learns its address from the DHT's nodes (a read-only ping and their BEP 42 "ip": the reflection), the server's is
-kept fresh at `~NAT Keepalive` (15 s). The order of the ways is said in the log and the list's last line: directly (the
-router's opened port when the server's box opened one), the rendezvous, an introducer; or why none worked. A list's DHT
-node is read-only (BEP 43) until it hosts. A router that changes the port for each address (a symmetric NAT) defeats it:
-said on both sides.
+Two machines behind two routers that let nobody in meet without a third player: the server sends a few empty datagrams
+towards the client's address while the client asks it, and both routers let the other in (hole punching). The two found
+each other in the DHT at first; the list server tells them of each other since 13 December 2026 ("Multiplayer: the list
+server"). The join's session sockets meet the same way, through the list server and through the list's way just opened
+(`RDV_JOIN`, `RDV_OK`). The ways are kept open at `~NAT Keepalive` (15 s). The order of the ways is said in the log:
+directly (the router's opened port when the server's box opened one), the rendezvous, an introducer; or why none worked.
+A router that changes the port for each address (a symmetric NAT) defeats it: said on both sides.
 
 ### IPv6 on the PC (port choice)
 
 `~IPv6` (PC 1, Vita 0): every socket of the multiplayer has an IPv6 side beside its IPv4 one at the same port
-(`plat.h`'s `PLAT_UDP_BOTH`; the PC manual's §54), one DHT node per family (BEP 32), the server announced in both and
-listed once (its identifier, `sid`), IPv6 tried first when both sides have it, the rendezvous in either family, the IPv6
+(`plat.h`'s `PLAT_UDP_BOTH`; the PC manual's §54), the list server asked in each, the server known in both and listed
+once (its identifier, `sid`), IPv6 tried first when both sides have it, the rendezvous in either family, the IPv6
 firewall's pinholes asked of the router (PCP over IPv6, UPnP's `WANIPv6FirewallControl`), the Hosting Test per family.
 The addresses' rules are one header, `game/netaddr.h`. The PS Vita's network library has no IPv6: the Vita stays IPv4
 and its code builds as before.
@@ -23451,9 +24954,7 @@ removes it with the copy; the PC manual's §54 and §40.2.
 
 ### How the connection was tried
 
-On 127.0.0.1 and ::1 only (`tools/natsim.py` with the author's box, `--proto userbox`; `tools/netdht/dhtlab.c`, IPv4 and
-IPv6 nodes; two `rfpc`): two cone NATs without UPnP, the list reached by the rendezvous 4.5 s after the server was asked,
-the join accepted 1.0 s after JOIN, the session entered 2.9 s after; a symmetric NAT, the failure said; IPv6 beside IPv4,
+On 127.0.0.1 and ::1 only (`tools/natsim.py` with the author's box, `--proto userbox`; two `rfpc`): two cone NATs without UPnP, the join accepted 1.0 s after JOIN, the session entered 2.9 s after; a symmetric NAT, the failure said; IPv6 beside IPv4,
 the server listed once, IPv6 first, the same times; `tools/netfuzz` 180 s, 58 million inputs, no fault; the firewall's dry
 run. The details: `docs/MULTIPLAYER.md`, "Step 4: how the connection was tried".
 
@@ -23569,162 +25070,75 @@ translate or to update, `--check-fit` 0 out of their box on 3,510 screens; `doc_
 
 ## Multiplayer: the DHT made reliable
 
-(2 December 2026; `docs/MULTIPLAYER.md`, "The DHT made reliable"; protocol 12.) The author's trial with a friend, each at
-home, both on protocol 11: the friend's list found the server's address in 1.3 to 2.8 s, but the server's announce under
-its shard was taken by one node, the friend's rendezvous deposit under the server's key by none, and the server, reading
-its key every 2 s, found it empty; the friend's node also made its BEP 42 identifier twice in a second and tried strangers
-the DHT gave. The author kept the DHT alone (no master server, no service, no relay) and asked for it to be made as
-reliable as it can be, and the list faster. Nothing of it touches the simulation.
+(History: 2 December 2026, protocol 12, removed on 13 December 2026; `docs/MULTIPLAYER.md`, "The DHT made reliable".) On
+the author's first trial with a friend, each at home, the DHT's nodes did not keep the addresses given to them: the list
+took seconds and the rendezvous failed. The port's node then read its stores back and made them again, watched its keys,
+had the strangers' addresses proved and signed its servers' records (BEP 44); a join went from 1 of 10 to 10 of 10 on a
+local DHT as faulty as the real one, the server shown 2.4 s after the list opened (median; 6.1 s at most), in the
+session 2.5 s after JOIN. Its code is gone with the DHT. What stays of that day, in `game/netmet.c` and `net_list.c`:
 
-### Why the nodes kept nothing
+- **The players who met**: each machine has a key (ed25519, made once: `player_key.txt` in the port's folder); the
+  server's information carries it, JOIN the client's with its list socket's address as the Internet sees it. After a
+  game each side remembers the other (`players_met.txt`: key, name, last addresses; 16 players): a list asks the hosts
+  met within 30 days at their last addresses at once, and a server sends a datagram towards each player's list socket
+  every 15 s (8 players), so that its router lets that player's queries in. Two friends find each other this way
+  without any list server while their addresses do not change.
+- **The list's socket keeps its port** from one run to the next (`list_port.txt`): a router that keeps a socket's port
+  shows this machine at the same address again.
+- **A join through a router of two public addresses** (`tools/natsim.py --mode pool`): the server sends towards both.
+- **The user's requirement**: "two minutes for a rendezvous is far too long; the list must show within 10 seconds".
 
-Read in `game/netdht.c` against BEP 5, 42 and 43 and the practice of libtorrent and of jech's `dht` (Transmission's):
-- **The lookup's list**: 16 candidates, a node that failed kept its place. Around any key of the real DHT many nodes do
-  not answer (behind routers, gone): they pushed out the nodes that had answered, and the announce went to the few left,
-  one or none.
-- **The timeouts**: a query was given up at 2 s and its late answer refused, its token lost and the node counted as
-  failed; the announces' answers were waited for 2 s and none was replaced.
-- **A taken announce is not a kept one**: libtorrent drops an announce in silence when its tables are full (its
-  `dht_max_torrents` and `dht_max_peers`), jech's `dht` answers that it took what it did not, on purpose; nothing read the
-  key back.
-- **BEP 42**: the identifier was made from the first address two answers agreed on, and one node could vote twice; the
-  friend's line shows two public addresses (two nodes saw one, two others another), so it was made twice in a second, the
-  table made again each time and the nodes that knew it losing it.
-- **The table**: nodes that had only queried this one, never answered, started lookups.
-- **Tokens**: a token is the address it was given to (libtorrent makes it of the asker's address and the key, jech's of
-  its address and port): a node that moves from the list's socket to the server's query socket must take new ones, and
-  forget what the nodes said of its address.
-- `implied_port` (BEP 5) and the messages' sizes were right: each announce says its port and asks for the one seen.
+## Multiplayer: the list server
 
-### The lookups and the stores (`game/netdht.c`)
+(13 December 2026; `docs/MULTIPLAYER.md`, "The list server", has the design, the messages and the security; protocol
+25.) A server of the project's own, as the matchmaker rFactor had (`spec_multijoueur` §16), gives the list and brings
+two machines behind their routers together. It is never on the way of a race. Its program is closed, like the dedicated
+server; everything in the game is public. Nothing of it touches the simulation.
 
-- 48 candidates per lookup; when the list is full a node that failed makes room first, else the farthest not asked yet,
-  never one that answered. A node silent for 2 s is passed over (the lookup asks the next), its answer still taken until
-  10 s. Only nodes that answered this one start a lookup or fill an answer. 32 lookups at once. A lookup is the
-  generation of its slot: a late answer never goes to the next lookup in that slot.
-- **`dht_store`**: the lookup, the announces to the 8 closest nodes that gave a token, after 2 s as many of the next ones
-  as did not take it (no answer, or a refusal), then the key read back by a new lookup from the table and the nodes whose
-  values hold this machine's address counted (the addresses the nodes told it it has: one per node). A refusal is named
-  in the log with its error, the first six ("announce_peer refused by ...: 203 "Bad token"").
-- **`dht_watch`**: a key looked up, then read at its 12 closest nodes that answered every 2 s, its lookup made again every
-  30 s or when fewer than 4 of them answer.
-- **BEP 42**: one vote per node (its last), the identifier made when three nodes at least and two thirds of those that
-  told agree, once at most in a run; a line with several addresses keeps its identifier and says so.
-- **`dht_moved`**: the node's socket changed (a list's node becomes a server's): the votes forgotten, the lookups under
-  way begun again from the new socket.
-- **A symmetric NAT** is one whose port changes from one node to another; a router of two public addresses that keeps
-  the socket's port on both is not one.
+### Who does what (`game/`)
 
-### The keys held (`game/netfind.c`)
+- `listproto.c`: every message, written and read once for both programs, each field bounded, a datagram read whole or
+  not at all.
+- `listclient.c`: the conversation of the game's side, without a socket: the cookies, the list and its changes, a
+  server's announce and its signs of life, the rendezvous, the Hosting Test, what each socket looks like from outside.
+  A question lost is asked again; four without an answer and the list server "does not respond".
+- `net_listserver.c`: which list servers are asked (below), the session's sockets lent to the client, this machine's
+  record, the Hosting Test.
+- `net_list.c`: the rows. A server the list server names is asked directly at once; one behind a router that lets
+  nobody in gets its rendezvous in the same instant, one that anybody reaches after a second of silence, then again at
+  1.5, 4, 9 and 15 s. Its row shows when it answers, within half a second as a rule; a server that says it closes, or
+  falls silent, leaves the list.
+- `net_rendezvous.c`: the empty datagrams sent towards a player (a series of 4 s, 64 new ones in 10 s at most), the
+  join's own rendezvous.
+- `listfile.c`, `net_listfile.c`, `listkeys.h`: the signed file that says where the list server is (below).
+- `netmet.c`: the player's key, the servers seen, the players met.
 
-A server's keys (its shard, the key of every version, the introducers') are stored and read back, again in 90 s while
-fewer than 4 nodes hold them, then every 10 minutes (the nodes keep 30). The client's rendezvous deposit is stored and
-read back, again 10 s after the last ended, for the whole rendezvous: 150 s (30). A server watches each of its
-rendezvous keys and stores its own address under each (below). The log says how many nodes hold each one.
+### Which list server is asked
 
-### Strangers left out
+Two sources, asked together (`net_listserver.c`, `places_choose`; four addresses at most): the place a player's
+`Multiplayer.ini` names (`Alternate Matchmaker Address` and the two matchmaker ports, the game's own keys; ISI's closed
+`match.rfactor.net`, the default of every file, is never asked) and those of the **signed file** of the project's site,
+`servers.txt` (a test run's `listserver=` in its stead, the loopback only). The player's place never stands in for the
+project's: it is often a community's matchmaker, which does not speak this protocol. One that never answers holds nobody
+back, and its name is looked up once in a run, found or not. The file's last good copy is kept in the port's folder
+(`servers_signed.txt`) and used at once; the site is asked meanwhile, once an hour at most, every minute while no list
+server answers. A file is taken only when its signature holds under one of the two public keys of `listkeys.h` and its
+number is higher than the kept one's. While `listkeys.h` has no key, no file is taken: the log and the page say that no
+address is known, and the LAN, the favourites and the servers seen go on.
 
-The friend's list got, besides the server, addresses of strangers, queried them and began a rendezvous with each. Now an
-address of the DHT that did not answer directly is used for a rendezvous only once it is proven a server of the port: a
-server stores its own address under each of its rendezvous keys (`dht_store` with its port: a BEP 5 announce, which a
-node takes only from that address, with the token it gave it), and the client's store under that key (`dht_store`'s
-need) announces nothing until the server's address is among the lookup's values, given by a node that does not give it
-for a random key too (each such node, 4 at most, asked once: a node that lies, or crawls, gives the same addresses for
-every key). Meanwhile the address gets nothing but its three direct queries; without the proof in 40 s it is left out
-and the log says why ("left out: not proven a server of the port"). The servers already seen, the favourites, the
-addresses typed and the players met need no proof.
+### Nothing while nobody plays online
 
-### BEP 44 and the players who met (protocol 12)
+No socket is opened, no name or address asked, before the player opens the Internet list, creates a server on the
+Internet or presses Hosting Test. The last line of the PC's log counts it: "rfpc: network: not used in this run (no
+socket opened, no datagram sent, no name or address asked)". Once he leaves the list for a session, no list question is
+sent any more; a server shows itself every 15 s as long as it is open.
 
-`game/netdht.c` keeps the signed items others put (BEP 44's mutable items, ed25519 by Monocypher's
-`monocypher-ed25519.c`, SHA-1 targets: 64 items, two hours; the token, the sizes, the signature, the sequence and its cas
-checked in that order, BEP 44's codes 205, 206, 207, 301, 302), answers `get` with the item, and gets and puts its own
-(`dht_get`: each newer item whose key, salt and signature hold; `dht_put`: signed here, put at the 8 closest nodes that
-answer `get` with a token, read back). A signed item cannot vouch for a server found by its address alone: its target is
-SHA-1 of its public key and its salt, and a BEP 5 value is an address and nothing else, so a client that never met a
-server has no key to look for. It serves the players who met:
-- each machine has a key (ed25519, made once: `player_key.txt` in the port's folder) and puts a record signed with it
-  (salt `Open-rFactor|where`: its DHT socket as the IPv4 and IPv6 nodes see it, whether it hosts, the protocol), again
-  when that changes and every 20 minutes (2 when fewer than two nodes give it back);
-- the server's information carries its key, JOIN the client's with its list socket as the DHT's nodes see it (the server
-  keeps that address only on the join's own host);
-- after a game each side remembers the other (`players_met.txt`: key, name, last addresses; 16 players): a list asks the
-  hosts met within 30 days at their last addresses at once (a rendezvous at once when they do not answer, no proof
-  needed) and looks their records up (one that says it hosts: its address asked too); a server reads its players'
-  records every minute and sends a datagram towards each one's list socket every 15 s (8 players): its router then lets
-  that player's queries in. A record is believed only when its signature holds under the remembered key.
+### The trials
 
-### Faster
-
-- `~DHT At Start` (PC 1, Vita 0; a test run only with "mpdhtboot="): the node starts in the background at the main menu,
-  its table full and its address known when the list opens ("the node running for ... s" in the list's line).
-- The cache: every cached node asked again at the start as fast as the node asks its contacts (16 every quarter of a
-  second while the table is small), the dead ones not written again; 500 good nodes (300), written every 30 s (60) and
-  15 s after the start.
-- The list's socket keeps its port from one run to the next (`list_port.txt`), so that a router that keeps a socket's
-  port shows this machine at the same address again.
-- At the list's opening the servers seen and the players met are asked at once, the shards and the key of every version
-  looked up together; every address of the Internet gets its rendezvous at once beside its direct queries (it was after
-  three unanswered), 8 at once (4).
-- A node that no node answered, with nothing left to ask, asks its start again every 5 s (the cache, the servers seen,
-  the bootstrap nodes or a test's stand-ins): one lost answer of a single stand-in left a test's client alone for good.
-- A join through a router of two public addresses: RDV_JOIN carries the session socket's other address, the server sends
-  towards both (each on the asker's own host: its list socket's, or a host it found that socket under).
-
-### The list in seconds (the user's requirement)
-
-The user, the same day: "two minutes for a rendezvous is far too long; the list must show within 10 seconds", the
-rendezvous done in a few seconds and before the click.
-- **A server's record** (`netfind_server_info`): while it hosts, under each of its query addresses A, a BEP 44 item whose
-  key pair is made from the network identity and A (salt `Open-rFactor|server`: a list that found A computes it, so it
-  vouches for nothing by itself), its value `d1:i<information>1:k<K>1:s<signature>e`: the information (a bencoded
-  dictionary: the identifier, the session's public port, the players and their most, the name, the protocol, the
-  series, the track, how it is reached), this player's key K and K's signature over "Open-rFactor server|A|" and the
-  information; put again on a change (15 s at the soonest) and every 2 minutes, once the session's public port is
-  known (its sequence is the time it is put: a record older than 10 minutes is a server gone, not shown). The server stores A under the key of A and K (`Open-rFactor|server key|`: a BEP 5 announce, which a node takes
-  only from A's address).
-- **A list** (`netfind_server_probe`, for each address of the Internet it queues): the record looked up at once beside
-  the direct queries; K's signature checked over A; then A looked for under the key of A and K, given by a node that
-  does not give it for a random key too (`dht_prove`): K is tied to A. The server is shown then (`net.c`'s
-  `find_record`) with the record's information and "rendezvous, connecting N s" after its name (`net_list_way`), while
-  the rendezvous opens the way; its answer, when it comes, replaces the record's information ("direct" or
-  "rendezvous"); since 4 December 2026 these words go to the log only, the row shows the name alone as the game's
-  (`docs/MULTIPLAYER.md`, "The server list: the name alone"). An address without a record tied to it is never shown
-  before it answers. A row shown from its record
-  that does not answer within 20 s is taken off the list (a server gone whose record is not out of date yet, or one
-  whose way is still closed: it comes back when it answers); the first trial series showed such ghosts of the servers
-  closed a minute before.
-- **The rendezvous before the click**: begun at once with the list (the deposit beside the direct queries); the server
-  reads each key at its 16 closest nodes every 1.5 s; a line of two public addresses deposits under both (each of the
-  16 closest nodes that sees it under its other address takes the announce too), and its RDV_JOIN names both; a server
-  takes a join's address on another host from a client its rendezvous reached both ways. A join from a row still
-  connecting waits 30 s for its way (6 s else). The 150 s window stays, in the background.
-
-### How it was tried
-
-On this PC, on 127.0.0.1 only (no request to the real DHT, the public nodes or the real box), two `rfpc` without a window:
-- **The rendezvous, 10 trials before and after, the same conditions**: a local DHT of 60 nodes with the real one's faults
-  (`tools/netdht/dhtlab.c --nodes 60 --delay 20-150 --unreach 30 --refuse 25 --badtoken 15 --liars 10 --loss 3`), the
-  host behind a box like the author's (`tools/natsim.py --mode cone --proto userbox`), the client behind a line of two
-  public addresses (`--mode pool`), the client started 12 s after the server opened, its click 3 s after the row showed
-  (`mpjoinwait=3`). `main` (protocol 11): joined 1 of 10; the server shown in 2 of 10 (7.6 and 7.7 s), the eight others
-  showed nothing in 90 s (the client's one answer from its stand-in lost: alone for good), the second shown one's join
-  timed out (the two addresses); the one join in the session 3.3 s after JOIN. This change: joined 10 of 10; the server
-  shown 0.4 to 6.1 s after the list opened (median 2.4 s, from its signed record or its first answer), in the session 2.4
-  to 2.5 s after JOIN (median 2.5 s, the way already open: joined 1.1 s after JOIN). Before this last state, the trials
-  found the ghosts of the servers closed a minute before (shown "connecting", clicked: 3 of 10, then 8 of 10) and the
-  rendezvous' places taken by them (8 of 10): corrected above.
-- **Strangers**: the liars' two addresses were never shown, and got nothing beyond their three direct queries (24 of
-  their proofs refused: "a store's proof refused: 2 node(s) gave the same address for a random key too").
-- **The DHT alone** (150 nodes, half of them silent, 30 % keeping nothing, 5 % lost; main's `netdht.c` against this one,
-  10 stores each): an announce taken by 4 to 8 nodes before (mean 6.0), 7 to 8 now (mean 7.9), read back held by 2 to 7
-  nodes (mean 4.8); a lookup from the last node of that lab did not end within 30 s with either (the lab's own limit).
-- **Fuzzing**: `tools/netfuzz` 120 s, 23.8 million inputs over every reader, no fault; BEP 44's two vectors through a node
-  (the get for the token, the put, the get again; a forged signature refused with 206), SHA-1's vector, a player's
-  record's reader as a target (0.48 million inputs).
-- **What remains**: the trial between the two lines; a server still punches an address a lying node put under its key
-  (bounded); a symmetric NAT in IPv4; a server closed without the time to put a last record is a ghost row for 20 s
-  within 10 minutes.
+Words of a test run: `listserver=127.0.0.1:P/Q` (a list server on this machine), `listsite=` and `listkey=` (a site on
+the loopback and its key), beside `mpnat=`, `mplist`, `mphost`, `mpjoin=list[:NAME]`. What was tried and measured:
+`docs/MULTIPLAYER.md`, "How it was tried". The fuzz targets: every message, the game's client, the signed file
+(`tools/netfuzz/listfuzz.c`), and the list server itself where its sources are.
 
 ## Multiplayer: the host who leaves and his own server
 
@@ -23764,10 +25178,9 @@ his friend's car at 0.2 to 1 state a second, hidden and shown again every 2 s. N
   (3 December 2026, step 5: with `~Host Migration` at 1, the port's default, leaving passes the server to its backup
   instead, and `/close` closes it as above; "Multiplayer: the server that moves and the driver who comes back".)
 - **His own server** (`net.c`'s `own_server`): the server's information (`NET_INFO`) carries its opening's identifier
-  (`sid`, drawn at each opening) and the host's key (`netfind_player_key`, one per run folder). The answer of a server
+  (`sid`, drawn at each opening) and the host's key (`netmet_player_key`, one per run folder). The answer of a server
   whose identifier is this machine's running server's, whatever address answered, is the machine's own: shown "[your
-  server]" (`net_list_way`, `port_tr`), never written to `servers_seen.txt` nor taken as an introducer; its signed
-  record is not shown. (Since 4 December 2026 not listed at all: it cannot be joined, and the game never shows a host
+  server]" (`net_list_way`, `port_tr`), never written to `servers_seen.txt` nor taken as an introducer. (Since 4 December 2026 not listed at all: it cannot be joined, and the game never shows a host
   his own server; `docs/MULTIPLAYER.md`, "The server list: the name alone".) An answer under this machine's key with
   another identifier (an old server of this machine) is not listed. LOAD GAME (`apps.c`) with a multiplayer session
   loaded opens MONITORPAGE, as the game's JOIN tab: the port never closes a server to join, its own or another.
@@ -23863,11 +25276,14 @@ server that moves").
   one says it does not hear the server either and none does, or when the host passed it on purpose (`GO`), it takes the
   server: the same session with its numbers, its clock, race control, standings and weather; the old server's field cars
   driven on from where they are shown (`ai_take_remote`: the inner state the server sent, the wheels rolling, the gear
-  shown); its own car stays its player's. A backup that no client can confirm (two machines: its own line cut and the
+  shown; a car hidden there, its latest state older than Extrapolation Time, from that latest state, `mg_take_ai`; on
+  the AI's object its collision segments started where it is, as a placement, `phys_ai_resume_moving`; its
+  CrashRecovery afresh: `docs/MULTIPLAYER.md`, "The field cars of a server taken over"); its own car stays its
+  player's. A backup that no client can confirm (two machines: its own line cut and the
   server gone look alike) waits for 10 s of silence, and the server it then takes returns to the first one when the two
   see each other again ("Multiplayer: the two machines' return and the host's own car"); one that heard clients and gets
   no answer waits on (its own line is cut). It serves on its client socket (the server information's port is that
-  socket's), opens its query port, announces itself in the DHT and asks the router for its ports as a server's opening
+  socket's), opens its query port, announces itself to the list server and asks the router for its ports as a server's opening
   does. It announces itself to each client (`ANNOUNCE`, signed with its key of the epoch, again for 5 s to those not
   heard yet); a client checks it against the key the session key named, refuses an unsigned one or another key's, keeps
   a server it still hears, and follows (`HERE`) with its channel key derived for the epoch. Everyone reads one line,
@@ -24082,8 +25498,7 @@ jumping on the client, and the remote cars without their smoke, sparks and pit c
 
 **What failed** (the author's `log.txt` of that day, his join to his friend's server, whose box lets nothing in
 unasked): the list reached the server through the rendezvous (step 4); the join, from a new session socket as each join
-opens one, asked the three freshest nodes of the DHT its address as the Internet sees it, once, for 2 s. None answered
-(this machine's DHT had just moved its socket: its announces of that moment taken by no node, eight nodes 19 s later),
+opens one, asked three nodes of the DHT of that time its address as the Internet sees it, once, for 2 s. None answered,
 so the join went on without its rendezvous, the server's box dropped its HELLO, and the join page's 8 s ended: "Join
 timed out." (`sub_4C1CD0`, the game's page and its 8 s). His second try, 30 s later, found two nodes answering and
 joined in 0.76 s. On this PC a second thing showed: a driver back reached the server's list directly (his list socket
@@ -24092,17 +25507,15 @@ rendezvous (`rdv_join_late`).
 
 **What the game does.** The join page and its 8 s, "Join timed out." (`sub_4C1CD0`); a driver who left is gone at once
 and gets his laps back with the same name, `Unique ID`, VEH and upgrade code (`sub_52A480`, `sub_530820`). The game has
-no rendezvous: the hole punching, the DHT and the reconnection's secret are the port's (steps 4 and 5).
+no rendezvous: the hole punching and the reconnection's secret are the port's (steps 4 and 5).
 
-**What the port does now** (`net.c`, "the join's rendezvous"; `netfind.c` `netfind_reflect_query`):
+**What the port does now** (`net_rendezvous.c`; the list server in the DHT's place since 13 December 2026):
 - **The rendezvous lasts the whole join wait.** The server is asked over the list's way (`RDV_JOIN`) every half second
-  from the start, towards the best address this machine knows for its session socket: the one the DHT's nodes told,
-  else, from 1 s, a guess (the host the nodes see the list's socket under, at the session socket's own port: a router
-  that keeps the inside port, as most home boxes do). The join's HELLO goes meanwhile. Once the server answers the
-  rendezvous, it is asked again every second until the join itself is answered (a punch lost, the address learnt after
-  the guess); 6 s without its answer (30 s for a row still connecting), the join goes on as it is (its own 8 s).
-- **The reflection asks other nodes.** Three nodes, three others every 0.7 s while none answers, four batches within
-  3 s; a join takes the first answer; asked again after none answered, it begins past the nodes the last one asked.
+  from the start, towards the best address this machine knows for its session socket: the one the list server told,
+  else a guess (the host its list socket is seen under, at the session socket's own port: a router that keeps the
+  inside port, as most home boxes do). The join's HELLO goes meanwhile. Once the server answers the rendezvous, it is
+  asked again every second until the join itself is answered (a punch lost, the address learnt after the guess); 6 s
+  without its answer (30 s for a row still connecting), the join goes on as it is (its own 8 s).
 - **A server reached directly but whose session port is not known open** (its router's way or a public address not
   proved): the join's rendezvous at once beside its HELLO, the first of the two answers taken (before: after 3 s).
 - **The server closes a returning driver's old connection at once** when his join proves his slot's secret (or his
@@ -24110,20 +25523,16 @@ no rendezvous: the hole punching, the DHT and the reconnection's secret are the 
   his car is held then given back (`~MP Car Hold`); in the other sessions it leaves as the game's, its laps kept for
   this join.
 
-**How it was tried** (on this PC, 127.0.0.1 only; `tools/netdht` 40 nodes with 20 to 120 ms of delay and 3 % of loss,
-`tools/natsim.py` two cone NATs with 2 % of loss each way (`--loss`), the server's box refusing everything unasked and
-its router offering no mapping (`--proto userbox`); two `rfpc` without a window; the client `mpreturns=10,12` and
-`mpreflmute=3`, the three nodes a return asks first silent as on the author's trial): before, the first return never
-came back (27 joins in 6.5 minutes, each "Join timed out.": the join asked the same three nodes each time); after, 10
-returns of 10 at the first try, joined 1.2 to 1.8 s after JOIN. The closing of the old connection was not tried apart
-(each return of this trial left by the menus, its connection closed by its `BYE`).
+**How it was tried** (on this PC, 127.0.0.1 only; `tools/natsim.py` two cone NATs with 2 % of loss each way (`--loss`),
+the server's box refusing everything unasked and its router offering no mapping (`--proto userbox`); two `rfpc` without
+a window; the client `mpreturns=10,12`): before, the first return never came back (27 joins in 6.5 minutes, each "Join
+timed out."); after, 10 returns of 10 at the first try, joined 1.2 to 1.8 s after JOIN. The closing of the old
+connection was not tried apart (each return of this trial left by the menus, its connection closed by its `BYE`).
 
 Test words (`main.c`, `net.c`):
 - `mpreturns=N,G`: a client leaves its session G s after being in it (LEAVE TRACK's way, as `mpleavetrack`), joins
   again from the JOIN tab's first row 1 s after it shows a server, a failed join tried again from the main menu, N times;
   the log says each return and each failed join.
-- `mpreflmute=K`: from the run's second join, the answers of the K freshest nodes to the session socket's reflection
-  are dropped on this machine.
 
 ### The remote cars without jumps
 
@@ -25282,6 +26691,61 @@ latest start. The texts in the game's seven languages (`porttext.c`); the launch
 
 Test word: `mpready=T` (this machine's driver says Ready at the race's clock T); the log's "net: ready start:" lines.
 
+## Multiplayer: the AI the server chooses
+
+(17 December 2026; `docs/MULTIPLAYER.md`, "The AI the server chooses"; `docs/AI_PLAYER_PHYSICS.md`, "The choice";
+protocol 26; the port choice `~AI Player Physics`.) The author's words of 17 December 2026, reading the 0.8.2
+changelog: the player turns Martino's AI on or off in the launcher, but online the server decides whether it uses it;
+the same choice will include the plugin he is making; this AI must drive any car, a mod's or not.
+
+**What the game does** (`spec_multijoueur` §8, §11, §12): the server drives the AI cars of its session and sends their
+states; a client shows them, it never simulates them. The game has one AI: nothing is to be decided.
+
+**Before**: `~AI Player Physics` applied to local sessions only; a network session ran without it on every machine,
+the server's AI on the AI's model whatever the server's choice, and no plugin was loaded online.
+
+**What the port does**:
+- **The server's choice for its session.** At its opening the server (the host who plays, or the dedicated server)
+  takes its own `~AI Player Physics` for the session (`net.c` `net_host_start`, `race_net_ai_set`), and its
+  information says it (`NetServerInfo.ai_physics`, protocol 26: 0 on a machine that cannot run it, the Vita). The AI
+  cars it drives run on the player's physics or on the AI's model as it chose; a client's own choice changes nothing in
+  a session it joins (`race.c` `start_field`: offline the player's choice, online the session's).
+- **Every machine of the session plans on it.** A client takes the session's choice at its join (`net_client.c`); its
+  field's tables are made as the server's (on the player's tyre with the choice: `ai_field.c` `bot_make`,
+  `load_params`), so that a client that takes the server over (`~Host Migration`) drives the AI on the session's
+  choice. **A car a machine shows is never on the player's model**: it is posed by the states it receives and never
+  stepped, and a model's wheels would be read for its contacts (`wheel40`). A client plants every car of its field on
+  the AI's object (`plant`: `g_sc_remote`, the client's mark), a server plants its clients' cars so (`plant`:
+  `Bot.remote`, set before it by `bot_make` from the weekend's `g_wk_remote`; a joiner's car by `race_add_remote`,
+  `ai_add_remote`). A car that becomes shown leaves its model for the AI's object at its pose (`ai_set_remote` →
+  `plant_shown`: a held car given back, an old host's car at his return). A car this machine's AI takes over in motion
+  (a departed driver's car, `~MP Car Hold`; the field of a server taken over) is made again on the player's model from
+  its vehicle's template at the pose and speed it was shown with, its inner state put back (`ai_take_remote` →
+  `plant_taken`, `phys_full_take_moving`, which poses it as the human's car is at a driver swap, `pose_moving`); its
+  launch draws are its own, drawn once at its first placement (`Bot.launch_u`, `launch_nu`). Its inner state reaches
+  the backup and the returning driver from the player's model too (`phys_ai_inner_get`).
+- **A migration keeps it.** The machine that takes the server over goes on with the session's choice, which its
+  information sends, not its own; a session that goes back to its first server has that server's. A machine that
+  cannot run the player's model (the Vita) drives on the AI's model what it takes over, and its information says so.
+- **Seen by the drivers**: the server list's foot line says the picked server's AI at its right end ("AI: on the
+  player's physics", "AI: original"; `main_mp.c` `mplobby_line`, `net_list_ai`; nothing for a server of another
+  version or one that has not answered yet), and the chat box says it at the join (`net_client.c`); the texts in the
+  game's seven languages (`porttext.c`). The log: `net: the session's AI: on the player's physics (this server's ~AI
+  Player Physics)` at the opening, `(the server's ~AI Player Physics)` at a join.
+- **The dedicated server** reads it like its other port choices: its own profile's `rfvita_options.ini`, which the
+  launcher's Dedicated page writes (card "AI drivers", switch "AI on the player's physics": `dedicated.c`), and its
+  command line, the machine's value that a line of that file replaces (`--"~AI Player Physics" 0`, PORTING_PC §6.1
+  and §61).
+- **The plugin** (docs/AI_PLUGIN.md, "Where a plugin comes from"): the machine that drives the AI (the host, the
+  dedicated server) loads the plugin its own profile names, by the same rules of the path; a client loads none
+  (`library_allowed`). The cars told to it are those its AI drives (`Bot.plugin_told`): never a car shown (a client's
+  car on the server), a held car from its take to its return (`ai_take_remote`, `ai_set_remote`). A machine that takes
+  a server over loads its own from the session after.
+- **The launcher**: the choice's short sentence ends "Online, the server decides." (it said "Offline races only."),
+  its long description with it, in its 26 languages too.
+
+**Checked**: see `docs/MULTIPLAYER.md`, "The AI the server chooses".
+
 ## The pad's steering by the force feedback (port choice)
 
 (1 December 2026; the user's request of the same day, and his feel of the first version the same day: "The second version" below; `~Pad FFB Steering`, `~Pad Stick Force`, `~Pad Steering Feedback`, `~Pad Grip Limit`; `padsteer.h`, `padsteer.c`, `stepin.c` (`pad_pass`, `stepin_pad_gate`), `physics_ffb.c` (`phys_pad_step`, `pad_push`, `PhysInput.pad_column`), `ffb.c`; the harness's `padsteer` mode; the test word `padline` (`inputtest.c`); PC manual §55)
@@ -25385,3 +26849,870 @@ The stick fully over now holds the front at its peak (1.00 to 1.16 × the peak s
 - **The power steering**, by the force feedback's rule for a wheel (`steer_assist`, `ffbp_power`: the share a of the effort at the car's reference R, halved at its speed, times what the engine drives of it, `PhysFfbStep.assist_lost`): the car's torque F on the column is the effort T the hands hold, the whole car (its torque, its stiffness, the tyres' damping) scaled before the soft clip. The column's level 1 is what the hands hold at the car's grip limit, (1 − a) R, as R is without an assistance: the column brings every car's grip limit to its level 1 (the behaviour reference's "car's torque brought to its whole range", so that the stick covers the grip over the same travel whatever the car's weight), and an assisted car's limit is the effort its driver holds there. The scale is T / F / (1 − a) (`padsteer_power_scale`): 1 at the grip limit, 1 / (1 − a) around the centre, where the valve is closed and the hands hold the car's whole torque. The pad's motors keep the car's torque as it is (`ffb.c` unchanged).
 - **Why not the wheel's levels over R** (the force feedback's own scale without a known wheel torque, lighter everywhere but at the centre): a wheel is turned to an angle and its force is felt; the pad's stick is an effort, and a lighter car takes the column further for the same stick. Measured on the Ferrari 360 at 60 %: the stick at 0.3 at 200 km/h took the wheels to 3.78° instead of 0.99° (the front at 1.04 of its peak, a 7.7° slide), the column crossed the centre 7 times once released (4 before), the straight line's heading error rose from 0.61° to 0.88° rms with 13 corrections instead of 5 (the simulated driver of the second version), the drift's counter-steer came 0.18 s later. With the level 1 at (1 − a) R: the same parking (0.9 of the lock at rest in 0.433 s), hairpins (36.6° and 21.1° of the wheels at 15 and 30 km/h, 36.4° and 20.9° before), stick fully over at 80 km/h (11.5°, the front at 1.18 of its peak) and drift (6.2° of counter-steer at 0.45 s, caught at 0.50 s; 5.9° at 0.47 s before); around the centre firmer: the stick at 0.3 gives 1.27°, 0.83°, 0.72° of the wheels at 80, 150, 200 km/h against 1.72°, 1.10°, 0.99° (0.98°, 0.58°, 0.47° against 1.50°, 0.89°, 0.75° at the user's `~Pad Stick Force` 2 and `~Pad Steering Feedback` 2); the straight line's heading 0.54°, 0.46°, 0.40° rms at 100, 150, 200 km/h against 0.66°, 0.60°, 0.61°, its offset from the lane 0.52, 0.78, 0.99 m against 0.43, 0.65, 0.87 m; the driver at twice the gain no longer diverges at 200 km/h (0.34° against 8.7° rms). The AE86 (no power steering) the same to the digit in every scenario. Given the column's scale, the steering motor rumbled 2.5 times as much at the front's peak (0.10 of the motor against 0.04): not taken.
 - **The gate** (the game, `padline` on Brianza_JR, `~Frame Inputs` 1): the rF3 (no power steering) the same `sim` lines on `main` and the branch in the four cases (off with "Game Pad", off and on with "Wheel", on with "Game Pad"); the Ferrari 360 the same off with "Game Pad", off and on with "Wheel", its own with the column on (its power steering), the same at 0 and 2 workers.
+
+## The rFm's seasons and starting vehicles: no bound
+
+(14 December 2026; `spec_petits_systemes` §5.4; `rfm.h`, `rfm.c`, `apps_career.c` `season_state`, `career.c`
+`CCH_LINE_MAX`, `common.c` `str_unquote`, `apps_field.c` `class_listed`, `pool_fill`.) A GT mod
+asks for 39 to 45 seasons in one rFm (four a year) and one starting vehicle a year; the port held 24 seasons and 8
+`StartingVehicle` lines, and it cut a career's opponents' filter at 254 letters.
+
+**What the game does** (read in the executable, `spec_petits_systemes` §5.4): it walks every `Season` node of the rFm
+and every `StartingVehicle` key, with no count and no bound; its menu's list of seasons grows with them. It reads the
+career file (`.cch`) a line at a time, 767 bytes at most, the line's CR and LF counted (a longer line is cut, its rest
+read as the next line; when only the line's end is left, that next line is empty, and an empty line among the career's
+keys ends the reading of the file), a value up to its closing double quote. With the CR LF the game writes, a
+`SinglePlayerFilter` of 744 letters is read whole; of 745 or 746, it is whole but nothing after it is read (the owned
+vehicles, the seasons: the career is as new); longer, it is cut at 747 and the rest of the file is read (the author's
+`VLM_PTC.cch`, a mod of 61 classes, has 743). A new career's filter is every class of the series' cars, a "|" before
+each (`apps_field.c` `classes_all`): a mod keeps all its classes, those bars counted, to 744 letters. Its vehicle
+filters keep up to 4,095 terms of each kind, words of any length.
+
+**What the port did**: seasons in a table of 24 inside each rFm (a 25th was dropped), 8 starting vehicles, 96 numeric
+keys of the Season blocks for all the seasons together; the filter cut at 254 letters by `str_unquote`'s and
+`class_listed`'s own buffers of 256, at 599 by the possible opponents' (`pool_fill`), and the filters' grammar kept 48
+terms of 47 letters (`VLM_PTC`'s last 13 classes were lost).
+
+**Now**: the seasons, the starting vehicles and the seasons' keys are lists grown on the heap (`LIST_ROOM`), kept from
+one scan to the next with the rFm's slot (`rfm_clear`); the seasons' states of the menu (`season_state`) follow them.
+Nothing is added to the Vita's `.bss` (the table of states became a list). The career file is read in lines of 767
+bytes, CR and LF counted, as the game reads it, a cut's empty line among the career's keys ending the reading as in
+the game (14 December 2026: before, the port counted the characters before the line's end, and read on after a line of
+745 or 746 letters' filter); `str_unquote` and `class_listed` work on the text in place, the possible opponents'
+filter has the career's filter's size, and the filters' grammar (`rfm_filter_match`) walks the text itself: every term,
+every word, of any length.
+
+**Verified** (`wt` test roots, the PC build; the game's installation only read):
+- `VLM_PTC.cch` read and written again by the port (test word `cchsave`): identical to the byte (2,488 bytes;
+  `SinglePlayerFilter` 743 letters, `MultiPlayerFilter` the same); on `main` both were cut to 254 letters and the file
+  shrank to 1,510 bytes.
+- The same file with a filter of 1,143 letters: the port keeps its first 747 letters, as the game.
+- The same file with filters of 744, 745, 746, 747 and 760 letters, read and written again (14 December 2026): 744,
+  747 and 760 as before (the filter whole, or its first 747 letters, the rest of the file read: 2,489 to 2,492
+  bytes); 745 and 746 now as the game, nothing after the filter read (1,325 and 1,326 bytes, the owned vehicles and
+  the seasons gone); before, the port read those two files whole (2,490 and 2,491 bytes).
+- A test rFm of 30 seasons, five numeric keys each, and ten `StartingVehicle` lines whose ninth and tenth name cars the
+  first eight do not: the championship of its 27th season created and both of its races run (test word `champtest`
+  `season=Hammer_27`), the ninth and tenth cars given to the new career; on `main` the 27th season is not in the list
+  ("season not found or not pickable") and the career owns the first car only.
+
+## The career's AI realism and strengths at its loading
+
+A career file (`.cch`) keeps the AI realism and the single and multiplayer AI strengths of the player file, but the
+port did not give them back to the player file when it loaded the career.
+
+**What the game does** (read in the executable, `spec_reglages` §4 "Application", point 6, `spec_carriere` §3.3): its
+reset before the reading of a career sets `AIRealism` and both strengths to −1 (`sub_4738D0`); after the reading, the
+loading of the mod puts `AIRealism`, when it is 0 or more, into the player file's `AI Realism`, and each strength, when
+it is above 0, into `QUICK AI Driver Strength` (single player) and `MULTI AI Driver Strength`, each kept within its
+option's bounds (`sub_4654D0`, `sub_436110`, `sub_457C50`). Each save of the career copies them back from the player
+file (`sub_4599B0`). A key the file lacks keeps −1 and the player file's value stays.
+
+**What the port did**: it read and wrote the three values, but kept the player file's own at the loading: the next save
+wrote the player file's values over the career's.
+
+**Now**: the reading starts from −1, as the game's reset (`career_open`); after a career read from its file, `open_mod`
+gives its values to the three options as the game does (`career_ai_to_settings`, through `settings_slider_snap`, which
+keeps them within the options' ranges). A new career holds −1, as in the game, and gives nothing.
+
+**Verified** (test root `root_e4`, the PC build; the profile's AI realism 0.25, strengths 95): a GT mod's
+career files read and written again by the port (test word `cchsave`) against the files rFactor 1 wrote from the same
+inputs (14 December 2026):
+- filters of 744 and 747 letters, AI realism 0.75 and single player strength 77 in the file: the port's file identical
+  to rFactor's to the byte (2,478 and 2,481 bytes), the player file's `AI Realism` 0.75 and `QUICK AI Driver Strength`
+  77 as rFactor's; on `main` the port wrote 0.25 and 95 into the career.
+- a filter of 746 letters (nothing after it read, the three keys lost): the player file keeps 0.25 and 95, as rFactor.
+- the smoke (`tools/smoke.py`, `OWChallenge06`) differs from `main` from step 8,580 (8,400 in the rain): its profile's
+  career holds `AIRealism=0.2483` (a slider's pixel written by an older session) and its player file 0.25; the port
+  now races with the career's 0.2483, as the game. The same frozen profile with that one value set to 0.2500 gives
+  `main`'s simulation lines byte for byte, dry and in the rain.
+
+## The opponents' filters checked at the career's loading
+
+An empty opponents' filter in a career file, or a player file's filter that takes none of the series' cars, made the
+port's sessions without opponents; the game puts every class of the series there.
+
+**What the game does** (read in the executable, `spec_reglages` §4 "Application", point 6, `spec_carriere` §3.3): a new
+career given a starting vehicle has every class of the rFm's cars as both its filters (single and multiplayer), empty
+ones without one (`sub_474BE0`). At each loading of the mod, the career's single player filter, when not empty, is
+copied into the player file's `PRACT`, `QUICK` and `GPRIX Allowed Vehicles`, its multiplayer filter into `MULTI`; then
+each of the seven modes' filters (`CURNT` to `RPLAY`) that takes no car of the rFm (an empty one takes none) becomes
+the list of the rFm's classes, a "|" before each (`sub_4654D0`, `sub_47C580`, `sub_47C090`). Each save of the career
+copies `GPRIX` and `MULTI` back into it (`sub_4599B0`).
+
+**What the port did**: a new career had every class as its single player filter whatever its starting vehicles, and
+the player file's `MULTI` as its multiplayer one; at the loading, an empty single player filter of the career gave the
+player file's `PRACT` unchecked, and no other filter was checked: an empty filter stayed empty (no opponent), and the
+empty filter was written back to the career.
+
+**Now**: `career_filters_loaded` does the game's copies and checks after each loading (`open_mod`): the port's single
+player filter (`g_sp_filter`, mirrored in `CURNT`, `PRACT`, `QUICK` and `GPRIX`), `MULTI`, `CHAMP` and `RPLAY`, each
+replaced by every class (`classes_all`) when it takes no car (`filter_count`); the career takes the single player and
+`MULTI` filters at once, as the game's next save would. A new career is given every class only with a starting
+vehicle. The championship's filter without a season's or the rFm's `Vehicle Filter` reads `CHAMP Allowed Vehicles`
+whole from the player file (`season_vehicle_filter`), as every class of a series is longer than a setting's text.
+Not followed: the game copies the player file's `GPRIX` back into the career at each save, so the menus' changes of the
+opponents (the ticks, Auto-change Opponent List) last into the career; the port's career keeps the filter of its
+loading. The list of the classes is in the port's order (`classes_all`: the cars' order, then each car's `Classes`),
+not the game's (its table of classes sorted by a key it takes from each car, not established): the same classes.
+
+**Verified** (test root `root_e4`, the PC build; the profile's filters those of another series, taking no GT car;
+14 December 2026), the GT mod's career files read and written again by the port (test word `cchsave`) against
+the files rFactor 1 wrote from the same inputs:
+- filters of 744 and 747 letters: the career files identical to the byte; the player file's `CURNT` to `GPRIX` the
+  career's filter, `CHAMP`, `MULTI` and `RPLAY` the 38 classes, as rFactor's (in the port's order); on `main` those
+  three kept the other series' filter.
+- a filter of 746 letters (nothing after it read: an empty multiplayer filter), a career whose multiplayer filter is
+  empty, one whose single player filter is empty: the empty filter becomes the 38 classes in the career file and the
+  player file, as rFactor's (the files of the same size, only that line's order of the classes differing); on `main`
+  the career kept an empty filter and the player file the other series'.
+
+## The AI's plugin point (a port tool)
+
+*Written by Martino Cesaratto (hotak92), who offered it with the AI on the player's physics in [discussion #10](https://github.com/retromodding90/Open-rFactor/discussions/10); part of the engine since 0.8.2.*
+
+**This is not a feature of the game.** rFactor 1 has its own plugins, 32-bit, which the 64-bit port does not load. The port can hand what its AI cars are to a library the player names in his profile (`External AI Plugin`, in the player file): each session's cars, and the state of a car after each step of its physics while it runs on the player's full model (`~AI Player Physics`, docs/AI_PLAYER_PHYSICS.md). It may also be given the track and each car's merged data (`AI_PLUGIN_CAP_DATA`) and give a car's controls back before each step (`AI_PLUGIN_CAP_CONTROL`); a plugin that gives nothing leaves the AI the port's own, and the race is then the same with or without it. The interface (version 2: the structures, the rule of the sizes, the capabilities), the checks at the load, the lines of the log and the example plugin (`tools/aiplugin`) are in `docs/AI_PLUGIN.md` (`game/ai_plugin_abi.h`, `game/ai_plugin.c`). A library is code the game runs: only a whole path the profile's own files on the disk name is loaded, online only on the machine that drives the AI (the host, the dedicated server: "Multiplayer: the AI the server chooses") and never on a client, never one in `Mods` or the port's cache, never on the Vita (`ai_plugin.c` `library_allowed`; docs/AI_PLUGIN.md, "Where a plugin comes from").
+
+**The physics' step hook, and AI Player Physics.** The steps a plugin receives are the steps of 1/360 s of the AI cars on the player's full model, the port choice `~AI Player Physics` (docs/AI_PLAYER_PHYSICS.md): without it (online, the server's at 0), a plugin that asks for them is told the sessions and their cars only, and the log says so in one line a session (`no steps`). With it, the plugin point sets the physics' own step hook for the session (`phys_set_step_hook`, `PhysStepHook` in `physics.h`) and clears it at the session's end and when the plugin fails; the physics stays generic. The hook names a car by its model's id (`phys_full_id`), which the plugin point finds in a small table filled as each car is told to the plugin (no search at a step), and gives the car's physics clock. Before the car's first step since it was told, that clock is noted as its zero (and at every step the controls are handed back as they are); after each step, the snapshot's number and rate come from the clock alone, nothing counted: h the clock's advance over the step, `physics_hz` the whole number nearest 1 / h (360), `step` = (clock - zero) / h to the nearest whole, `physics_time` = `step` / `physics_hz`. A parked car takes no step: its count and its physics time wait. `session_time`, the session's clock shared by all the cars, is the clock of the AI's pass the step runs in (`ai_plugin_tick`, from `ai_tick`) plus the car's steps of that call so far, (clock - the call's start) / h to the nearest whole, over `physics_hz`. The snapshot is read by the functions of the physics that write nothing: never by `phys_wheels`, which on that model takes the model into the car; `phys_steer_angles` gives the road wheels' angles. A library goes through `plat_lib_open`, `plat_lib_symbol` and `plat_lib_close` (`plat.h`, PC manual §6.3).
+
+**Checked** (13 December 2026; `rfpc` built by the PC's build with zig cc 0.16.0 for x86_64 Windows, 0 warnings, run under Wine 9.0 on a Linux host, `--Headless`, 20,000 frames; `tools/smoke.py`'s words at Brianza_JR with 3 AI cars of the rTrainer, a frozen profile): with `~AI Player Physics` off, the same 1,328 `sim` lines as `main` (`31e16e2db904`) with no plugin and with the example plugin named, at 0, 2 and 8 workers, and in the rain (`wsteps=0.88 wseed=7`, `51402097af4d`); the example told the five sessions and the three cars of each, no snapshot, and the log's `no steps` line once a session. With the choice on (`aiphysics=1`), the same `sim` lines with and without the example (`7741e7fb8f25` at 0, 2 and 8 workers; `bb874083793b` in the rain), the AI Player Physics branch's own; in the race, each of the three cars received 119,142 snapshots, one per step of its physics: `step` 1 to 119,142 in order, none missing and none twice, `physics_time` each one's `step` / 360 exactly (1/360 s to 330.95 s), `dt` the float of 1/360 s and `physics_hz` 360 at every one, `session_time` strictly increasing and the same for the three cars at each pass, the same CSV at 0, 2 and 8 workers. A library that cannot be opened, a library that is not a plugin and a plugin whose snapshot structure is not the engine's size: one line, and the same `sim` lines as without a plugin, the choice off and on; a plugin that refuses its 1,000th snapshot: one line, the hook cleared mid-race, the same `sim` lines. The physics bench: its 32 outputs identical to `main`'s in both precisions.
+
+## Large scenes: regions, shared meshes, scaled instances and height grids (port choices)
+
+(15 December 2026; `track_stream.c`, `track_hgt.c`, `track_scn.c` `scn_mesh_line`, `scn_scene_line`, `track.c`
+`load_mesh`, `track_gdb.c` `ground_load`, `port.h`.) A very large scene
+(nothing of it is in this repository, nor any track's name in the code) is 2,860 squares of 768 m,
+a terrain of one height every 3 m, 4.6 million placed models of 732 kinds (91 % of the placements scaled), and the
+source's files take 7.05 GB. Written the rFactor way, every placement baked into GMT files and the terrain a GMT, the
+scene would take about 70 GB (the objects 59 GB, the terrain 12.4 GB compressed) and could not load in one piece. The
+bound set: the whole scene converted in **10 GB at most** on the disk. The choices below are generic: any scene
+may use them, and a scene that does not is read as before (the last one, `~Merge LOD Lots`, joins any scene's lots of
+meshes with a LOD range for the drawing, what is drawn unchanged).
+
+**What the game does**: it reads its whole SCN at the track's load; each `MeshFile` line is a mesh read from its file, a
+file named by several instances read again for each; `Pos` / `Orient` give an instance's pose, with no scale; the ground
+(HAT) is built from every `HATTarget` triangle; the keys it does not know are ignored ("7. Runtime conventions": unknown
+keys ignored). A scene using the keys below therefore still loads in rFactor, which shows what it understands (the
+models at scale 1, no height grids, no regions).
+
+### The choices
+
+| What | Choice | Vita | PC | Where |
+|---|---|---|---|---|
+| `Scale=` on an instance's line: the instance's pose scaled along the model's own axes | `~Instance Scale` | 1 | 1 | `track_scn.c` `scn_scale_line`, `scn_instance_line`, `mesh_move` |
+| A GMT file named by several `MeshFile` lines read and parsed once at the load | `~Shared Mesh Files` | 1 | 1 | `track.c` `load_mesh`, `track_stream.c` |
+| `HeightFile=` lines: a grid of 16-bit heights made into triangles at the load | `~Height Grids` | 1 | 1 | `track_hgt.c`, `track_scn.c` `scn_mesh_key` |
+| `DepthPush=(k)` on a `MeshFile` or `HeightFile` line: its materials' depth taken (1 + k) times farther in a perspective view | `~Depth Push` | 1 | 1 | `track_scn.c` `scn_depth_push`, `shaders.c` `prog_frame`, `track_draw.c` `material_states` |
+| `SkyFogDistance=(d)` of the scene: the dynamic and light skies' veil by the scene's fog taken at d metres, not at the dome's distance | `~Sky Fog Distance` | 1 | 1 | `track_scn.c`, `track_sky.c` (`g_dyn_dome_dist`) |
+| `StreamRegion=` lines: the scene's regions loaded around the layout's path | `~Stream Regions`, `~Stream Margin` | 0, 0 | 1, 800 | `track_stream.c` |
+| The draw order's lots put in cells of the ground at the load, each view testing a cell before its lots | `~Draw Cells` | 0 | 1 | `track_cells.c`, `track_draw.c` `walk_next` |
+| The lots of meshes with a LOD range that share a cell, a range, a material and VisGroups joined into one at the load, each mesh still drawn by its own LOD | `~Merge LOD Lots` | 0 | 1 | `track_build.c` `merge_lod_lots`, `track_draw.c` `members_reach`, `lot_ranges` |
+| `DriveRegion=` lines: regions of plain ground whose collision is built around the cars during the session | `~Drive Regions`, `~Drive Regions Ahead` | 0, 500 | 1, 500 | `track_drive.c`, `track_ground.c` `ground_find` |
+| `ViewRegion=` lines: regions of plain scenery read, made and drawn around the camera during the session | `~View Regions`, `~View Regions Ahead` | 0, 0 | 1, 400 | `track_view.c`, `track_draw.c` `draw_view_classes` |
+| The static buffers of a loaded scene written once to a file of the port's cache and filled from it after a lost device, the graphics' copies let go of | `~Scene Cache` | 0 | 8 | `track_cache.c` |
+| The ground built on several threads when the port's cache has none (the same ground to the byte) | `~Ground Build Workers` | 0 | -1 | `hat.c` `hat_pieces`, `track_gdb.c` `ground_load` |
+
+**`Scale=(s)` or `Scale=(sx,sy,sz)`**, on an instance's own line beside `Pos` and `Orient`, and like them after the
+block's `MeshFile` lines (a `MeshFile` line puts the instance back at its GMT's own pivot, the game's rule, so a pose
+given before it is undone): the model is scaled along its own axes before its turn. The pose's three rows are multiplied
+by the factors (row vectors, as the game), so the vertices, the pivot and the sphere follow (the sphere's radius times
+the largest factor); the normals are moved by the inverse transpose (each component divided by its factor before the
+turn) and made unit again, the bump vectors made unit again. The ground's cache key hashes the pose: a scale changes the
+key. A factor of 0 or less, or a line the choice is off for, leaves the scale at 1.
+
+**Shared mesh files.** Before the meshes load, the lines are counted by file; a file named by two lines or more is
+read and parsed at its first line and kept; each line takes a copy of that parse (`gmt_copy`), moved to its own pose
+and adopted as before; the parse is freed after its last line. A parse kept for the game's geometry (collision,
+ground, trigger: the mesh's triangle list kept, `gmt_need_geometry`) and one for drawing only are two entries. The
+meshes adopted are the same as one parse a line (checked below), so the drawing, the shadows, the collision and the
+ground are the same code. This is instancing at the load: on the disk a model is stored once and each placement is an
+instance; in memory and on the GPU each copy is a mesh of the scene as any instance's. A mesh with a LOD range keeps
+its own batches (its LOD is its own; small batches merge only without one), so the drawing's cost on the processor
+grows with the placements in view (measured below). A drawing by GPU instances (one buffer of poses a model and LOD)
+would be a change of both renderers; a converter may also merge a cell's distant placements into one mesh.
+
+**Height grids.** `HeightFile=<name>.hgt`, a line of an instance block read like a `MeshFile` line (the same keys:
+`CollTarget`, `HATTarget`, `LODIn`, `LODOut`, `ShadowReceiver`...). The file (little-endian; inside a MAS it is
+compressed by the MAS's own zlib members):
+
+| Offset | Field |
+|---|---|
+| 0 | `"HGT1"` |
+| 4 | columns, rows (32 bits each; 2 to 4,097, columns × rows at most 4,194,304) |
+| 12 | x0, z0: the first height's place; dx, dz: the step along the columns and along the rows (metres, either sign) |
+| 28 | y0, dy: a height is y0 + q × dy, q the 16-bit value |
+| 36 | u0, v0, du, dv: the first height's uv (set 0) and the steps along the columns and the rows |
+| 52 | flags (32 bits): bit 0, one alpha byte a height follows the heights (the vertices' alpha); bit 1, uv sets 1 to 3 of their own follow |
+| 56 | the GMT file whose first material and header flags (lit by the omni lights...) the grid takes (64 bytes, NUL-ended), read through the scene's window |
+| 120 | the heights, rows × columns × 16 bits, row by row; then the alpha bytes when bit 0 is set; then, when bit 1 is set, uv sets 1, 2 and 3: each its u0, v0, du, dv (48 bytes) |
+
+Each cell is two triangles cut along its diagonal from (c, r) to (c + 1, r + 1), front faces up; a primitive takes at
+most 128 × 128 cells (16,641 vertices, under the GMT's 65,535); the normals come from the heights (central differences,
+one-sided at the edges); uv set 0 is the header's, sets 1 to 3 their own when bit 1 is set (a detail map tiled across
+the grid: a material's stage n reads set n), else the header's too; the vertex colour white, its alpha the alpha byte
+(255 without). The triangles are game geometry as a GMT's: the same ground (HAT), collision and drawing
+(`req_mesh_parse` gives the load, the ground and the water map a grid's mesh where a GMT's would be). A file the reader
+refuses (another magic, a size out of bounds, fewer bytes than its header says, no material) is a mesh not read, as a
+GMT not read. The file fuzzer reads the grids too (`tools/filefuzz`, "a height grid"), and its scene target the three
+keys. A square's 257 × 257 heights (four grids of 129 × 129, a quarter each, so that the near and the far terrain change
+at the same distances as four GMT meshes would) take 134 KB, 16.3 KB in a MAS (measured on twelve squares of the
+island), against 4.3 MB for the same terrain as compressed GMT files (15.6 MB raw).
+
+**Depth push** (`~Depth Push`, 18 December 2026). A very large scene draws its terrain and the roads laid on it as
+separate meshes, the road a few centimetres over the ground or on it; seen from afar, the depth buffer's step (about
+d² / (near × 2^24) with 24 bits: 2.4 cm at 200 m and 24 cm at 2 km for a camera whose near plane is 10 cm) grows past
+that gap and the ground shows through the road in patches. The island's source game settles it in its terrain's own
+vertex shader: it adds a constant to the clip-space depth of the terrain alone (no road, ground or building shader does),
+which in a perspective view gives each terrain point the depth of a point a fixed fraction farther; the road then wins
+at every distance, where it covers the ground. `DepthPush=(k)` on a `MeshFile` or `HeightFile` line (of the scene or of
+a region's file) gives its materials that rule: drawn with the projection's constant depth term divided by 1 + k
+(`shaders.c` `prog_frame`: in a perspective view the depth of a point at the distance d is A + B / d, B the
+projection's [3][2]), each of their points has the depth of the point (1 + k) times farther on the same line of sight.
+Its place on the screen, its light, its fog and its shadows are unchanged; only the depth test sees it farther. The
+material is a scene material of its own (`TMat.depth_push`: the same GMT material drawn by a line without the key is
+another), so its lots never join those of an unpushed one. The view's other passes over it (the headlights' beams, the
+shadows' blots) draw it at its own depth, nearer than the pushed one: they still land where it shows. A parallel
+projection (the sun's cascades) is never pushed, so the shadows it casts and receives are its own. A part buried in
+the pushed ground less than k × d deep shows through it at the distance d, as in the source game: a small k (a few
+thousandths) is enough for the depth buffer's step up to several kilometres. The key needs a program (the materials of
+the basic program and the mods' shaders keep their own depth); rFactor ignores it, and `~Depth Push` 0 leaves it out.
+
+**Sky fog distance** (`~Sky Fog Distance`, 18 December 2026). The dynamic sky and the light sky veil the dome with the
+scene's fog as the game fogs it, at the dome's distance (its batches' far corner over the root of three); a scene whose
+dome is small beside a scenery that reaches far (a converted island: a dome of 6.6 km, the sea out to a far plane of
+25 km under a linear fog of 800 to 30,000 m) shows a band at the horizon, the dome's foot veiled at 16 % between the
+far sea veiled at 83 % and the sky above. The island's source game hazes its picture by the depth after drawing it,
+the sky's pixels at the far plane's haze. `SkyFogDistance=(d)` on a line of the scene, outside any block, takes the
+veil at d metres instead (`track_sky.c`: the dome's distance given to `sky_params` and `sky_lite_params`): the far
+plane's distance makes the horizon's haze of the scenery and of the sky one. The game's own sky pictures
+(`~Dynamic Sky` 0 with `~Light Sky` 0) keep the game's fog of the dome's mesh. rFactor ignores the key, and
+`~Sky Fog Distance` 0 leaves it out.
+
+**Regions.** `StreamRegion=<name>.scn Box=(x0,z0,x1,z1)`, on a line outside any block, with `Within=(d)` and
+`Beyond=(d)` optional: a region of the scene, an SCN file of its own read through the scene's window (from a MAS as any
+file); a line without its box's four numbers is ignored. Which regions load: at the track's load, before the scene's
+meshes, the layout's AIW is read for its path (every waypoint's `wp_pos`, the grid's, pits' and garages' places); a
+region loads when its box comes within `Within` (default `~Stream Margin`) of a point of that path and not within
+`Beyond` (default: none); a loaded region is read in place exactly as an `IncludeFile` (a region file missing is said
+and left out; the load goes on). `Beyond` lets a scene give two versions of each region: the full one near the path and
+a light one farther (the coarse terrain, the large objects). The log's `track regions:` line gives the regions declared,
+loaded, left out, and the path's points.
+
+- **When, on which thread**: everything at the track's load, on the loading thread, as any scene: nothing loads
+  during a session, the GPU upload at the load's end as today. The choice of the regions depends on the files alone:
+  the same scene whatever the workers, the window, the camera or the machine, for the simulation and the drawing.
+- **The simulation**: the collision and the ground are the scene's, built once. Every car of a session runs on the
+  layout's path, its run-offs, pits and grid; `~Stream Margin` (800 m on the PC) holds all of them with room. A car
+  that leaves the loaded regions finds no ground, as beyond any rFactor track's edge: `CrashRecovery` puts it back
+  (bit 1, its last sound pose; "Car replacements (the game's rule)" above), and the respawn below would put it on a road.
+- **The Vita**: `~Stream Regions` 0 leaves the `StreamRegion` lines out (only the scene's own lines load): one square
+  of the island's objects alone fills several tens of MiB of vertices. The three other choices stay on: they only make
+  the files smaller and the loads shorter.
+
+**Merged LOD lots** (`~Merge LOD Lots`). The game groups a scene's triangles by material into lots, one a mesh when the
+mesh has a LOD range: its LOD is measured from its own centre, so its lot cannot be joined to another's. A scene of
+many small placed models (a placement is an instance of its own) therefore has as many lots a frame to test, cull and
+join, in the main view and in each of the sun's cascades. At the upload (`upload_batches`, after the small lots'
+merge), the lots of meshes with a LOD range are grouped by the cell of their LOD centre, their range, their material
+and their VisGroups, opaque and alpha-tested only (the depth test makes their order moot), with no lamp, map, omni
+set, receiver, pit or group of their own; a group is closed at 65,535 vertices. Each group's lots are joined into its
+first one, one group after the other (the heap holds one group's room at a time); each mesh's stretch stays a member
+(`LotMember`: its LOD centre, its box, its first index and count). At the drawing (`visible_sides`, `members_reach`):
+a joined lot whose members' centres all lie within their range is drawn whole, one whose members all lie outside it
+not at all, one that straddles it has each member tested by its own centre as its mesh was, and its members wholly
+outside the view's sides left out (`lot_ranges`, `LOT_SPLIT`). What is drawn is therefore the same triangles as
+without the choice; only the number of lots changes. The Vita keeps it off: a group's join takes its room on the lots'
+heap while its members still hold theirs, and its tracks were not measured with it.
+
+The lots that each frame visits by themselves, the starting lights' (their lit or unlit map) and those animated by a
+steward's lamp, are listed at the upload (`frame_lots_make`): the visits walked every lot of the scene before, once a
+view, which a scene of tens of thousands of lots paid in every view and cascade.
+
+### The draw cells
+
+(16 December 2026; `track_cells.c`, `track_draw.c` `draw_range`, `walk_next`, `track_shadow_receive`, `track_project`,
+`project_pieces`; port choice `~Draw Cells`: Vita 0, PC 1.) The game tests each lot of the scene in each view: its
+LOD range, then the view's sides (`visible_sides`, spec_perf 3.2). A scene of tens of thousands of lots pays that test
+in the main view, the mirror, each of the sun's cascades and each lamp's beam, for lots most of which are far away.
+With the choice, the lots of the draw order are put at the load in loose cells of the ground: a lot goes to the cell
+of its centre at the smallest level whose cells are as wide as its box (192 m, then 384 m, each level twice the one
+below, 16 levels), and each cell keeps the box of its lots' boxes, the box of their LOD centres (a merged lot's: its
+members') and the widest LOD range among them, each box widened by a little more than the tests' rounding. A view
+tests each cell first as `visible_sides` tests a lot (the view's five sides; its LOD reach with a margin of 0.2 %, but
+in a reflection mapper's view, which takes its lots whatever their LOD), and walks only the lots of the cells that
+pass, in the draw order. A lot that its cell leaves out would have failed its own test (its box inside the cell's, its
+LOD centre inside the cell's LOD box, its range inside the cell's), so the same lots are drawn in the same order; the
+one change is that a run of lots of one buffer and one material, which an unseen lot of another material cut in two,
+may now be one draw (the same triangles in the same order). A view's candidates are kept while the next view is the
+same (the main view's classes, a cascade's walks). The Vita keeps the choice off: its tracks were not measured with
+it.
+
+The load writes `track cells: N lots of the draw order in C cells`, and after `merge_lod_lots` the lots that stay
+apart by their first reason (`track lots apart`: without a LOD range, alone in their cell and material, alone by
+their LOD range, blended or sky, lit by lamps, with a map of their own, in a group, shadow receivers): what a scene's
+maker can change to have fewer lots a frame. The test word `cellcheck` tests in each view every lot its cells leave
+out, as the walks test it, and writes every 2,000 views `track cells check: V views, L lots left out by their cells, S
+of them seen by their own test`; S must stay 0.
+
+**Proofs** (16 December 2026; the PC with an RTX 4090, a window of 1280 x 720, the same build with the choice on
+and off; the frame lines are the test word `log`'s `perf drive` lines, one a 5 s block):
+
+- a large test scene (23,266 lots of the draw order in 1,142 cells), a race of 8 cars over 2 laps watched by car 3's
+  cameras (420 s): the frame 7.00 ms on average without the cells (the blocks from 4.94 to 10.38 ms), 2.04 ms with
+  them (1.08 to 4.46 ms); the drawing on the processor 6.34 then 1.74 ms; the longest frame 127.8 then 12.2 ms, the
+  median of the blocks' longest 12.4 then 5.0 ms; 866 then 745 track batches a frame (the runs of one material that
+  an unseen lot cut now one) and 1,004 then 989 draws; the load 6.0 then 6.5 s, the largest working set 3,594 then
+  3,612 MB;
+- Brianza_JR, the same race with the cells (OWChallenge06, 643 lots in 53 cells): the frame 2.34 ms on average (the
+  blocks from 1.24 to 7.96 ms), the median of the blocks' longest 5.0 ms, nine frames of 73 ms to 7.5 s, each spent
+  before the frame's steps or in its swap, its drawing 1.7 to 2.4 ms (the `perf long` lines; the island's race has
+  none);
+- the test word `cellcheck`: 178,000 views of the island's race, 664,000 of a fixed view over Brianza_JR, 286,000 of
+  one over Essington_Long: 0 lots left out by their cells and seen by their own test;
+- those fixed views with the choice on and off, compared outside the pixels that move from one picture to the next of
+  a run: Brianza_JR at most 17 pixels of 698,186 differ by more than 2 (the largest 3), Essington_Long none of 901,647
+  (the largest 2).
+
+### Memory and disk
+
+The circuit of the island, 12 squares baked the rFactor way (no choice used): 392 MiB of GPU vertices, 3.4 GB for the
+process, a load of 31 s (22.8 s of them the ground's build; 8.0 s with the ground read from its cache), 342 MB of MAS
+files. The same squares with the choices: measured below ("Checked").
+
+The island's budget (the source's sizes by kind, read from its banks; the converted sizes from the twelve squares,
+times 2,860 / 12 where it is per square):
+
+| Item | Source | Converted | How |
+|---|---|---|---|
+| Terrain (3 m squares, 24 m areas, 264 m island) | 2.27 GB | 0.07 GB | height grids in zlib members |
+| Colour and shadow maps | 1.86 + 1.88 GB | 1.70 GB | one DXT1 map a square, the source's size (colour times shadow, brought to the area's light), zlib (85 %) |
+| Models' library (meshes, maps) | 0.06 GB | 0.08 GB | one GMT a model and level of detail, its maps as the source's DXT |
+| Placements (4.6 million) | 0.17 GB | 0.13 GB | instance lines (`Pos`, `Orient`, `Scale`, `MeshFile`) in each region's SCN, 28 bytes a placement in a MAS (measured, "Checked") |
+| Unique objects (bridges, buildings) | 0.24 GB | 0.35 GB | GMT, zlib |
+| Grass | 0.23 GB | 0.25 GB at most | not converted yet |
+| Roads' surfaces | (in the squares) | 0.30 GB | one GMT a square, zlib |
+| Collision | 0.25 GB | 0 | the meshes' own triangles (`CollTarget`, `HATTarget`); the ground built at the load |
+| Traffic network | 0.02 GB | 0.02 GB | the decoded network, an INI beside the track |
+| Backdrop, ocean, the rest | 0.06 GB | 0.10 GB | |
+| **Total** | **7.05 GB** | **under 3.5 GB** | |
+
+### Checked
+
+The island's circuit (12 squares, 12,976 placements of 724 model files, the same layout written both ways by the
+converter: baked, and with the large scenes' choices), on the PC, 7 AI cars:
+
+- **Disk**: 342 MB of MAS files baked, 59 MB with the choices. The squares and their objects: 295 MB baked against
+  19.1 MB (the squares' 11.0 MB: maps 7.0, roads 2.0, their own objects 0.7, far terrain 0.6, the regions' SCN 0.36,
+  the grids 0.20; the models 8.1 MB), 15.4 times smaller. A placement takes 28 bytes in a MAS.
+- **Load** (the ground read from its cache): 8.0 s baked (the reading 3.5 s, of it 3.3 s inflating), 2.3 s with the
+  choices (the reading 0.33 s; 535 model files parsed once for 31,427 lines). The ground's first build: 21 s (22.8 s
+  baked). `~Shared Mesh Files` off, the same load reads 1.5 s longer (3.6 s against 2.1 s, with the ground built).
+- **The same scene, shared or not**: `~Shared Mesh Files` on and off, a run of the smoke's words on that layout gives
+  the same 2,656 simulation lines byte for byte and the same figures (32,011 meshes, 34,565 batches, 391,762 KiB of
+  vertices, collision 4,585,738 triangles, ground 3,875,087).
+- **Memory**: the same as baked: 390 MiB of GPU vertices (392 baked), 3.38 GB for the process after the load (3.37),
+  a peak working set of 2.64 to 2.74 GB (2.68); the lots' peak during the load 569 MiB (483: the copies wait for the
+  upload).
+- **Simulation**: a race of two laps, the same winner in 5:43.69 (5:43.45 baked); the grids have no skirts (the baked
+  meshes' 49,000 triangles of skirts are not in the ground).
+- **Drawing, the cost**: each placement's meshes keep their batches (34,565 against 14,047). Seen from 1,250 m above
+  the circuit: 13,170 batches a frame against 3,644, the processor's drawing 4.2 ms against 3.0 ms (the graphics card
+  1.4 ms both); in the race's TV cameras: 4.5 to 5.1 ms against 2.4 to 2.7 ms, of which the sun's cascades 3.1 ms
+  against 1.6 ms. Taken back by `~Merge LOD Lots` and the frame's own lists (above), measured on the race of two
+  laps, the same TV cameras, means of the 84 periodic lines: the processor's drawing 5.27 ms with the choices alone,
+  3.59 ms with the lots merged (30,307 lots of meshes with a LOD range made 5,647; 691 batches a frame against 2,344),
+  **3.05 ms** with the frame's lists as well, against 3.09 ms baked; the sun's cascades 3.91, 2.42, then 2.22 ms
+  against 2.17 ms; Vulkan's recording 5.55, 3.89, then 3.28 ms against 3.36 ms; the graphics card 1.72 to 1.15 ms. A
+  merged lot switched by its own centre (the members' LOD not kept, tried) saved only 0.1 ms more: the members keep
+  their LOD.
+- **Choices off**: the smoke on Brianza_JR gives `main`'s simulation lines, choices on and off, at 0 and 2 workers.
+
+### Regions while driving
+
+(16 December 2026; `track_drive.c`, `track_regions.c`, `track_ground.c` `ground_find`, `track_collide`,
+`feelers_query`, `track_feelers_game`, `hat.c` `hat_hint_kept`, `hat_query_cells`, `race.c` `drive_regions_step`,
+`main_drive.c`.) The collision part of the design below; its drawing part is the regions seen while driving (next
+section).
+
+**The line.** `DriveRegion=<file>.scn Box=(x0, z0, x1, z1) [Within=(w)] [Beyond=(b)] [Reach=(r)]`, a line of the scene
+the game does not know (ignored by rFactor and by the port with `~Drive Regions` off). The box passes the layout path's
+rule of `StreamRegion` (`Within`, `Beyond`; neither: no limit); a region kept is not loaded at the load: its file is
+read when the region is built (below). Its file holds instances of `HeightFile` and `MeshFile` lines (with
+`CollTarget`, `HATTarget`; `Render`, `LODIn`, `LODOut` and the other keys of a mesh's line are read and left: a region
+is collision only), each instance at the pose its own lines give (`Pos`, `Orient`, and `Scale` with `~Instance Scale`,
+as the scene reads them: `instance_pose`; a GMT's own pose undone first, `mesh_pose_move`); `Moveable=True`,
+`VisGroups` or an instance inside another refuses the region (the log names the first refused and why).
+`Reach=` (300 m without it): how near a car makes the region part of the ground.
+
+**The set of a step.** At the start of each step (`race.c` `drive_regions_step`, before `race_update`), every car's
+place (the player's, `phys_pose`; every car the AI moves, `ai_places`: its cars, the player's under the AI, the safety
+car) gives the regions within their reach of one of them, in the order of their lines: the set every query of the step
+sees. A region of the set not built yet is built before the step goes on: the step asks it first of the builder and
+waits. So the queries' answers are a function of the cars' places alone, never of what was built ahead or when: the
+same at 0 or 2 workers, with or without the builder ahead, on any machine. A query between steps (the drawing's thread,
+the cameras) reads the set of the last step.
+
+**The queries.** The game's ground (`ground_find`, behind `track_height`, `track_surface`, `track_ground`): without a
+region in the set, `hat_query` on the scene's ground exactly as before. With some, the triangle hint first in whichever
+ground holds it, kept as `hat_query` keeps it; else the scene's cells, then each region's in the set's order, each going
+on from the nearest surface found so far (a tie keeps the first). A region's triangles are numbered after the scene's
+(the scene's `count`, then a band of `(INT_MAX - count) / regions` numbers each), so a hint names one ground. The walls
+and the feelers (`track_collide`, `feelers_query`, `track_feelers_game`): the scene's grids, then each region's walls and
+ground grids. A region's fixed collision instances (an instance whose first mesh is `CollTarget`, as the scene's) take
+places in the game's order after the scene's own (`ScnInst` count, then a band per region), and their cells in the
+scene's search grid (`sg_inst_cells`), which the regions do not change. A region's triangles are sorted as the load sorts
+a mesh's (`tri_append_one`): a `HATTarget` mesh's to its ground, a `CollTarget` mesh's ground faces to its ground grid
+and its steep ones to its walls.
+
+**The builder.** A thread of its own (`plat.h` threads; the steps' floating-point state taken at the start) builds one
+region at a time from its queue (`track_regions.c` `region_queue_put`, shared with the seen regions, as are the view of
+the window, the walk of a region's file `region_walk` and the cells). At the load, while the scene's window is open, it
+gets its own view of the window:
+the window's folders, and its archives in their order opened again for it alone (`mas_index_open`). A region's build
+reads its file and each file it names through that view (the window's folders first, then its archives in their
+order, as `mas_search_where`; `mas_index_extract_plain`: blocks of `malloc`, no counter of the load's), each file once
+for all the instances that name it; makes each height grid into triangles (`hgt_mesh_plain`; its material file's
+first material gives its terrain block, looked up once) and each GMT (`gmt_parse_plain`: the parse of `gmt.c` with its
+arrays from `malloc` alone and the mesh's own triangle list always read; each material's terrain block), puts it at its
+instance's pose (`mesh_move`), takes its triangles in the order the load takes them (the mesh's own list, else its
+primitives'); then its ground (`hat_build`, the scene's planes choice, dry and sink tables) and its two grids
+(`grid_cells`). Every
+`DRIVE_AHEAD_STEPS` (30) steps, the regions within `~Drive Regions Ahead` metres more than their reach of a car are
+queued behind any a step waits for; a built region farther than twice that from every car leaves the set's candidates
+and is freed between two frames (`track_drive_frame`, after the steps' wait, when nothing reads the ground), as are the
+sets replaced. A region asked again before its freeing is kept. `~Drive Regions Ahead` is 500 m on the PC since the
+regions are drawn (1,500 m before: with the island's v1.3, regions of 80 MB each, that distance held 5 GB; below).
+
+**What it does not do yet.** The water map (puddles) and the track's survey see the scene's ground only; a driving
+region is never drawn itself (a scene draws the same files with `ViewRegion` lines: next section). A region's ground is
+built alone: the game builds the
+scene's ground in one piece, joining the corners that meet and raising or lowering each corner by up to 2.5 cm from the
+triangles around it, whatever mesh they belong to (`hat.c` `node_smooth`), so where a region touches another or the
+scene's ground, a corner is not smoothed by the other side's triangles as it is when the same grids are loaded at the
+load (below): up to 2.5 cm of difference at a seam. Joining them would build a region with its neighbours' triangles
+along its edges, so that a region's ground would depend on which neighbours are built: the same ground on every machine
+then needs every neighbour of the set built too (9 regions for 1); not done.
+
+**The log's lines.** "track regions while driving: N regions; the builder searches F folders and A archives" at the
+load; then at most every 10 s when something changed, and at the track's end: the regions built (their meshes, their
+time, the longest, those built with nothing), how often and how long the steps waited, the regions freed, the memory
+they hold, the set's size; the first region refused, once, and why.
+
+**Test word `roam`** (`main_drive_tests.c`): once the race is green, the player's car is put on the first point of
+`roam.txt` (the port's folder: one point a line, `x z [km/h]`) and driven along the points by a pursuit 12 m and 0.7 s
+ahead, at the points' speed and what the route's turns allow, the game's automatic box shifting (`Shift Mode` 3 for the
+run); a car that went less than 3 m in 3 s backs up 4 s; every second a line gives the place and the height of the car
+over the ground under it (`no ground`: none). With `steps=1` the commands are the same at every run.
+
+**Proofs** (16 December 2026; a large test scene, its 2,860 squares of far ground, 24 m height grids, as `DriveRegion`
+lines, 2,836 kept by `Beyond`; `roam` over a route of 12.2 km from the circuit's roads to the town, up a hill's road to
+64 m and 1.5 km across the slopes: 13.0 km driven in 717 s, 613 of its 717 lines more than 800 m from the path):
+
+- the car's origin 0.06 to 0.88 m over the ground all along, never without ground;
+- the same `sim` lines byte for byte (731 lines, to step 43,860) at 2 workers with the builder 1,500 m ahead, at 0
+  workers with `~Drive Regions Ahead` 0 (built at need only), and with every region in every step's set (a copy with
+  `Reach=(100000)`: the whole far ground built at the first steps, 6.2 GB);
+- the builder ahead: 90 regions built (1.16 s, the longest 16 ms), the steps waited at the session's second step only
+  (the 3 regions around the car standing on its grid, 66 ms), 22 freed, at most 148 MB held, the set 3 to 7 regions;
+  built at need only: 20 built, 20 waits of 16 ms at most;
+- the load 5.7 to 7.6 s and the largest working set 3.6 GB, against 6.2 s and 3.8 GB with the same far ground within
+  6 km of the path loaded at the load as `StreamRegion` lines (43 s the first time, its cache made);
+- that last copy, the scene's ground built in one piece, gives other `sim` lines from step 14,460, where the car, 1.1 km
+  from the path, has just crossed the seam of two squares, whose corners that build smooths with both squares'
+  triangles (above): the car 9 cm higher there.
+
+With the GMTs (the same day; the island's v1.3: each square's region its 3 m ground, its road and the solid parts of
+its placed models at their poses, 4.52 million instances in 2,860 regions, 130.6 MB of SCN in an archive of their own;
+the same route):
+
+- the same `sim` lines byte for byte at 2 workers with the builder 1,500 m ahead and at 0 workers built at need only
+  (934 lines, to step 56,040); the v1.2 island on this build gives the lines of the build before (731 lines, identical
+  byte for byte);
+- the car stops 2.0 km before the route's end against a building's wall the scene did not draw then: what the regions
+  add to the collision was not drawn (the regions seen while driving, next section, draw it since);
+- built ahead: 87 regions in 124.7 s (1.4 s each, the longest 3.2 s), the steps waited 3 times (the regions around the
+  car on its grid, 4.6 s at the second step), 5.2 GB held at the end, the largest working set 8.2 GB: the 1,500 m of
+  `~Drive Regions Ahead` hold too many regions of that weight (80 MB each); built at need only: 17 built, 17 waits of
+  2.4 s at most, the largest working set 4.1 GB.
+
+The rest of the design, for a later step: a region's content restricted to plain scenery (instances with `MeshFile` or `HeightFile`, `Pos`, `Orient`,
+`Scale`, `CollTarget`, `HATTarget`, `LODIn`, `LODOut`, `ShadowCaster`; no trigger, pit, light, sky, group, water,
+moveable or animated map, refused at its read and said); each region its own batches (own buffers, as the Dyn
+batches), its own collision grid and its own ground, built from the region alone; the boxes tile the plane, a point on
+a border belongs to the lower x and z. **The simulation's set**: the regions within 300 m of each car at the start of
+a step (every car, remote ones too in a network session); a query at a point consults the scene's own geometry and the
+region of the set that holds the point, never a region outside the set: a spark or a part far from every car finds the
+scene's own geometry only, whatever is loaded for drawing. **The drawing's set**: the simulation's plus the regions
+within the view's distance of the camera (drawing only). **Threads**: a worker (`jobs.h`) reads, parses and builds a
+region (meshes, grids, ground); the main thread uploads its buffers at a frame's start (a budget a frame) and frees the
+regions out of both sets for 10 s; before a step, every region of the simulation's set is built, the step waiting for
+the worker when one is not (300 m is 3.6 s at 300 km/h, a square builds in about 1 s). The results are then the same
+whatever the workers, the window or the camera. What it changes: the batches are indexed once today (the draw order,
+the chunks, the pieces, the receivers' ranges, the beams' lists), the sun's casters list, the water map and the
+ground's cache are made for a scene built once: about 1,500 lines more.
+
+### Regions seen while driving
+
+(16 December 2026; `track_view.c`, `track_regions.c`, `track_draw.c` `draw_classes`, `draw_view_classes`,
+`track_sun.c`, `track_stream.c` `load_region_note`, `track_build.c` `batch_key`, `track_groups.c` `lot_off`,
+`main_drive.c`.) The drawing's half of the design: a scene too large to load whole draws its detail around the camera,
+wherever the camera goes, so that a car that leaves the path drives through the scenery the regions while driving give
+it to collide with. Port choice `~View Regions` (PC 1, Vita 0), read when a track loads; never read by the simulation.
+
+**The line.** `ViewRegion=<file>.scn Box=(x0, z0, x1, z1) [Within=(w)] [Beyond=(b)] [Reach=(r)] [Hides=(a.scn,...)]`,
+a line the game does not know (ignored by rFactor and by the port with the choice off). The box passes the layout
+path's rule of `StreamRegion` (`Within`, `Beyond`); a region kept is not loaded at the load: it is read, made and drawn
+while the camera is within `Reach` metres of its box (800 m without the key). Its file holds instances of `MeshFile` and
+`HeightFile` lines with their pose (`Pos`, `Orient`, `Scale` with `~Instance Scale`, as the regions while driving read
+them: `region_walk`), drawn as the scene draws them: a line with `Visible=False`, `Render=False` or `ShadowObject`, or
+after its instance's own `Render` line other than `TRUE`, is passed over; `LODIn` and `LODOut` as the scene's (none:
+from 0, to no end); a block that is not an instance (a light) is passed over (a scene's lights are its layout's and
+its loaded regions': all read at the load, see "Omni lights and glows" below); `Moveable=True`, `VisGroups` or an
+instance inside another refuses the region (the log names the first refused and why). `Hides=` names up to four region
+files that are not drawn while this one is: regions the load reads (`StreamRegion` lines, which must come after the
+`ViewRegion` line that names them) or other seen regions, a name being either or both. A scene gives the full region of
+a square a `ViewRegion` line with the rule of its `StreamRegion` line turned round (`Beyond` its `Within`), so that the
+square is drawn in full near the camera wherever the path is, and hides there the square's coarser regions.
+
+**What is read and where.** The files are found as the regions while driving find theirs (`track_regions.c`: the
+scene's window seen again by the thread, folders first, then the archives in their order; each file read once a
+region; the cells over the regions' boxes). A thread of its own (`region_queue_put`) reads a region asked: its file,
+its meshes' files, and the files of its materials' maps as `load_base` and `load_stage` look for them (the window is
+closed once the race is loaded). The main thread makes its materials (`mat_for`, the files given to `pull` by
+`pull_given`: the textures go to the scene's registry as the load's). The thread then parses each mesh in full
+(`gmt_parse_full_plain`, `hgt_mesh_full_plain`: `malloc` alone, no triangle list), puts it at its pose and appends its
+primitives to its material's lot (one lot a material and a quarter of the region, up to 65,535 vertices, in the
+material's vertex layout, `rvert_write`, as the load's `batch_append`); the main thread gives each lot to the graphics
+card (`gfx_buf_data`, its vertices back to the heap). The main thread's part runs between two frames, after the steps
+(`track_view_frame`), within 2 ms a frame, a piece at a time: a material; a lot whose upload fits what is left of the
+2 ms at the rate of the uploads so far (the frame's first piece always); a lot of a region no longer wanted given back
+(its buffers and their copies, some 50 µs a lot: a region of a hundred lots freed at once took 7 ms).
+
+**When.** The camera is the main view's of the last frame drawn (`track_view_eye`, told by `track_draw` once
+`view_begin` has said which view it draws: never a mirror's, a reflection mapper's or the wet road's; told before,
+until 16 December 2026, it read the last view's flag, and the rear view, drawn before the main view, kept the
+regions around the car's mirror whatever the camera). When it has moved 16 m, the regions within their reach and
+`~View Regions Ahead` metres more (PC 400) are asked, nearest to their reach first; a region shown is drawn while the
+camera is within its reach;
+one farther than its reach and twice that distance is no longer wanted: no longer drawn at once, its lots given back
+by the next frames (the textures stay in the scene's registry until the track's end). The camera is the view's, not a
+car's: a trackside camera far from the cars reads the regions around it.
+
+**Ready at the start; the TV cameras ahead** (16 December 2026, the author's small machines). At the load's end, after
+the AIW and the wet fog (`track.c`, `view_regions_ready_load`), the regions within their reach of the grid's slots and
+of the garages are read, made and given to the graphics card before the load ends (the builder waited for, the main
+thread's part without the 2 ms budget), and at the session's first frame those within their reach of the camera
+(`ready_around`), so that the first picture finds its scenery drawn. Between frames (`main_drive.c`
+`view_regions_frame`), besides the camera, the regions are asked and kept, never drawn for them, around two more
+places (`track_view_warm`): the TV camera the followed car calls now and the next one on its way (`race_cameras.c`
+`tcam_ahead_places`: the camera the car's place 1, 2, 3, 4, 6 or 8 s ahead at its speed calls first when it is another
+one, by the game's own rule `tcam_pick_at`), so that a cut to a trackside camera finds its regions made. The regions are
+looked at again when the camera or one of these places has moved 16 m (`plan_due`). `~View Regions Ahead` is set by the
+launcher's presets (Very low 100, Low 150, Medium 250, High and above 400; PORTING_PC §73): less memory on a small
+machine, the detail made later. None of this is read by the simulation.
+
+**The drawing.** Each region's meshes, sorted by quarter of the region, LOD range and place, give each lot members (one
+mesh's primitives in the lot, its LOD centre `lod_centre`, its box) and groups (its members of one LOD range, one after
+the other). Every view of the track (the main one, the rear view, the sun's cascades; never a reflection mapper's view
+nor the wet road's) draws them after its own lots of the same order classes (`draw_classes`: `draw_range`, then
+`draw_view_classes`): a region whose box is outside the view or beyond its farthest LOD is passed; a lot outside the
+view is passed; a group is drawn whole when it lies in its LOD range and inside the view, else its members in their
+range and not outside the sides of the view it reaches across (the merged lots' rule: `lod_box_reach`, `lod_point_in`,
+`box_sides`, the tests of `visible_sides`, written once); stretches that follow each other are one draw. The sun's kept
+cascades add what they draw to their signature (the region's build, the lot, each stretch), so a region shown or hidden
+draws a kept map again.
+
+**Omni lights and glows** (16 December 2026; `track_view.c` `region_set`, `view_line`, `track_draw.c`
+`view_group_draw`, `view_run_set`, `view_set_list`; "Lighting of the scene and at night"). A seen region's meshes are
+lit by the scene's omni lights as the scene's are (spec_eclairage 2): the builder gives each mesh that asks for them
+(GMT flag 0x4000000) its set, the lights whose sphere touches the mesh's at its pose, through the lights' index
+(`omni_candidates`: all of them, in the scene's order); six candidates or fewer are shared by the region's meshes with
+the same ones, more make a set of the mesh's own (the six nearest its centre). The main thread makes a set's list of
+the lights on when it draws it after a light went on or off (`omni_epoch`), as the scene's `oset_list`; each set has
+its own key for the bound material's lights (`lit_key`). A mesh of an instance `NIGHTLIGHT<suffix>GLOW` is its lamp's
+glow (spec_eclairage 5; `omni_glow_lamp` on the builder, through the index's names): drawn only while that lamp is on,
+so not by day. The meshes are sorted by quarter, LOD range, glow and place, as before but for the glow (glows have
+materials of their own, so their own lots); a group is of one LOD range and one glow, and a group whose lamp is off is
+passed. Without a light on (by day, or a scene without lights) a group is drawn as before, the same stretches and
+draws; with a light on and the lot's material a program with them, a group whose members have several sets is drawn
+member by member, and a member whose set gives other lights than the stretch being drawn ends it and binds the
+material again with its list (`draw_range`'s rule for the scene's sets; members side by side with the same lights are
+one stretch). The game gives an instance of several meshes the list of its last visible mesh (the scene's groups,
+`OSet.group`); a seen region gives each mesh its own (a converter's instances have one mesh each). A large mesh, a
+height grid's quarter for one, takes only the six lights nearest its centre, as any mesh in the game: a ground meant to
+be lit by many lamps must be cut finer.
+
+- **Checked** (a large test scene with its 11,038 street lamps in its layout's SCN, its roads cut in pieces of 64 m,
+  three of its areas made again for the test; a fixed camera along a lit street, PC release, 1280 x 720): at 22:00 the
+  road, the pavements and the fronts lit warm where the island without lamps leaves them dark, the far lamps' glows
+  drawn; through dusk at 60 times (`timescale=60`) the street dark, then lit as the lamps come on; at noon the glows
+  passed (main draws them) and the main view's draws 715 against main's 730 on the same track, the drawing's
+  processor time 2.11 against 2.13 ms a frame. At night, the cost of the game's rule (a list a mesh): 2,285 draws in
+  the main view against 713 at dusk before the lamps, the processor's drawing 3.0 to 3.2 ms a frame against 2.1, the
+  track's graphics time 1.32 to 1.38 ms (1.40 at noon), 243 to 257 frames a second against 259 at noon.
+
+**`NIGHT_` materials of a region read while driving** (17 December 2026; `track_tod.c` `night_material_state`,
+`track_textures.c` `mat_for`; "Lighting of the scene and at night"). What the game does: it reads a track's whole
+scene at the load, before the session; at the session's start it lists the loaded materials whose name contains
+`NIGHT_`, and when the sun crosses the horizon (and at a session's start) it gives each of them its emissive, white at
+night and black by day (spec_eclairage 6). Every material of the scene is in that list: once a session runs, no
+`NIGHT_` material is drawn with its file's own emissive. The port reads the regions seen while driving after the
+session's start, so their materials are made after the switch: they kept their file's emissive (black, the exporters'
+value) at night, and a `NIGHT_` material read again after a switch no longer matched its switched copy in the scene's
+table (`mat_for` compares the whole resolved material) and was made a second time with its file's emissive. The port
+must give such a material the state the game would have given it: a `NIGHT_` material made after the session's switch
+takes the current emissive at once (white at night, black by day; before a session's first switch its file's, as the
+game's materials at the load), and the switch gives the materials already made their state through the same rule
+(`night_materials`). The game's own scenes are read whole at the load, no material made after the switch: they are
+drawn as before.
+- **Checked** (17 December 2026, PC release, 1,280 x 720): the smoke's 3,320 `sim` lines at 0 and 2 workers identical
+  to the byte to `main`'s reference; Brianza_JR and Essington_Long, a fixed view at 12:00 and at 22:00 (`viewworld=`,
+  `timescale=0`, `steps=1`), the same pictures as `main`'s pixel for pixel (at Essington by day the HUD's message box
+  aside: a message come by the real time in one run only); a large test scene at 22:00, its shop fronts, signs and
+  traffic lights read while driving with `NIGHT_` names: dark with `main`, lit with this change.
+
+**Animated maps of a region read while driving** (18 December 2026; `track_view.c` `region_maps`, `material_make`,
+`lot_upload`, `track_textures.c` `banim_images`, `banim_take`, `track_draw.c` `view_run_flush`; spec_circuits 11.0).
+What the game does: a material whose base stage has several images loads every one of them, `<base>00` to the last
+(numbered with two digits at least), and each primitive drawn steps its counter when the stage's clock is due; there is
+no limit on the images or on the entries of the order. Until this date the port loaded the images of the scene's
+batches only, 16 at most (the 17th and later shown as the 16th), the 9th and later without the stage's mips and colour
+keys, and a region read while driving read only the plain map: its lots never played (a large test scene showed its
+water, waterfalls, foam and neons still). Now every image is loaded with the stage's settings and the whole order
+kept, for the scene and the cars alike (stock Lienz's `WATER` plays its 60 images over 60 entries, where the port
+played 16); the builder reads every `<base>NN` of a region's animated stages, the main thread loads them as it makes
+the material, and each lot of an animated material gets its own animation at its upload (`Batch.anim`, given back with
+the lot), playing from its first image as a primitive the game loads. A lot is all the instances of one material in a
+quarter of the region: they step together, once a view, at the lot's first stretch drawn (the game: each primitive
+apart). In the sun's kept cascades such a lot is a moving caster, drawn every frame, as the scene's animated batches.
+A track without animated materials in its seen regions draws the same lots, the same stretches and the same pictures.
+
+**Hiding.** A region of the load named by a `Hides=` keeps its lots apart from the others' (`Batch.region`, in the lots'
+key, out of `merge_small`, `~Merge LOD Lots` merging only lots of one region); `lot_off` leaves out the lots of a region
+that a drawn seen region hides. A seen region hidden is made but not drawn.
+
+**The log's lines.** At the load, "track regions seen while driving: N regions; the builder searches F folders and A
+archives" and "... N kept, M left out by their distance to the path; R regions of the load they may hide"; then at most
+every 10 s when a region was shown or freed, and at the track's end: the regions read and made (their meshes, the
+builder's time, its longest turn), shown, freed and refused, the main thread's time (the longest frame's, and the
+longest plan, material, upload and freeing), the lots uploaded, the memory on the card, the regions drawn; the first
+region refused, once, and why.
+
+**Proofs** (16 December 2026, a large test scene: 10,557 `ViewRegion` lines, each square's full detail, its
+near models and its grass seen within 800, 550 and 150 m and hiding the square's coarser regions, 6,268 regions of the
+load hidden at times; the 13.0 km roam route of "Regions while driving" and a race of eight cars on the layout):
+
+- the roam's `sim` lines are those of the island v1.3 without seen regions, byte for byte (935 lines, to step 56,100,
+  at 2 workers), and the same at 0 workers (937 lines); the car is 0.07 to 2.99 m over the ground at its 927 positions
+  (823 of them farther than 800 m from the path), never without ground, as on v1.3, and stops at the same place, between
+  two trees its region makes solid;
+- the captures far from the circuit show the roads, the houses, the town and the trees the regions draw where v1.3 had
+  bare 24 m ground;
+- the roam reads and makes 155 regions (202,176 meshes, the builder's longest turn 107 ms), frees 80, refuses none;
+  the seen regions hold up to 1.13 GB of the card (the vertex buffers 1.05 GB after the load, 2.14 GB at most);
+- the main thread's part: 885 ms over the roam, the longest frame's 8.6 ms, of which a single lot given back 8.4 ms
+  (its buffers and their copies; a whole region freed at once took 9 ms before the freeing went a lot at a time, and
+  the race's longest frame fell from 31.9 to 10.4 ms); the plan 0.04 ms, a material 0.47 ms, an upload 2.7 ms at
+  most;
+- the race (seven AI cars, two laps, cockpit, chase and trackside cameras): median 655 fps against 709 on v1.3, the
+  lowest block 229 against 231, the graphics card 0.96 against 1.12 ms a frame, the same draw calls (991 against 990),
+  the longest frame of each block 5.6 ms on average against 5.4, 9 blocks over 8 ms against 13; the process 6.4 to
+  7.1 GB against 6.5 to 6.8; the track's load 5.6 s with its cache (33.8 s without, 34.2 on v1.3).
+
+**What it does not do.** A seen region's lots cast the sun's shadows as the scene's (the cascades draw them) but its
+`ShadowObject` meshes are passed over, so it draws none of the game's shadow objects; its lots get no reflection map; its blended lots are drawn after the scene's of their
+bucket, not sorted with them; they are not in the draw cells (each view tests a region, then a lot). Its textures stay
+loaded until the track's end.
+
+### The scene cache: the graphics' copies of a loaded scene let go of
+
+(16 December 2026; `track_cache.c`, `track_build.c` `upload_batches`, `track_view.c` `view_regions_device_lost`,
+`track.c` `upload_scene`, `gfx.h` `gfx_buf_copy`, `gfx_buf_drop_copy`, `fsutil.h` `fs_open_held`, `plat.h`
+`plat_open_held`; PC manual, "The lost device, made again".) Port choice `~Scene Cache` (PC 8, Vita 0): the count
+of scene files the cache keeps; 0 the game's way.
+
+**What the game does**: its engine keeps every mesh of a loaded track in Direct3D 9's managed pool, a copy in the
+process's memory beside the card's, so that a lost device is made again from it (PC manual, "The lost device, made
+again"). The PC renderer does the same for every buffer. On a large test scene the scene's static buffers are 633 MiB:
+held twice, they took about 820 MiB of the process's memory more than the card needs.
+
+**In the port**: at the end of the scene's upload, the bytes of its static buffers (the chunks, the lots with buffers of
+their own, the shadow casters; a sky's vertices, which the sky rewrites, keep their copy) go to one file under
+`plat_cache_dir()/scenes`, each with its size and its hash. The file is read back and checked against the buffers, then
+held open for the track's time (`fs_open_held`: read by others, never written, renamed or deleted), and the graphics let
+go of their copies (`gfx_buf_drop_copy`). After a lost device, before the next frame's first draw
+(`track_device_check`, at the start of the frame's work), each buffer is filled again from the file; one whose bytes no
+longer match their hash, or cannot be read, is logged and left empty: not drawn, never a fault. The regions seen while
+driving keep no copy either: they are freed and read again from their own files, then made ready around the camera
+before the frame is drawn; each keeps its number for the sun's kept cascades, so that the shadows' texels do not move
+("Regions seen while driving").
+
+- **Identity**: the build's, the scene's GDB and folder, its archives (each one's path, size and dates) and folders,
+  then every buffer's kind, size and hash. A file of the same identity is kept from one load to the next (read and
+  checked); any other is written again (a new name, checked, then renamed over the old one). The folder keeps the
+  `~Scene Cache` most recently written files; the older ones are removed.
+- **When the file cannot be had** (no room, the test word `scenecachefail`, or `~Scene Cache` 0): the graphics keep
+  their copies, as the game. The test word `scenecachedamage` alters one buffer in four as it is read back after a loss.
+- **Journal**: `scene cache: 1032 buffers (633.0 MiB) written and checked in 456 ms; ...`, `... kept ...`, `... filled
+  again after the lost device in 206 ms; 0 damaged or unread, left empty (not drawn)`; the renderer's line after a loss
+  counts the buffers `left to their owner`.
+
+**Checked** (the race frozen by `cmd=Pause@8`, two losses by the `window.txt` word `devicelost`, lossless captures
+before and after; the release build, 1280 x 720):
+
+| | Brianza_JR | A large test scene |
+|---|---|---|
+| The file | 16 MiB, written in 13 ms, kept in 8 ms | 633 MiB, 1,032 buffers, written in 449 to 456 ms, kept in 279 ms |
+| Filled again after a loss | 7 to 12 ms | 206 to 210 ms (and 15 seen regions freed, 8 made ready in 260 ms) |
+| The process after the track's load | 1,014 MiB before, 998 to 1,002 after | 4,291 MiB before, 3,466 to 3,472 after |
+| The process while driving | | 5,095 MiB before, 4,295 after |
+| The picture after a loss against before (the port before the change: 27,840 and 145,850 pixels at 1 level) | 1,417 to 2,417 pixels at 1 level, the file written or kept | 14 to 309 pixels at 1 level, the file written or kept |
+| `scenecachefail` | the copies kept, 4,529 pixels at 1 level | the copies kept, 167,253 pixels at 1 level |
+| `scenecachedamage` | 156 of 622 buffers logged and left empty, no fault | 258 of 1,032 logged and left empty, no fault |
+
+Six losses in a row on the island: the process after each 4,128 to 4,231 MiB, no growth (with `scenecachefail`, 4,753 to
+4,808). The differences of 1 level are the renderer's own after any loss; the simulation lines are those of the port
+before the change (smoke, the island's race at 0 and 2 workers).
+
+### The ground built on several threads
+
+(16 December 2026; `hat.c` `hat_pieces`, `list_smooth`, `list_flags`, `track_gdb.c` `ground_load`, `jobs.h`
+`jobs_create_for_load`.) Port choice `~Ground Build Workers` (PC -1: the machine's cores but one, 15 at most; Vita 0).
+
+The ground (HAT, "Curved ground (the game's rule)") is built at a track's first load and then read from the port's
+cache. On a large test scene it took 23.9 s on one thread: the smoothing of the heights (twice, 7.7 s) and the search
+of the triangles that overlap (9.1 s) were most of it. Both are spread over the threads in pieces of 4,096 items: a node's
+smoothed height reads its neighbours' first heights and writes only its own; two triangles that overlap are both
+flagged, a flag only ever set, so any order gives the same flags. The rest stays in its order on the calling thread: the
+cut into quarters (shared points), the groups' kinds (a fit that fails keeps the surface before, the game's rule), the
+heights of the quarters, the final lists. The regions while driving build their pieces of ground on their own thread
+alone.
+
+**Checked**: the island's ground file, 348,921,980 bytes, and Brianza_JR's identical to the byte with 16 threads and with
+one; the island's build 23.9 s on one thread, 9.5 s on 16; Brianza_JR's 65 ms.
+
+### The respawn on a road (proposed, not coded)
+
+What rFactor does ("Car replacements (the game's rule)" above): `CrashRecovery` bit 2 puts a car upside down for 4 s
+back on its wheels on the spot; bit 1 puts a car whose wheels find no ground triangle back to its last sound pose (kept
+every metre); `Vehicle Removal` takes a car stuck for 30 s out of use; Escape takes the player to his garage. On an
+island crossed by roads, the last sound pose may be far behind, in the bush or under the water, and a car on its roof
+off the layout is left there. The proposal, a port choice `~Respawn On Roads` (off by default, read when a track loads):
+a track may give its roads' network (a file named by a GDB key, `RoadsFile=`; an INI of lanes: each lane's points, its
+direction, its width, its links at the junctions, its speed, as the island's decoded network is written). When bit 1 or
+bit 2 of `CrashRecovery` moves a car that is farther than 50 m from the layout's path, the car is put instead on the
+nearest point of a lane (by the distance on the ground), facing the lane's direction (a two-way road: the direction
+nearest the car's heading, on that side's lane), stopped, its wheels on the ground (`track_height`), with a journal line
+`reloc: … why=road`. An AI car put so drives back to the layout's path by the lanes (the AIW's nearest waypoint), or,
+simpler at first, is put on its path's nearest waypoint as bit 1 does. Nothing else changes: engine, damage, fuel and
+timers stay as they are, as for `CrashRecovery`.
+
+## Track animations of the port (port choices)
+
+(18 December 2026; `game/track_motion.c`, `game/track_fx.c`, `game/texanim.c` `timed_drawn`, `game/shaders.c`
+`port_name`, the PC's `vk_prog_glsl.c` `motion_glsl`.) The game draws a track's scenery still, apart from its animated
+maps (spec_circuits 11.0, "Animated maps of a region read while driving") and the objects its scene moves. Large scenes
+need more to look alive: trees and grass that bend in the wind and lean
+away from the cars, flags that wave, smoke and spray placed by the track, a ground that blends three details at each
+texel, traffic lights that keep their cycle. The port adds them as its own choices, read from generic data of the track:
+lines of its scene and a shader name, which the game ignores (a track that carries them still loads in the game). No
+name of a material, a file or another game is in the code. A track without these data draws the same pictures, to the
+pixel, with the choices on or off.
+
+| Choice | PC | Vita | What it reads |
+|---|---|---|---|
+| `~Foliage Wind` | 1 | 0 | `SwayMaterial=` |
+| `~Grass Pushed By Cars` | 1 | 0 | the `Push=` of a `SwayMaterial=` line |
+| `~Waving Flags` | 1 | 0 | `FlagMaterial=` |
+| `~Track Effects` | 1 | 0 | `EffectKind=`, `Effect=` |
+| `~Terrain Detail Blend` | 1 | 0 | the shader name `L2TerrainT0T1T2T3` |
+| `~Timed Texture Animations` | 1 | 1 | an animated stage of kind 7 |
+
+The launcher shows the first, the third and the fourth in its Graphics page (Advanced, "Track animations"); the others
+are a line of `rfpc.ini` (`~Name=0`). Every graphics preset keeps them on: what they cost is small (below), and the
+effects follow the game's Special FX as its own smokes do.
+
+**The scene's lines.** Lines outside any block of the scene's file, read with its other keys (an `IncludeFile=` works as
+for them), one material a line, the last line naming a material taken:
+
+- `SwayMaterial=<material> Fact=(x, y) [Push=(radius, strength)] [Weight=Height|U|-U|V|-V]`: each vertex of the
+  material's meshes moves along the wind's direction by `s x Fact.x x 0.02 x w^Fact.y x (1 + sin(t + phase))`, the rule
+  of the island's foliage, where `s` is the weather's wind at the ground (`sky_ground_wind`, a third of the clouds'
+  wind) over 3 m/s, a light breeze being the formula's unit, held to 3; `t` the session's time in seconds; `w` the
+  vertex's weight; `phase` its mesh's pivot's x + z (each instance its own), or a tenth of the vertex's own x + z for a
+  mesh placed in the world (its pivot the world's origin: a gust going through the trees). The weight: `Height` (the
+  default) the vertex's height above its mesh's pivot along the mesh's up axis, an instance placed at its foot (for a
+  mesh placed in the world, above its primitive's lowest vertex); `U` or `V` the coordinate of its base uv pair, held to
+  0..1; `-U` or `-V` one less it (a billboard whose top has v = 0: `-V`). With `~Grass Pushed By Cars`, `Push=` bends the
+  vertex away from each of the eight cars nearest the camera within `radius` metres (measured across the up axis) by
+  `strength x w x (1 - d / radius)^2`: the grass a car drives over lies down around it.
+- `FlagMaterial=<material> Wave=(amplitude, waves, speed) [Weight=U|-U|V|-V]`: each vertex moves along its normal by
+  `amplitude x w x s' x sin(2 pi x waves x w - speed x t + phase)`, `w` the weight (`U` by default: u = 0 at the pole),
+  `s'` the ground's wind over 3 m/s held to 2, `phase` as above. Both faces of a cloth move together (the weight is
+  signed by the side a face looks to). A flag needs vertices along its length (a cloth of 30 x 10 cells waves; a quad
+  of two triangles cannot).
+- `EffectKind=<name> Reaction=<a TDF reaction line>`: a look, written as a TDF's `Reaction=` line of a smoke's kind
+  (`dust`, `dirt` or `tiresmoke`, with its `Tex=`, `Max=`, `Scale=`, `Growth=`, `ASDEnvelope=`, blending...); its
+  texture is found as the track's are (the track's MAS files, then the game's). No car takes such a reaction: it is the
+  track's own (`particles_add_own`, never shared with a reaction of the game's, even an equal one), in the table of
+  the reactions the TDF fills (96 in all).
+- `Effect=<kind> Pos=(x, y, z) Rate=<puffs a second> [Vel=(x, y, z)] [Spread=<m>] [Intensity=<0..1>] [Reach=<m>]`: a
+  place that emits its kind's puffs, `Rate` a second, each within `Spread` metres of `Pos` in x and in z, at `Vel`
+  (m/s, a tenth of it apart either way), its alpha times `Intensity`, while the camera is within `Reach` metres (600 by
+  default); at most 64 puffs a place a frame. The puffs are drawn as the game draws its smokes; every draw of them is
+  the port's own sequence (`xorshift_unit`), never the game's random tables: the simulation is the same with them.
+
+**The terrain shader.** `L2TerrainT0T1T2T3`, a DX9 shader name of level 2 (ShaderLevel 3) that the port knows with
+`~Terrain Detail Blend`: four stages, each on the uv set its stage names as the game's stages do: t0 the colour map,
+whose alpha picks the detail, and t1, t2, t3 three detail maps. The pixel is
+`t0.rgb x lerp(lerp(t1, t2, sat(2a)), t3, sat(2a - 1)) x 2`, a = t0's alpha (0: t1, 0.5: t2, 1: t3, blended between
+them), opaque, lit as the game's DX9 diffuse; a detail map at mid-grey (128) leaves the colour as it is, as rFactor's
+detail maps. Without the choice (the Vita: four maps in a program) the name is unknown, as to the game: the material
+falls to its level 1, as for any shader the card cannot make.
+
+**Timed animated maps.** An animated stage whose mode's low four bits are 7, a kind the game never steps (it shows its
+order's first entry), plays by the clock alone with `~Timed Texture Animations`: entry `floor(t / period) mod n` of its
+order, `t` the session's time, `period` one over the stage's rate, whether the mesh was drawn before or not. Two
+materials whose orders are shifted keep their phase: the lights of a crossing (two images, off and on, and an order of
+30 entries a second: the green `[1]*12 + [0]*18`, the amber `[0]*12 + [1]*3 + [0]*15`, the red `[0]*15 + [1]*15`, the
+crossing road's shifted by 15). No stock file has a stage of kind 7 (the survey of every GMT of the installation:
+kinds 0, 1, 2, 3, 5 and 6 only).
+
+**Where it runs.** On the PC, in the vertex program (`GfxProgFeat.motion`, 1 a sway, 2 a flag): a moving material's
+program reads one more uv pair, its motion pair (the weight and the phase) written at the lot's upload over the
+layout's last pair (`motion_write`), and at each bind eleven rows of numbers (`motion_rows`: the wind and the time's
+phase, the up axis, the line's numbers, the eight cars, all in eye space), written only for such a program and given
+by `GfxMatParams.mo`, a pointer: every other material's block, cleared at each bind, stays its size. The depth prepass
+leaves moving materials to the main pass; the sun's cascades draw them still (their shadows do not move); a moving
+material takes no headlight projection. A material of a mod's own program, or already with four uv pairs, stays still.
+The Vita's programs have no motion: its choices are 0, and the timed kind (one division a draw) is on.
+
+**The log.** Only when the scene has such lines: "track motion: N materials sway (pushed by the cars), M wave, K lines
+not kept" and "track effects: N kinds, P places, K lines not kept (~Track Effects)". A line not kept is a weight word,
+a kind or a reaction the port does not take; with a choice off its lines are passed over without a word.
+
+**Proofs** (18 December 2026, PC release, 1,280 x 720):
+
+- a test layout of Essington_Long (its scene with the lines, four test objects of a folder mod): the trees' canopies
+  sway and their trunks stay (weighted by `-V`, then by their height in a mesh placed in the world); the grass at the
+  player's start lies down around his car; the flags wave seen from the side; two lamps of opposite orders (kind 7,
+  2 s a step, `NIGHT_` materials) alternate red and green by day and at 22:00, lit at night; steam and a fountain's
+  spray rise where placed; the test ground shows its three details blended by its colour map's alpha;
+- a large test scene with the lines (68 foliage materials and 10 grass materials swaying, three placed
+  effects): its palms, trees and hedges sway (the frames' differences: only the canopies), the steam rises at the
+  start line by day and at night;
+- the same pictures as without these data, to the byte, on Brianza_JR and Essington_Long (viewworld, `timescale=0`,
+  mips off), the choices on and off; the smoke's 3,320 `sim` lines at 0 and 2 workers identical to `main`'s
+  (`5b41c3defaf9`), the harness's 32 outputs identical to `main`'s;
+- the cost (`tools/perf_bench.py`, RTX 4090, 1,920 x 1,080 for High and 1,248 x 702 for Low with the presets' own
+  settings, seven AI cars, cockpit, TV and trackside views, by day and at 22:00, one run each): on the island the
+  six choices on against off, a frame +0.00 to +0.05 ms (3.2 to 4.6 ms), the card's time +0.01 to +0.08 ms, the
+  longest driving frame 9.2 to 11.2 ms off and 10.0 to 12.8 ms on, no frame above 50 ms; its 78 swaying
+  materials' motion pairs are 40 MiB more vertices (647 MiB against 607) and the track's loading takes 0.1 to
+  1.5 s more (20 s); on Essington_Long, which has none of these lines, by day, three passes each, `main`'s and this
+  branch's in turn: a frame 2.78 to 2.79 ms against 2.80 to 2.81 (High) and 2.65 to 2.71 against 2.64 to 2.65 (Low),
+  the card's time and the loading (2.1 s) the same, the longest driving frame 6.5 to 6.8 ms against 6.2 to 8.0 (High)
+  and 6.5 to 13.3 against 6.1 to 7.0 (Low, the 13.3 a pass slower throughout, the card too): within each side's own
+  spread. A first measure, in another window, gave this branch +0.03 to +0.04 ms a frame, `main`'s own frame moving
+  as much from one window to the next (2.77 to 2.80 ms); the motion's rows, which made every material's block 176
+  bytes larger (cleared at each bind), are apart since (`GfxMatParams.mo`).

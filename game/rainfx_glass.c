@@ -816,10 +816,23 @@ static void glass_crew_screen(RainGlassModel *g, unsigned char *take, int n) {
     if (!g->crew_doubt && windscreen_keep(g, take, n, &f)) g->crew_screen = 1;
 }
 
+/* Whether the driver looks through the windscreen taken: the level line ahead from his eye meets it. */
+static int windscreen_before_eye(const RainGlassModel *g, const unsigned char *take, int n, const float eye[3]) {
+    static const float ahead[3] = {0.0f, 0.0f, -1.0f};
+    float at;
+    int t;
+    for (t = 0; t < n; t++) {
+        const float *c = g->corner + (size_t)t * 3 * RG_CORNER + 2;
+        if (take[t] && v3_ray_triangle(eye, ahead, c, c + RG_CORNER, c + 2 * RG_CORNER, &at) && at > 0.0f) return 1;
+    }
+    return 0;
+}
+
 /* The windscreen: the glass facing ahead (its outward normal 0.4 or more along the car's -z, not facing down), its plane
    through its area's centre along its mean normal; one blade from the middle of its lowest edge (rainfx.h). None: the
-   pit crew's own measure (glass_crew_screen). */
-static void glass_wipers_deduce(RainGlassModel *g) {
+   pit crew's own measure (glass_crew_screen). An open cockpit's (a roadster's) only when its driver looks through it:
+   a single-seater's or a prototype's low screen, under his eyes, has no wiper. */
+static void glass_wipers_deduce(RainGlassModel *g, const RainGlassIn *in) {
     WindscreenFrame f;
     float xmid, W, L;
     unsigned char *take;
@@ -827,10 +840,14 @@ static void glass_wipers_deduce(RainGlassModel *g) {
     int n = g->ncorner / 3;
     g->nwp = 0;
     g->crew_screen = 0;
-    if (g->open || n <= 0) return;
+    if (n <= 0) return;
     take = calloc((size_t)n, 1);
     if (!take) return;
     area = windscreen_measure(g, take, n, 0.4f, &f);
+    if (g->open && !windscreen_before_eye(g, take, n, in->eye)) {
+        free(take);
+        return;
+    }
     if (area >= 0.12) {
         xmid = 0.5f * (f.xmin + f.xmax);
         W = f.xmax - f.xmin;
@@ -841,7 +858,7 @@ static void glass_wipers_deduce(RainGlassModel *g) {
             return;
         }
     }
-    glass_crew_screen(g, take, n);
+    if (!g->open) glass_crew_screen(g, take, n);
     free(take);
 }
 
@@ -1274,7 +1291,7 @@ static int glass_model_build(RainGlassModel *g, GlassUnwrap *u, const char *path
     *from_cache = glass_cache_read(g, u, path);
     if (!*from_cache && !glass_unwrap(g, u, path)) return 0;
     if (!glass_corners(g, u)) return 0;
-    glass_wipers_deduce(g);
+    glass_wipers_deduce(g, u->in);
     return glass_uv_texture(g, u);
 }
 
@@ -2080,6 +2097,13 @@ static void glass_frame_breath(GfxRainGlass *gg, int inside, const float eye[3],
     }
 }
 
+void rainfx_wiper_line(const RainWiper *w, float line[4]) {
+    line[0] = w->arm > 0.0f ? w->lead : w->off;
+    line[1] = w->arm;
+    line[2] = w->turn[0];
+    line[3] = w->turn[1];
+}
+
 /* The wipers (~Rain Wipers): each its sweep's frame, its angle at the last frame and now (the backend wipes the whole
    sector between them: no blade's place skipped however far it turned). */
 static void glass_frame_wipers(GfxRainGlass *gg, const RainGlassModel *g, int reset) {
@@ -2100,7 +2124,7 @@ static void glass_frame_wipers(GfxRainGlass *gg, const RainGlassModel *g, int re
         b[13] = wn[k].angle;
         b[14] = wp[k].half;
         b[15] = wp[k].tol;
-        gg->wipe_line[k][0] = wp[k].off;
+        rainfx_wiper_line(&wp[k], gg->wipe_line[k]);
         if (fabsf(b[13] - b[12]) > 1e-6f) gg->wipe_moving = 1;
         G.wang[k] = wn[k].angle;
     }
