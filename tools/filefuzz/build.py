@@ -16,7 +16,7 @@ information in cockpit.c, a mod's HLSL in hlsl.c, a crew set's crew.ini in crew_
 themselves (tools/filefuzz/whole_*.c include them); what they reach beyond the readers (the drawing, the sounds, the
 simulation) is answered by stubs this script writes from the headers of game/ at each build: the link names what is
 missing, each missing function gets a body that returns zero (an empty text for a text), nothing of it is kept in the
-repository.
+repository. A table of the game's data is never answered so: the file that holds it is linked (TABLES).
 """
 import argparse
 import os
@@ -32,6 +32,9 @@ READERS = ["mas.c", "gmt.c", "gmtcrypt.c", "image.c", "jpeg.c", "png.c", "sndfmt
            "simmath_trig.c", "themestore.c", "netwire.c", "nethash.c", "netproto.c", "netzip.c", "srvnote.c",
            "wiperfile.c", "wiperarm.c", "hudwidgets_text.c"]
 WHOLE = ["whole_track.c", "whole_ai.c", "whole_cockpit.c", "whole_hlsl.c", "whole_crew.c"]
+# the tables of names the whole files look names up in, linked as the game links them (a table of data is never stubbed:
+# write_stubs): the crew's steps and anchors (crew.c), its pose's bones (crew_frame.c)
+TABLES = ["crew.c", "crew_frame.c"]
 ZLIB = ["adler32.c", "crc32.c", "inffast.c", "inflate.c", "inftrees.c", "zutil.c"]
 UPDATE, UPDATE_FLAGS = [], []
 
@@ -64,9 +67,17 @@ def declarations():
             if m and "(" not in m.group(1):
                 found.setdefault(m.group(2), ("f", m.group(1).strip(), m.group(3), f))
                 continue
-            m = re.match(r"^extern\s+(.*?[\s\*])([A-Za-z_][A-Za-z0-9_]*)\s*(\[.*\])?$", stmt)
-            if m:
-                found.setdefault(m.group(2), ("v", m.group(1).strip(), m.group(3) or "", f))
+            # a variable, or several of one type (extern int a, b[4];): each its own declarator
+            first, *more = stmt.split(",")
+            m = re.match(r"^extern\s+(.*?[\s\*])([A-Za-z_][A-Za-z0-9_]*)\s*(\[.*\])?$", first.strip())
+            if not m:
+                continue
+            base = m.group(1).rstrip("* ").strip()
+            found.setdefault(m.group(2), ("v", m.group(1).strip(), m.group(3) or "", f))
+            for d in more:
+                v = re.match(r"^\s*(\**)\s*([A-Za-z_][A-Za-z0-9_]*)\s*(\[.*\])?\s*$", d)
+                if v:
+                    found.setdefault(v.group(2), ("v", (base + " " + v.group(1)).strip(), v.group(3) or "", f))
     return found
 
 
@@ -102,10 +113,15 @@ def write_stubs(path, names):
     for n in names:
         d = decl.get(n)
         if not d:
-            missing.append(n)
+            missing.append(n + " (declared in no header)")
             continue
         kind, ret, rest, _ = d
         ret = re.sub(r"\b(extern|static|inline)\b", "", ret).strip()
+        if kind == "v" and rest and re.search(r"\bconst\b", ret):
+            # a table of the game's data (names, values): empty, a reader would look into zeros and NULLs the game never
+            # has; its file goes into TABLES instead
+            missing.append(n + " (a table of data: its file belongs in TABLES)")
+            continue
         if kind == "v":
             lines.append("%s %s%s;" % (ret, n, rest))
             continue
@@ -131,7 +147,7 @@ def main(argv):
     a = p.parse_args(argv[1:])
     os.makedirs(a.out, exist_ok=True)
     src = [os.path.join(HERE, f) for f in ["filefuzz.c", "wipers.c", "stubs.c"] + WHOLE] + \
-          [os.path.join(GAME, f) for f in READERS] + [os.path.join(a.zlib, f) for f in ZLIB] + UPDATE
+          [os.path.join(GAME, f) for f in READERS + TABLES] + [os.path.join(a.zlib, f) for f in ZLIB] + UPDATE
     src = list(dict.fromkeys(os.path.normpath(f) for f in src))  # (Monocypher is both a reader's and the updates')
     flags = ["-std=gnu11", "-Wall", "-Wno-unused-function", "-O1", "-g", "-I" + GAME, "-I" + a.zlib] + UPDATE_FLAGS
     if a.libfuzzer:
@@ -159,7 +175,7 @@ def main(argv):
             return 1
         missing = write_stubs(stub, names)
         print("filefuzz: %d stubs written for the whole files (%s...)%s" % (len(names) - len(missing), ", ".join(names[:6]),
-              "; not declared in a header: " + ", ".join(missing) if missing else ""))
+              "; not stubbed: " + ", ".join(missing) if missing else ""))
         if missing:
             print(r.stdout[-3000:])
             return 1
