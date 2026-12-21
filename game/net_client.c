@@ -40,6 +40,47 @@ static const float k_rule_hi[NET_RULES] = {4, 15, 2, 1, 12, 900, 900, 1, 7, 3, 2
 
 /* ---- the client ---- */
 
+/* This machine's own car's garage awaited from the server (net_own_garage_pending): from each ready message sent
+   (a driver's, not a spectator's) until its own record, or the server's "no slot"; g_own_wait_t the first frame of
+   the session that waited (thread_now_s, 0 before), OWN_WAIT_S at most. A DRIVE asked meanwhile is held
+   (g_drive_held) and done once the garage is in. */
+#define OWN_WAIT_S 15.0
+static int g_own_wait, g_drive_held;
+static double g_own_wait_t;
+
+int net_own_garage_pending(void) {
+    const Slot *own = g_own_slot >= 0 ? &g_slot[g_own_slot] : 0;
+    if (g_role != NET_ROLE_CLIENT || !g_own_wait || !race_active()) return 0;
+    /* (a car taken over, hot swap or a held car taken back: its slot's record came before, its place with it) */
+    if (own && own->local && own->gknown) return 0;
+    if (g_own_wait_t == 0) g_own_wait_t = thread_now_s();
+    if (thread_now_s() - g_own_wait_t < OWN_WAIT_S) return 1;
+    g_own_wait = 0;
+    net_say("net: this car's garage did not come from the server in %.0f s: this machine's own search kept",
+            OWN_WAIT_S);
+    return 0;
+}
+
+int net_drive_waits_garage(void) {
+    if (!net_own_garage_pending()) return 0;
+    if (!g_drive_held) {
+        net_say("net: getting in held at %.2f s until this car's garage comes from the server", race_clock());
+    }
+    g_drive_held = 1;
+    return 1;
+}
+
+void client_drive_held(void) {
+    if (!g_drive_held || net_own_garage_pending()) return;
+    g_drive_held = 0;
+    if (!race_active() || race_driving()) return;
+    if (g_own_slot >= 0 && g_slot[g_own_slot].gknown) {
+        net_say("net: in the car at %.2f s, at the server's garage %d/%d", race_clock(), g_slot[g_own_slot].gpit,
+                g_slot[g_own_slot].gspot);
+    }
+    race_start_drive();
+}
+
 void net_client_ready(void) {
     NetReady r;
     uint8_t pl[NET_PAYLOAD];
@@ -56,6 +97,8 @@ void net_client_ready(void) {
         r.spectator = net_option("Spectator Mode", 0) > 0.5f;
         send_rel(&g_srv, NET_READY, pl, net_write_ready(pl, NET_PAYLOAD, &r));
         g_ready_sent = 1;
+        g_own_wait = !r.spectator;
+        g_own_wait_t = 0;
         net_say("net: in the session %.1f s after JOIN (the track loaded, the ready message sent)", thread_now_s() - g_join_click_t);
         net_say("net: ready: vehicle %s, upgrade code %02x%02x%02x%02x %02x%02x%02x%02x (%s%s)", r.veh, r.upgrade[0], r.upgrade[1], r.upgrade[2],
             r.upgrade[3], r.upgrade[4], r.upgrade[5], r.upgrade[6], r.upgrade[7],
@@ -104,7 +147,6 @@ void host_own_drivers(int s) {
 
 void client_vehicle(const NetVehicle *v) {
     Slot *sl = &g_slot[v->slot];
-    int e, ai;
     if (sl->used && v->slot != g_own_slot && (v->role & NET_VR_PRESENT) && strcasecmp(sl->veh, v->veh) == 0 &&
         memcmp(sl->upgrade, v->upgrade, 8) == 0 && strcasecmp(sl->skin, v->skin) == 0 && strcmp(sl->name, v->name) != 0) {
         /* Another participant in the same car: a co-driver riding it took it over (a hot swap: the game keeps a vehicle
@@ -129,6 +171,7 @@ void client_vehicle(const NetVehicle *v) {
         sl->gpit = v->pit;
         sl->gspot = v->spot;
         sl->gknown = 1;
+        g_own_wait = 0;
         /* step 5: the car as the server records it (the record a backup sends when it takes the server over: the others
            keep the car they show) */
         str_copy(sl->veh, sizeof(sl->veh), v->veh);
@@ -176,8 +219,20 @@ void client_vehicle(const NetVehicle *v) {
     sl->gspot = v->spot;
     sl->gknown = 1;
     if (v->role & NET_VR_SPECTATOR) return;
+    /* its model made on the models' load thread first, the car added once it is in (net_models.c) */
+    if (net_model_wait_car(v)) return;
+    client_vehicle_add(v);
+}
+
+void client_vehicle_add(const NetVehicle *v) {
+    Slot *sl = &g_slot[v->slot];
+    int e, ai;
+    /* the main thread's share of a car's arrival, timed for the log (its model was made on the load thread) */
+    uint64_t t0 = thread_now_us(), t1, t2;
     e = apps_net_entry_add(v->veh, v->name, v->upgrade);
-    ai = e >= 0 && race_active() ? race_add_remote() : -1;
+    t1 = thread_now_us();
+    ai = e >= 0 && race_active() ? net_field_add_remote() : -1;
+    t2 = thread_now_us();
     if (ai >= 0 && (v->laps > 0 || v->time_ms > 0)) {
         /* The record's laps and best lap (the vehicle message's laps and time): a car loaded during the session has the
            server's count, not 0. */
@@ -187,7 +242,7 @@ void client_vehicle(const NetVehicle *v) {
         if (v->time_ms > 0) sc.best = (float)v->time_ms / 1000.0f;
         ai_net_score_set(ai, &sc);
     }
-    if (ai >= 0 && race_net_delay_graphics() && race_net_temp_body() > 0) {
+    if (ai >= 0 && net_model_temp_shown()) {
         /* Delay Vehicle Graphics: shown with the temporary vehicle until the monitor or the next session. */
         ai_net_temp_body(ai, race_net_temp_body());
         net_say("net: slot %d (%s) shown with the temporary vehicle meanwhile (Delay Vehicle Graphics)", v->slot,
@@ -199,6 +254,10 @@ void client_vehicle(const NetVehicle *v) {
     if (g_ride == v->slot && ai >= 0) race_net_ride(ai);
     net_say("net: *** LOADING Human Slot %d: %s, %s, upgrade code %02x%02x%02x%02x %02x%02x%02x%02x%s", v->slot, v->name, v->veh, v->upgrade[0], v->upgrade[1],
         v->upgrade[2], v->upgrade[3], v->upgrade[4], v->upgrade[5], v->upgrade[6], v->upgrade[7], ai < 0 ? " (Vehicle File Missing)" : "");
+    net_say("net: slot %d (%s) added on this machine in %.1f ms: its entry %.1f, its car in the field %.1f, the "
+            "rest %.1f",
+            v->slot, v->name, (double)(thread_now_us() - t0) / 1000.0, (double)(t1 - t0) / 1000.0,
+            (double)(t2 - t1) / 1000.0, (double)(thread_now_us() - t2) / 1000.0);
 }
 
 /* A client's garages are the server's (spec_multijoueur 8.10): every car's as its record gave it, its own included (the
@@ -255,6 +314,7 @@ void client_session(const uint8_t *p, int n) {
     }
     g_srv.token = s.token;
     g_join_state = NET_JOIN_ACCEPTED;
+    g_own_wait = g_drive_held = 0;
     {
         /* protocol 12: the host remembered (netmet.h) at its query addresses (the list's, and the other family's) */
         PlatAddr qa[2];
@@ -308,6 +368,7 @@ void client_verify(const uint8_t *p, int n) {
         return;
     }
     if (v.slot == 255) {
+        g_own_wait = 0;
         net_say("net: no slot%s", v.why ? ": Not Ready In Time For Race" : " (spectator)");
         if (v.why) show("Not Ready In Time For Race");
         return;

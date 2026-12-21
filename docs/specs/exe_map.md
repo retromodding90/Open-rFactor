@@ -1975,7 +1975,7 @@ never into the code.
 | `relay` | `sub_534600` | … the client's car or to the car it views (`sub_534600`) |
 |  | `sub_534600` | The safety car first while it leads (the game's start order on, `sub_534600`) |
 | `client_send_car` | `sub_480780` | … 5 m/s (`sub_480780`) |
-| `remote_pose` | `sub_5A7BD0` | … kept at its latest state's height over the ground (the game's remote cars collide with the track within Remote Vehicle Collision of the machine's own car, `sub_5A7BD0`; the port has no pass for them) |
+| `remote_pose` | `sub_5A7BD0` | … kept at its latest state's height over the ground (the game's remote cars collide with the track within Remote Vehicle Collision of the machine's own car, `sub_5A7BD0`; the port has no pass for them; with ~MP Grounded Cars at any distance) |
 |  | `sub_5BF780` | … the target's velocities (the game's, `sub_5BF780`) |
 | `hold_frame` | `sub_52A480` | … leaving drops it, his laps kept for a return (`sub_52A480`) |
 | `net_host_start` | `sub_527D50`, `sub_5259A0` | … host applies its own information as a client does (`sub_527D50` -> `sub_5259A0`) |
@@ -4083,7 +4083,7 @@ never into the code.
 | `load_vehicle_run` | `sub_58C300` | … dash, an opponent "Opponent Detail" with the low-detail dash (`sub_58C300`, spec_cameras 5.2.3) |
 |  | `sub_589120` | The car's generic materials renamed after its load (`sub_589120`, spec_materiaux_textures 1.2) |
 | `scn_body` | `sub_460FC0` | A scene file given in place of a VEH (the multiplayer's temporary vehicle, <VehiclesDir>MultiplayerVehicle.SCN, `sub_460FC0`) |
-| `load_body` | `sub_47FD30` | Its GEN tokens of its own levels (the vehicle's list as its physics takes it, `sub_47FD30`: its AIUpgradeClass, or a replayed car's code, then the track's configuration; spec_son 19.3, spec_modeles_voiture 3.1) |
+| `ask_levels` | `sub_47FD30` | Its GEN tokens of its own levels (the vehicle's list as its physics takes it, `sub_47FD30`: its AIUpgradeClass, or a replayed car's code, then the track's configuration; spec_son 19.3, spec_modeles_voiture 3.1) |
 |  | `sub_58C300` | GEN is still loaded at Opponent Detail with <DASHLOW> (`sub_58C300`, spec_cameras 5.2.3, spec_perf 3.5) |
 
 ## `game/spin_meshes.c`

@@ -909,7 +909,9 @@ void idx_start(double now) {
     C.idx = xmalloc(sizeof(*C.idx) * IDX_MAX);
     memset(C.idx, 0, sizeof(*C.idx) * IDX_MAX);
     C.irun = 1;
-    C.ithreaded = thread_create(&C.indexer, "netdl indexer", indexer_main, 0, THREAD_CORE_ANY, 256 * 1024) == 0;
+    /* (below the game's threads: a download never takes a frame's time) */
+    C.ithreaded = thread_create_prio(&C.indexer, "netdl indexer", indexer_main, 0, THREAD_CORE_ANY, 256 * 1024,
+                                     THREAD_PRIO_BACKGROUND) == 0;
     if (!C.ithreaded) C.irun = 0, C.idone = 1;
 }
 

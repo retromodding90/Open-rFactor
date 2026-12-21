@@ -36,6 +36,8 @@ typedef struct GmtPrim {
     /* gmt_need_geometry: the heap had no room for the three arrays above. The triangles are whole (collision), the
        primitive cannot be drawn. */
     int nodraw;
+    /* Port: a height grid's skirt (track_hgt.c), drawn and kept out of its mesh's LOD box (lod_centre). */
+    uint8_t skirt;
 } GmtPrim;
 
 /* A triangle of the mesh's own list (the file's, GmtMesh.tris): its primitive in prims[] and its three vertices there. */

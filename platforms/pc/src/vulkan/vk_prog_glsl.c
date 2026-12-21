@@ -62,7 +62,9 @@ _Static_assert(VK_TEX_MAX == 32768 && VK_SAMPLERS == 512, "K_TABLE_INDEX bounds 
    and the sun's factor, the sky's cube; every view's, in the block of no shadow too), ao (~Ambient Occlusion: its
    picture's texture word, 0 none, the prepass's depth's, the view's near and far planes' bits; the screen's pass's
    copies only, vk_frame_prepass.c ao_block), mr, mf, mt (~Wet Mirror View, game/gfx.h GfxSunShadow mirror, mref and the
-   words of its picture and its depth). The frame's block points to it. */
+   words of its picture and its depth), sp, sn and so (~Spot Lights, game/gfx.h GfxSpots: the spots' words, the square's
+   side (0 none) and the records' first word, the eye from the square's corner and 1 / the cell's side). The frame's
+   block points to it. */
 static const char k_sun_block[] =
     "#ifdef WETP\n"
     "layout(buffer_reference, std430, buffer_reference_align = 16) buffer WetS { uint px[]; };\n"
@@ -70,10 +72,12 @@ static const char k_sun_block[] =
     "#else\n"
     "#define WETS_T uvec2\n"
     "#endif\n"
+    "layout(buffer_reference, std430, buffer_reference_align = 16) readonly buffer SpotB { uint w[]; };\n"
     "layout(buffer_reference, std430, buffer_reference_align = 16) readonly buffer SunP { mat4 m[5]; float rad[8]; float dep[8]; vec4 k; mat4 cm; "
     "vec4 cl; uvec4 w; vec4 wt; vec4 cam; vec4 sc; mat4 ip; mat4 rp; vec4 rf; vec4 rv; vec4 pd; uvec4 hw; vec4 lp[8]; vec4 lc[8]; vec4 ld[8]; "
     "vec4 wm; vec4 wm2; vec4 wr; uvec4 ww; vec4 sf; vec4 lq[8]; vec4 cv; vec4 cy; uvec4 cw; vec4 ds; uvec4 dw; vec4 cv1; vec4 cy1; "
-    "uvec4 cw1; vec4 cv2; vec4 cy2; uvec4 cw2; WETS_T ws; uvec2 wq; vec4 dl; vec4 dc[6]; uvec4 ao; mat4 mr; vec4 mf; uvec4 mt; };\n";
+    "uvec4 cw1; vec4 cv2; vec4 cy2; uvec4 cw2; WETS_T ws; uvec2 wq; vec4 dl; vec4 dc[6]; uvec4 ao; mat4 mr; vec4 mf; "
+    "uvec4 mt; SpotB sp; uvec2 sn; vec4 so; };\n";
 
 const char *vk_prog_sun_block(void) {
     return k_sun_block;
@@ -131,6 +135,42 @@ static const char k_ao_read[] =
     "  if (zf < zp * 0.98) return 1.0;\n"
     " }\n"
     " return texelFetch(sampler2D(T2D[TIX(t)], SMP[SIX(t)]), q, 0).r;\n"
+    "}\n";
+
+/* ~Spot Lights (game/port.h PORT_SPOT_LIGHTS; docs/PORTING.md "Spot lights (port choice)"): the light the spots add at
+   a pixel (pe its place in eye space, ne its normal there): the cell of the square under it (sp, sn, so: the world's
+   axes turned from the eye's by the frame's rows), each spot it lists within its range and its cone giving the omni
+   lights' light (spec_eclairage 4: colour x Intensity^2 x (1 - d / range) x sqrt(N.l)). */
+static const char k_spot_funcs[] =
+    "vec4 spot_word4(SpotB b, uint r) {\n"
+    " return uintBitsToFloat(uvec4(b.w[r], b.w[r + 1u], b.w[r + 2u], b.w[r + 3u]));\n"
+    "}\n"
+    "vec3 spot_light(vec3 pe, vec3 ne) {\n"
+    " SunP s = pc.fp.sh;\n"
+    " if (s.sn.x == 0u) return vec3(0.0);\n"
+    " vec3 q = vec3(dot(pc.fp.w0.xyz, pe), dot(pc.fp.w1.xyz, pe), dot(pc.fp.w2.xyz, pe)) + s.so.xyz;\n"
+    " ivec2 c = ivec2(floor(q.xz * s.so.w));\n"
+    " int side = int(s.sn.x);\n"
+    " if (c.x < 0 || c.y < 0 || c.x >= side || c.y >= side) return vec3(0.0);\n"
+    " vec3 nw = vec3(dot(pc.fp.w0.xyz, ne), dot(pc.fp.w1.xyz, ne), dot(pc.fp.w2.xyz, ne));\n"
+    " float ln = length(nw);\n"
+    " nw = ln > 1e-8 ? nw / ln : vec3(0.0, 1.0, 0.0);\n"
+    " SpotB b = s.sp;\n"
+    " uint e = b.w[c.y * side + c.x], at = uint(side * side) + (e >> 8u), n = e & 255u;\n"
+    " vec3 o = vec3(0.0);\n"
+    " for (uint i = 0u; i < n; i++) {\n"
+    "  uint r = s.sn.y + b.w[at + i] * 12u;\n"
+    "  vec4 p = spot_word4(b, r);\n"
+    "  vec3 l = p.xyz - q;\n"
+    "  float d = length(l);\n"
+    "  if (d >= p.w) continue;\n"
+    "  l = d > 1e-4 ? l / d : vec3(0.0, 1.0, 0.0);\n"
+    "  vec4 cd = spot_word4(b, r + 8u);\n"
+    "  if (dot(-l, cd.xyz) < cd.w) continue;\n"
+    "  vec4 ci = spot_word4(b, r + 4u);\n"
+    "  o += sqrt(max(dot(nw, l), 0.0)) * ci.rgb * (1.0 - d * ci.w);\n"
+    " }\n"
+    " return o;\n"
     "}\n";
 
 /* The first `from` of text made `to` (text holds cap bytes); 0 when it is not there or does not fit. */
@@ -1113,7 +1153,13 @@ static void put_sun_funcs(GlslText *s) {
 static int sun_reads(const GfxProgDesc *k) {
     if (k->f.sky || k->f.proj || k->f.shadow || !k->f.light || k->f.ambonly) return 0;
     return port_on(PORT_DYNAMIC_SHADOWS) || port_on(PORT_CLOUD_SHADOWS) || port_on(PORT_WET_TRACK_LOOK) || port_on(PORT_DIRECTIONAL_LIGHT) ||
-           port_on(PORT_AMBIENT_OCCLUSION);
+           port_on(PORT_AMBIENT_OCCLUSION) || port_on(PORT_SPOT_LIGHTS);
+}
+
+/* ~Spot Lights read by a lit program of the port's (k_spot_funcs): per pixel (DirectX 8 and 9's) or per vertex
+   (DirectX 7's, the spots added to its colour at the pixel). */
+static int spot_reads(const GfxProgDesc *k) {
+    return sun_reads(k) && port_on(PORT_SPOT_LIGHTS) && (k->f.light == 1 || k->f.light == 2);
 }
 
 /* ~Directional Light or ~Ambient Occlusion in a lit program of the port's (k_dl_funcs). */
@@ -1860,6 +1906,7 @@ void fragment_glsl(const GfxProgDesc *k, GlslText *s) {
         g_text_rain = 0;
         if (dl_reads(k)) glsl_put(s, "%s", k_dl_funcs);
         if (ao_reads(k)) glsl_put(s, "%s", k_ao_read);
+        if (spot_reads(k)) glsl_put(s, "%s", k_spot_funcs);
         if (k->f.light == 2) {
             /* the sun's light and its specular times its share at the pixel */
             glsl_put(s, "#undef fDif\n#define fDif (pc.mp.dif.rgb * SUNV)\n#undef fSpc\n#define fSpc vec4(pc.mp.spc.rgb * SUNV, pc.mp.spc.a)\n");
@@ -1889,6 +1936,15 @@ void fragment_glsl(const GfxProgDesc *k, GlslText *s) {
             glsl_put(s, " float DLA = %s;\n vec3 DLS = dl_sky(vN.xyz, %s.rgb, DLA);\n vec4 AMBV = dl_amb(pc.mp.amb, %s.rgb, DLS, pow(DLA, 1.0 / 2.2));\n",
                 ao_reads(k) ? "dl_ao()" : "1.0", dl_la(k), dl_la(k));
             glsl_put(s, "#undef fAmb\n#define fAmb AMBV\n#undef fDif\n#define fDif dl_dif(pc.mp.dif.rgb, DLS, %s, SUNV)\n", shader_pixel_nl(&k->f));
+        }
+        if (spot_reads(k) && k->f.light == 2) {
+            /* ~Spot Lights (k_spot_funcs): the spots' light at the pixel added where the game adds the omni lights' (in
+               the light before its hold to 1), at the vertex normal (a bumped surface's: the face's) */
+            glsl_put(s, " vec4 AMBP = fAmb + vec4(spot_light(vSh, %s), 0.0);\n#undef fAmb\n#define fAmb AMBP\n",
+                     k->f.bump ? "SUNN" : "vN.xyz");
+        } else if (spot_reads(k)) {
+            /* DirectX 7's colour lit per vertex: the spots' light at the face's normal added, held to 1 as it is */
+            glsl_put(s, " vCol.rgb = min(vCol.rgb + spot_light(vSh, SUNN), vec3(1.0));\n");
         }
     }
     for (t = 0; t <= RS_BUMP; t++) {

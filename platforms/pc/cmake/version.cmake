@@ -1,7 +1,8 @@
 # SPDX-License-Identifier: MPL-2.0
 # Copyright (c) 2026 retromodding90 and the Open-rFactor contributors
-# The version of rfpc and of the launcher: the repository's VERSION (MAJOR.MINOR.PATCH, the release's tag v<VERSION>)
-# and, when the sources are a git checkout, its revision; written into OUT only when it changed
+# The version of rfpc and of the launcher: the repository's VERSION (MAJOR.MINOR.PATCH, or MAJOR.MINOR.PATCH.BUILD for
+# a fix between two versions, its BUILD 1 or more; the release's tag v<VERSION>) and, when the sources are a git
+# checkout, its revision; written into OUT only when it changed
 # (cmake -DREPO=<repository> -DOUT=<header> -P version.cmake). docs/PORTING_PC.md, "The version and the project's
 # mention".
 #   ORF_VERSION_NUMBER  "0.1.0"
@@ -11,8 +12,11 @@ set(_num "0.0.0")
 if(EXISTS "${REPO}/VERSION")
   file(STRINGS "${REPO}/VERSION" _lines LIMIT_COUNT 1)
   string(STRIP "${_lines}" _lines)
-  if(_lines MATCHES "^[0-9]+\\.[0-9]+\\.[0-9]+$")
+  if(_lines MATCHES "^(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)(\\.[1-9][0-9]*)?$")
     set(_num "${_lines}")
+  else()
+    message(WARNING "${REPO}/VERSION: \"${_lines}\" is not MAJOR.MINOR.PATCH[.BUILD] "
+      "(no leading zero, BUILD 1 or more): the version is 0.0.0")
   endif()
 endif()
 set(_rev "")

@@ -523,13 +523,11 @@ static float ray_lat(const Bot *b, const WpG *g, float hx, float hz) {
    the aimed waypoint's perpendicular, k = min(chord angle / max(v / reference speed, 0.1), 1.3), widened
    to 2 m around the velocity line. */
 static void reach_range(Bot *b, int w0, int wc) {
-    AiVeh *const AV = veh_sel(b);
     WpG gc, g0;
     float pace = b->pace_now > 0 ? b->pace_now : 1.0f, prof, r, k, half, l1, l2, tv, fx, fz;
     if (!wp_geom(wc, &gc) || !wp_geom(w0, &g0)) return;
     /* The reference speed: the car's table speed at the point's turning radius (the third pass's radius,
        spec_ai_physics 13) times the pace, 70 at most. */
-    (void)AV;
     prof = (g_rad && w0 >= 0 && w0 < g_geo_n) ? table_speed(g_rad[w0] > 0 ? 1.0f / g_rad[w0] : 1.0e6f) * pace : 70.0f;
     if (prof > 70.0f) prof = 70.0f;
     if (prof < 1.0f) prof = 1.0f;
@@ -962,7 +960,7 @@ static float aim_latitude(Bot *b, const WpG *gc, float lam_l) {
    front) and the aimed point, measured where the nose line crosses the aimed waypoint's perpendicular, over 0.98 x
    lock; otherwise the plain angle from the nose to the point over the lock. */
 void aim_steer(Bot *b, PhysInput *in) {
-    AiVeh *const AV = veh_sel(b);
+    AiVeh *const av = veh_sel(b);
     WpG gc;
     float lam_l, lam_a, A[3], T[3], d[3], h[3], u[3], n[3], den, steer = 0;
     int mode;
@@ -1015,7 +1013,7 @@ void aim_steer(Bot *b, PhysInput *in) {
     T[0] = A[0] + gc.perp[0] * (lam_a - gc.p.dry);
     T[1] = A[1] + gc.perp[1] * (lam_a - gc.p.dry);
     T[2] = A[2] + gc.perp[2] * (lam_a - gc.p.dry);
-    if (!(AV->lock > 0.05f)) return;
+    if (!(av->lock > 0.05f)) return;
 
     /* The heading of the waypoint step (+0x5854..+0x585C): (-sin yaw, sin pitch, -cos yaw), the yaw and the pitch the
        AI's body extracts from its matrix after each pass (pitch -asin of the nose's height, yaw the angle of the nose's
@@ -1046,7 +1044,7 @@ void aim_steer(Bot *b, PhysInput *in) {
         X[1] = A[1] + gc.perp[1] * t - b->ref[1];
         X[2] = A[2] + gc.perp[2] * t - b->ref[2];
         D = sqrtf(X[0] * X[0] + X[1] * X[1] + X[2] * X[2]);
-        steer = sim_atan2f((lam_a - gc.p.dry) - t, D) / (0.98f * AV->lock);
+        steer = sim_atan2f((lam_a - gc.p.dry) - t, D) / (0.98f * av->lock);
     } else {
         float dx = T[0] - b->ref[0], dz = T[2] - b->ref[2], r = sqrtf(dx * dx + dz * dz), c;
         if (r > 1.0e-4f) {
@@ -1054,7 +1052,7 @@ void aim_steer(Bot *b, PhysInput *in) {
             if (c < 1.0f) {
                 float ang = sim_acosf(c < -1.0f ? -1.0f : c);
                 if (h[0] * dz - h[2] * dx > 0) ang = -ang;
-                steer = ang / AV->lock;
+                steer = ang / av->lock;
             }
         }
     }

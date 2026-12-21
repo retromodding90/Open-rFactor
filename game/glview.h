@@ -203,7 +203,15 @@ unsigned long glview_draws_take(void);
    VRAM, then RAM, then the others) is taken one level smaller, as Texture Detail / Opponent Detail would, and logged
    ("texture NAME: GPU memory full ..."); a render target is not made and logged. */
 void glview_set_log(void (*fn)(const char *line));
+/* The writer told around a run of lines (1 before, 0 after: main.c writes them by one open of log.txt). */
+void glview_set_log_batch(void (*fn)(int on));
+/* fn run each time a frame's drawing begins (glview_begin), its frame open: what the models' load thread asks of the
+   main thread is done there (spin_async.c), after the frame's wait for the graphics card rather than before the
+   steps. */
+void glview_set_frame_begun(void (*fn)(void));
 void glview_log(const char *line);
+/* The lines the models' load thread logged, written now (the main thread: each glview_log of its own writes them first). */
+void glview_log_flush(void);
 void glview_upload_name(const char *name);
 /* "mem WHAT: ..." : free and total of each vitaGL heap, the newlib heap in use and its peak, textures made smaller. */
 void glview_mem_line(char *out, size_t cap, const char *what);

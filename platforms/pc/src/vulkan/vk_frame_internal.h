@@ -42,6 +42,7 @@ enum { TARGETS_MAX = 512 };
 
 typedef struct Target {
     int used, w, h;
+    int pending;     /* made by the models' load thread, not cleared nor in the table yet (vk_target_load_finish) */
     int has_depth;   /* made with a depth buffer (kept to make it again after a loss) */
     VkImage color, depth;
     VkImageView cview, dview;
@@ -83,12 +84,22 @@ typedef struct Buf {
     size_t cpu_bytes;
     int stored;         /* it holds data (cpu_bytes of it, cpu 0: allocated without data) */
     int nocopy;         /* its owner keeps its bytes (gfx_buf_drop_copy): no copy; after a loss, empty until filled */
+    int pending;        /* filled by the models' load thread, its storage not made yet (vk_load.c) */
+    int ahead;          /* its storage made by the load thread (ahead_a), its bytes in `stage` (vk_buf_load_finish) */
+    VkAlloc ahead_a, stage;
 } Buf;
 
-extern Buf *vk_buffers;
-extern int vk_buffer_count, vk_buffer_cap;
+/* The buffers, by their handle - 1, in pieces that never move (the models' load thread makes buffers while the frames
+   read them: vk_load.c); vk_buffer_count the handles given so far. */
+enum { VK_BUF_PIECE = 4096, VK_BUF_PIECES = 2048 };
+extern Buf *vk_buf_pieces[VK_BUF_PIECES];
+extern int vk_buffer_count;
 extern unsigned *vk_free_buffers;
 extern int vk_free_buffer_count, vk_free_buffer_cap;
+
+static inline Buf *vk_buf_at(int k) {
+    return &vk_buf_pieces[k / VK_BUF_PIECE][k % VK_BUF_PIECE];
+}
 
 /* Blocks the CPU writes: the pointer given out and its storage. */
 typedef struct Block {
@@ -380,11 +391,13 @@ typedef struct VkSunShadows {
 extern VkSunShadows vk_sun;
 
 /* The views' block (SunP of vk_prog.c): its bytes (the wet look's probe's address and word at 1504 and 1512, the
-   directional light's at 1520, the ambient occlusion's word at 1632, the wet ground's own view at 1648). It and the
-   mods' rows (vk_sun_rows) hold five cascades. */
-#define SUN_BLOCK 1744
+   directional light's at 1520, the ambient occlusion's word at 1632, the wet ground's own view at 1648, ~Spot Lights'
+   words' address, square's side and records' first word at 1744, the eye from its corner at 1760). It and the mods'
+   rows (vk_sun_rows) hold five cascades. */
+#define SUN_BLOCK 1776
 #define SUN_LIGHT_AT 380
 #define SUN_AO_AT 408
+#define SUN_SPOT_AT 436
 _Static_assert(GFX_SUN_CASCADES == 5, "the views' block and the mods' rows hold five cascades");
 
 /* ---- the copies the programs read (vk_frame_copies.c) ---- */
@@ -561,6 +574,8 @@ VkRect2D scissor_rect(void);
 /* vk_frame_draw.c: the states, the buffers and the draws */
 void cmd_forget(void);
 int buf_upload(Buf *b, size_t bytes, const void *data);
+/* A buffer's storage and staging made by the load thread, let go of with the device. */
+void buf_ahead_drop(Buf *b);
 int buf_storage(unsigned id, VkBuffer *buf, VkDeviceSize *off);
 uint32_t tex_word(unsigned tex, int cube, float bias);
 void push_block(const VkPush *pc);

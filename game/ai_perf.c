@@ -149,9 +149,8 @@ static float geo_grip(const PerfT *pt, int i) {
 }
 
 /* The downforce the corner speed, the braking and the drive read: the tables' (the preparation's), or during a car's
-   braking walk its C_L' of the last pass, which a wake lowers (+0x37FC; spec_ai_physics 16). */
-int g_cl_live_on;
-float g_cl_live;
+   braking walk its C_L' of the last pass, which a wake lowers (+0x37FC; spec_ai_physics 16): g_cl_live, in the AI's
+   working state (ai_internal.h AiWork). */
 
 static float e_cl_now(const WalkEnv *E) {
     return E->cl_on ? E->cl : E->pt->cl;
@@ -379,7 +378,7 @@ void perf_build_mode(PerfT *t, int reference) {
     /* Last, as the game ends the build of the tables: the maximum power over the mass of the car as it is now. */
     t->pw = phys_power_weight();
     t->ok = 1;
-    t->ver = ++g_perf_ver;
+    t->ver = __atomic_add_fetch(&g_perf_ver, 1u, __ATOMIC_RELAXED); /* threads that prepare cars build tables too */
 }
 
 void perf_build(PerfT *t) {
@@ -481,7 +480,7 @@ static void load_fuel_per_lap(void) {
     if (!(est > 0)) est = phys_engine("FuelEstimate", 0, 1.0f);
     cons = phys_hdv("ENGINE", "FuelConsumption", 0, 0);
     if (!(cons > 0)) cons = phys_engine("FuelConsumption", 0, 0);
-    g_mf = settings_value("Fuel Consumption Multiplier", 1.0f);
+    phys_session_float(&g_mf, settings_value("Fuel Consumption Multiplier", 1.0f));
     if (cal & 4) kappa = sim_powf(skill_scale() > 0 ? skill_scale() : 1.0f, 0.25f);
     c = AV->fuel_mult * track_gdb_value("AIFuelMult", 1.0f) * cons * g_mf * kappa;
     AV->burn = AV->fuel_mult * track_gdb_value("AIFuelMult", 1.0f) * kappa;
@@ -494,7 +493,7 @@ static void load_fuel_per_lap(void) {
 }
 
 void load_params(void) {
-    float mult;
+    float mult, garage_depth, mistakes;
     /* spec_stands 3.1: the HDV's AIFuelMult only when positive, else the PLR's AI Fuel Mult (0.99). */
     mult = phys_hdv("GENERAL", "AIFuelMult", 0, -1.0f);
     if (!(mult > 0)) mult = settings_value("AI Fuel Mult", 0.99f);
@@ -569,21 +568,22 @@ void load_params(void) {
     }
     load_weather_compounds();
     AV->rules = (int)phys_hdv("GENERAL", "Rules", 0, 0);
-    g_ai_garage_depth = track_gdb_value("GarageDepth", 0);
-    if (g_ai_garage_depth < 0) g_ai_garage_depth = 0;
+    /* the session's values it sets (physics.h phys_session_int: never by a thread that prepares a car) */
+    garage_depth = track_gdb_value("GarageDepth", 0);
+    phys_session_float(&g_ai_garage_depth, garage_depth < 0 ? 0 : garage_depth);
     AV->rp = phys_hdv("GENERAL", "AISlipReaction", 0, 500.0f);
     AV->rt = phys_hdv("GENERAL", "AISlipReaction", 1, 60.0f);
     if (AV->rp < 1.0f) AV->rp = 1.0f;
     if (AV->rt < 1.0f) AV->rt = 1.0f;
-    g_calib = (int)settings_value("AI Power Calibration", 7.0f);
-    g_ai_crash = (int)settings_value("CrashRecovery", 3.0f);
-    g_removal = settings_value("Vehicle Removal", 30.0f);
+    phys_session_int(&g_calib, (int)settings_value("AI Power Calibration", 7.0f));
+    phys_session_int(&g_ai_crash, (int)settings_value("CrashRecovery", 3.0f));
+    phys_session_float(&g_removal, settings_value("Vehicle Removal", 30.0f));
     {
         TrackAi tl;
         float len = 0, wid = 0;
         track_ai(&tl);
-        g_lines = tl.lines > 0 ? tl.lines : 1;
-        g_pit_path = tl.pit_path;
+        phys_session_int(&g_lines, tl.lines > 0 ? tl.lines : 1);
+        phys_session_int(&g_pit_path, tl.pit_path);
         phys_body_span(&len, &wid);
         AV->len = len > 1.0f ? len : 4.5f;
         AV->wid = wid > 0.5f ? wid : 1.8f;
@@ -598,9 +598,10 @@ void load_params(void) {
         AV->rev_logic = phys_rev_logic();
     }
     load_fuel_per_lap();
-        g_mistakes = settings_value("AI Mistakes", 0);
-        if (g_mistakes < 0) g_mistakes = 0;
-        if (g_mistakes > 10.0f) g_mistakes = 10.0f;
+        mistakes = settings_value("AI Mistakes", 0);
+        if (mistakes < 0) mistakes = 0;
+        if (mistakes > 10.0f) mistakes = 10.0f;
+        phys_session_float(&g_mistakes, mistakes);
         phys_pace_skill(skill_scale());
         phys_ai_oval(track_is_oval());
         phys_gear_skill((g_calib & 2) ? skill_scale() : 1.0f);

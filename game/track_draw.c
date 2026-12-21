@@ -1841,10 +1841,10 @@ static void programs_frame(const float m[16], int solo) {
     g_mv_serial++;
     view_frame_block(m, solo, &rf);
     /* The port's sun shadows and clouds' shadows (~Dynamic Shadows, ~Cloud Shadows): the main view's programs read
-       them, no other view's. */
+       them, no other view's; the spots (~Spot Lights) every view's. */
     scene_light_params(rf.sun_dir);
     if (!g_in_mirror && !g_refl_draw && !g_wet_view) sun_view_params(m);
-    else gfx_sun_shadow_set(0);
+    else sun_view_spots(m);
     if (g_wet_view) {
         memcpy(g_wv.view, rf.view, sizeof(g_wv.view));
         memcpy(g_wv.proj, rf.proj, sizeof(g_wv.proj));

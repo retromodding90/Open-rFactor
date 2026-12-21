@@ -163,7 +163,9 @@ void netdl_client_start(const char *root, const char *own_root, const char *serv
     C.wcur = -1;
     if (thread_mutex_create(&C.wlock, "netdl writer") == 0) {
         C.wrun = 1;
-        C.wthreaded = thread_create(&C.writer, "netdl writer", writer_main, 0, THREAD_CORE_ANY, 256 * 1024) == 0;
+        /* (below the game's threads: a download never takes a frame's time) */
+        C.wthreaded = thread_create_prio(&C.writer, "netdl writer", writer_main, 0, THREAD_CORE_ANY, 256 * 1024,
+                                         THREAD_PRIO_BACKGROUND) == 0;
         if (!C.wthreaded) C.wrun = 0;
     }
     C.t0 = thread_now_s();

@@ -513,11 +513,31 @@ static void autotest_read_drive_test_words(const char *text) {
            as the monitor's Next Session would take it there. */
         t = strstr(text, "session=");
         g_auto.session = t ? atoi(t + 8) : 0;
+        /* "longframe=N": a stutter's measure, every driving frame past N ms said (three a 5 s block at most) */
+        t = strstr(text, "longframe=");
+        g_auto.long_ms = t ? (float)atof(t + 10) : 0.0f;
+        /* "jumpframe=N": a stutter's measure among frames that grow (many cars drawn), every driving frame N ms over
+           the median of the 31 before it said (forty a block at most) */
+        t = strstr(text, "jumpframe=");
+        g_auto.jump_ms = t ? (float)atof(t + 10) : 0.0f;
     }
 }
 
+/* The numbers "A,B,C" of a test word from p to its end (the next blank): how many were read, cap at most. */
+static int word_floats(const char *p, float *out, int cap) {
+    int n = 0;
+    while (*p > ' ' && n < cap) {
+        char *end;
+        float v = (float)strtod(p, &end);
+        if (end == p) break;
+        out[n++] = v;
+        p = *end == ',' ? end + 1 : end;
+    }
+    return n;
+}
+
 /* The test words of the test day, the logs and the pictures: testday, simlog, soundlog, nopad, porttexts, the pad's
-   log, clocktest, tomonitor, shotevery and the rain maps. */
+   log, clocktest, tomonitor, shotevery, shotat, shotstale and the rain maps. */
 static void autotest_read_log_words(const char *text) {
     {
         const char *t;
@@ -641,17 +661,9 @@ static void autotest_read_log_words(const char *text) {
         const char *t = strstr(text, "shotevery=");
         g_shot_every = t ? (float)atof(t + 10) : 0;
         t = strstr(text, "shotat=");
-        g_shot_at_n = 0;
-        if (t) {
-            const char *p = t + 7;
-            while (*p > ' ' && g_shot_at_n < SHOT_AT_MAX) {
-                char *end;
-                float v = (float)strtod(p, &end);
-                if (end == p) break;
-                g_shot_at[g_shot_at_n++] = v;
-                p = *end == ',' ? end + 1 : end;
-            }
-        }
+        g_shot_at_n = t ? word_floats(t + 7, g_shot_at, SHOT_AT_MAX) : 0;
+        t = strstr(text, "shotstale=");
+        g_shot_stale_n = t ? word_floats(t + 10, g_shot_stale, SHOT_STALE_MAX) : 0;
     }
     /* "rmapshow": the reflection mappers' maps over the HUD (track_rmap_show). */
     track_rmap_show(strstr(text, "rmapshow") != 0);

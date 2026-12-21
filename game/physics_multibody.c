@@ -513,13 +513,13 @@ static preal mb_lens_deepest(Car *c, int lane, int i, const MbLens *lens, preal 
     /* Which of the game's six tests each half answers to (0: always tried), by cell (u + 3 v) and half. */
     static const unsigned char when[9][2] = {{1, 2}, {2, 0}, {3, 3}, {2, 0}, {0, 0}, {0, 5}, {4, 4}, {0, 5}, {5, 6}};
     const preal *tA[18], *tB[18], *tC[18];
-    preal tln[18], tdist[18], pend = 0, S = low[0] + low[2], D = low[0] - low[2], f1 = PR(1.4142135623730951) * p, f2 = PR(2.414213562373095) * p;
+    preal tln[18], tdist[18], pend = 0, S = low[0] + low[2], dif = low[0] - low[2], f1 = PR(1.4142135623730951) * p, f2 = PR(2.414213562373095) * p;
     int cidx, t, x, tried[7];
     tried[0] = 1;
     tried[1] = pts[0][0][0] + pts[0][0][2] >= S - f2;
     tried[2] = pts[1][1][0] + pts[1][1][2] >= S - f1;
-    tried[3] = pts[2][1][0] - pts[2][1][2] <= D + f1;
-    tried[4] = pts[1][2][0] - pts[1][2][2] >= D - f1;
+    tried[3] = pts[2][1][0] - pts[2][1][2] <= dif + f1;
+    tried[4] = pts[1][2][0] - pts[1][2][2] >= dif - f1;
     tried[5] = pts[2][2][0] + pts[2][2][2] <= S + f1;
     tried[6] = pts[3][3][0] + pts[3][3][2] <= S + f2;
     for (x = 0; x < 18; x++) {
@@ -676,16 +676,16 @@ static int mb_contact(int lane, Car *c, int i, const preal cw[3], const preal ax
     if (!found) return 0;
     /* The 18 triangles, the middle cell first; each cell cut as the game cuts it (spec_sol_hat 4.3), along the diagonal
        from its (u + 1, v) corner to its (u, v + 1) corner: the half at (u, v) and the half at (u + 1, v + 1). The game
-       leaves out the halves far from the lens's low point (low): with S = x + z and D = x - z of the low point, the far
-       half of the cell (0, 0) unless the lattice's first point has x + z >= S - 2.414 p; the three halves around the
-       point (1, 1) on its far side unless that point has x + z >= S - 1.414 p; the cell (2, 0) unless the point (2, 1)
-       has x - z <= D + 1.414 p; the cell (0, 2) unless the point (1, 2) has x - z >= D - 1.414 p; the three halves
-       around the point (2, 2) on its far side unless it has x + z <= S + 1.414 p; the far half of the cell (2, 2)
-       unless the last point has x + z <= S + 2.414 p. The six halves around the middle are always tried. A triangle is
-       tried only when its plane comes close enough to the main sphere to beat the best so far. Each triangle's normal
-       (its cache: no two of the 18 share a slot) and the distance of its plane are worked out first, all 18 (port: the
-       Cortex-A9's VFP then overlaps the divisions instead of waiting for each before its test; a distance is used only
-       where the triangle has a normal, as before), then the triangles are tried in the same order. */
+       leaves out the halves far from the lens's low point (low): with S = x + z and dif = x - z of the low point, the
+       far half of the cell (0, 0) unless the lattice's first point has x + z >= S - 2.414 p; the three halves around
+       the point (1, 1) on its far side unless that point has x + z >= S - 1.414 p; the cell (2, 0) unless the point (2,
+       1) has x - z <= dif + 1.414 p; the cell (0, 2) unless the point (1, 2) has x - z >= dif - 1.414 p; the three
+       halves around the point (2, 2) on its far side unless it has x + z <= S + 1.414 p; the far half of the cell (2,
+       2) unless the last point has x + z <= S + 2.414 p. The six halves around the middle are always tried. A triangle
+       is tried only when its plane comes close enough to the main sphere to beat the best so far. Each triangle's
+       normal (its cache: no two of the 18 share a slot) and the distance of its plane are worked out first, all 18
+       (port: the Cortex-A9's VFP then overlaps the divisions instead of waiting for each before its test; a distance is
+       used only where the triangle has a normal, as before), then the triangles are tried in the same order. */
     best = mb_lens_deepest(c, lane, i, &lens, pts, low, p, col0, row0, P);
     if (!(best > 0)) return 0;
     *depth = best;

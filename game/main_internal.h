@@ -85,6 +85,13 @@ typedef struct PerfSpan {
     uint64_t last_us, sum_us;
 } PerfSpan;
 
+/* The frame's parts before its steps, us (main.c, for the "perf long:" line): a program's own turn (addon.h), the
+   multiplayer's datagrams, the models made on their own thread put in their bodies (spin_bodies_frame). */
+typedef struct FrameHead {
+    uint64_t addon, net, bodies;
+} FrameHead;
+extern FrameHead g_frame_head;
+
 /* What the menu's codes and buttons change besides the page (nav.c holds the pages and the game mode). */
 typedef struct Nav {
     int *branch;
@@ -151,6 +158,9 @@ typedef struct AutotestState {
     uint64_t cam_t0, pit_t0, ai_t0;
     char track[48]; /* "track=NAME": the circuit to load */
     int opponents;  /* "opponents=N": the AI cars of the race weekend (stage E tests); -1 the profile's */
+    float long_ms;  /* "longframe=N": the driving frames logged as long past N ms ("perf long:"; 0: 50 ms) */
+    float jump_ms;  /* "jumpframe=N": the driving frames N ms over the median of the 31 before them logged ("perf
+                       long:") */
     int session;    /* "session=N" (without "race"): the weekend's N-th session after the first (the monitor's Next Session) */
     /* Autocalibrate AI Mode and the kiosk (spec_petits_systemes 2, 9): "testday" a test day with opponents (Private
        Test Day 0, Testing mode), "autocal" the key at 1, "chat=TEXT@T" TEXT typed in the chat at the session clock T
@@ -397,6 +407,9 @@ extern float g_shot_every;
 #define SHOT_AT_MAX 8
 extern float g_shot_at[SHOT_AT_MAX];
 extern int g_shot_at_n;
+#define SHOT_STALE_MAX 4
+extern float g_shot_stale[SHOT_STALE_MAX];
+extern int g_shot_stale_n;
 void main_commands(const ControlState *cs);
 void monitor_commands(const ControlState *cs);
 extern MenuMap g_menu_map;

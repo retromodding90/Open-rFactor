@@ -153,7 +153,14 @@
     X(int, prog_reads_rain, (const GfxProgDesc *k), (k)) \
     X(void, mark, (const char *what, int car), (what, car)) \
     X(void, mark_clock, (float seconds), (seconds)) \
-    X(unsigned, targets_epoch, (void), ())
+    X(unsigned, targets_epoch, (void), ()) \
+    X(int, load_able, (void), ()) \
+    X(void, load_thread_begin, (void), ()) \
+    X(void, load_thread_end, (void), ()) \
+    X(unsigned, load_flush, (void), ()) \
+    X(int, load_done, (unsigned ticket), (ticket)) \
+    X(void, load_pump, (unsigned budget_us), (budget_us)) \
+    X(void, load_settle, (void), ())
 
 typedef struct GfxBackend {
     const char *name;

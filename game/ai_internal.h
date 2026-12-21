@@ -4,6 +4,8 @@
    lines, its field and its session's state, and the functions one AI file calls in another. Included last by each of
    them, after simeval.h: its constants and inline functions are evaluated as the simulation's. */
 #pragma once
+
+#include "plat.h" /* PLAT_THREAD_LOCAL */
 extern int g_cap;
 #define PL_ID g_cap
 #define SC_I (g_cap + 1)
@@ -741,7 +743,6 @@ extern float g_ai_run;
 extern double g_clock_s;
 extern float g_ai_clock;
 extern float g_pit_ms;
-extern float *g_lim_in, *g_lim_out;
 extern int g_pit_open, g_bytes;
 extern void *g_hold, *g_scratch;
 extern int g_ai_crash;
@@ -827,8 +828,28 @@ void aiw_lines(void);
 float line_lat(const TrackPoint *p, int mode);
 extern AiVeh g_veh0;
 extern AiVeh *g_veh[AI_VEH_MAX];
-extern AiVeh *AV;
-extern PerfT *PT;
+/* The AI's working state (port; PORTING "A car's arrival prepared on another thread"): the vehicle whose values the
+   module reads (AV) and the tables in use (PT: the car's own once it has built them, else its vehicle's); during a
+   car's braking walk the downforce of its last pass (g_cl_live_on, g_cl_live: ai_perf.c e_cl_now). Every thread
+   shares the program's (g_aw_shared) but a thread that prepares cars, which has its own (ai_work_private). Without
+   thread-local variables (the Vita, the harness) the shared one alone. */
+typedef struct AiWork {
+    AiVeh *av;
+    PerfT *pt;
+    int cl_live_on;
+    float cl_live;
+} AiWork;
+extern AiWork g_aw_shared;
+#if PLAT_HAS_THREAD_LOCAL
+extern PLAT_THREAD_LOCAL AiWork *g_aw;
+#define AI_WORK g_aw
+#else
+#define AI_WORK (&g_aw_shared)
+#endif
+#define AV (AI_WORK->av)
+#define PT (AI_WORK->pt)
+#define g_cl_live_on (AI_WORK->cl_live_on)
+#define g_cl_live (AI_WORK->cl_live)
 extern float *g_lane_d;
 float lane_d(int w);
 void geo_build(int n);
@@ -837,7 +858,13 @@ extern uint64_t g_ls_us;
 void lines_build(void);
 void brake_back(float *v_wp, int n);
 extern int g_build_lines;
+/* The lines' changes (ai_lines.c lines_change: one more at a change's start and at its end, odd meanwhile). */
+extern unsigned g_line_seq;
+void lines_change(void);
 void bake_speeds(void);
+/* The speed profile of vehicle v baked again from its tables and the lines as they are now (the wet line's last pass
+   does it for each vehicle in turn). */
+void veh_rebake(AiVeh *v);
 void wet_line_step(void);
 extern float *g_mk_lo, *g_mk_hi, *g_mk_v, *g_mk_until;
 extern int *g_mk_who;
@@ -866,8 +893,6 @@ extern float *g_len3;
 extern float *g_rad;
 extern unsigned *g_geo_stamp, g_geo_clock, g_perf_ver;
 extern int g_geo_n;
-extern int g_cl_live_on;
-extern float g_cl_live;
 float corner_v(float kap, int i, int s);
 extern unsigned g_cv_hits, g_cv_miss, g_cv_checked, g_cv_bad;
 float e_cv_cached(WalkEnv *E, CvEntry *cache, float kap, int i, int s);

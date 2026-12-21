@@ -14,6 +14,7 @@
 
 #include "byteorder.h"
 #include "display.h"
+#include "frametimes.h"
 #include "glview.h"
 #include "image.h"
 #include "mat4.h"
@@ -97,7 +98,10 @@ void gfx_screen_size(int *w, int *h) {
 /* Every function a backend answers. */
 void gfx_shutdown(void) { G->shutdown(); }
 void gfx_frame_begin(void) { G->frame_begin(); }
-void gfx_frame_end(int system_dialog) { G->frame_end(system_dialog); }
+void gfx_frame_end(int system_dialog) {
+    G->frame_end(system_dialog);
+    frametimes_note();
+}
 unsigned gfx_frame_number(void) { return G->frame_number(); }
 void gfx_mark(const char *what, int car) { G->mark(what, car); }
 void gfx_mark_clock(float seconds) { G->mark_clock(seconds); }
@@ -179,10 +183,18 @@ void gfx_prog_projector(GfxProg *p, const GfxProjParams *pp) { G->prog_projector
 void gfx_prog_shadow(GfxProg *p, const GfxShadowParams *sp) { G->prog_shadow(p, sp); }
 void gfx_prog_sky(GfxProg *p, const GfxSkyParams *sp) { G->prog_sky(p, sp); }
 int gfx_sun_shadow_make(int side, int n) { return G->sun_shadow_make(side, n); }
-int gfx_sun_cascade_begin(int k, const float proj[16], int keep) { return G->sun_cascade_begin(k, proj, keep); }
+static int g_cascade_open;
+int gfx_sun_cascade_begin(int k, const float proj[16], int keep) {
+    g_cascade_open = 1;
+    return G->sun_cascade_begin(k, proj, keep);
+}
 void gfx_sun_cascade_clear(const int *rects, int n) { G->sun_cascade_clear(rects, n); }
 void gfx_sun_cascade_scissor(const int *rect) { G->sun_cascade_scissor(rect); }
-void gfx_sun_cascade_end(void) { G->sun_cascade_end(); }
+void gfx_sun_cascade_end(void) {
+    g_cascade_open = 0;
+    G->sun_cascade_end();
+}
+int gfx_sun_cascade_open(void) { return g_cascade_open; }
 void gfx_sun_shadow_set(const GfxSunShadow *s) { G->sun_shadow_set(s); }
 void gfx_scene_light_set(const GfxSceneLight *l) { G->scene_light_set(l); }
 int gfx_car_cover_make(int k, int side) { return G->car_cover_make(k, side); }
@@ -223,6 +235,13 @@ void gfx_prog_bones(GfxProg *p, const float *rows, int n) { G->prog_bones(p, row
 void gfx_prog_unbind(int was_used) { G->prog_unbind(was_used); }
 void gfx_prog_status(char *out, size_t cap) { G->prog_status(out, cap); }
 int gfx_prog_cache_hits(void) { return G->prog_cache_hits(); }
+int gfx_load_able(void) { return G->load_able(); }
+void gfx_load_thread_begin(void) { G->load_thread_begin(); }
+void gfx_load_thread_end(void) { G->load_thread_end(); }
+unsigned gfx_load_flush(void) { return G->load_flush(); }
+int gfx_load_done(unsigned ticket) { return G->load_done(ticket); }
+void gfx_load_pump(unsigned budget_us) { G->load_pump(budget_us); }
+void gfx_load_settle(void) { G->load_settle(); }
 void gfx_prog_limits(char *out, size_t cap) { G->prog_limits(out, cap); }
 void gfx_draw_indexed(int first, int count) { G->draw_indexed(first, count); }
 void gfx_draw_indexed_client(const uint16_t *idx, int count) { G->draw_indexed_client(idx, count); }

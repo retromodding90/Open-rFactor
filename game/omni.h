@@ -24,12 +24,19 @@ typedef struct OmniList {
 /* Light types of the SCN (spec 1.1). */
 enum { OMNI_DIRECTIONAL = 2, OMNI_OMNI = 3, OMNI_VOLUME = 4, OMNI_SPOT = 5 };
 
+/* A Light= block as the SCN reader reads it (spec 1.1): name (upper case), type, position, direction, colour 0..1,
+   range (the second value of Range, 100 without), Intensity (1 without), Hotspot (degrees, a spot's cone; 0 without),
+   Active, Moveable. */
+typedef struct OmniSceneLight {
+    char name[64];
+    int type, active, moveable;
+    float pos[3], dir[3], color[3], range, intensity, hotspot;
+} OmniSceneLight;
+
 /* Forget the scene's lights (a track is unloaded or another loads). */
 void omni_clear(void);
-/* A Light= block as the SCN reader reads it (spec 1.1): name (upper case), type, position, colour 0..1, range (the
-   second value of Range, 100 without), Intensity (1 without), Active, Moveable. Other types are not kept. */
-void omni_scene_light(const char *name, int type, const float pos[3], const float color[3], float range, float intensity, int active,
-                      int moveable);
+/* A light of the scene; other types than the four are not kept. */
+void omni_scene_light(const OmniSceneLight *light);
 /* A group's Light line (spec_scene_reflets 6): the scene's light of that name (upper case), the directional ones
    searched before the omni ones; an omni light found is taken out of the scene's list and lights nothing any more. 1
    when one is taken. Before any list is made (the scene's load). */
@@ -75,5 +82,18 @@ void omni_night_step(double t, float bright);
 int omni_glow_lamp(const char *instance);
 /* 1 while the light is on (a glow is shown with its lamp). */
 int omni_on(int light);
+
+/* ~Spot Lights (spots.h): a spot of the scene (a light of type SPOT) as the lit programs take it: its place, its
+   direction (of length 1; 0 without), the cosine of half its cone (Hotspot), its range, its colour x Intensity^2, on
+   now or not. */
+typedef struct OmniSpot {
+    float pos[3], dir[3], cos_half, range, col[3];
+    int on;
+} OmniSpot;
+/* The scene's spots once the index is made (omni_index), in its order: their count, the k-th one. */
+int omni_spot_count(void);
+void omni_spot(int k, OmniSpot *out);
+/* Changes whenever a spot goes on or off, or the scene's spots change. */
+unsigned omni_spot_epoch(void);
 /* Port tool (log): the lamps' figures. */
 void omni_status(char *out, size_t cap);

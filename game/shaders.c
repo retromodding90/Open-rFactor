@@ -9,6 +9,7 @@
 #include "fsutil.h"
 #include "glview.h"
 #include "hlsl.h"
+#include "loadlock.h"
 #include "mas.h"
 #include "omni.h"
 #include "plat.h"
@@ -38,6 +39,8 @@ void shaders_log(const char *text) {
     char path[PATH_CAP];
     int fd;
     snprintf(path, sizeof(path), "%s/shaders.txt", plat_port_dir());
+    /* (the models' load thread writes its programs' lines too: one line at a time) */
+    load_lock(LOCK_LOG);
     if (!opened) plat_remove(path);
     fd = plat_open(path, PLAT_O_WRITE | PLAT_O_CREATE | (opened ? PLAT_O_APPEND : PLAT_O_TRUNC));
     opened = 1;
@@ -46,6 +49,7 @@ void shaders_log(const char *text) {
         plat_write(fd, "\n", 1);
         plat_close(fd);
     }
+    load_unlock(LOCK_LOG);
 }
 
 /* ---- the shaders the GFX files define (spec_shaders 1.4, 1.5) ---- */
@@ -336,6 +340,10 @@ int shaders_read_file(const char *name, uint8_t **out, size_t *size) {
 
 static void prog_reset(void);
 static void mod_programs(int first);
+
+int shaders_ready(void) {
+    return g_inited;
+}
 
 void shaders_init(const char *root) {
     char rel[128], path[PATH_CAP];
@@ -1352,14 +1360,27 @@ static void mod_programs(int first) {
     g_bound = -1;
 }
 
-/* The program of a key: found, or compiled now (only while loading). -1 when it cannot be made. */
+static int program_made(const ProgKey *key, const char *what);
+
+/* The program of a key: found, or compiled now (only while loading). -1 when it cannot be made. The table is shared
+   with the models' load thread (loadlock.h LOCK_PROGRAMS): a program is counted (g_prog_count) once whole, and the
+   draws read only those counted. */
 static int program_for(const ProgKey *key, const char *what) {
-    int i, hits0;
+    int i, found = -2;
+    load_lock(LOCK_PROGRAMS);
+    for (i = 0; i < g_prog_count && found == -2; i++) {
+        if (memcmp(&g_progs[i].key, key, sizeof(*key)) == 0) found = g_progs[i].ok ? i : -1;
+    }
+    if (found == -2) found = program_made(key, what);
+    load_unlock(LOCK_PROGRAMS);
+    return found;
+}
+
+/* A key's program made now (program_for, its lock held), -1 when it cannot be. */
+static int program_made(const ProgKey *key, const char *what) {
+    int hits0;
     Prog *p;
     uint64_t t0, us;
-    for (i = 0; i < g_prog_count; i++) {
-        if (memcmp(&g_progs[i].key, key, sizeof(*key)) == 0) return g_progs[i].ok ? i : -1;
-    }
     if (g_prog_count >= PROG_MAX) return -1;
     {
         /* Test words "progmin=A" / "progmax=B" (vita3k.txt): only programs A..B-1 are made, the others refused. */
@@ -1393,8 +1414,11 @@ static int program_for(const ProgKey *key, const char *what) {
     }
     us = thread_now_us() - t0;
     g_compile_us += us;
-    gfx_prog_use(0);
-    g_bound = -1;
+    /* (the program in use is the main thread's draw state) */
+    if (!load_thread()) {
+        gfx_prog_use(0);
+        g_bound = -1;
+    }
     if (!p->ok) g_prog_fail++;
     {
         /* One line per program made: what it draws (first material), its features, its shaders from the cache (a mod's

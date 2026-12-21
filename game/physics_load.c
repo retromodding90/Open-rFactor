@@ -141,7 +141,7 @@ static void def_hull_take(VehDef *d) {
     d->hull_vn = h.vert_count;
     d->hull_n = h.tri_count;
     d->hull_meshes = h.mesh_count;
-    d->hull_serial = ++g_hull_serial;
+    d->hull_serial = __atomic_add_fetch(&g_hull_serial, 1u, __ATOMIC_RELAXED); /* threads that prepare cars too */
     cells = hull_grid_build(&d->hull_g, d->hull_v, d->hull_vn, d->hull_i, d->hull_n);
     if (cells < 0) {
         def_hull_free(d);
@@ -613,7 +613,28 @@ typedef struct UpEntry {
     UpPick pick[UP_TYPES];
 } UpEntry;
 
-static UpFile g_up;
+/* The tables a vehicle's reading fills, the program's (g_tables_shared) or, on a thread that prepares cars in the
+   background, the thread's own (phys_work_private): the HDV's upgrade file as the game reads it (g_up), the readings of
+   phys_veh_levels and phys_cockpit_text (their own: the HDV's untouched), the VEH's keys, the track's entries met and
+   the AI car's upgrade code its readings take (phys_ai_code_begin). */
+typedef struct LoadTables {
+    UpFile up;
+    UpFile levels_up, cockpit_up, sfx_up;
+    Kv merged_veh[KV_MAX], levels_veh[KV_MAX];
+    UpEntry track_star, track_entry;
+    int ai_code_on, ai_code_has;
+    unsigned char ai_code[UP_CODE_BYTES];
+} LoadTables;
+static LoadTables g_tables_shared;
+static PLAT_THREAD_LOCAL LoadTables *g_tables = &g_tables_shared;
+#define g_up (g_tables->up)
+
+void phys_load_tables_private(void) {
+    if (g_tables != &g_tables_shared) return;
+    g_tables = xmalloc(sizeof(LoadTables));
+    memset(g_tables, 0, sizeof(LoadTables));
+}
+
 char g_track_name[96]; /* GDB TrackName of the track being loaded */
 static UpPick g_player_up[UP_TYPES];
 static int g_player_up_n;
@@ -637,12 +658,12 @@ static void up_apply(UpFile *u, const UpPick *p, int n, int *levels) {
 /* The TrackConfig*.ini files of the upgrade file's folder, read in name order: the first entry named after the GDB's
    TrackName (any case), else the last "*" entry. */
 static void up_track_entry(const char *dir, UpEntry *hit) {
-    static UpEntry star;
+    UpEntry *star = &g_tables->track_star;
     const char *list[32];
     char *names = 0;
     int count = dir[0] ? dir_list(dir, &names) : -1, n = 0, i;
     memset(hit, 0, sizeof(*hit));
-    memset(&star, 0, sizeof(star));
+    memset(star, 0, sizeof(*star));
     if (count > 0) {
         const char *p = names;
         for (i = 0; i < count && n < 32; i++) {
@@ -707,8 +728,8 @@ static void up_track_entry(const char *dir, UpEntry *hit) {
                     e = hit;
                 } else if (strcmp(name, "*") == 0) {
                     /* The game's lookup keeps the last "*" of the list, not the first. */
-                    memset(&star, 0, sizeof(star));
-                    e = &star;
+                    memset(star, 0, sizeof(*star));
+                    e = star;
                 }
                 if (!e) continue;
                 e->found = 1;
@@ -719,7 +740,7 @@ static void up_track_entry(const char *dir, UpEntry *hit) {
         free(data);
     }
     free(names);
-    if (!hit->found) *hit = star;
+    if (!hit->found) *hit = *star;
 }
 
 /* ---------- VehicleConfig*.ini (spec_physique_inventaire 9.5) ---------- Files of the track's folder named
@@ -848,7 +869,7 @@ static void vc_key(UpFile *u, const char *classes, char *out, size_t cap) {
    else the vehicle's TrackConfig entry; a class replaces the whole list (nothing when the upgrade file has no such
    class), a Type=level list sets the types it names. */
 static void up_levels(UpFile *u, const char *up_dir, int ai, const char *ai_class, const char *classes, const unsigned char *code, int *levels) {
-    static UpEntry e;
+    UpEntry *e = &g_tables->track_entry;
     const UpEntry *use = 0;
     int t, c, i;
     for (t = 0; t < u->types; t++) levels[t] = 0;
@@ -870,8 +891,8 @@ static void up_levels(UpFile *u, const char *up_dir, int ai, const char *ai_clas
         }
     }
     if (!use) {
-        up_track_entry(up_dir, &e);
-        if (e.found) use = &e;
+        up_track_entry(up_dir, e);
+        if (e->found) use = e;
     }
     if (!use) return;
     if (use->cls[0]) {
@@ -942,23 +963,27 @@ void phys_set_upgrade_code(const char *veh_path, int ai, const unsigned char *co
     g_code_n++;
 }
 
-/* The AI car being read (phys_ai_code_begin): its replay entry's own code, or none (its AIUpgradeClass). */
-static int g_ai_code_on, g_ai_code_has;
-static unsigned char g_ai_code[UP_CODE_BYTES];
-
+/* The AI car being read (phys_ai_code_begin): its replay entry's own code, or none (its AIUpgradeClass); the thread's
+   (LoadTables). */
 void phys_ai_code_begin(const unsigned char *code) {
-    g_ai_code_on = 1;
-    g_ai_code_has = code != 0;
-    if (code) memcpy(g_ai_code, code, UP_CODE_BYTES);
+    g_tables->ai_code_on = 1;
+    g_tables->ai_code_has = code != 0;
+    if (code) memcpy(g_tables->ai_code, code, UP_CODE_BYTES);
 }
 
 void phys_ai_code_end(void) {
-    g_ai_code_on = 0;
+    g_tables->ai_code_on = 0;
+}
+
+int phys_ai_code_now(unsigned char *code) {
+    if (!g_tables->ai_code_on) return -1;
+    if (g_tables->ai_code_has) memcpy(code, g_tables->ai_code, UP_CODE_BYTES);
+    return g_tables->ai_code_has;
 }
 
 static const unsigned char *up_code_of(const char *veh_path, int ai) {
     int i;
-    if (ai && g_ai_code_on) return g_ai_code_has ? g_ai_code : 0;
+    if (ai && g_tables->ai_code_on) return g_tables->ai_code_has ? g_tables->ai_code : 0;
     for (i = 0; i < g_code_n; i++) {
         if (g_codes[i].ai == !!ai && strcasecmp(g_codes[i].veh, veh_path) == 0) return g_codes[i].code;
     }
@@ -969,7 +994,7 @@ static const unsigned char *up_code_of(const char *veh_path, int ai) {
    dir its folder) read into up as the game reads it (upfile_load: no brace counted), and the level of each of its types
    (the game's list, the vehicle's +0x5F30, the one the HDV, the GEN, the cockpit info and the sounds are read with: the
    player's installed levels, an AI car's AIUpgradeClass or a replayed vehicle's code, then the track's configuration; a
-   type the list does not name is level 0). Main thread. */
+   type the list does not name is level 0). The calling thread's tables (LoadTables). */
 static void veh_levels_of(const char *veh_path, const Kv *veh, int n, const char *dir, int ai, UpFile *up, int *levels) {
     char up_path[PATH_CAP] = "", up_dir[PATH_CAP] = "";
     const Kv *k = n > 0 ? kv_find(veh, n, 0, "Upgrades") : 0;
@@ -988,7 +1013,7 @@ static void veh_levels_of(const char *veh_path, const Kv *veh, int n, const char
    (malloc'd). ai: the VEH's AIUpgradeClass instead of the player's levels. Returns 0 without an HDV, -1 when it cannot
    be read. */
 static int veh_hdv_merged(const char *veh_path, int ai, char *hdv_path, size_t hcap, char *sig, size_t scap, unsigned char *code, char **text) {
-    static Kv veh[KV_MAX];
+    Kv *veh = g_tables->merged_veh;
     char dir[PATH_CAP];
     int levels[UP_TYPES], n, t;
     const Kv *k;
@@ -1068,7 +1093,7 @@ const char *phys_upgrade_note(void) {
 
 /* veh_levels_of for a VEH given by its path. */
 static void veh_up_levels(const char *veh_path, int ai, UpFile *up, int *levels) {
-    static Kv veh[KV_MAX];
+    Kv *veh = g_tables->levels_veh;
     char dir[PATH_CAP];
     int n;
     parent_of(veh_path, dir, sizeof(dir));
@@ -1077,14 +1102,15 @@ static void veh_up_levels(const char *veh_path, int ai, UpFile *up, int *levels)
 }
 
 /* The level of each upgrade type of a vehicle as its session's load takes them (veh_up_levels): its types' names
-   (pointing into this function's reading, valid until its next call) and levels. Main thread. */
+   (pointing into this function's reading, valid until its next call on the same thread) and levels. The calling
+   thread's tables (LoadTables): the model's ask reads them on the thread that prepares cars. */
 int phys_veh_levels(const char *veh_path, int ai, const char **types, int *levels, int cap) {
-    static UpFile up;
+    UpFile *up = &g_tables->levels_up;
     int lv[UP_TYPES], t, n = 0;
     if (!veh_path || !veh_path[0]) return 0;
-    veh_up_levels(veh_path, ai, &up, lv);
-    for (t = 0; t < up.types && n < cap; t++, n++) {
-        types[n] = up.type[t];
+    veh_up_levels(veh_path, ai, up, lv);
+    for (t = 0; t < up->types && n < cap; t++, n++) {
+        types[n] = up->type[t];
         levels[n] = lv[t];
     }
     return n;
@@ -1106,9 +1132,9 @@ int phys_def_upgrade_code(int def, unsigned char *code) {
    AIUpgradeClass, then the track's configuration; a type the list does not name is level 0). The cockpit info's reader
    takes each line in order, so an upgrade's line replaces the file's value of its key (the last one read wins). ai: an
    AI car's levels. Returns the text (malloc'd, NUL-terminated), 0 when no file can be read; *merged the count of CPIT=
-   lines added. Main thread: its own upgrade reading, the HDV's (g_up) untouched. */
+   lines added. Its own upgrade reading, the HDV's (g_up) untouched, in the calling thread's tables (LoadTables). */
 char *phys_cockpit_text(const char *veh_path, int ai, const char *cockpit, int *merged) {
-    static UpFile up;
+    UpFile *up = &g_tables->cockpit_up;
     int levels[UP_TYPES], t;
     uint8_t *data = 0;
     size_t size = 0, len;
@@ -1116,23 +1142,23 @@ char *phys_cockpit_text(const char *veh_path, int ai, const char *cockpit, int *
     if (merged) *merged = 0;
     if (!veh_path || !veh_path[0]) return 0;
     if (!read_file(cockpit && cockpit[0] ? cockpit : veh_path, &data, &size)) return 0;
-    veh_up_levels(veh_path, ai, &up, levels);
-    out = xrealloc(data, size + 2 + (size_t)up.types + up.clen);
+    veh_up_levels(veh_path, ai, up, levels);
+    out = xrealloc(data, size + 2 + (size_t)up->types + up->clen);
     /* A NUL byte in the file reads as a blank (as the port reads a .cam: some carry NULs in their header line). */
     for (len = 0; len < size; len++) {
         if (!out[len]) out[len] = ' ';
     }
     len = size;
     if (len && out[len - 1] != '\n') out[len++] = '\n';
-    for (t = 0; t < up.types; t++) {
-        if (levels[t] >= 0 && levels[t] < up.type_levels[t]) {
-            int lv = up.type_first[t] + levels[t];
+    for (t = 0; t < up->types; t++) {
+        if (levels[t] >= 0 && levels[t] < up->type_levels[t]) {
+            int lv = up->type_first[t] + levels[t];
             out[len++] = '\n';
-            if (up.cp_len[lv]) memcpy(out + len, up.ctext + up.cp_off[lv], up.cp_len[lv]);
-            len += up.cp_len[lv];
+            if (up->cp_len[lv]) memcpy(out + len, up->ctext + up->cp_off[lv], up->cp_len[lv]);
+            len += up->cp_len[lv];
             if (merged) {
                 size_t c;
-                for (c = 0; c < up.cp_len[lv]; c++) *merged += up.ctext[up.cp_off[lv] + c] == 10;
+                for (c = 0; c < up->cp_len[lv]; c++) *merged += up->ctext[up->cp_off[lv] + c] == 10;
             }
         }
     }
@@ -1148,9 +1174,9 @@ char *phys_cockpit_text(const char *veh_path, int ai, const char *cockpit, int *
    the track's configuration (veh_up_levels). The reader takes every line in order, so an upgrade's line replaces the
    file's sample or table of the same key. Returns the text (malloc'd, NUL-terminated), 0 when there is neither a file
    nor a line; *sfx_len the length of the file's part, *lines the count of SFX= lines added, note the types whose level
-   added some ("Engine 0, Horns 0"). Main thread: its own upgrade reading. */
+   added some ("Engine 0, Horns 0"). Its upgrade reading the calling thread's (LoadTables). */
 char *phys_sfx_text(const char *veh_path, int ai, const char *sfx, size_t *sfx_len, int *lines, char *note, size_t ncap) {
-    static UpFile up;
+    UpFile *const up = &g_tables->sfx_up;
     int levels[UP_TYPES], t, added = 0;
     uint8_t *data = 0;
     size_t size = 0, len, i;
@@ -1164,8 +1190,8 @@ char *phys_sfx_text(const char *veh_path, int ai, const char *sfx, size_t *sfx_l
         data = 0;
         size = 0;
     }
-    veh_up_levels(veh_path, ai, &up, levels);
-    out = xrealloc(data, size + 2 + (size_t)up.types + up.slen);
+    veh_up_levels(veh_path, ai, up, levels);
+    out = xrealloc(data, size + 2 + (size_t)up->types + up->slen);
     /* A NUL byte in the file reads as a blank (the cockpit's rule). */
     for (i = 0; i < size; i++) {
         if (!out[i]) out[i] = ' ';
@@ -1173,16 +1199,16 @@ char *phys_sfx_text(const char *veh_path, int ai, const char *sfx, size_t *sfx_l
     len = size;
     if (len && out[len - 1] != '\n') out[len++] = '\n';
     if (sfx_len) *sfx_len = len;
-    for (t = 0; t < up.types; t++) {
-        if (levels[t] >= 0 && levels[t] < up.type_levels[t]) {
-            int lv = up.type_first[t] + levels[t], k = 0;
+    for (t = 0; t < up->types; t++) {
+        if (levels[t] >= 0 && levels[t] < up->type_levels[t]) {
+            int lv = up->type_first[t] + levels[t], k = 0;
             out[len++] = '\n';
-            if (up.sf_len[lv]) memcpy(out + len, up.stext + up.sf_off[lv], up.sf_len[lv]);
-            len += up.sf_len[lv];
-            for (i = 0; i < up.sf_len[lv]; i++) k += up.stext[up.sf_off[lv] + i] == '\n';
+            if (up->sf_len[lv]) memcpy(out + len, up->stext + up->sf_off[lv], up->sf_len[lv]);
+            len += up->sf_len[lv];
+            for (i = 0; i < up->sf_len[lv]; i++) k += up->stext[up->sf_off[lv] + i] == '\n';
             if (k && note && ncap) {
                 size_t l = strlen(note);
-                snprintf(note + l, ncap - l, "%s%s %d", l ? ", " : "", up.type[t], levels[t]);
+                snprintf(note + l, ncap - l, "%s%s %d", l ? ", " : "", up->type[t], levels[t]);
             }
             added += k;
         }
@@ -1454,25 +1480,31 @@ void phys_set_upgrades(const char *const *types, const int *levels, int n) {
 /* ~Hub Damage and its values (port.h), read at each car's load on the main thread: the steps and the AI's passes read
    only this copy. */
 static void hub_rule_read(void) {
-    g_hub.on = port_on(PORT_HUB_DAMAGE);
-    g_hub.from = port_value(PORT_HUB_DAMAGE_FROM);
-    g_hub.shift = port_value(PORT_HUB_SHIFT);
-    g_hub.shift_max = port_value(PORT_HUB_SHIFT_LIMIT);
-    g_hub.turn = port_value(PORT_HUB_TURN) * 0.017453292f;
-    g_hub.turn_max = port_value(PORT_HUB_TURN_LIMIT) * 0.017453292f;
-    g_hub.drag = port_value(PORT_HUB_DRAG_FROM) - g_hub.from;
-    g_hub.lock = port_value(PORT_HUB_LOCK_FROM) - g_hub.from;
-    g_hub.semi_on = port_on(PORT_PART_SEMI);
-    g_hub.semi_from = port_value(PORT_PART_SEMI_FROM);
-    g_hub.semi_mu = port_value(PORT_PART_DRAG_FRICTION);
-    g_hub.air_on = g_hub.semi_on && port_on(PORT_PART_AIR_TEAR);
-    g_hub.hinge_g = port_value(PORT_PART_HINGE_STRENGTH);
-    g_hub.loss_on = port_on(PORT_PART_LOSS);
-    g_hub.sup_on = port_on(PORT_PART_SUPPORT);
-    g_aqua = port_on(PORT_AQUAPLANING) && port_value(PORT_STANDING_WATER) > 0.0f;
-    g_slick = port_on(PORT_SLICKS_IN_THE_WET);
-    g_cold_slick = port_on(PORT_COLD_SLICK_GRIP);
-    g_dry = port_on(PORT_DRY_LINE) && port_value(PORT_STANDING_WATER) > 0.0f;
+    HubRule h;
+    memset(&h, 0, sizeof(h));
+    h.on = port_on(PORT_HUB_DAMAGE);
+    h.from = port_value(PORT_HUB_DAMAGE_FROM);
+    h.shift = port_value(PORT_HUB_SHIFT);
+    h.shift_max = port_value(PORT_HUB_SHIFT_LIMIT);
+    h.turn = port_value(PORT_HUB_TURN) * 0.017453292f;
+    h.turn_max = port_value(PORT_HUB_TURN_LIMIT) * 0.017453292f;
+    h.drag = port_value(PORT_HUB_DRAG_FROM) - h.from;
+    h.lock = port_value(PORT_HUB_LOCK_FROM) - h.from;
+    h.semi_on = port_on(PORT_PART_SEMI);
+    h.semi_from = port_value(PORT_PART_SEMI_FROM);
+    h.semi_mu = port_value(PORT_PART_DRAG_FRICTION);
+    h.air_on = h.semi_on && port_on(PORT_PART_AIR_TEAR);
+    h.hinge_g = port_value(PORT_PART_HINGE_STRENGTH);
+    h.loss_on = port_on(PORT_PART_LOSS);
+    h.sup_on = port_on(PORT_PART_SUPPORT);
+    /* The simulation's threads read these: a thread that prepares a car leaves them (the same at every load of a
+       run). */
+    if (!phys_work_is_private()) g_hub = h;
+    else if (memcmp(&g_hub, &h, sizeof(h)) != 0) PHYS_WORK->conflict = 1;
+    phys_session_int(&g_aqua, port_on(PORT_AQUAPLANING) && port_value(PORT_STANDING_WATER) > 0.0f);
+    phys_session_int(&g_slick, port_on(PORT_SLICKS_IN_THE_WET));
+    phys_session_int(&g_cold_slick, port_on(PORT_COLD_SLICK_GRIP));
+    phys_session_int(&g_dry, port_on(PORT_DRY_LINE) && port_value(PORT_STANDING_WATER) > 0.0f);
 }
 
 /* Gears, final drive and compound are indices into the gear file and the TBC. Gears 1 to ForwardGears start at
@@ -1802,6 +1834,73 @@ int phys_def_load_setup(const char *veh_path, const char *setup, int body, void 
     g_generation = generation;
     str_copy(g_status, sizeof(g_status), status);
     return ok;
+}
+
+/* ---------- a car's definition prepared on another thread (physics.h phys_def_prepare) ---------- */
+
+VehDef *phys_def_prepare(const char *veh_path, const char *setup, int body, void *car_out) {
+    VehDef *d;
+    if (!phys_work_is_private() || !veh_path || !veh_path[0] || !car_out || !(d = calloc(1, sizeof(VehDef)))) return 0;
+    /* its number is given when the main thread enters it (phys_def_adopt): 0 meanwhile, as its car's */
+    d->body = body;
+    str_copy(d->setup, sizeof(d->setup), setup ? setup : "");
+    D = d;
+    if (load_files(veh_path, 1)) {
+        PhysPartModel pm;
+        d->hdv = kv_shrink(d->hdv, d->hdv_count);
+        d->engine_kv = kv_shrink(d->engine_kv, d->engine_count);
+        d->dmg_kv = kv_shrink(d->dmg_kv, d->dmg_count);
+        if (spin_part_model(body, &pm)) phys_set_part_model(&pm);
+        if ((d->tmpl = malloc(sizeof(Car))) != 0) {
+            memcpy(d->tmpl, &g_car, sizeof(Car));
+            memcpy(car_out, &g_car, sizeof(Car));
+            return d;
+        }
+    }
+    phys_def_drop(d);
+    return 0;
+}
+
+void phys_prep_use(struct VehDef *d) {
+    if (!phys_work_is_private()) return;
+    if (!d || !d->tmpl) {
+        D = PHYS_WORK->own_def;
+        return;
+    }
+    memcpy(&g_car, d->tmpl, sizeof(Car));
+    D = d;
+}
+
+int phys_def_adopt(struct VehDef *d, void *car_out, int *fresh) {
+    int i;
+    *fresh = 0;
+    if (!d || !d->tmpl || !car_out) return 0;
+    for (i = 1; i < g_def_n; i++) {
+        const VehDef *e = g_defs[i];
+        if (e && strcasecmp(e->key, d->key) == 0 && strcmp(e->upg, d->upg) == 0 &&
+            strcasecmp(e->setup, d->setup) == 0) {
+            phys_def_drop(d);
+            if (!e->tmpl) return 0;
+            memcpy(car_out, e->tmpl, sizeof(Car));
+            return i;
+        }
+    }
+    if (g_def_n >= PHYS_DEF_MAX) {
+        phys_def_drop(d);
+        return 0;
+    }
+    d->id = g_def_n;
+    ((Car *)d->tmpl)->def = d->id;
+    g_defs[g_def_n++] = d;
+    memcpy(car_out, d->tmpl, sizeof(Car));
+    *fresh = 1;
+    return d->id;
+}
+
+void phys_def_drop(struct VehDef *d) {
+    if (!d) return;
+    if (D == d) D = PHYS_WORK->own_def ? PHYS_WORK->own_def : &g_def0;
+    def_free(d);
 }
 
 const char *phys_status(void) {

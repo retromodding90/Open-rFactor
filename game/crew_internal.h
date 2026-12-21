@@ -852,6 +852,8 @@ int role_wheel_node(const Role *ro, int w);
 void team_line(const char *val, int kind);
 void team_free_set(void);
 void team_free(void);
+/* The crews' colours made ahead from now on (crew_team_ahead): the track's sets are loaded. */
+void team_ahead_open(void);
 extern int g_ntmaps, g_tmaps_cap;
 extern uint64_t g_team_us;
 extern unsigned g_team_bytes, g_team_cars;

@@ -269,6 +269,25 @@ void gfx_buf_block(int kind, unsigned buf, const void *block);
 void gfx_bind_vertices(unsigned buf);
 void gfx_bind_indices(unsigned buf);
 
+/* ---- the models' load thread (game/spin_async.c; docs/PORTING.md "Models loaded without holding a frame") ----
+   An opponent's model may be made on a thread of its own while the frames go on. On that thread the textures, buffers
+   and programs it makes get their handles at once and their GPU part later: the main thread makes that part between
+   two frames, within a time a frame (gfx_load_pump), so that no frame waits for a whole model; what binds the draw
+   state (gfx_bind_*, gfx_prog_use) does nothing there, and what it gives back is given back by the main thread.
+   gfx_load_able: 1 when the backend can (else the models load on the main thread). gfx_load_thread_begin / _end: the
+   calling thread is that load thread. gfx_load_flush: on it, a ticket for everything it asked so far;
+   gfx_load_done(ticket): on the main thread, 1 once all of it is on the GPU (a model is put in its body only then).
+   gfx_load_pump: on the main thread once a frame, the GPU's part of what was asked, for about budget_us at most (one
+   piece at least; the PC does it when the frame opens, after its wait for the card); gfx_load_settle: all of it
+   now. */
+int gfx_load_able(void);
+void gfx_load_thread_begin(void);
+void gfx_load_thread_end(void);
+unsigned gfx_load_flush(void);
+int gfx_load_done(unsigned ticket);
+void gfx_load_pump(unsigned budget_us);
+void gfx_load_settle(void);
+
 /* ---- the basic program ----
    The fixed function of old: a base map times a colour, lit by the view's sun or not, the scene's fog, an alpha test.
    It draws the materials without a program of their own (the "noshaders" test, a program that failed), the shadow
@@ -702,6 +721,9 @@ int gfx_sun_cascade_begin(int k, const float proj[16], int keep);
 void gfx_sun_cascade_clear(const int *rects, int n);
 void gfx_sun_cascade_scissor(const int *rect);
 void gfx_sun_cascade_end(void);
+/* 1 between gfx_sun_cascade_begin and gfx_sun_cascade_end (the caller's own pass, not the machine's state): a scene's
+   callback drawn there may leave out what casts too small a shadow (a crowd's far cars). */
+int gfx_sun_cascade_open(void);
 /* ~Rain Car Shelter (a port feature, not the game's: PORTING "Puddles, reflections, lamps in the rain and splashes (the
    port's own)"): the cars' cover maps, GFX_COVER_MAPS depth maps k of side x side texels drawn from straight above (the
    eye's own and the rings about it). gfx_car_cover_make: map k made (again at another size), 1 when the backend has
@@ -894,7 +916,25 @@ typedef struct GfxSunShadow {
        place of wet[0]; dry: x 1 when read, y the wetness off the map (the game's w_off). */
     float dry[4];
     unsigned dry_tex;
+    /* ~Spot Lights (game/spots.h): the spots about the eye the lit programs add at each pixel (0 none), and the eye's
+       place from their square's corner (x, y, z; w: 1 / the cell's side) */
+    const struct GfxSpots *spots;
+    float spot_eye[4];
 } GfxSunShadow;
+/* ~Spot Lights (docs/PORTING.md "Spot lights (port choice)"): the spots on about the eye, for the lit programs. A
+   square of side x side cells, its corner at the world's (x0, z0); words: first one word a cell (row by row, x along a
+   row: the first of its spots in the list << 8 | their count, 255 at most), then the list (the spots' numbers), then
+   12 words a spot from rec_at (its place from the square's corner (y the world's), its range; its colour x
+   Intensity^2, 1 / range; its direction, the cosine of half its cone), floats as their bits. serial: changes with the
+   words. */
+typedef struct GfxSpots {
+    double x0, z0;
+    float cell;
+    int side;
+    const uint32_t *words;
+    size_t nwords;
+    unsigned rec_at, serial;
+} GfxSpots;
 void gfx_sun_shadow_set(const GfxSunShadow *s);
 /* ~Directional Light (game/sky.h sky_dir_light): the light every view's lit programs take from it (the port's families,
    not a mod's shader), set before a view is drawn. on: its weight (0 the game's light exactly: the night, the choice

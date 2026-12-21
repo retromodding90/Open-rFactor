@@ -53,13 +53,13 @@
 
 /* An opponent model of the player's GEN (twin) answers with the player's model, as the AI read it before. */
 int physics_body(int body) {
-    return body >= 1 && body <= BODY_MODELS && g_models[body] && g_models[body]->twin ? 0 : body;
+    return body >= 1 && body <= g_body_slots && g_models[body] && g_models[body]->twin ? 0 : body;
 }
 
 /* The model spin_use_body(id) would select, without selecting it: the steps read the bodies' geometry while the main
    thread draws with its current model (simthread.h). */
 const SpinModel *body_model(int id) {
-    if (id < 1 || id > BODY_MODELS || !g_models[id] || g_models[id]->part_count <= 0) return g_models[0];
+    if (id < 1 || id > g_body_slots || !g_models[id] || g_models[id]->part_count <= 0) return g_models[0];
     return g_models[id];
 }
 
@@ -483,6 +483,14 @@ int spin_body_projector(int body, LightsProjector *out) {
     memcpy(out->colour, p->colour, sizeof(out->colour));
     out->floor = -m->floor_lift;
     return 1;
+}
+
+int spin_body_lamps(int body, float head[2][3], float tail[2][3]) {
+    const SpinModel *m = body <= 0 ? g_models[0] : body_model(body);
+    if (!m) return 0;
+    memcpy(head, m->proj.head, sizeof(m->proj.head));
+    memcpy(tail, m->proj.tail, sizeof(m->proj.tail));
+    return (m->proj.head_mesh > 0 ? 1 : 0) | (m->proj.tail_mesh > 0 ? 2 : 0);
 }
 
 /* g7: the wiper (SpinModel.ws: 0 left, 1 "fight", 2 rear; 3 on a wiper file's blade of the port's only) a part turns

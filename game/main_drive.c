@@ -3,6 +3,7 @@
 /* The driving's frame: the controller file's commands in the car and on the monitor, the mouse and the focus, the
    pad's steering, the steps' inputs, the car's inputs, the frame of a session driven, and the menu of Escape. */
 
+#include "addon.h"
 #include "ai.h"
 
 #include "apps.h"
@@ -14,6 +15,7 @@
 #include "display.h"
 #include "drone.h"
 #include "ffb.h"
+#include "frametimes.h"
 #include "glview.h"
 #include "hud.h"
 #include "hudwidgets.h"
@@ -29,6 +31,7 @@
 #include "prof.h"
 #include "pylon.h"
 #include "race.h"
+#include "readahead.h"
 #include "replay.h"
 #include "settings.h"
 #include "shadows.h"
@@ -48,9 +51,6 @@
 
 /* The time the last frame left unstepped: what its state is short of its game clock (race_set_display_lead). */
 static float g_shown_lead_prev;
-
-/* The time the last block of measures took to make its lines (the next "perf:" line gives it). */
-static uint64_t g_block_us;
 
 /* The "cmd timeacc:" line of every block of measures (5 s): steps run, paused frames, the most steps in a frame, and the
    time the 133 commands took to read. */
@@ -72,6 +72,28 @@ float g_shot_every;
    steps=1 the same frames in two builds or two choices: the pictures of a comparison, tools/perf_bench.py --shots). */
 float g_shot_at[SHOT_AT_MAX];
 int g_shot_at_n;
+/* Test word "shotstale=A1,A2,..." (port tool): a picture each time the latest state of the remote car the cameras
+   follow grows older than A1, A2... seconds (a silent car: its height over the road, the cameras on it), 8 of each at
+   most. */
+float g_shot_stale[SHOT_STALE_MAX];
+int g_shot_stale_n;
+
+static void stale_shots(void) {
+    static float last = -1;
+    static int taken[SHOT_STALE_MAX];
+    char line[200];
+    float age = net_remote_age(race_follow_ai());
+    int k;
+    for (k = 0; k < g_shot_stale_n; k++) {
+        if (!(last >= 0 && last < g_shot_stale[k] && age >= g_shot_stale[k] && taken[k] < 8)) continue;
+        taken[k]++;
+        shot_request(g_shot_root);
+        snprintf(line, sizeof(line), "shotstale: picture asked at %.2f s, the watched car's state %.2f s old, view %s",
+                 (double)race_clock(), (double)age, race_camera_name());
+        log_line(line);
+    }
+    last = age;
+}
 
 void main_commands(const ControlState *cs) {
     char line[PATH_CAP + 64];
@@ -91,6 +113,7 @@ void main_commands(const ControlState *cs) {
             log_line(line);
         }
     }
+    if (g_shot_stale_n && race_active()) stale_shots();
     if (g_shot_at_n && race_active()) {
         static int next;
         if (next < g_shot_at_n && race_clock() >= g_shot_at[next]) {
@@ -250,8 +273,10 @@ int focus_frame(void) {
     int focus = plat_focus();
     if (focus != had) {
         had = focus;
-        /* Never in a multiplayer session: it cannot be paused (spec_multijoueur 8.7). */
-        if (!focus && plat_focus_pause() && race_active() && !race_replay_mode_on() && !race_paused() && !net_active()) {
+        /* Never in a multiplayer session: it cannot be paused (spec_multijoueur 8.7); nor in a program's own mode, a
+           session of its server's too (addon.h). */
+        if (!focus && plat_focus_pause() && race_active() && !race_replay_mode_on() && !race_paused() && !net_active() &&
+            !addon_on()) {
             race_pause_command();
             paused_by_loss = race_paused();
             display_note_focus_pause(paused_by_loss);
@@ -602,7 +627,8 @@ static void drive_frame_parallel(DriveFrameTimes *ft, RaceInput *in, HudInput *h
     t2 = thread_now_us();
     glview_record_2d(1);
     /* the wiper tool shows the car alone: no HUD, no message */
-    if (!cartool_on()) hud_frame(hi, hud_dt, hud_camera_ok() && !(track_gpu_test() & 16), SCREEN_W, SCREEN_H);
+    if (!cartool_on() && !addon_hud_hidden())
+        hud_frame(hi, hud_dt, hud_camera_ok() && !(track_gpu_test() & 16), SCREEN_W, SCREEN_H);
     glview_record_2d(0);
     t2h = thread_now_us();
     prof_add(PROF_HUD, t2h - t2);
@@ -639,6 +665,7 @@ static void drive_frame_parallel(DriveFrameTimes *ft, RaceInput *in, HudInput *h
     prof_add(PROF_HUD, thread_now_us() - t5);
     drone_draw();
     cartool_frame();
+    addon_draw_2d();
     fps_text();
     ft->t2 = thread_now_us();
     trace_stage('c');
@@ -698,7 +725,8 @@ static void drive_frame_serial(DriveFrameTimes *ft, RaceInput *in, HudInput *hi,
     {
         uint64_t t0 = thread_now_us();
         if (!cartool_on()) {
-            hud_frame(hi, hud_dt, hud_camera_ok() && !(track_gpu_test() & 16), SCREEN_W, SCREEN_H);
+            if (!addon_hud_hidden())
+                hud_frame(hi, hud_dt, hud_camera_ok() && !(track_gpu_test() & 16), SCREEN_W, SCREEN_H);
             hudw_draw();
         }
         prof_add(PROF_HUD, thread_now_us() - t0);
@@ -706,6 +734,7 @@ static void drive_frame_serial(DriveFrameTimes *ft, RaceInput *in, HudInput *hi,
     if (net_active()) exit_box_over();
     drone_draw();
     cartool_frame();
+    addon_draw_2d();
     fps_text();
     if (g_draw_slow_us > 0) thread_sleep_us((unsigned)g_draw_slow_us);
     ft->t2 = thread_now_us();
@@ -721,118 +750,249 @@ static void drive_frame_serial(DriveFrameTimes *ft, RaceInput *in, HudInput *hi,
 
 /* The block's lines of the player's steps' commands, the threads, the work split inside the steps and each part's
    measures. */
-static void drive_prof_lines(int frames, float sec, uint64_t main_steps) {
-    char line[1600], cmd_line[320];
-    {
-        /* The player's steps' commands (stepin.h): passes read, those that took an older frame (a frame
-           without a step before them), those read from the input thread's samples, its samples, the frames kept
-           at most, the lead of the aimed instants. */
-        int sp, so, ss, sn, sk;
-        stepin_stats(&sp, &so, &ss, &sn, &sk);
-        snprintf(cmd_line, sizeof(cmd_line),
-                 "cmd steps: %d passes, %d of an older frame, %d from the input thread (Fixed Rate Inputs %s), %d samples "
-                 "(%.1f a second), %d frames kept at most, lead %.2f ms",
-                 sp, so, ss, stepin_thread_running() ? "on" : "off", sn, (float)sn / sec, sk, stepin_lead() * 1000.0);
-        log_line(cmd_line);
+/* The block's lines, each logged as it is made; the one that took the longest to make (since the line before it) is
+   named in the next block's "perf:" line (a port tool: what of the block holds its frame). */
+static struct {
+    uint64_t at, slowest_us, said_us;
+    char slowest[48], said[48];
+    /* the frames the block's lines took (its own and those its groups were made in), the most in one */
+    uint64_t frame_at, frame_most_us, said_frame_most_us;
+    int frames, said_frames;
+} g_block_line;
+
+static void block_line_begin(void) {
+    g_block_line.at = thread_now_us();
+    g_block_line.slowest_us = 0;
+    g_block_line.slowest[0] = 0;
+    g_block_line.frame_most_us = 0;
+    g_block_line.frames = 0;
+}
+
+/* A frame's part of the block's lines begun, and ended (its time kept). */
+static void block_frame_begin(void) {
+    g_block_line.frame_at = g_block_line.at = thread_now_us();
+}
+
+static void block_frame_end(void) {
+    uint64_t us = thread_now_us() - g_block_line.frame_at;
+    if (us > g_block_line.frame_most_us) g_block_line.frame_most_us = us;
+    g_block_line.frames++;
+}
+
+static void block_line(const char *line) {
+    uint64_t now = thread_now_us();
+    if (now - g_block_line.at > g_block_line.slowest_us) {
+        size_t n = strcspn(line, ":");
+        g_block_line.slowest_us = now - g_block_line.at;
+        snprintf(g_block_line.slowest, sizeof(g_block_line.slowest), "%.*s", (int)(n < 40 ? n : 40), line);
     }
+    log_line(line);
+    g_block_line.at = thread_now_us();
+}
+
+/* The block's slowest line and its frames kept for the next block's "perf:" line. */
+static void block_line_end(void) {
+    g_block_line.said_us = g_block_line.slowest_us;
+    memcpy(g_block_line.said, g_block_line.slowest, sizeof(g_block_line.said));
+    g_block_line.said_frame_most_us = g_block_line.frame_most_us;
+    g_block_line.said_frames = g_block_line.frames;
+}
+
+/* The block's other lines, one group a frame over the frames after the block's (each the totals of as many frames as
+   the block's, the same frames one or more later), so that no frame makes them all: with hundreds of cars they took 3
+   to 4 ms of one frame every 5 s. Group k made and logged; 0 once k is past the last. */
+/* The player's steps' commands (stepin.h): passes read, those that took an older frame (a frame without a step
+   before them), those read from the input thread's samples, its samples, the frames kept at most, the lead of the
+   aimed instants. */
+static void prof_steps_line(float sec) {
+    char cmd_line[320];
+    int sp, so, ss, sn, sk;
+    stepin_stats(&sp, &so, &ss, &sn, &sk);
+    snprintf(cmd_line, sizeof(cmd_line),
+             "cmd steps: %d passes, %d of an older frame, %d from the input thread (Fixed Rate Inputs %s), %d samples "
+             "(%.1f a second), %d frames kept at most, lead %.2f ms",
+             sp, so, ss, stepin_thread_running() ? "on" : "off", sn, (float)sn / sec, sk, stepin_lead() * 1000.0);
+    block_line(cmd_line);
+}
+
+/* The threads (simthread.h): the steps' time on core 1 and core 0, core 1 waiting for work, core 0 drawing beside
+   the steps and waiting for their end, the steps' exclusive requests; then stage E's work split inside the steps. */
+static void prof_threads_lines(int frames, uint64_t main_steps) {
+    char line[1600];
+    SimStats st;
+    float f = 1.0f / (float)frames;
+    sim_stats_take(&st);
+    snprintf(line, sizeof(line),
+             "prof thr: %d frames with the steps on core 1, %d on core 0; steps %.2f ms on core 1, %.2f on core 0; "
+             "core 1 idle %.2f, core 0 drawing and swapping beside the steps %.2f, waiting for them %.2f ms/frame; "
+             "exclusive %d (wait %.2f ms%s%s)",
+             st.batches, st.serial_frames, (float)st.sim_us / 1000.0f * f, (float)main_steps / 1000.0f * f,
+             (float)st.sim_idle_us / 1000.0f * f, (float)st.window_us / 1000.0f * f,
+             (float)st.main_wait_us / 1000.0f * f,
+             st.exclusive, (float)st.excl_wait_us / 1000.0f, st.last_why[0] ? ", last " : "", st.last_why);
+    block_line(line);
     {
-        /* The threads (simthread.h): the steps' time on core 1 and core 0, core 1 waiting for work, core 0 drawing
-           beside the steps and waiting for their end, the steps' exclusive requests. */
-        SimStats st;
-        float f = 1.0f / (float)frames;
-        sim_stats_take(&st);
+        /* Stage E (simthread.h): the work split inside the steps, its time end to end and each lane's busy
+           time (lane 0 the steps' own thread). */
+        size_t n;
+        int lane;
+        uint64_t busy = 0;
+        for (lane = 0; lane < SIM_LANES_MAX; lane++) busy += st.lane_us[lane];
         snprintf(line, sizeof(line),
-                 "prof thr: %d frames with the steps on core 1, %d on core 0; steps %.2f ms on core 1, %.2f on core 0; core 1 idle "
-                 "%.2f, core 0 drawing and swapping beside the steps %.2f, waiting for them %.2f ms/frame; exclusive %d (wait %.2f ms%s%s)",
-                 st.batches, st.serial_frames, (float)st.sim_us / 1000.0f * f, (float)main_steps / 1000.0f * f,
-                 (float)st.sim_idle_us / 1000.0f * f, (float)st.window_us / 1000.0f * f, (float)st.main_wait_us / 1000.0f * f,
-                 st.exclusive, (float)st.excl_wait_us / 1000.0f, st.last_why[0] ? ", last " : "", st.last_why);
-        log_line(line);
-        {
-            /* Stage E (simthread.h): the work split inside the steps, its time end to end and each lane's busy
-               time (lane 0 the steps' own thread). */
-            size_t n;
-            int k;
-            uint64_t busy = 0;
-            for (k = 0; k < SIM_LANES_MAX; k++) busy += st.lane_us[k];
-            snprintf(line, sizeof(line),
-                     "prof work: %d workers; steps %.3f ms/frame; pipeline %.2f cycles, %.1f pieces each, wait at its end "
-                     "%.3f ms/frame; work %.3f ms/frame, by thread (0 the steps')",
-                     st.workers, (float)(st.sim_us + main_steps) / 1000.0f * f, (float)st.drains * f,
-                     st.drains ? (float)st.pushed / (float)st.drains : 0.0f, (float)st.drain_wait_us / 1000.0f * f,
-                     (float)busy / 1000.0f * f);
-            for (k = 0; k < st.work_lanes && k < SIM_LANES_MAX; k++) {
-                n = strlen(line);
-                snprintf(line + n, sizeof(line) - n, " %.3f", (float)st.lane_us[k] / 1000.0f * f);
-            }
-            log_line(line);
+                 "prof work: %d workers; steps %.3f ms/frame; pipeline %.2f cycles, %.1f pieces each, wait at its end "
+                 "%.3f ms/frame; work %.3f ms/frame, by thread (0 the steps')",
+                 st.workers, (float)(st.sim_us + main_steps) / 1000.0f * f, (float)st.drains * f,
+                 st.drains ? (float)st.pushed / (float)st.drains : 0.0f, (float)st.drain_wait_us / 1000.0f * f,
+                 (float)busy / 1000.0f * f);
+        for (lane = 0; lane < st.work_lanes && lane < SIM_LANES_MAX; lane++) {
+            n = strlen(line);
+            snprintf(line + n, sizeof(line) - n, " %.3f", (float)st.lane_us[lane] / 1000.0f * f);
         }
+        block_line(line);
     }
-    prof_line(line, sizeof(line), frames);
-    log_line(line);
-    /* The player's physics, the AI tick and the track's queries part by part (port tool, spec in PORTING.md). */
-    phys_prof_line(line, sizeof(line), frames);
-    log_line(line);
-    ai_prof_line(line, sizeof(line), frames);
-    log_line(line);
-    track_prof_line(line, sizeof(line), frames);
-    log_line(line);
-    /* The effects (spec_effets; PORTING "Special effects"): live particles, marks, draws, triangles, CPU,
-       pixels. */
-    particles_prof_line(line, sizeof(line), frames);
-    log_line(line);
-    /* The headlights' beams (lights.c, PORTING "Headlights (the game's rule)"): beams, receivers, triangles,
-       the pass. */
-    lights_prof_line(line, sizeof(line), frames);
-    log_line(line);
-    /* The player's pit crew and lane worker (track.c, PORTING "Pits: crew…"): their draws and time. */
-    track_actor_prof_line(line, sizeof(line), frames);
-    log_line(line);
-    /* The pre-race presentation (race.c, PORTING "Pre-race presentation…"): phase 2's script and walk. */
-    race_cinema_prof_line(line, sizeof(line), frames);
-    log_line(line);
-    /* The animated maps, the steward's lamps, the number pylon and the director (PORTING
-       "Animated objects"). */
-    track_anim_note(line, sizeof(line));
-    log_line(line);
-    snprintf(line, sizeof(line), "suspension: %u parts pulled in %d frames", spin_susp_pulls(), frames);
-    log_line(line);
-    /* The cars' draws on the processor (spin.c, PORTING "Cost of the cars' drawing on the console"). */
-    spin_prof_line(line, sizeof(line), frames);
-    log_line(line);
-    pylon_report(line, sizeof(line));
-    log_line(line);
-    camera_director_note(line, sizeof(line));
-    log_line(line);
-    /* The shadows (shadows.c, PORTING "Shadows (the game's rule)"): maps made, shadows projected, receivers,
-       times. */
-    shadows_prof_line(line, sizeof(line), frames);
-    log_line(line);
-    /* Force feedback (ffb.c): the frames it updated and their cost (nothing to do on the Vita). */
-    ffb_prof_line(line, sizeof(line), frames);
-    log_line(line);
-    /* The sound's mixer (audio.c): its blocks, their time, the voices they held. */
-    audio_prof_line(line, sizeof(line));
-    log_line(line);
-    /* The player's engine as the sound took it (sound.c, PORTING "Engine sound on the console"). */
-    sound_prof_line(line, sizeof(line));
-    log_line(line);
-    /* The replay's recorder and playback (replay.c, PORTING "Replay Studio"): passes, writes, memory held. */
-    replay_prof_line(line, sizeof(line), frames);
-    log_line(line);
-    /* The display (display.h): its work a frame, the zone, the limiter, the cursor, the focus pauses. */
-    display_prof_line(line, sizeof(line), frames);
-    log_line(line);
-    /* Draw calls, triangles, state changes and the drawing's parts (glview.c, "Optimisation du rendu"). */
-    glview_stats_line(line, sizeof(line), frames);
-    log_line(line);
-    /* What the port's occlusion left out and what it cost (occl.h, "Occlusion culling"). */
-    occl_stats_line(line, sizeof(line), frames);
-    log_line(line);
-    /* What the GPU heaps and the newlib heap have left (port tool, PORTING "Memory: sharing, safeguards and
-       heavy mods"). */
-    glview_mem_line(line, sizeof(line), "drive");
-    log_line(line);
+}
+
+static int drive_prof_group(int k, int frames, float sec, uint64_t main_steps);
+
+/* The groups still to make after a block (next: the next group, -1 none) and the block's figures they divide by. */
+static struct {
+    int next, frames;
+    float sec;
+    uint64_t main_steps;
+} g_prof_spread = {-1, 0, 0.0f, 0};
+
+/* The next group of the block's lines, at a frame's end (kept, written beside the next frame's steps). */
+static void drive_prof_next(void) {
+    log_hold();
+    block_frame_begin();
+    if (!drive_prof_group(g_prof_spread.next++, g_prof_spread.frames, g_prof_spread.sec, g_prof_spread.main_steps)) {
+        g_prof_spread.next = -1;
+        block_line_end();
+        return;
+    }
+    block_frame_end();
+}
+
+static int drive_prof_group(int k, int frames, float sec, uint64_t main_steps) {
+    char line[1600];
+    switch (k) {
+    case 0:
+        prof_steps_line(sec);
+        return 1;
+    case 1:
+        prof_threads_lines(frames, main_steps);
+        return 1;
+    case 2:
+        prof_line(line, sizeof(line), frames);
+        block_line(line);
+        return 1;
+    case 3:
+        /* The player's physics, the AI tick and the track's queries part by part (port tool, spec in PORTING.md). */
+        phys_prof_line(line, sizeof(line), frames);
+        block_line(line);
+        return 1;
+    case 4:
+        ai_prof_line(line, sizeof(line), frames);
+        block_line(line);
+        return 1;
+    case 5:
+        track_prof_line(line, sizeof(line), frames);
+        block_line(line);
+        return 1;
+    case 6:
+        /* The effects (spec_effets; PORTING "Special effects"): live particles, marks, draws, triangles, CPU,
+           pixels. */
+        particles_prof_line(line, sizeof(line), frames);
+        block_line(line);
+        return 1;
+    case 7:
+        /* The headlights' beams (lights.c, PORTING "Headlights (the game's rule)"): beams, receivers, triangles,
+           the pass. */
+        lights_prof_line(line, sizeof(line), frames);
+        block_line(line);
+        return 1;
+    case 8:
+        /* The player's pit crew and lane worker (track.c, PORTING "Pits: crew…"): their draws and time. */
+        track_actor_prof_line(line, sizeof(line), frames);
+        block_line(line);
+        return 1;
+    case 9:
+        /* The pre-race presentation (race.c, PORTING "Pre-race presentation…"): phase 2's script and walk. */
+        race_cinema_prof_line(line, sizeof(line), frames);
+        block_line(line);
+        return 1;
+    case 10:
+        /* The animated maps, the steward's lamps, the number pylon and the director (PORTING
+           "Animated objects"). */
+        track_anim_note(line, sizeof(line));
+        block_line(line);
+        return 1;
+    case 11:
+        snprintf(line, sizeof(line), "suspension: %u parts pulled in %d frames", spin_susp_pulls(), frames);
+        block_line(line);
+        return 1;
+    case 12:
+        /* The cars' draws on the processor (spin.c, PORTING "Cost of the cars' drawing on the console"). */
+        spin_prof_line(line, sizeof(line), frames);
+        block_line(line);
+        return 1;
+    case 13:
+        pylon_report(line, sizeof(line));
+        block_line(line);
+        return 1;
+    case 14:
+        camera_director_note(line, sizeof(line));
+        block_line(line);
+        return 1;
+    case 15:
+        /* The shadows (shadows.c, PORTING "Shadows (the game's rule)"): maps made, shadows projected, receivers,
+           times. */
+        shadows_prof_line(line, sizeof(line), frames);
+        block_line(line);
+        return 1;
+    case 16:
+        /* Force feedback (ffb.c): the frames it updated and their cost (nothing to do on the Vita). */
+        ffb_prof_line(line, sizeof(line), frames);
+        block_line(line);
+        return 1;
+    case 17:
+        /* The sound's mixer (audio.c): its blocks, their time, the voices they held. */
+        audio_prof_line(line, sizeof(line));
+        block_line(line);
+        return 1;
+    case 18:
+        /* The player's engine as the sound took it (sound.c, PORTING "Engine sound on the console"). */
+        sound_prof_line(line, sizeof(line));
+        block_line(line);
+        return 1;
+    case 19:
+        /* The replay's recorder and playback (replay.c, PORTING "Replay Studio"): passes, writes, memory held. */
+        replay_prof_line(line, sizeof(line), frames);
+        block_line(line);
+        return 1;
+    case 20:
+        /* The display (display.h): its work a frame, the zone, the limiter, the cursor, the focus pauses. */
+        display_prof_line(line, sizeof(line), frames);
+        block_line(line);
+        return 1;
+    case 21:
+        /* Draw calls, triangles, state changes and the drawing's parts (glview.c, "Optimisation du rendu"). */
+        glview_stats_line(line, sizeof(line), frames);
+        block_line(line);
+        return 1;
+    case 22:
+        /* What the port's occlusion left out and what it cost (occl.h, "Occlusion culling"). */
+        occl_stats_line(line, sizeof(line), frames);
+        block_line(line);
+        return 1;
+    case 23:
+        /* What the GPU heaps and the newlib heap have left (port tool, PORTING "Memory: sharing, safeguards and
+           heavy mods"). */
+        glview_mem_line(line, sizeof(line), "drive");
+        block_line(line);
+        return 1;
+    default: return 0;
+    }
 }
 
 /* The block's "perf:" lines, every 5 s: frame rate, steps per frame, the update, the drawing, the swap, the rest of
@@ -845,13 +1005,16 @@ static void drive_perf_lines(DrivePerfBlock *b, uint64_t perf_t3) {
     char line[1600], cmd_line[320];
     float sec = (float)(perf_t3 - p0) / 1e6f,
           other = sec * 1000.0f - (float)(main_steps + draw + wait + swap + logged) / 1000.0f;
-    uint64_t perf_block_t0 = thread_now_us();
+    /* (a block of a frame rate under 5 fps: the groups of the block before made first) */
+    while (g_prof_spread.next >= 0) drive_prof_next();
     /* Kept, and written by the next frame beside its steps (log_release). */
     log_hold();
+    block_line_begin();
+    block_frame_begin();
     /* The line of the normal log (without any test word): where the frames go (PC manual "The performance
        lines of the journal"). */
     perf_place_line(line, sizeof(line), PERF_DRIVE, frames, perf_t3 - p0, frame_worst, upd, "the drawing", draw, swap);
-    if (line[0]) log_line(line);
+    if (line[0]) block_line(line);
     /* rest: the update without the player's physics, the AI and the weather (the race's own work: timing,
        flags, replay, sounds, objects...); other: the frame's time outside update, draw and swap (input, HUD
        inputs, the log), both per frame. */
@@ -859,13 +1022,14 @@ static void drive_perf_lines(DrivePerfBlock *b, uint64_t perf_t3) {
     snprintf(line, sizeof(line),
              "perf: %.1f fps, %.2f steps/frame, update %.1f ms (rest %.1f; worst %.1f, %d steps), draw %.1f ms, swap %.1f ms, "
              "other %.1f ms (longest frame %.1f), ai %d; steps beside the drawing in %d%% of frames, main wait %.1f ms; a step "
-             "%.2f ms, catch-up limited in %d frames; the block before: lines made in %.1f ms, written in %.1f ms (beside "
-             "the steps); views:",
+             "%.2f ms, catch-up limited in %d frames; the block before: lines made over %d frames, at most %.1f ms in "
+             "one (the slowest %.2f ms: %s), written in %.1f ms (beside the steps); views:",
              (float)frames / sec, (float)steps / (float)frames, (float)upd / 1000.0f / (float)frames, rest / (float)frames,
              (float)worst / 1000.0f, worst_steps, (float)draw / 1000.0f / (float)frames, (float)swap / 1000.0f / (float)frames,
              other / (float)frames, (float)frame_worst / 1000.0f, ai_count(), 100 * par_frames / frames,
-             (float)wait / 1000.0f / (float)frames, g_step_cost_us / 1000.0f, g_catch_limited, (float)g_block_us / 1000.0f,
-             (float)logged / 1000.0f);
+             (float)wait / 1000.0f / (float)frames, g_step_cost_us / 1000.0f, g_catch_limited, g_block_line.said_frames,
+             (float)g_block_line.said_frame_most_us / 1000.0f, (float)g_block_line.said_us / 1000.0f,
+             g_block_line.said[0] ? g_block_line.said : "none", (float)logged / 1000.0f);
     /* The commands (spec_commandes 20.6, the "cmd timeacc:" line): the game's time scale, the game time the block
        ran against its real time, the paused frames, the steps a frame and the most in one, the frames the
        catch-up limit cut, the reading of the 133 commands. */
@@ -886,28 +1050,65 @@ static void drive_perf_lines(DrivePerfBlock *b, uint64_t perf_t3) {
             b->cam_frames[k] = 0;
         }
     }
-    log_line(line);
-    log_line(cmd_line);
-    drive_prof_lines(frames, sec, main_steps);
-    g_block_us = thread_now_us() - perf_block_t0;
+    block_line(line);
+    block_line(cmd_line);
+    /* Every frame's duration (frametimes.h) and what the program's threads took (plat_thread_census_line). */
+    frametimes_line(line, sizeof(line), "drive");
+    block_line(line);
+    plat_thread_census_line(line, sizeof(line));
+    if (line[0]) block_line(line);
+    spin_bodies_line(line, sizeof(line));
+    if (line[0]) block_line(line);
+    block_frame_end();
+    /* the other lines over the next frames */
+    g_prof_spread.next = 0;
+    g_prof_spread.frames = frames;
+    g_prof_spread.sec = sec;
+    g_prof_spread.main_steps = main_steps;
     b->p0 = perf_t3;
     b->frames = b->steps = b->par_frames = 0;
     b->upd = b->draw = b->swap = b->worst = b->frame_worst = b->main_steps = b->wait = b->logged = 0;
     b->long_lines = 0;
 }
 
-/* "perf long:" a driving frame above 50 ms end to end (a stutter the player sees), with the session's clock and its
+/* "perf long:" a driving frame above 50 ms (the test word longframe's bound) end to end (a stutter the player sees), with the session's clock and its
    parts: the time before its steps (since the last frame's end: the input, the sounds' requests, the log), the steps,
-   the drawing and the swap. Three a block at most (docs/PORTING_PC.md, "No load during the race"). */
+   the drawing and the swap. Three a block at most (twenty with longframe; docs/PORTING_PC.md, "No load during the
+   race"). */
+/* The last driving frames' durations, us (the test word jumpframe's median). */
+#define JUMP_FRAMES 31
+static struct {
+    uint64_t us[JUMP_FRAMES];
+    int n, at;
+} g_recent;
+
+/* A long frame's bound, us: 50 ms, or the test word longframe's, or jumpframe's over the recent frames' median (the
+   frame's duration kept for the next ones). */
+static uint64_t long_frame_us(uint64_t frame_us) {
+    uint64_t sorted[JUMP_FRAMES], bound = g_auto.long_ms > 0 ? (uint64_t)(g_auto.long_ms * 1000.0f) : 50000ull;
+    if (g_auto.jump_ms <= 0) return bound;
+    if (g_recent.n == JUMP_FRAMES) {
+        memcpy(sorted, g_recent.us, sizeof(sorted));
+        qsort(sorted, JUMP_FRAMES, sizeof(sorted[0]), cmp_u64);
+        bound = sorted[JUMP_FRAMES / 2] + (uint64_t)(g_auto.jump_ms * 1000.0f);
+    }
+    g_recent.us[g_recent.at] = frame_us;
+    g_recent.at = (g_recent.at + 1) % JUMP_FRAMES;
+    if (g_recent.n < JUMP_FRAMES) g_recent.n++;
+    return g_recent.n == JUMP_FRAMES ? bound : UINT64_MAX;
+}
+
 static void drive_long_frame(DrivePerfBlock *b, const DriveFrameTimes *ft) {
-    char line[256];
-    if (b->long_lines >= 3) return;
+    char line[320];
+    if (b->long_lines >= (g_auto.jump_ms > 0 ? 40 : g_auto.long_ms > 0 ? 20 : 3)) return;
     b->long_lines++;
     snprintf(line, sizeof(line),
-             "perf long: a frame of %.1f ms at the session's clock %.2f s (before its steps %.1f ms, the steps %.1f ms, the drawing %.1f ms, "
-             "the swap %.1f ms)",
+             "perf long: a frame of %.1f ms at the session's clock %.2f s (before its steps %.1f ms: the program's turn "
+             "%.1f, the network %.1f, the models' bodies %.1f; the steps %.1f ms, the drawing %.1f ms, the swap %.1f ms)",
              (double)(ft->t3 - b->last_t3) / 1000.0, (double)race_clock(), (double)(ft->t0 - b->last_t3) / 1000.0,
-             (double)(ft->t1 - ft->t0) / 1000.0, (double)(ft->t2 - ft->t1) / 1000.0, (double)(ft->t3 - ft->t2) / 1000.0);
+             (double)g_frame_head.addon / 1000.0, (double)g_frame_head.net / 1000.0,
+             (double)g_frame_head.bodies / 1000.0, (double)(ft->t1 - ft->t0) / 1000.0,
+             (double)(ft->t2 - ft->t1) / 1000.0, (double)(ft->t3 - ft->t2) / 1000.0);
     log_line(line);
 }
 
@@ -944,15 +1145,23 @@ static void drive_perf_frame(const DriveFrameTimes *ft) {
     }
     /* The longest frame end to end (the time outside update, draw and swap included: input, sound, the log). */
     if (b->last_t3 && ft->t3 - b->last_t3 > b->frame_worst) b->frame_worst = ft->t3 - b->last_t3;
-    if (b->last_t3 && ft->t0 >= b->last_t3 && ft->t3 - b->last_t3 > 50000ull) drive_long_frame(b, ft);
+    if (b->last_t3 && ft->t0 >= b->last_t3 && ft->t3 - b->last_t3 > long_frame_us(ft->t3 - b->last_t3)) {
+        drive_long_frame(b, ft);
+    }
     b->last_t3 = ft->t3;
     if (!b->p0) b->p0 = ft->t3;
+    /* the block's other lines, one group a frame */
+    if (g_prof_spread.next >= 0) drive_prof_next();
     if (ft->t3 - b->p0 >= 5000000ull && b->frames > 0) {
         char line[400];
         drive_perf_lines(b, ft->t3);
         /* the texture cache's line on the car loads (main.c writes it in the menus; a load straight into a session, as
            the bench's, writes it here) */
-        if (texcache_take_line(line, sizeof(line))) log_line(line);
+        if (texcache_take_line(line, sizeof(line))) {
+            log_line(line);
+            /* the files read ahead for them (readahead.h) */
+            if (readahead_take_line(line, sizeof(line))) log_line(line);
+        }
     }
 }
 
@@ -971,6 +1180,8 @@ void drive_frame(const PlatPad *pad) {
     raceshots_frame();
     controls_read(pad, &cs);
     g_cmd_read_us += controls_read_us();
+    /* A program's own mode (addon.h): its frame here, on this thread while no step runs, and the commands it takes. */
+    addon_drive(&cs);
     cmdtest_log(&cs);
     bindwatch_log(&cs, "car");
     gearlog_frame(&cs, g_gearlog_steps);

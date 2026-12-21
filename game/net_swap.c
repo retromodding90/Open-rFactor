@@ -512,7 +512,7 @@ static void shown_from_own(int s, const AiNetScore *score) {
     NetCar c;
     NetCarState st;
     e = apps_net_entry_add(sl->veh, g_swap_name, sl->upgrade);
-    ai = e >= 0 && race_active() ? race_add_remote() : -1;
+    ai = e >= 0 && race_active() ? net_field_add_remote() : -1;
     if (ai < 0) {
         net_say("net: hot swap: slot %d's car cannot be shown here (%s)", s, sl->veh);
         return;

@@ -12,12 +12,17 @@
 
 /* ---- folder listings held during a scan (fs_cache_begin / fs_cache_end) ---- */
 
+/* A path's place among the kept: a folder's listing, or a file's bytes kept with them (fs_keep_file; a path names a
+   folder or a file, never both: as a folder, a file's place cannot be opened). */
 typedef struct FsDir {
     char *path;
     char *names;            /* NUL-separated, in listing order */
     unsigned char *is_dir;
     FsStamp *stamps;        /* size and dates of each entry, as the listing gives them */
     int count;              /* -1: the folder cannot be opened */
+    size_t bytes;           /* the memory its listing (or its file) holds */
+    uint8_t *file;          /* a file's bytes, with a NUL after them as read_file gives them; 0 for a folder */
+    size_t file_size;
     /* Port speed measure (the catalogue's scan looks millions of names up in these listings): the entries by the
        hash of their name without case, made at the first lookup. Entries of one name keep the listing's order, so the
        first one found is the one the walk through the listing found. */
@@ -26,13 +31,26 @@ typedef struct FsDir {
     int slot_cap;
 } FsDir;
 
-static FsDir *g_fs_dirs;
-static int g_fs_count, g_fs_cap;
-static int *g_fs_slots;     /* open addressing on the path, index + 1, 0 empty */
-static int g_fs_slot_cap;
-static int g_fs_on;
-static intptr_t g_fs_thread;
-static size_t g_fs_bytes;
+/* The listings a thread uses: a scan's (fs_cache_begin), or a set kept between its scans put in their place
+   (fs_keep_enter). One per thread: another thread's are never seen. */
+typedef struct FsCache {
+    FsDir *dirs;
+    int count, cap;
+    int *slots;             /* open addressing on the path, index + 1, 0 empty */
+    int slot_cap;
+    int on;
+    size_t bytes;
+    size_t file_bytes;      /* the files' bytes kept (fs_keep_file) */
+} FsCache;
+
+struct FsKeep {
+    FsCache c;
+};
+
+static PLAT_THREAD_LOCAL FsCache g_fs;
+
+/* The files' bytes a set of listings keeps at most (fs_keep_file): past it, files are read as without them. */
+#define FS_KEEP_FILES_MAX (64u << 20)
 
 /* Without case as name_fs_cmp compares (a name and its capitals in one bucket). */
 static unsigned fs_hash_ci(const char *s) {
@@ -138,45 +156,72 @@ static int fs_read_dir(const char *dir, char **names_out, unsigned char **is_dir
 }
 
 static int fs_cached(void) {
-    return g_fs_on && thread_self_id() == g_fs_thread;
+    return g_fs.on;
 }
 
-static void fs_rehash(int cap) {
+static void fs_rehash(FsCache *c, int cap) {
     int i;
-    free(g_fs_slots);
-    g_fs_slots = xmalloc((size_t)cap * sizeof(int));
-    memset(g_fs_slots, 0, (size_t)cap * sizeof(int));
-    g_fs_slot_cap = cap;
-    for (i = 0; i < g_fs_count; i++) {
-        unsigned h = fnv1a32_text(g_fs_dirs[i].path) & (unsigned)(cap - 1);
-        while (g_fs_slots[h]) h = (h + 1) & (unsigned)(cap - 1);
-        g_fs_slots[h] = i + 1;
+    free(c->slots);
+    c->slots = xmalloc((size_t)cap * sizeof(int));
+    memset(c->slots, 0, (size_t)cap * sizeof(int));
+    c->slot_cap = cap;
+    for (i = 0; i < c->count; i++) {
+        unsigned h = fnv1a32_text(c->dirs[i].path) & (unsigned)(cap - 1);
+        while (c->slots[h]) h = (h + 1) & (unsigned)(cap - 1);
+        c->slots[h] = i + 1;
     }
+}
+
+/* The place of a folder's listing among the cache's: the one there (*fresh 0), else a new one named, its listing to be
+   put there (*fresh 1). Valid until the next place made. */
+static FsDir *cache_place(FsCache *c, const char *dir, int *fresh) {
+    unsigned h;
+    FsDir *d;
+    if (c->count * 2 >= c->slot_cap) fs_rehash(c, c->slot_cap ? c->slot_cap * 2 : 1024);
+    h = fnv1a32_text(dir) & (unsigned)(c->slot_cap - 1);
+    while (c->slots[h]) {
+        d = &c->dirs[c->slots[h] - 1];
+        if (strcmp(d->path, dir) == 0) {
+            *fresh = 0;
+            return d;
+        }
+        h = (h + 1) & (unsigned)(c->slot_cap - 1);
+    }
+    if (c->count >= c->cap) {
+        c->cap = c->cap ? c->cap * 2 : 256;
+        c->dirs = xrealloc(c->dirs, (size_t)c->cap * sizeof(FsDir));
+    }
+    d = &c->dirs[c->count];
+    memset(d, 0, sizeof(*d));
+    d->path = xstrdup(dir);
+    c->bytes += strlen(dir) + 1 + sizeof(FsDir);
+    c->slots[h] = ++c->count;
+    *fresh = 1;
+    return d;
 }
 
 /* The cached listing of a folder, read on first use. */
 static const FsDir *fs_dir(const char *dir) {
-    unsigned h;
-    FsDir *d;
-    size_t bytes;
-    if (g_fs_count * 2 >= g_fs_slot_cap) fs_rehash(g_fs_slot_cap ? g_fs_slot_cap * 2 : 1024);
-    h = fnv1a32_text(dir) & (unsigned)(g_fs_slot_cap - 1);
-    while (g_fs_slots[h]) {
-        d = &g_fs_dirs[g_fs_slots[h] - 1];
-        if (strcmp(d->path, dir) == 0) return d;
-        h = (h + 1) & (unsigned)(g_fs_slot_cap - 1);
+    int fresh;
+    FsDir *d = cache_place(&g_fs, dir, &fresh);
+    if (fresh) {
+        d->count = fs_read_dir(dir, &d->names, &d->is_dir, &d->stamps, &d->bytes);
+        g_fs.bytes += d->bytes;
     }
-    if (g_fs_count >= g_fs_cap) {
-        g_fs_cap = g_fs_cap ? g_fs_cap * 2 : 256;
-        g_fs_dirs = xrealloc(g_fs_dirs, (size_t)g_fs_cap * sizeof(FsDir));
-    }
-    d = &g_fs_dirs[g_fs_count];
-    memset(d, 0, sizeof(*d));
-    d->path = xstrdup(dir);
-    d->count = fs_read_dir(dir, &d->names, &d->is_dir, &d->stamps, &bytes);
-    g_fs_bytes += bytes + strlen(dir) + 1 + sizeof(FsDir);
-    g_fs_slots[h] = ++g_fs_count;
     return d;
+}
+
+/* A kept file's place, 0 when its bytes are not kept. */
+static const FsDir *kept_file(const char *path) {
+    unsigned h;
+    if (!g_fs.file_bytes || !g_fs.slot_cap) return 0;
+    h = fnv1a32_text(path) & (unsigned)(g_fs.slot_cap - 1);
+    while (g_fs.slots[h]) {
+        const FsDir *d = &g_fs.dirs[g_fs.slots[h] - 1];
+        if (strcmp(d->path, path) == 0) return d->file ? d : 0;
+        h = (h + 1) & (unsigned)(g_fs.slot_cap - 1);
+    }
+    return 0;
 }
 
 int fs_cache_on(void) {
@@ -185,28 +230,75 @@ int fs_cache_on(void) {
 
 void fs_cache_begin(void) {
     fs_cache_end();
-    g_fs_on = 1;
-    g_fs_thread = thread_self_id();
+    g_fs.on = 1;
+}
+
+static size_t cache_free(FsCache *c) {
+    size_t peak = c->bytes + (size_t)c->slot_cap * sizeof(int);
+    int i;
+    for (i = 0; i < c->count; i++) {
+        free(c->dirs[i].path);
+        free(c->dirs[i].file);
+        free(c->dirs[i].names);
+        free(c->dirs[i].is_dir);
+        free(c->dirs[i].stamps);
+        free(c->dirs[i].offs);
+        free(c->dirs[i].slots);
+    }
+    free(c->dirs);
+    free(c->slots);
+    memset(c, 0, sizeof(*c));
+    return peak;
 }
 
 size_t fs_cache_end(void) {
-    size_t peak = g_fs_bytes + (size_t)g_fs_slot_cap * sizeof(int);
-    int i;
-    for (i = 0; i < g_fs_count; i++) {
-        free(g_fs_dirs[i].path);
-        free(g_fs_dirs[i].names);
-        free(g_fs_dirs[i].is_dir);
-        free(g_fs_dirs[i].stamps);
-        free(g_fs_dirs[i].offs);
-        free(g_fs_dirs[i].slots);
+    return cache_free(&g_fs);
+}
+
+FsKeep *fs_keep_new(void) {
+    return calloc(1, sizeof(FsKeep));
+}
+
+int fs_keep_enter(FsKeep *k) {
+    FsCache was = g_fs;
+    if (!k || g_fs.on) return 0;
+    g_fs = k->c;
+    k->c = was;
+    g_fs.on = 1;
+    return 1;
+}
+
+void fs_keep_leave(FsKeep *k) {
+    FsCache was = k->c;
+    k->c = g_fs;
+    k->c.on = 0;
+    g_fs = was;
+}
+
+void fs_keep_take(FsKeep *into, FsKeep *from) {
+    int i, fresh;
+    if (!into || !from) return;
+    for (i = 0; i < from->c.count; i++) {
+        FsDir *s = &from->c.dirs[i];
+        FsDir *d;
+        if (s->file && into->c.file_bytes >= FS_KEEP_FILES_MAX) continue;
+        d = cache_place(&into->c, s->path, &fresh);
+        if (!fresh) continue;
+        /* moved whole: its path, listing and index now the other set's */
+        free(d->path);
+        *d = *s;
+        into->c.bytes += s->bytes;
+        if (s->file) into->c.file_bytes += s->file_size;
+        memset(s, 0, sizeof(*s));
     }
-    free(g_fs_dirs);
-    free(g_fs_slots);
-    g_fs_dirs = 0;
-    g_fs_slots = 0;
-    g_fs_count = g_fs_cap = g_fs_slot_cap = 0;
-    g_fs_bytes = 0;
-    g_fs_on = 0;
+    cache_free(&from->c);
+}
+
+size_t fs_keep_free(FsKeep *k) {
+    size_t peak;
+    if (!k) return 0;
+    peak = cache_free(&k->c);
+    free(k);
     return peak;
 }
 
@@ -283,8 +375,9 @@ static int fs_cached_is_dir(const char *path) {
     return i < 0 ? -1 : d->is_dir[i];
 }
 
-/* The whole file of the handle fd (plat_open's or plat_sys_open's; -1 none), closed here: read_file, read_file_disk. */
-static int read_open(int fd, uint8_t **out, size_t *out_size) {
+/* The whole file of the handle fd (plat_open's or plat_sys_open's; -1 none), closed here: read_file, read_file_disk,
+   read_file_plain (plain: from malloc alone). */
+static int read_open(int fd, uint8_t **out, size_t *out_size, int plain) {
     int64_t size;
     uint8_t *data;
     if (fd < 0) {
@@ -300,7 +393,7 @@ static int read_open(int fd, uint8_t **out, size_t *out_size) {
     data = malloc((size_t)size + 1);
     /* Refused: asked again through mem_try, which notes the refusal in the log, or, while a track reads its game
        geometry (mem_need), frees what can be given up for it. */
-    if (!data) data = mem_try((size_t)size + 1, "a file (not read)");
+    if (!data && !plain) data = mem_try((size_t)size + 1, "a file (not read)");
     if (!data) {
         plat_close(fd);
         return 0;
@@ -318,12 +411,45 @@ static int read_open(int fd, uint8_t **out, size_t *out_size) {
 }
 
 int read_file(const char *path, uint8_t **out, size_t *out_size) {
-    return read_open(plat_open(path, PLAT_O_READ), out, out_size);
+    const FsDir *kept = kept_file(path);
+    if (kept && (*out = malloc(kept->file_size + 1)) != 0) {
+        memcpy(*out, kept->file, kept->file_size + 1);
+        *out_size = kept->file_size;
+        return 1;
+    }
+    return read_open(plat_open(path, PLAT_O_READ), out, out_size, 0);
+}
+
+int fs_keep_file(const char *path) {
+    uint8_t *bytes = 0;
+    size_t size = 0;
+    int fresh;
+    FsDir *d;
+    if (!g_fs.on || g_fs.file_bytes >= FS_KEEP_FILES_MAX) return 0;
+    if (kept_file(path)) return 1;
+    if (!read_open(plat_open(path, PLAT_O_READ), &bytes, &size, 1)) return 0;
+    d = cache_place(&g_fs, path, &fresh);
+    if (!fresh) {
+        /* a folder's place: not a file */
+        free(bytes);
+        return 0;
+    }
+    d->count = -1;
+    d->file = bytes;
+    d->file_size = size;
+    d->bytes = size + 1;
+    g_fs.bytes += size + 1;
+    g_fs.file_bytes += size;
+    return 1;
+}
+
+int read_file_plain(const char *path, uint8_t **out, size_t *out_size) {
+    return read_open(plat_open(path, PLAT_O_READ), out, out_size, 1);
 }
 
 /* plat_seek, plat_pread and plat_close on a handle of plat_sys_open are the machine's own calls (modfs_open.c). */
 int read_file_disk(const char *path, uint8_t **out, size_t *out_size) {
-    return read_open(plat_sys_open(path, PLAT_O_READ), out, out_size);
+    return read_open(plat_sys_open(path, PLAT_O_READ), out, out_size, 0);
 }
 
 void fs_rotate(const char *path, int keep) {

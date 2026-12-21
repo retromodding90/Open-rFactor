@@ -33,6 +33,7 @@
 #include "rainfx.h"
 #include "rfm.h"
 #include "settings.h"
+#include "spots.h"
 #include "shaders.h"
 #include "shadows.h"
 #include "simthread.h"
@@ -547,6 +548,12 @@ void track_prof_line(char *out, size_t cap, int frames) {
                  omni_live(), omni_count(), (double)g_omni_draws * f, g_omni_draws ? (double)g_omni_lights / (double)g_omni_draws : 0.0,
                  (double)g_omni_made * f);
         g_omni_draws = g_omni_lights = g_omni_made = 0;
+        if (port_on(PORT_SPOT_LIGHTS) && omni_spot_count() > 0) {
+            /* ~Spot Lights (spots.h): the square of the spots about the eye (its own line) */
+            char sl[256];
+            spots_status(sl, sizeof(sl));
+            glview_log(sl);
+        }
     }
     g_trig_hits = 0;
     memset(g_tq_calls, 0, sizeof(g_tq_calls));

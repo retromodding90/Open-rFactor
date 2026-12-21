@@ -79,11 +79,15 @@ void phys_set_upgrades(const char *const *types, const int *levels, int n);
 void phys_set_upgrade_code(const char *veh_path, int ai, const unsigned char *code);
 /* The readings of one AI car (its physics, its body, its cockpit info, its sounds) between these two calls take code
    (its replay entry's 8 bytes) as its levels' base list, or its AIUpgradeClass when code is 0, whatever the codes given
-   by VEH (phys_set_upgrade_code): two AI cars of one VEH each with its own. Main thread (or the thread waiting on it). */
+   by VEH (phys_set_upgrade_code): two AI cars of one VEH each with its own. The calling thread's: the main thread's
+   (or the thread waiting on it), or a thread's that prepares cars (phys_work_private). phys_ai_code_now: -1 outside
+   them, else 1 with the code written to code (8 bytes), 0 for none. */
 void phys_ai_code_begin(const unsigned char *code);
 void phys_ai_code_end(void);
+int phys_ai_code_now(unsigned char *code);
 /* The level of each upgrade type of a vehicle as a session's load takes them (the list its HDV is merged with): the
-   types' names (valid until the next call) and levels; returns their count. Main thread. */
+   types' names (valid until the next call on the same thread) and levels; returns their count. Main thread, or a
+   thread that prepares cars (its own tables: phys_work_private). */
 int phys_veh_levels(const char *veh_path, int ai, const char **types, int *levels, int cap);
 /* A vehicle definition's levels as the upgrade code (8 bytes; def 0 the player's, else phys_state_def's): what a
    replay's entry records. 0 (and a code of zeros) for no definition. */
@@ -286,6 +290,34 @@ int phys_def_load(const char *veh_path, int body, void *car_out);
 /* The same with an AI car's setup file, read over the HDV's setup; 0 or "" keeps the HDV's. One definition per HDV,
    upgrade levels and setup file. */
 int phys_def_load_setup(const char *veh_path, const char *setup, int body, void *car_out);
+
+/* A car's arrival prepared on a thread of its own (port; PORTING "A car's arrival prepared on another thread").
+   phys_work_private: the calling thread works from now on on its own car, definition and reading tables, so that the
+   loads it makes touch nothing of the game's (1; 0 where the build has no thread-local variables, the Vita: its loads
+   stay on the main thread). phys_session_int, phys_session_float: a value of the session a car's load sets, the same
+   at every load of a session (the hub rule's, the AI's strength): set by the shared work; a private one leaves it and
+   notes it when the value would change (phys_work_refuse: a load that needs something only the main thread may set),
+   phys_work_conflict_take giving that note (and clearing it): its load is then given up and made by the main thread,
+   the game's way. */
+int phys_work_private(void);
+int phys_work_is_private(void);
+void phys_session_int(int *var, int value);
+void phys_session_float(float *var, float value);
+void phys_work_refuse(void);
+int phys_work_conflict_take(void);
+/* On a private work: phys_def_load_setup's new definition of that VEH, setup file and model (body), its settled car
+   kept as its template and written to car_out (phys_state_bytes), not entered among the session's definitions
+   (phys_def_adopt does that on the main thread); 0 when it cannot be read. phys_prep_use: the prepared definition's
+   template made the working car (D that definition), as phys_state_load does for the main thread's; 0: the work's own
+   empty definition current again (before the prepared one is handed on). */
+struct VehDef *phys_def_prepare(const char *veh_path, const char *setup, int body, void *car_out);
+void phys_prep_use(struct VehDef *d);
+/* Main thread: a prepared definition entered among the session's, its car written to car_out (phys_state_bytes); when
+   the session has one of the same files already (a car of that vehicle meanwhile), d is freed and that one's car
+   written. Returns the definition's number (phys_state_def), *fresh 1 when it is d's; 0 when there is no room (d
+   freed). phys_def_drop: a prepared definition given up. */
+int phys_def_adopt(struct VehDef *d, void *car_out, int *fresh);
+void phys_def_drop(struct VehDef *d);
 /* 1 when the .veh uses the same HDV as the player's car, with the same upgrade levels for an AI car of it. */
 int phys_same_vehicle(const char *veh_path);
 /* Drop the AI vehicle definitions (a new field). */
@@ -652,12 +684,13 @@ typedef struct PhysUpSurvey {
 int phys_up_survey(const char *veh_path, int ai, PhysUpSurvey *out);
 /* A vehicle's cockpit info as the game reads it: the file cockpit ("" or 0: the VEH's own text), then the CPIT= lines
    of the vehicle's upgrade levels (the HDV's; ai: an AI car's), each type's after an empty line. malloc'd; 0 when
-   nothing can be read; *merged (when given) the count of CPIT= lines added. Main thread. */
+   nothing can be read; *merged (when given) the count of CPIT= lines added. Main thread, or a thread that prepares cars
+   (its own tables: phys_work_private). */
 char *phys_cockpit_text(const char *veh_path, int ai, const char *cockpit, int *merged);
 /* A vehicle's sounds as the game reads them: the file sfx (the car's .sfx; "" or 0 none), then the SFX= lines of the
    vehicle's upgrade levels (the HDV's; ai: an AI car's), each type's after an empty line. malloc'd; 0 when there is
    neither a file nor a line; *sfx_len the file's part, *lines the SFX= lines added, note the types whose level added
-   some. Main thread. */
+   some. Main thread, or a thread that prepares cars (its own tables: phys_work_private). */
 char *phys_sfx_text(const char *veh_path, int ai, const char *sfx, size_t *sfx_len, int *lines, char *note, size_t ncap);
 float phys_ai_lift(void);         /* downforce per (m/s)^2 */
 /* C_L' of the loaded car's last AI pass: its downforce per (m/s)^2 less what a wake took (the live corner speed's). */

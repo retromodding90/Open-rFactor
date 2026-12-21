@@ -804,20 +804,15 @@ static void scn_include(const char *name, ScnRead *rd, int region) {
     free(text);
 }
 
-/* The Light= block being read (spec_eclairage 1.1): name, type, position, colour, range, Intensity, Active,
-   Moveable, as the game's reader takes them (upper case: names compared so). */
-typedef struct {
-    char name[64];
-    int type, active, moveable;
-    float pos[3], color[3], range, intensity;
-} ScnLight;
+/* The Light= block being read (spec_eclairage 1.1), as the game's reader takes it (upper case: names compared so). */
+typedef OmniSceneLight ScnLight;
 
 /* A block closed by its line (parse_scn_text): f, the innermost of depth blocks, done. */
 static void scn_close_block(ScnRead *rd, const Frame *f, int depth, const ScnLight *light, int *swallow) {
     if (f->kind == 2 && depth == 1) {
         rd->view_done = 1;
     }
-    if (f->kind == 3) omni_scene_light(light->name, light->type, light->pos, light->color, light->range, light->intensity, light->active, light->moveable);
+    if (f->kind == 3) omni_scene_light(light);
     /* An instance dropped by a VisGroups line after its block opened is not loaded: no group finds it. */
     if (f->kind == 1 && f->skip && f->inst >= 0) g_sinst[f->inst].dropped = 1;
     if (f->kind == 1 && !f->skip && f->inst >= 0 && trigger_for(f->name)) trigger_close(f, *rd->reqs, f->req_first, *rd->count);
@@ -980,8 +975,10 @@ static int scn_open_block(ScnRead *rd, ScnParse *ps) {
         ps->light.moveable = 0;
         ps->light.range = 100.0f;
         ps->light.intensity = 1.0f;
+        ps->light.hotspot = 0.0f;
         memcpy(ps->light.pos, f->pos, sizeof(ps->light.pos));
-        ps->light.color[0] = ps->light.color[1] = ps->light.color[2] = 0.0f;
+        memset(ps->light.dir, 0, sizeof(ps->light.dir));
+        memset(ps->light.color, 0, sizeof(ps->light.color));
     }
     ps->pending = ps->pending_main = 0;
     ps->pending_obj = ps->pending_num = -1;
@@ -1157,6 +1154,9 @@ static void scn_light_line(ScnRead *rd, ScnLight *light, const Frame *top, const
         /* Range=(a, b): b is the range, a is not used; a single value leaves the default (the reader's second slot). */
         if (scn_floats(p, "Range", v, 2) == 2) light->range = v[1];
         if (scn_floats(p, "Intensity", v, 1) == 1) light->intensity = v[0];
+        /* A spot's direction and cone (spec 1.1, 3.4: ~Spot Lights lights with them) */
+        if (scn_floats(p, "Dir", v, 3) == 3) memcpy(light->dir, v, sizeof(light->dir));
+        if (scn_floats(p, "Hotspot", v, 1) == 1) light->hotspot = v[0];
         if (scn_value(p, "Active", w, sizeof(w))) {
             if (strcasecmp(w, "TRUE") == 0) light->active = 1;
             else if (strcasecmp(w, "FALSE") == 0) light->active = 0;

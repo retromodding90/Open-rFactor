@@ -27,6 +27,7 @@
 #include "prof.h"
 #include "race.h"
 #include "rainfx.h"
+#include "readahead.h"
 #include "rearview.h"
 #include "rfm.h"
 #include "settings.h"
@@ -82,9 +83,9 @@ int tex_cap_for(unsigned stage_flags) {
 
 /* The last texture file pull_tex / pull_tex_path gave: its name, first bytes and size, for a map found and then not
    read (tex_not_loaded names its kind). got 0: the cache's texels (a kind the port reads). */
-static char g_pull_file[224];
-static uint8_t g_pull_head[128];
-static size_t g_pull_got, g_pull_full;
+static PLAT_THREAD_LOCAL char g_pull_file[224];
+static PLAT_THREAD_LOCAL uint8_t g_pull_head[128];
+static PLAT_THREAD_LOCAL size_t g_pull_got, g_pull_full;
 
 static void pull_note(const char *name, const uint8_t *data, size_t size) {
     str_copy(g_pull_file, sizeof(g_pull_file), name);
@@ -130,6 +131,7 @@ static int pull_tex(const char *name, unsigned stage_flags, uint32_t key, TexSrc
     src->dxt = image_auto_dxt_format(name, src->data, src->size);
     src->talpha = image_format_alpha(name, src->data, src->size, image_file_alpha(name, src->data, src->size));
     tex_whole(name, where.path, where.member, key, src, t0);
+    g_lt.tex_read += thread_now_us() - t0;
     return 1;
 }
 
@@ -144,11 +146,12 @@ int pull_tex_path(const char *path, const char *name, unsigned stage_flags, uint
         pull_note(name, 0, 0);
         return 1;
     }
-    if (!read_file(path, &src->data, &src->size)) return 0;
+    if (!readahead_read_file(path, &src->data, &src->size)) return 0;
     pull_note(name, src->data, src->size);
     src->dxt = image_auto_dxt_format(name, src->data, src->size);
     src->talpha = image_format_alpha(name, src->data, src->size, image_file_alpha(name, src->data, src->size));
     tex_whole(name, path, "", key, src, t0);
+    g_lt.tex_read += thread_now_us() - t0;
     return 1;
 }
 
@@ -181,8 +184,8 @@ static int tex_room(void) {
    track made under the same name (spec_materiaux_textures 2: one registry for the scene, the track loaded first;
    CAR_CUBE_DX9 of Jacksonville...): held from the track (track_borrow_tex), given back when no model holds it. */
 unsigned cached_tex(const char *key) {
-    int t;
-    unsigned tex;
+    int t, room;
+    unsigned tex = 0;
     for (t = 0; t < g_texture_count; t++) {
         if (str_eq(g_tex_name[t], key)) {
             return g_textures[t];
@@ -191,17 +194,27 @@ unsigned cached_tex(const char *key) {
     if (!shared_key(key) || !tex_room()) {
         return 0;
     }
-    for (t = 0; t < g_reg_count; t++) {
+    /* (the registry is shared with the frames and the models' load thread: spin_async.c) */
+    load_lock(LOCK_TEX_REGISTRY);
+    for (t = 0; t < g_reg_count && !tex; t++) {
         if (str_eq(g_reg[t].key, key)) {
             g_reg[t].refs++;
-            str_copy(g_tex_name[g_texture_count], sizeof(g_tex_name[0]), key);
-            g_textures[g_texture_count++] = g_reg[t].tex;
-            return g_reg[t].tex;
+            tex = g_reg[t].tex;
         }
     }
-    if (key[0] == 'm' && reg_room() && (tex = track_borrow_tex(key + 2)) != 0) {
+    room = reg_room();
+    load_unlock(LOCK_TEX_REGISTRY);
+    if (tex) {
         str_copy(g_tex_name[g_texture_count], sizeof(g_tex_name[0]), key);
         g_textures[g_texture_count++] = tex;
+        return tex;
+    }
+    /* the track's own (asked outside the lock: on the load thread the main thread answers) */
+    if (key[0] != 'm' || !room || !(tex = async_track_borrow_tex(key + 2))) return 0;
+    str_copy(g_tex_name[g_texture_count], sizeof(g_tex_name[0]), key);
+    g_textures[g_texture_count++] = tex;
+    load_lock(LOCK_TEX_REGISTRY);
+    if (reg_room()) {
         str_copy(g_reg[g_reg_count].key, sizeof(g_reg[0].key), key);
         g_reg[g_reg_count].tex = tex;
         g_reg[g_reg_count].refs = 1;
@@ -210,15 +223,15 @@ unsigned cached_tex(const char *key) {
         g_reg[g_reg_count].track = 1;
         g_reg_count++;
         g_track_taken++;
-        return tex;
     }
-    return 0;
+    load_unlock(LOCK_TEX_REGISTRY);
+    return tex;
 }
 
 /* A new texture of the current model: listed for the model and, under its key, in the registry. A model whose list is
    full cannot give it back later: it is deleted at once and 0 returned (logged once). */
 unsigned keep_tex_sized(const char *key, unsigned tex, unsigned bytes) {
-    static int said;
+    static PLAT_THREAD_LOCAL int said;
     if (!tex) {
         return 0;
     }
@@ -234,6 +247,7 @@ unsigned keep_tex_sized(const char *key, unsigned tex, unsigned bytes) {
     }
     str_copy(g_tex_name[g_texture_count], sizeof(g_tex_name[0]), key);
     g_textures[g_texture_count++] = tex;
+    load_lock(LOCK_TEX_REGISTRY);
     if (reg_room()) {
         str_copy(g_reg[g_reg_count].key, sizeof(g_reg[0].key), key);
         g_reg[g_reg_count].tex = tex;
@@ -245,6 +259,7 @@ unsigned keep_tex_sized(const char *key, unsigned tex, unsigned bytes) {
         g_spill_total += g_reg[g_reg_count].spill;
         g_reg_count++;
     }
+    load_unlock(LOCK_TEX_REGISTRY);
     return tex;
 }
 
@@ -260,22 +275,40 @@ unsigned keep_tex(const char *key, unsigned tex) {
     return keep_tex_sized(key, tex, 0);
 }
 
+/* A track's map given back to it (track_return_tex), on the main thread: 1 when the track keeps it. */
+typedef struct TrackReturn {
+    unsigned tex;
+    int kept;
+} TrackReturn;
+
+static void track_return_main(void *arg) {
+    TrackReturn *r = arg;
+    r->kept = track_return_tex(r->tex);
+}
+
 /* A model lets go of a texture; the last holder deletes it. */
 void release_tex(unsigned tex) {
-    int t;
+    int t, held = 0, track = 0;
+    load_lock(LOCK_TEX_REGISTRY);
     for (t = 0; t < g_reg_count; t++) {
         if (g_reg[t].tex == tex) {
-            int track = g_reg[t].track;
-            if (--g_reg[t].refs > 0) {
-                return;
+            track = g_reg[t].track;
+            held = --g_reg[t].refs > 0;
+            if (!held) {
+                g_tex_total -= g_reg[t].bytes;
+                g_spill_total -= g_reg[t].spill;
+                g_reg[t] = g_reg[--g_reg_count];
             }
-            g_tex_total -= g_reg[t].bytes;
-            g_spill_total -= g_reg[t].spill;
-            g_reg[t] = g_reg[--g_reg_count];
-            /* The track's map goes back to it (freed there once the track has gone). */
-            if (track && track_return_tex(tex)) return;
             break;
         }
+    }
+    load_unlock(LOCK_TEX_REGISTRY);
+    if (held) return;
+    if (track) {
+        /* The track's map goes back to it (freed there once the track has gone). */
+        TrackReturn r = {tex, 0};
+        load_on_main("a track's texture given back", track_return_main, &r);
+        if (r.kept) return;
     }
     glview_free_tex(tex);
 }
@@ -329,6 +362,7 @@ GlTex make_tex(const char *file, TexSrc *src, const TexUse *use, int skip, int m
                unsigned *bytes) {
     GlTex tex = {0, 0, 0};
     Image img;
+    uint64_t t0 = thread_now_us();
     uint8_t *data = src->data;
     size_t size = src->size;
     int mips = stage_mips(use);
@@ -403,6 +437,7 @@ GlTex make_tex(const char *file, TexSrc *src, const TexUse *use, int skip, int m
         *bytes = gl_bytes(&tex, format, mips);
     }
     glview_upload_name(0);
+    g_lt.tex_make += thread_now_us() - t0;
     return tex;
 }
 
@@ -414,10 +449,10 @@ unsigned upload_tex(const char *key, const char *file, TexSrc *src, const TexUse
     peak_watch(file, size);
     return keep_tex_sized(key, tex.tex, bytes);
 }
-int g_win_late = -1;
-char g_late_kept[LATE_KEPT][64];
-unsigned char g_late_cube[LATE_KEPT];
-int g_late_kept_n, g_late_cube_n, g_tex_cube;
+PLAT_THREAD_LOCAL int g_win_late = -1;
+PLAT_THREAD_LOCAL char g_late_kept[LATE_KEPT][64];
+PLAT_THREAD_LOCAL unsigned char g_late_cube[LATE_KEPT];
+PLAT_THREAD_LOCAL int g_late_kept_n, g_late_cube_n, g_tex_cube;
 
 /* Where the window gives a name: 1 from a folder or an archive before the pack's last archives (g_win_late), 2 from
    those archives only, 0 nowhere. */
@@ -464,9 +499,11 @@ void late_kept_line(void) {
    window (g_win_late: its shared.MAS, Shift Street's), the rest of the window first for both names: a <base>.DDS only
    those archives hold does not take the place of the <base><ext> the car's window holds (SSTR's Mustang Gymkhana 7: its
    cube stage SPECULAR.TGA, in its own CMAPS MAS, would read shared.mas's SPECULAR.DDS, a 2D DXT5, and the game's filled
-   cube of such a file is magenta: the whole car magenta; PORTING "The showroom picked (port choice)"). */
-int texture_files(const char *base, const char *ext, char files[2][224]) {
+   cube of such a file is magenta: the whole car magenta; PORTING "The showroom picked (port choice)"). *late: 1 when
+   those archives put the name's own file first (texture_files notes it for the load's line). */
+int texture_order(const char *base, const char *ext, char files[2][224], int *late) {
     int n = 0;
+    if (late) *late = 0;
     snprintf(files[n++], sizeof(files[0]), "%s.DDS", base);
     if (!ext || strcasecmp(ext, ".dds") != 0) {
         snprintf(files[n++], sizeof(files[0]), "%s%s", base, ext ? ext : "");
@@ -476,8 +513,14 @@ int texture_files(const char *base, const char *ext, char files[2][224]) {
         memcpy(dds, files[0], sizeof(dds));
         memcpy(files[0], files[1], sizeof(dds));
         memcpy(files[1], dds, sizeof(dds));
-        late_kept(base);
+        if (late) *late = 1;
     }
+    return n;
+}
+
+int texture_files(const char *base, const char *ext, char files[2][224]) {
+    int late, n = texture_order(base, ext, files, &late);
+    if (late) late_kept(base);
     return n;
 }
 
@@ -491,6 +534,25 @@ static void tex_not_loaded(const char *asked, const char *found) {
     glview_tex_not_loaded(owner, asked, found, head ? g_pull_head : 0, head ? g_pull_got : 0, head ? g_pull_full : 0, kind, sizeof(kind));
     if (found) sv_unread(asked, found, kind);
     else sv_missing(asked);
+}
+
+/* The registry's key of a material's texture: its name without its extension, with its frame. */
+static void named_key(const char *base, int frame, char *key, size_t cap) {
+    snprintf(key, cap, "m:%s#%d", base, frame);
+    str_tolower(key);
+}
+
+static int known_tex(const char *key);
+
+/* 1 when the model or the registry holds a material's texture already (upload_named would read no file). */
+int named_tex_known(const char *name, int frame) {
+    char key[72], base[64];
+    char *dot;
+    str_copy(base, sizeof(base), name);
+    dot = strrchr(base, '.');
+    if (dot) *dot = 0;
+    named_key(base, frame, key, sizeof(key));
+    return known_tex(key);
 }
 
 /* Material textures. The registry key is the name without its extension (STK_BODY.TGA and STK_BODY.DDS are the same
@@ -532,8 +594,7 @@ unsigned upload_named(const char *name, int frame, const TexUse *use, int tiled)
         survey_note(SPIN_SURVEY_TEX, asked, 0);
         return 0;
     }
-    snprintf(key, sizeof(key), "m:%s#%d", base, frame);
-    str_tolower(key);
+    named_key(base, frame, key, sizeof(key));
     if ((tex = cached_tex(key)) != 0) {
         return tex;
     }
@@ -628,16 +689,15 @@ static void tex_kind_key(const GmtStage *st, char *key, size_t cap) {
 
 /* What the scene holds already under a name (an earlier load: the track or the showroom's scene, a model before this
    one): 1 a cube, 0 a 2D texture, -1 none. */
-static int known_tex(const char *key);
 static int tex_kind_scene(const char *key) {
     static const char *const k2d[3] = {"s", "-1", "0"};
     char k[96];
     int i;
     snprintf(k, sizeof(k), "m:%s#cube", key);
-    if (known_tex(k) || track_tex_known(k + 2)) return 1;
+    if (known_tex(k) || async_track_tex_known(k + 2)) return 1;
     for (i = 0; i < 3; i++) {
         snprintf(k, sizeof(k), "m:%s#%s", key, k2d[i]);
-        if (known_tex(k) || track_tex_known(k + 2)) return 0;
+        if (known_tex(k) || async_track_tex_known(k + 2)) return 0;
     }
     return -1;
 }
@@ -1084,16 +1144,20 @@ void bind_wants(void) {
 }
 
 /* 1 when the model or the registry already holds the texture of that key (no reference taken). */
+int want_known(int i) {
+    return known_tex(g_want[i].key);
+}
+
 static int known_tex(const char *key) {
-    int t;
+    int t, known = 0;
     for (t = 0; t < g_texture_count; t++) {
         if (str_eq(g_tex_name[t], key)) return 1;
     }
     if (!shared_key(key)) return 0;
-    for (t = 0; t < g_reg_count; t++) {
-        if (str_eq(g_reg[t].key, key)) return 1;
-    }
-    return 0;
+    load_lock(LOCK_TEX_REGISTRY);
+    for (t = 0; t < g_reg_count && !known; t++) known = str_eq(g_reg[t].key, key);
+    load_unlock(LOCK_TEX_REGISTRY);
+    return known;
 }
 
 /* What a texture file of the GEN's window will take at 0..3 levels more than the load's skip, added to kib (bytes

@@ -11,6 +11,7 @@
 #include "glview.h"
 #include "gmt.h"
 #include "image.h"
+#include "loadlock.h"
 #include "plat.h"
 #include "png.h"
 #include "port.h"
@@ -18,6 +19,7 @@
 #include "scalar.h"
 #include "settings.h"
 #include "shaders.h"
+#include "spin.h"
 #include "third_party/cgltf.h"
 #include "third_party/monocypher/monocypher.h"
 #include "vec3.h"
@@ -68,6 +70,22 @@ static TeamSlot *g_tslot;
 static int g_ntslot;
 uint64_t g_team_us;      /* the colours' and maps' time this track */
 unsigned g_team_bytes, g_team_cars;
+
+/* Made ahead on the models' load thread (crew_team_ahead), taken by the main thread (LOCK_TEAM_AHEAD): a livery's
+   colours by its file and size, and the coloured maps made with them, until the main thread asks for them. */
+typedef struct TeamLook {
+    char file[112];
+    size_t size;
+    int ok;
+    uint8_t col[3][3];
+    float share[3];
+} TeamLook;
+static TeamLook *g_looks;
+static int g_looks_n, g_looks_cap;
+static TeamMap *g_ahead;
+static int g_ahead_n, g_ahead_cap;
+static int g_ahead_on; /* the sets are loaded: the load thread may read them */
+static void team_ahead_free(void);
 
 /* crew.ini TeamSuit= / TeamHelmet= / TeamTool=<mesh>[,<mesh>...]: the meshes (node or mesh names, as Meshes=) the motif
    colours, on whatever material each is drawn with (one material each in the full model, one shared map in the light
@@ -466,6 +484,7 @@ void team_free_set(void) {
 /* Every coloured map and every car's colours given back (the track's unload). */
 void team_free(void) {
     int i;
+    team_ahead_free();
     for (i = 0; i < g_ntmaps; i++) {
         if (g_tmaps[i].tex) glview_free_tex(g_tmaps[i].tex);
     }
@@ -611,20 +630,20 @@ static int crew_colours(const char *name, const uint8_t *data, size_t size, uint
     return 1;
 }
 
-/* The coloured map of a set's material for these colours, made once (shared by the cars that wear the same). */
-static unsigned team_map(int set, int t, const uint8_t col[3][3]) {
+/* A set material's map coloured with these colours (its texture made: on the load thread, ahead), 0 none. */
+static TeamMap team_map_make(int set, int t, const uint8_t col[3][3]) {
     const TeamSet *ts = &g_crew_sets[set].team[t];
+    TeamMap m;
     uint8_t *px;
     size_t i, n;
-    GlTex got;
-    TeamMap *m;
-    for (i = 0; i < (size_t)g_ntmaps; i++) {
-        if (g_tmaps[i].set == set && g_tmaps[i].mat == ts->mat && memcmp(g_tmaps[i].col, col, 9) == 0) return g_tmaps[i].tex;
-    }
-    if (!ts->w || !ts->rgba) return 0;
+    memset(&m, 0, sizeof(m));
+    m.set = set;
+    m.mat = ts->mat;
+    memcpy(m.col, col, 9);
+    if (!ts->w || !ts->rgba) return m;
     n = (size_t)ts->w * ts->h;
     px = malloc(n * 4);
-    if (!px) return 0;
+    if (!px) return m;
     for (i = 0; i < n; i++) {
         const uint8_t *s = ts->rgba + i * 4;
         int r = ts->reg[i], c;
@@ -640,20 +659,146 @@ static unsigned team_map(int set, int t, const uint8_t col[3][3]) {
         }
         px[i * 4 + 3] = s[3];
     }
-    got = glview_upload_rgba_mips(px, ts->w, ts->h, 1, 1);
+    m.tex = glview_upload_rgba_mips(px, ts->w, ts->h, 1, 1).tex;
+    m.bytes = (unsigned)(n * 4 + n * 4 / 3);
     free(px);
+    return m;
+}
+
+/* The map of those set, material and colours made ahead, taken from the load thread's list (main thread). */
+static int ahead_map_take(int set, int mat, const uint8_t col[3][3], TeamMap *out) {
+    int i, got = 0;
+    load_lock(LOCK_TEAM_AHEAD);
+    for (i = 0; i < g_ahead_n && !got; i++) {
+        if (g_ahead[i].set != set || g_ahead[i].mat != mat || memcmp(g_ahead[i].col, col, 9) != 0) continue;
+        *out = g_ahead[i];
+        g_ahead[i] = g_ahead[--g_ahead_n];
+        got = 1;
+    }
+    load_unlock(LOCK_TEAM_AHEAD);
+    return got;
+}
+
+/* The coloured map of a set's material for these colours, made once (shared by the cars that wear the same). */
+static unsigned team_map(int set, int t, const uint8_t col[3][3]) {
+    const TeamSet *ts = &g_crew_sets[set].team[t];
+    TeamMap m;
+    int i;
+    for (i = 0; i < g_ntmaps; i++) {
+        const TeamMap *m0 = &g_tmaps[i];
+        if (m0->set == set && m0->mat == ts->mat && memcmp(m0->col, col, 9) == 0) return m0->tex;
+    }
+    if (!ahead_map_take(set, ts->mat, col, &m)) m = team_map_make(set, t, col);
+    if (!m.tex) return 0;
     if (g_ntmaps == g_tmaps_cap) {
         g_tmaps_cap = g_tmaps_cap ? g_tmaps_cap * 2 : 16;
         g_tmaps = xrealloc(g_tmaps, (size_t)g_tmaps_cap * sizeof(TeamMap));
     }
-    m = &g_tmaps[g_ntmaps++];
-    m->set = set;
-    m->mat = ts->mat;
-    memcpy(m->col, col, 9);
-    m->tex = got.tex;
-    m->bytes = (unsigned)(n * 4 + n * 4 / 3);
-    g_team_bytes += m->bytes;
-    return m->tex;
+    g_tmaps[g_ntmaps++] = m;
+    g_team_bytes += m.bytes;
+    return m.tex;
+}
+
+/* A livery's colours made ahead for that file (its name and size), copied out: 1 when there are some. */
+static int ahead_look(const char *file, size_t size, uint8_t col[3][3], float share[3], int *ok) {
+    int i, got = 0;
+    load_lock(LOCK_TEAM_AHEAD);
+    for (i = 0; i < g_looks_n && !got; i++) {
+        if (g_looks[i].size != size || strcmp(g_looks[i].file, file) != 0) continue;
+        memcpy(col, g_looks[i].col, 9);
+        memcpy(share, g_looks[i].share, sizeof(g_looks[i].share));
+        *ok = g_looks[i].ok;
+        got = 1;
+    }
+    load_unlock(LOCK_TEAM_AHEAD);
+    return got;
+}
+
+/* The sets a car's crew can take, whatever its kind (set_for, and the mate of each: crew_mods.c), each once. */
+static int team_sets_any_kind(int sets[2 * 4]) {
+    static const int k_kinds[4] = {-1, CAR_OPEN, CAR_CLOSED, CAR_STOCK};
+    int n = 0, k, i, s, pair;
+    for (k = 0; k < 4; k++) {
+        for (pair = 0; pair < 2; pair++) {
+            s = pair ? crew_mods_mate(set_for(k_kinds[k])) : set_for(k_kinds[k]);
+            for (i = 0; i < n && s >= 0 && sets[i] != s; i++) {
+            }
+            if (s >= 0 && i == n && g_crew_sets[s].team_n > 0) sets[n++] = s;
+        }
+    }
+    return n;
+}
+
+/* The sets whose maps crew_team_ahead makes, 0 when it makes none. */
+static int team_ahead_sets(int sets[2 * 4]) {
+    int n = 0;
+    load_lock(LOCK_TEAM_AHEAD);
+    /* read while the sets stay: team_free waits for the load thread's model before it lets them go */
+    if (g_ahead_on && crew_drawn() && port_value(PORT_PIT_CREW_TEAM_COLOURS) > 0 && port_on(PORT_AI_PIT_CREWS)) {
+        n = team_sets_any_kind(sets);
+    }
+    load_unlock(LOCK_TEAM_AHEAD);
+    return n;
+}
+
+int crew_team_ahead_wanted(void) {
+    int sets[2 * 4];
+    return load_thread() && team_ahead_sets(sets) > 0;
+}
+
+void crew_team_ahead(const char *file, const uint8_t *data, size_t size) {
+    TeamLook look;
+    int sets[2 * 4], n, k, t;
+    if (!file || !file[0] || !data || !size || !load_thread()) return;
+    n = team_ahead_sets(sets);
+    if (!n) return;
+    memset(&look, 0, sizeof(look));
+    str_copy(look.file, sizeof(look.file), file);
+    look.size = size;
+    look.ok = crew_colours(file, data, size, look.col, look.share);
+    load_lock(LOCK_TEAM_AHEAD);
+    if (LIST_ROOM(g_looks, g_looks_cap, g_looks_n + 1)) g_looks[g_looks_n++] = look;
+    load_unlock(LOCK_TEAM_AHEAD);
+    for (k = 0; look.ok && k < n; k++) {
+        for (t = 0; t < g_crew_sets[sets[k]].team_n; t++) {
+            TeamMap m;
+            int room;
+            /* its place first (the main thread only takes from the list): a map made is always kept */
+            load_lock(LOCK_TEAM_AHEAD);
+            room = LIST_ROOM(g_ahead, g_ahead_cap, g_ahead_n + 1);
+            load_unlock(LOCK_TEAM_AHEAD);
+            if (!room) return;
+            m = team_map_make(sets[k], t, look.col);
+            if (!m.tex) continue;
+            load_lock(LOCK_TEAM_AHEAD);
+            g_ahead[g_ahead_n++] = m;
+            load_unlock(LOCK_TEAM_AHEAD);
+        }
+    }
+}
+
+void team_ahead_open(void) {
+    load_lock(LOCK_TEAM_AHEAD);
+    g_ahead_on = 1;
+    load_unlock(LOCK_TEAM_AHEAD);
+}
+
+/* What was made ahead let go, once the load thread's model is done (it may be reading the sets). */
+static void team_ahead_free(void) {
+    int i;
+    load_lock(LOCK_TEAM_AHEAD);
+    g_ahead_on = 0;
+    load_unlock(LOCK_TEAM_AHEAD);
+    async_loads_hold();
+    for (i = 0; i < g_ahead_n; i++) {
+        if (g_ahead[i].tex) glview_free_tex(g_ahead[i].tex);
+    }
+    free(g_ahead);
+    free(g_looks);
+    g_ahead = 0;
+    g_looks = 0;
+    g_ahead_n = g_ahead_cap = g_looks_n = g_looks_cap = 0;
+    async_loads_release();
 }
 
 void crew_team_livery(int slot, int kind, const char *file, const uint8_t *data, size_t size) {
@@ -673,11 +818,15 @@ void crew_team_livery(int slot, int kind, const char *file, const uint8_t *data,
     set = set_for(kind);
     mate = crew_mods_mate(set);
     ts->ok = 0;
-    if (!data || !size || !(g_crew_sets[set].team_n || (mate >= 0 && g_crew_sets[mate].team_n)) ||
-        !crew_colours(file ? file : "", data, size, col, share)) {
+    if (!data || !size || !(g_crew_sets[set].team_n || (mate >= 0 && g_crew_sets[mate].team_n))) made = -1;
+    else if (!ahead_look(file ? file : "", size, col, share, &made)) {
+        made = crew_colours(file ? file : "", data, size, col, share);
+    }
+    if (made <= 0) {
         crew_say("pitcrew: team colours: crew %d: %s: no colours (the set's own maps)", slot, file && file[0] ? file : "no livery map");
         return;
     }
+    made = 0;
     for (t = 0; t < g_crew_sets[set].team_n; t++) made += team_map(set, t, col) != 0;
     for (t = 0; mate >= 0 && t < g_crew_sets[mate].team_n; t++) made += team_map(mate, t, col) != 0;
     ts->ok = made > 0;

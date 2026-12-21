@@ -45,6 +45,11 @@ which shows only what it understands.
 - **A GMT part holds 65,535 vertices at most**: a converter must cut larger ones.
 - **Night lights**: a `Light=` block (an omni light) and an instance whose name ends in `Glow`, shown when the light
   comes on.
+- **Spot lights** (port choice `~Spot Lights`, the manual's "Spot lights (port choice)"): a `Light=` block of
+  `Type=Spot` with `Dir=(x, y, z)` and `Hotspot=(degrees)` (the whole cone's angle; 360 the whole sphere, as an omni
+  light) lights every pixel within its range and its cone, as many spots as reach a pixel. The omni lights light an
+  object per vertex, six at most: too few for a street of lamps over a large piece of ground. Named `NIGHTLIGHT...`, a
+  spot goes on at night as the omni lamps do. rFactor itself lights nothing with a spot.
 
 ## Very large scenes: the port's choices
 

@@ -98,6 +98,16 @@ In your own rFactor installation the launcher moves nothing and zips nothing: pu
   the game's series list, or your profile's when the game starts) is read first: its files replace the game's own and
   those of the other archives, as if it were unpacked over the game. Choose another series and its own archive (or the
   game's files) wins instead.
+- **Each series sees its own mod only** (since 21 December 2026). While you choose a mod's series, no file of another
+  series' mod (another archive with an rFm) is read: not its cars, its tracks, its drivers, its sounds or its menus,
+  nor what it puts into rFactor's own folders (shaders in `GameData\Shared`, drivers in `GameData\Talent`...). The
+  series sees rFactor's own files, its own mod and the mods without a series of their own (the tracks of
+  `Mods\Locations`, the showrooms, a patch), as if its mod were the only one in the game. A mod made to need another
+  series' files shows what it holds alone: EnduRacers' SP3, a service pack of their Endurance Series, lists no car
+  unless the base mod's files are in the same archive (or the same folder of `Mods`), and the log's `rFm scan:` line
+  names the files its cars miss.
+  rFactor's own series see every mod's files, as before. Online, the server's series follows the same rule. For
+  developers: PORTING.md, "Each series' mod apart (port choice)" (`~Mod Series Apart`, 2).
 - **The menus stay the game's** unless you turn on *Mod menus* (the launcher's Mods page, or `~Mod Menus=1` in
   `rfpc.ini`): a mod that brings its own menus (its files under `UIData`, such as a different `UI.OSC`, or a menus'
   folder of its own that its rFm names, as GTPC's `UIData\PTC`) then shows them while its series is chosen, from the start or as soon as you choose the series in the menus (no restart: you stay on
@@ -634,6 +644,12 @@ controls).
   its name in `Mods`, close the program that holds one of its files, and start the launcher again. What the start did
   (each track zipped and its loose files deleted, each mod moved into a category) is written, dated, in the copy's
   `rfpc\mods.log`.
+- *A series lists no car, or fewer than you expected*: choose that series, quit, start the game again and look at the
+  `rFm scan:` line of `log.txt`. "the references missed most: HeadPhysics not found (ES_Proto_Headphysics.ini) for 129
+  VEH, ..." names the files its cars need and do not find: the mod is an update of another mod (a service pack), which
+  must be installed too; rFactor itself lists none of those cars without them. EnduRacers' `EnduRacers_ES_SP3.zip`
+  is such a service pack of their Endurance Series: alone it gives no car, in rFactor as in Open-rFactor; with
+  EnduRacers' Flat6 Standalone mod beside it, 217 of its 224 cars (the 7 Oreca FLM still need the base mod).
 - *A car looks wrong after adding a patch*: check the conflict lines (`mods: conflict: ...`): the archive of the
   series chosen wins over all; for the others, a loose file of the game wins, then the archive last in alphabetical
   order. The line `mods: the series' archive ...` says which archive is read first.

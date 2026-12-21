@@ -323,8 +323,25 @@ static void wet_lat_point(int i) {
     if (track_line(i, &p)) g_wlam[i] = p.dry + (1.0f - k) * (p.wet - p.dry);
 }
 
+/* The lines and their geometry changing (port; PORTING "A car's arrival prepared on another thread"): one more at the
+   start and one more at the end of each change, odd meanwhile, so that a car's tables made from them on another thread
+   are known to be of the lines as they are now (ai_field.c veh_prepare_params). */
+unsigned g_line_seq;
+
+void lines_change(void) {
+    __atomic_add_fetch(&g_line_seq, 1u, __ATOMIC_SEQ_CST);
+}
+
+static void wet_line_start_now(void);
+
 /* The session's start: the whole lap with the current k. */
 void wet_line_start(void) {
+    lines_change();
+    wet_line_start_now();
+    lines_change();
+}
+
+static void wet_line_start_now(void) {
     int n = track_line_count(), i;
     free(g_wlam);
     free(g_wki);
@@ -498,9 +515,27 @@ float line_lat(const TrackPoint *p, int mode) {
 }
 AiVeh g_veh0;
 AiVeh *g_veh[AI_VEH_MAX] = {&g_veh0};
-AiVeh *AV = &g_veh0;
-/* Tables in use: the car's own once it has built them, else its vehicle's. */
-PerfT *PT = &g_veh0.perf;
+AiWork g_aw_shared = {&g_veh0, &g_veh0.perf};
+#if PLAT_HAS_THREAD_LOCAL
+PLAT_THREAD_LOCAL AiWork *g_aw = &g_aw_shared;
+#endif
+
+int ai_work_private(void) {
+#if PLAT_HAS_THREAD_LOCAL
+    if (g_aw == &g_aw_shared) {
+        AiWork *w = xmalloc(sizeof(AiWork));
+        memset(w, 0, sizeof(*w));
+        /* a vehicle of its own until a preparation gives it one: g_veh0 is the player's */
+        w->av = xmalloc(sizeof(AiVeh));
+        veh_defaults(w->av);
+        w->pt = &w->av->perf;
+        g_aw = w;
+    }
+    return 1;
+#else
+    return 0;
+#endif
+}
 
 /* Curvature of the circle through the origin, (a1, a2) and (a3, a4): 0 when a2 is 0 or equals a4, when the three points
    are in line, or when the centre is the origin. */
@@ -815,7 +850,15 @@ float lane_d(int w) {
 }
 
 /* The session's segments, and the corner geometry when the AIW is new. */
+static void geo_build_now(int n);
+
 void geo_build(int n) {
+    lines_change();
+    geo_build_now(n);
+    lines_change();
+}
+
+static void geo_build_now(int n) {
     int i;
     free(g_len3);
     free(g_geo_stamp);
@@ -919,7 +962,15 @@ static int line_smooth(void) {
 unsigned g_ls_builds, g_ls_moved;
 uint64_t g_ls_us;
 
+static void lines_build_now(void);
+
 void lines_build(void) {
+    lines_change();
+    lines_build_now();
+    lines_change();
+}
+
+static void lines_build_now(void) {
     uint64_t t0 = prof_now();
     int n = g_curv_n, i;
     if (n <= 0 || n != track_line_count()) return;
@@ -977,12 +1028,15 @@ int g_build_lines;
 void bake_speeds(void) {
     int n = track_line_count();
     free(AV->lim);
-    free(g_lim_in);
-    free(g_lim_out);
-    AV->lim = g_lim_in = g_lim_out = 0;
+    AV->lim = 0;
     AV->lim_n = 0;
     if (n <= 0) return;
     perf_build(&AV->perf);
+    if ((g_geo_n != n || g_build_lines) && phys_work_is_private()) {
+        /* the lines are the main thread's: a car prepared on another thread before they are built is read there */
+        phys_work_refuse();
+        return;
+    }
     if (g_geo_n != n) geo_build(n);
     if (g_build_lines) lines_build();
     bake_profile();
@@ -993,9 +1047,7 @@ void bake_speeds(void) {
 static void bake_profile(void) {
     int n = track_line_count(), i;
     free(AV->lim);
-    free(g_lim_in);
-    free(g_lim_out);
-    AV->lim = g_lim_in = g_lim_out = 0;
+    AV->lim = 0;
     AV->lim_n = 0;
     if (n <= 0 || g_geo_n != n) return;
     AV->lim = xmalloc(sizeof(float) * (size_t)n);
@@ -1035,6 +1087,15 @@ static void bake_profile(void) {
     }
 }
 
+void veh_rebake(AiVeh *v) {
+    AiVeh *was = AV;
+    PerfT *pt = PT;
+    av_set(v);
+    bake_profile();
+    AV = was;
+    PT = pt;
+}
+
 /* Once a frame: the next 20 waypoints of a recomputation in progress, or a new one when k moved by over 0.05. */
 void wet_line_step(void) {
     uint64_t t0;
@@ -1068,6 +1129,7 @@ void wet_line_step(void) {
     t0 = prof_now();
     end = g_wpass_i + 20;
     if (g_wpass <= 3 && end > g_wlam_n) end = g_wlam_n;
+    if (g_wpass <= 3) lines_change();
     if (g_wpass == 1) {
         for (i = g_wpass_i; i < end; i++) wet_lat_point(i);
     } else if (g_wpass == 2) {
@@ -1088,6 +1150,7 @@ void wet_line_step(void) {
         }
         end = g_wpass_i + 1;
     }
+    if (g_wpass <= 3) lines_change();
     g_wpass_i = end;
     if ((g_wpass <= 3 && g_wpass_i >= g_wlam_n) || (g_wpass == 4 && g_wpass_i >= AI_VEH_MAX)) {
         if (g_wpass == 1) {

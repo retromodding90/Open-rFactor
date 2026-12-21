@@ -201,6 +201,9 @@ void save_choice(void);
 extern int g_classes_rfm;
 void champ_opponents_bounds(void);
 void deals_build(void);
+/* The catalogue read again after the series' archive changed one of its files (modfs_select): the career of the series
+   left saved and closed (its deals go with the catalogue), the scan, the deals (apps.c). */
+void catalog_read_again(void);
 void open_mod(int index);
 void plr_scene(const CatalogItem *track);
 void load_profile(const char *name);

@@ -102,8 +102,10 @@ static const char *line_of(const char *p, char *out, size_t cap) {
     return p;
 }
 
-/* LocalCam blocks go to the vehicle set being read, TrackingCam / StaticCam blocks to the track list. */
-static VehCams *g_parse_vc;
+/* LocalCam blocks go to the vehicle set being read, TrackingCam / StaticCam blocks to the track list (the main
+   thread's: on a thread that prepares a car, physics.h phys_work_private, such a block gives its reads to the main
+   thread). The thread's own. */
+static PLAT_THREAD_LOCAL VehCams *g_parse_vc;
 
 static int fixed_name(const char *name) {
     return strcasecmp(name, "COCKPIT") == 0 || strcasecmp(name, "TVCOCKPIT") == 0 || strcasecmp(name, "NOSECAM") == 0 ||
@@ -156,6 +158,10 @@ static void parse_cams(const char *text) {
                     lc->lod = 1.0f;
                 }
             } else if ((strncasecmp(s, "TrackingCam", 11) == 0 || strncasecmp(s, "StaticCam", 9) == 0) && g_tcam_count < TRACK_CAMS) {
+                if (phys_work_is_private()) {
+                    phys_work_refuse();
+                    continue;
+                }
                 tc = &g_tcam[g_tcam_count++];
                 memset(tc, 0, sizeof(*tc));
                 str_copy(tc->name, sizeof(tc->name), name);
@@ -283,7 +289,7 @@ static void parse_cockpit(const char *text) {
     }
 }
 
-char g_veh_value[96];
+PLAT_THREAD_LOCAL char g_veh_value[96];
 
 void veh_value(const char *veh_path, const char *key) {
     uint8_t *text = 0;

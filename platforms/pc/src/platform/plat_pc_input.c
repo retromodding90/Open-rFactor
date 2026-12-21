@@ -60,6 +60,10 @@ static int g_excl_set;     /* the window has it: the swapchain's exclusive mode 
    in a window of at most 1280 x 720 instead; the exclusive full screen's steps all run and are logged, but the
    display's mode is never changed. */
 static int g_test_windowed;
+/* Tests only (TestBackground=1 in a test run): the window is put beyond the left of every screen and never takes the
+   focus, so that a measure runs behind the desktop of whoever uses the machine; the game runs as if it had the focus
+   (no Inactive Sleep Time, no pause), so that its frames are measured as a player's. */
+static int g_test_background;
 
 int pc_window_exclusive(void) {
     return g_win_exclusive;
@@ -318,8 +322,24 @@ SDL_Window *pc_window_open(void) {
     if (height < 240) height = 240;
     props = SDL_CreateProperties();
     SDL_SetStringProperty(props, SDL_PROP_WINDOW_CREATE_TITLE_STRING, "rFactor (Open-rFactor PC)");
-    SDL_SetNumberProperty(props, SDL_PROP_WINDOW_CREATE_X_NUMBER, SDL_WINDOWPOS_CENTERED_DISPLAY(disp));
-    SDL_SetNumberProperty(props, SDL_PROP_WINDOW_CREATE_Y_NUMBER, SDL_WINDOWPOS_CENTERED_DISPLAY(disp));
+    g_test_background = pc_test_run() && pc_setting_int("TestBackground", 0) && !fullscreen;
+    if (g_test_background) {
+        SDL_Rect all;
+        int left = 0, top = 0, k, nd = 0;
+        SDL_DisplayID *ids = SDL_GetDisplays(&nd);
+        for (k = 0; ids && k < nd; k++) {
+            if (!SDL_GetDisplayBounds(ids[k], &all)) continue;
+            if (all.x < left) left = all.x;
+            if (all.y < top) top = all.y;
+        }
+        SDL_free(ids);
+        SDL_SetNumberProperty(props, SDL_PROP_WINDOW_CREATE_X_NUMBER, left - width - 200);
+        SDL_SetNumberProperty(props, SDL_PROP_WINDOW_CREATE_Y_NUMBER, top);
+        SDL_SetBooleanProperty(props, SDL_PROP_WINDOW_CREATE_FOCUSABLE_BOOLEAN, false);
+    } else {
+        SDL_SetNumberProperty(props, SDL_PROP_WINDOW_CREATE_X_NUMBER, SDL_WINDOWPOS_CENTERED_DISPLAY(disp));
+        SDL_SetNumberProperty(props, SDL_PROP_WINDOW_CREATE_Y_NUMBER, SDL_WINDOWPOS_CENTERED_DISPLAY(disp));
+    }
     SDL_SetNumberProperty(props, SDL_PROP_WINDOW_CREATE_WIDTH_NUMBER, width);
     SDL_SetNumberProperty(props, SDL_PROP_WINDOW_CREATE_HEIGHT_NUMBER, height);
     SDL_SetBooleanProperty(props, SDL_PROP_WINDOW_CREATE_VULKAN_BOOLEAN, true);
@@ -354,7 +374,8 @@ SDL_Window *pc_window_open(void) {
         SDL_SyncWindow(w);
     }
     g_window = w;
-    g_focus = (SDL_GetWindowFlags(w) & SDL_WINDOW_INPUT_FOCUS) != 0;
+    g_focus = g_test_background || (SDL_GetWindowFlags(w) & SDL_WINDOW_INPUT_FOCUS) != 0;
+    if (g_test_background) pc_log("rfpc: TestBackground: the window beyond the screens, without taking the focus (a test)");
     surface_check();
     g_hwnd = (HWND)SDL_GetPointerProperty(SDL_GetWindowProperties(w), SDL_PROP_WINDOW_WIN32_HWND_POINTER, 0);
     if (g_hwnd) g_sdl_proc = (WNDPROC)SetWindowLongPtrW(g_hwnd, GWLP_WNDPROC, (LONG_PTR)window_proc);
@@ -727,7 +748,7 @@ static void pump(void) {
             g_focus = 1;
             break;
         case SDL_EVENT_WINDOW_FOCUS_LOST:
-            g_focus = 0;
+            g_focus = g_test_background;
             if (!test_mouse_runs()) g_mouse_live.buttons = 0;
             break;
         case SDL_EVENT_WINDOW_MOUSE_ENTER:

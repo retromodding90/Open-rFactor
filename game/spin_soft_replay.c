@@ -452,7 +452,7 @@ static int g_soft_saved_n, g_soft_saved_car_n, g_soft_saved_on;
 void spin_soft_save(void) {
     int slot, c, kd, g, n = 0, nc = 0;
     g_soft_saved_n = g_soft_saved_car_n = 0;
-    for (slot = 0; slot <= BODY_MODELS; slot++) {
+    for (slot = 0; slot <= g_body_slots; slot++) {
         const SpinModel *m = g_models[slot];
         for (c = 0; m && c < m->dcar_n; c++) {
             const SoftCar *sc = m->dcar[c].soft;
@@ -467,7 +467,7 @@ void spin_soft_save(void) {
     g_soft_saved = n ? malloc((size_t)n * sizeof(SoftSaved)) : 0;
     g_soft_saved_car = nc ? malloc((size_t)nc * sizeof(SoftSavedCar)) : 0;
     g_soft_saved_on = 1;
-    for (slot = 0; slot <= BODY_MODELS; slot++) {
+    for (slot = 0; slot <= g_body_slots; slot++) {
         SpinModel *m = g_models[slot];
         for (c = 0; m && c < m->dcar_n; c++) {
             const SoftCar *sc = m->dcar[c].soft;
@@ -506,7 +506,7 @@ void spin_soft_restore(void) {
     int slot, c, kd, g, i;
     if (!g_soft_saved_on) return;
     g_soft_saved_on = 0;
-    for (slot = 0; slot <= BODY_MODELS; slot++) {
+    for (slot = 0; slot <= g_body_slots; slot++) {
         SpinModel *m = g_models[slot];
         for (c = 0; m && c < m->dcar_n; c++) {
             SoftCar *sc = m->dcar[c].soft;

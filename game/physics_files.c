@@ -942,11 +942,20 @@ static int tooth(float v) {
     return (int)floorf(v >= 0.0f ? v + 0.5f : v - 0.5f);
 }
 
+/* The tables the readings below fill, the program's or, on a thread that prepares cars, the thread's own
+   (phys_work_private): the gear file's keys, the slip curves' fit; the TBC's wheel block (g_tyre_rec, below). */
+typedef struct FilesTables {
+    Kv gears_kv[KV_MAX];
+    double fit_m[CURVE_POINTS], fit_y[CURVE_POINTS], fit_seg[CURVE_POINTS][4];
+} FilesTables;
+static FilesTables g_ftab_shared;
+static PLAT_THREAD_LOCAL FilesTables *g_ftab = &g_ftab_shared;
+
 /* Only [GEAR_RATIOS] and [FINAL_DRIVE]. Each ratio is driven teeth / driving teeth.
    A new copy of either section replaces the previous one. Lists are sorted high ratio first.
    bevel defaults to (30, 42) and scales the final drive only; a non-positive first tooth zeroes it. */
 void load_gears(const char *path) {
-    static Kv kv[KV_MAX];
+    Kv *kv = g_ftab->gears_kv;
     RatioSlot gears[RATIO_MAX], finals[RATIO_MAX];
     int n = read_kv(path, kv, KV_MAX);
     int i, ng = 0, nf = 0;
@@ -1160,7 +1169,7 @@ static void default_tyre(Tyre *t) {
 /* The cubics of n raw points y over their maximum: seg (a, b, c, d of each segment), the maximum and its abscissa;
    *bad 4 when the curve has no positive peak past 0 (then kept raw). */
 static void hermite_fit(const double *y, int n, double (*seg)[4], double *ymax, double *xp_out, int *bad) {
-    static double m[CURVE_POINTS];
+    double *m = g_ftab->fit_m;
     double best = 0, xp = 0;
     int pass, i;
     m[0] = n <= 3 ? y[1] - y[0] : (y[2] - y[0]) - 0.5 * (y[3] - y[1]);
@@ -1228,7 +1237,7 @@ static void hermite_fit(const double *y, int n, double (*seg)[4], double *ymax, 
 }
 
 static void curve_hermite(Curve *c) {
-    static double y[CURVE_POINTS], seg[CURVE_POINTS][4];
+    double *y = g_ftab->fit_y, (*seg)[4] = g_ftab->fit_seg;
     double best, xp;
     int n = c->count, i, k;
     memset(c->seg, 0, sizeof(c->seg));
@@ -1695,8 +1704,19 @@ static void add_test_rain_tyre(void) {
 /* TBC (spec_physique_inventaire 4.13.1): [SLIPCURVE] blocks with a Data: table and [COMPOUND] blocks, all of them
    (counted first, no cap). A compound's wheel blocks are labelled NONE:, FRONTLEFT:, FRONTRIGHT:, REARLEFT:,
    REARRIGHT:, FRONT:, REAR:, LEFT:, RIGHT: or ALL:. An empty line closes the section; a comment line does not. */
+static TyreRec g_tyre_rec_shared;
+static PLAT_THREAD_LOCAL TyreRec *g_tyre_rec = &g_tyre_rec_shared;
+
+void phys_files_tables_private(void) {
+    if (g_ftab != &g_ftab_shared) return;
+    g_ftab = xmalloc(sizeof(FilesTables));
+    memset(g_ftab, 0, sizeof(FilesTables));
+    g_tyre_rec = xmalloc(sizeof(TyreRec));
+    memset(g_tyre_rec, 0, sizeof(TyreRec));
+}
+
 void load_tyres(const char *path) {
-    static TyreRec rec;
+    TyreRec *rec = g_tyre_rec;
     uint8_t *text = 0;
     size_t size = 0;
     const char *cursor;
@@ -1714,7 +1734,7 @@ void load_tyres(const char *path) {
     count_tyre_sections(text, &curves, &compounds);
     D->curves = xrealloc(D->curves, sizeof(Curve) * (size_t)(curves > 0 ? curves : 1));
     D->compounds = xrealloc(D->compounds, sizeof(Compound) * (size_t)(compounds > 0 ? compounds : 1));
-    tyre_rec_reset(&rec);
+    tyre_rec_reset(rec);
     for (cursor = (const char *)text; *cursor;) {
         char line[512], *eq, *key, *val;
         int closing, label;
@@ -1727,7 +1747,7 @@ void load_tyres(const char *path) {
         }
         if (closing) {
             if (cur) finish_curve(cur);
-            if (compound >= 0) tyre_rec_flush(&D->compounds[compound], &rec, mask);
+            if (compound >= 0) tyre_rec_flush(&D->compounds[compound], rec, mask);
             cur = 0;
             compound = -1;
             mask = -1;
@@ -1749,7 +1769,7 @@ void load_tyres(const char *path) {
                     compound = D->compound_count++;
                     memset(&D->compounds[compound], 0, sizeof(D->compounds[compound]));
                     for (i = 0; i < 4; i++) default_tyre(&D->compounds[compound].tyre[i]);
-                    tyre_rec_reset(&rec);
+                    tyre_rec_reset(rec);
                 }
             }
             continue;
@@ -1776,7 +1796,7 @@ void load_tyres(const char *path) {
             continue;
         }
         if (compound >= 0 && !strchr(line, '=') && (label = tyre_label(line)) >= 0) {
-            tyre_rec_flush(&D->compounds[compound], &rec, mask);
+            tyre_rec_flush(&D->compounds[compound], rec, mask);
             mask = label;
             continue;
         }
@@ -1812,11 +1832,11 @@ void load_tyres(const char *path) {
         } else if (compound >= 0) {
             if (strcasecmp(key, "Name") == 0) str_copy(D->compounds[compound].name, sizeof(D->compounds[compound].name), val);
             else if (strcasecmp(key, "WetWeather") == 0) D->compounds[compound].wet_weather = atoi(val) != 0;
-            else tyre_key(&rec, key, val);
+            else tyre_key(rec, key, val);
         }
     }
     if (cur) finish_curve(cur);
-    if (compound >= 0) tyre_rec_flush(&D->compounds[compound], &rec, mask);
+    if (compound >= 0) tyre_rec_flush(&D->compounds[compound], rec, mask);
     free(text);
     if (D->curve_count == 0 || D->compound_count == 0) {
         default_tyres();

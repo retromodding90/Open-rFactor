@@ -214,7 +214,8 @@ const char *content_field(const CatalogItem *item, const char *key) {
    differs, or that the listing gives without dates, is read again. The file is tied to the catalogue's own sources
    and the install folder (RFV_CATALOG_ID and the root in its header) and checked by a CRC: a build that changes those
    sources, a truncated or damaged file, and the whole cache is ignored. It is rewritten (write_file: .tmp, then put in place) only when a file
-   was read or a record went unused.
+   was read or a record went unused. A record unused because its file belongs to another series' mod that the series
+   in use does not see (modfs_unseen: ~Mod Series Apart) is kept for that series: choosing it again reads nothing.
    The scan's reference test (spec_shared 1.1.6) keeps, the same way, the names each HDV and each GEN makes it look
    for (CK_HDV, CK_GEN: one value per name, in file order). Whether those files exist is asked again at every scan
    from the folder listings, which are always read: a file added, removed or renamed is seen without the cache. */
@@ -239,10 +240,11 @@ typedef struct CatBuf {
 static uint8_t *g_cat_old;      /* the file as read at the start of the scan */
 static size_t g_cat_old_size;
 static uint32_t *g_cat_slots;   /* offset of a record + 1, by the hash of its path; 0 empty */
+static uint8_t *g_cat_used;     /* per slot: its record used by this scan */
 static unsigned g_cat_slot_cap;
 static int g_cat_old_count;
 static CatBuf g_cat_new;        /* the records of this scan */
-static int g_cat_new_count, g_cat_hits, g_cat_fresh;
+static int g_cat_new_count, g_cat_hits, g_cat_fresh, g_cat_aside;
 static const char *g_cat_note = "";
 static size_t g_cat_bytes;
 
@@ -309,6 +311,8 @@ static void cat_cache_open(const char *root) {
     while (g_cat_slot_cap < count * 2 + 2) g_cat_slot_cap *= 2;
     g_cat_slots = xmalloc(g_cat_slot_cap * sizeof(uint32_t));
     memset(g_cat_slots, 0, g_cat_slot_cap * sizeof(uint32_t));
+    g_cat_used = xmalloc(g_cat_slot_cap);
+    memset(g_cat_used, 0, g_cat_slot_cap);
     for (i = 0; i < count; i++) {
         size_t len, end, p, path_len;
         unsigned h;
@@ -330,7 +334,9 @@ static void cat_cache_open(const char *root) {
     }
     if (i < count || at != size - 4) {
         free(g_cat_slots);
+        free(g_cat_used);
         g_cat_slots = 0;
+        g_cat_used = 0;
         free(data);
         return;
     }
@@ -351,6 +357,7 @@ static const uint8_t *cat_cache_find(int kind, const char *path, const FsStamp *
         if (r[4] == kind && (nvals < 0 || r[5] == nvals) && read_native32(r + 32) == path_len &&
             read_native64(r + 8) == st->size && read_native64(r + 16) == st->mtime &&
             read_native64(r + 24) == st->ctime && memcmp(r + CAT_REC_HEAD, path, path_len) == 0) {
+            g_cat_used[h] = 1;
             cb_put(&g_cat_new, r, read_native32(r));
             g_cat_new_count++;
             g_cat_hits++;
@@ -421,8 +428,29 @@ static void cat_cache_put(int kind, const char *path, const FsStamp *st, const c
     g_cat_fresh++;
 }
 
+/* The old records this scan did not use whose file another series sees (modfs_unseen), kept in the new cache. */
+static void cat_cache_keep_aside(void) {
+    unsigned h;
+    for (h = 0; g_cat_slots && h < g_cat_slot_cap; h++) {
+        const uint8_t *r;
+        char path[PATH_CAP];
+        uint32_t path_len;
+        if (!g_cat_slots[h] || g_cat_used[h]) continue;
+        r = g_cat_old + g_cat_slots[h] - 1;
+        path_len = read_native32(r + 32);
+        if (path_len >= sizeof(path)) continue;
+        memcpy(path, r + CAT_REC_HEAD, path_len);
+        path[path_len] = 0;
+        if (!modfs_unseen(path)) continue;
+        cb_put(&g_cat_new, r, read_native32(r));
+        g_cat_new_count++;
+        g_cat_aside++;
+    }
+}
+
 /* After the scan: the new cache is written when it differs from the old one (a file read, a record unused). */
 static void cat_cache_close(const char *root) {
+    cat_cache_keep_aside();
     g_cat_bytes = g_cat_old_size;
     if (g_cat_fresh > 0 || g_cat_new_count != g_cat_old_count || !g_cat_old) {
         char ident[400];
@@ -447,9 +475,11 @@ static void cat_cache_close(const char *root) {
     }
     free(g_cat_old);
     free(g_cat_slots);
+    free(g_cat_used);
     free(g_cat_new.p);
     g_cat_old = 0;
     g_cat_slots = 0;
+    g_cat_used = 0;
     g_cat_slot_cap = 0;
     g_cat_old_size = 0;
     memset(&g_cat_new, 0, sizeof(g_cat_new));
@@ -832,7 +862,7 @@ Catalog *content_scan(const char *install_root) {
     g_ref_us = 0;
     g_ref_reads = g_ref_missing = 0;
     g_tbc_count = 0;
-    g_cat_new_count = g_cat_hits = g_cat_fresh = 0;
+    g_cat_new_count = g_cat_hits = g_cat_fresh = g_cat_aside = 0;
     str_copy(g_install_root, sizeof(g_install_root), install_root);
     cat_cache_open(install_root);
     /* Each folder is listed once for the walk and every file lookup of the scan (Upgrades and the references of each
@@ -872,11 +902,11 @@ void content_scan_report(char *out, size_t cap) {
                    (size_t)(g_catalog.row_cap + g_catalog.track_row_cap) * sizeof(TreeRow) + (size_t)g_price_cap * sizeof(PriceCache);
     size_t table = (size_t)g_intern_cap * sizeof(char *);
     /* main.c logs it from a 512-byte line: kept short. */
-    snprintf(out, cap, "catalog: %d vehicles, %d tracks in %u ms (%d files read in %u ms; cache %s: %d kept, %d read, %u KiB); %u KiB "
+    snprintf(out, cap, "catalog: %d vehicles, %d tracks in %u ms (%d files read in %u ms; cache %s: %d kept, %d read, %d aside, %u KiB); %u KiB "
              "(items %u, strings %u/%u, table %u, lists %u), upgrades %d, listings %u KiB; references %u ms (%d HDV, %d GEN, %d read, "
              "%d VEH missing a file), %d TBC; digest %016llx",
              g_catalog.vehicle_count, g_catalog.track_count, g_scan_ms, g_read_files, (unsigned)(g_read_us / 1000u), g_cat_note, g_cat_hits,
-             g_cat_fresh, (unsigned)(g_cat_bytes / 1024), (unsigned)((items + other + table + g_pool_bytes) / 1024),
+             g_cat_fresh, g_cat_aside, (unsigned)(g_cat_bytes / 1024), (unsigned)((items + other + table + g_pool_bytes) / 1024),
              (unsigned)(items / 1024), g_intern_count, (unsigned)(g_pool_bytes / 1024), (unsigned)(table / 1024), (unsigned)(other / 1024),
              g_price_count, (unsigned)(g_scan_listing_bytes / 1024), (unsigned)(g_ref_us / 1000u), g_ref_hdv, g_ref_gen, g_ref_reads,
              g_ref_missing, g_tbc_count, (unsigned long long)g_digest);
@@ -1023,6 +1053,27 @@ static int under(const char *path, const char *dir) {
 
 /* What the last filter's scan left out, by cause, and the pace cars it listed beside the Vehicle Filter. */
 static int g_acc_listed, g_acc_count, g_acc_long, g_acc_same, g_acc_class, g_acc_refs, g_acc_pace;
+/* The files the VEH left out by their references miss, each with its number of VEH (the reason's text, interned:
+   one pointer per text), for the log (content_filter_report). */
+typedef struct MissCount {
+    const char *why;
+    int n;
+} MissCount;
+static MissCount *g_miss;
+static int g_miss_n, g_miss_cap;
+static const char k_found_above[] = "a file found only above VehiclesDir";
+
+static void miss_count(const char *why) {
+    int k = 0;
+    while (k < g_miss_n && g_miss[k].why != why) k++;
+    if (k == g_miss_n) {
+        if (!LIST_ROOM(g_miss, g_miss_cap, k + 1)) return;
+        g_miss[k].why = why;
+        g_miss[k].n = 0;
+        g_miss_n++;
+    }
+    g_miss[k].n++;
+}
 /* The same for the scenes, and the first scene without its GDB (the game's warning). */
 static int g_scn_listed, g_scn_long, g_scn_filter, g_scn_same, g_scn_nogdb;
 static char g_scn_nogdb_first[PATH_CAP];
@@ -1059,6 +1110,7 @@ static void accept_vehicles(Catalog *catalog, const char *vdir, const Rfm *rfm) 
     taken = xmalloc(cap * sizeof(*taken));
     memset(taken, 0, cap * sizeof(*taken));
     g_acc_listed = g_acc_count = g_acc_long = g_acc_same = g_acc_class = g_acc_refs = g_acc_pace = 0;
+    g_miss_n = 0;
     catalog->list_head_known = 0;
     for (i = 0; i < (unsigned)catalog->vehicle_count; i++) {
         CatalogItem *car = &catalog->vehicles[i];
@@ -1082,6 +1134,7 @@ static void accept_vehicles(Catalog *catalog, const char *vdir, const Rfm *rfm) 
         }
         if (car->ref_need < 0 || (size_t)car->ref_need < vlen) {
             g_acc_refs++;
+            miss_count(car->ref_need < 0 ? car->ref_why : k_found_above);
             continue;
         }
         car->listed = 1;
@@ -1147,6 +1200,23 @@ const CatalogItem *content_list_head(Catalog *catalog) {
     return catalog->list_head >= 0 ? &catalog->vehicles[catalog->list_head] : 0;
 }
 
+/* The most missed first, then by text (the same line from run to run). */
+static int miss_order(const void *a, const void *b) {
+    const MissCount *x = a, *y = b;
+    if (x->n != y->n) return x->n > y->n ? -1 : 1;
+    return strcmp(x->why, y->why);
+}
+
+/* The three files the VEH left out by their references miss most, after the report's n characters: a mod that needs
+   another one's files (EnduRacers' service pack without its Endurance Series) says which. */
+static void miss_report(char *out, size_t cap, int n) {
+    int s;
+    if (g_miss_n > 1) qsort(g_miss, (size_t)g_miss_n, sizeof(MissCount), miss_order);
+    for (s = 0; s < 3 && s < g_miss_n && n >= 0 && (size_t)n < cap; s++)
+        n += snprintf(out + n, cap - (size_t)n, "%s%s for %d VEH", s ? ", " : "; the references missed most: ",
+                      g_miss[s].why, g_miss[s].n);
+}
+
 void content_filter_report(char *out, size_t cap) {
     int n = snprintf(out, cap, "rFm scan: %d VEH under VehiclesDir, %d accepted, %d pace car listed beside; left out: %d name over 23, "
                      "%d same name, %d class filter, %d references; %d TBC in the registry; %d SCN under TracksDir, left out: %d name over "
@@ -1155,9 +1225,11 @@ void content_filter_report(char *out, size_t cap) {
                      g_scn_listed, g_scn_long, g_scn_filter, g_scn_same);
     /* The game's trace (setup.cpp): "WARNING: Unable to find track-specific gdb file for: %s.scn", here for the first. */
     if (g_scn_nogdb && n > 0 && (size_t)n < cap) {
-        snprintf(out + n, cap - (size_t)n, "; %d without GDB (WARNING: Unable to find track-specific gdb file for: %s)", g_scn_nogdb,
-                 g_scn_nogdb_first);
+        n += snprintf(out + n, cap - (size_t)n,
+                      "; %d without GDB (WARNING: Unable to find track-specific gdb file for: %s)", g_scn_nogdb,
+                      g_scn_nogdb_first);
     }
+    miss_report(out, cap, n);
 }
 
 void content_filter(Catalog *catalog, const Rfm *rfm, OwnedTest owned, void *ctx) {

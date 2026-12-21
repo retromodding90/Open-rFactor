@@ -15,6 +15,7 @@
 #include "image.h"
 #include "lang.h"
 #include "loadbar.h"
+#include "net.h"
 #include "plat.h"
 #include "race.h"
 #include "themefont.h"
@@ -454,11 +455,12 @@ static int l_has(lua_State *L) {
     return 1;
 }
 
-/* gfx.view(x, y, w, h): the session's 3D view the monitor shows (its camera), in that rectangle (a theme's). */
+/* gfx.view(x, y, w, h): the session's 3D view the monitor shows (its camera), in that rectangle (a theme's); none
+   while a client waits for its own car's garage (net_own_garage_pending, as the game's monitor). */
 static int l_view(lua_State *L) {
     float x = (float)luaL_checknumber(L, 1), y = (float)luaL_checknumber(L, 2), w = (float)luaL_checknumber(L, 3),
           h = (float)luaL_checknumber(L, 4);
-    if (!race_active() || w < 8 || h < 8) {
+    if (!race_active() || net_own_garage_pending() || w < 8 || h < 8) {
         lua_pushboolean(L, 0);
         return 1;
     }

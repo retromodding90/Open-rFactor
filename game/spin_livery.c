@@ -11,6 +11,7 @@
 
 #include "apps.h"
 #include "cockpit.h"
+#include "crew.h"
 #include "glview.h"
 #include "gmt.h"
 #include "gmtcrypt.h"
@@ -148,7 +149,7 @@ static int veh_value(const char *line, const char *key, char *out, size_t cap) {
 
 /* EventName of the event about to run (the GDB the menu has selected), "" when none. */
 const char *current_event(void) {
-    static char path[PATH_CAP], event[72];
+    static PLAT_THREAD_LOCAL char path[PATH_CAP], event[72];
     const char *gdb = apps_track_path();
     if (!gdb || !gdb[0]) {
         path[0] = event[0] = 0;
@@ -254,7 +255,7 @@ int livery_files(const LiverySet *ls, int slot, LiveryFile out[3]) {
         suffix = ls->extra[slot - SLOT_EXTRA0];
     }
     if (slot == SLOT_HELMET && ls->helmet[0]) {
-        static char helmet_dir[PATH_CAP];
+        static PLAT_THREAD_LOCAL char helmet_dir[PATH_CAP];
         parent_of(ls->helmet, helmet_dir, sizeof(helmet_dir));
         n = add_livery_file(out, n, helmet_dir, base_name_of(ls->helmet), 0, "");
         n = add_livery_file(out, n, helmet_dir, base_name_of(ls->helmet), 1, "");
@@ -527,28 +528,11 @@ unsigned hd_livery_tex(int slot) {
     return 0;
 }
 
-/* The set of an opponent drawn with its own paint: its DefaultLivery and the livery lines of the VEH in that folder
-   that names it (TrackLivery for the current event, PitCrewLivery, ExtraN). Made once per folder, livery and event. */
-LiverySet *ghost_set(const char *dir, const char *livery, int vslot1) {
-    char sig[400];
-    const char *event = current_event();
-    LiverySet *ls;
+/* The livery lines of the VEH of that folder that names `livery` as its DefaultLivery (TrackLivery for the event,
+   PitCrewLivery, ExtraN and their stages), read from the folder's VEH files into the set. */
+static void set_lines_read(LiverySet *ls, const char *dir, const char *livery, const char *event) {
     char *names = 0;
-    int i, count;
-    /* A set per car: its <material>_nnn.dds candidates carry its vehicle slot. */
-    snprintf(sig, sizeof(sig), "%.300s|%.88s|%d", dir, livery, vslot1);
-    for (i = 0; i < g_sets_n; i++) {
-        if (g_sets[i].sig[0] && str_eq(g_sets[i].sig, sig) && str_eq(g_sets[i].event, event)) {
-            return &g_sets[i];
-        }
-    }
-    ls = &g_sets[g_set_next];
-    g_set_next = (g_set_next + 1) % g_sets_n;
-    memset(ls, 0, sizeof(*ls));
-    str_copy(ls->sig, sizeof(ls->sig), sig);
-    str_copy(ls->event, sizeof(ls->event), event);
-    str_copy(ls->dir, sizeof(ls->dir), dir);
-    count = dir_list(dir, &names);
+    int i, count = dir_list(dir, &names);
     if (count > 0) {
         const char *name = names;
         for (i = 0; i < count; i++, name += strlen(name) + 1) {
@@ -572,9 +556,114 @@ LiverySet *ghost_set(const char *dir, const char *livery, int vslot1) {
         }
     }
     free(names);
+}
+
+/* The livery lines read by the models' load thread for a car it made (livery_warm), kept for the set its first draw
+   makes (ghost_set): "folder|livery" and the event. Under LOCK_LIVERY_LINES. */
+typedef struct WarmLines {
+    char key[400], event[72];
+    LiverySet lines;
+} WarmLines;
+
+static WarmLines *g_warm;
+static int g_warm_n, g_warm_cap;
+
+static void warm_key(char *key, size_t cap, const char *dir, const char *livery) {
+    snprintf(key, cap, "%.300s|%.88s", dir, livery);
+}
+
+/* The lines the load thread read for that folder, livery and event put in the set: 1 when there were. */
+static int warm_lines_take(LiverySet *ls, const char *dir, const char *livery, const char *event) {
+    char key[400];
+    int i, found = 0;
+    warm_key(key, sizeof(key), dir, livery);
+    load_lock(LOCK_LIVERY_LINES);
+    for (i = 0; i < g_warm_n && !found; i++) {
+        const LiverySet *w = &g_warm[i].lines;
+        if (!str_eq(g_warm[i].key, key) || !str_eq(g_warm[i].event, event)) continue;
+        str_copy(ls->track, sizeof(ls->track), w->track);
+        str_copy(ls->pit, sizeof(ls->pit), w->pit);
+        memcpy(ls->extra, w->extra, sizeof(ls->extra));
+        memcpy(ls->extra_stage, w->extra_stage, sizeof(ls->extra_stage));
+        found = 1;
+    }
+    load_unlock(LOCK_LIVERY_LINES);
+    return found;
+}
+
+static void warm_lines_keep(const LiverySet *ls, const char *dir, const char *livery, const char *event) {
+    char key[400];
+    int i;
+    warm_key(key, sizeof(key), dir, livery);
+    load_lock(LOCK_LIVERY_LINES);
+    for (i = 0; i < g_warm_n && !(str_eq(g_warm[i].key, key) && str_eq(g_warm[i].event, event)); i++) {
+    }
+    if (i < g_warm_n || LIST_ROOM(g_warm, g_warm_cap, g_warm_n + 1)) {
+        if (i == g_warm_n) g_warm_n++;
+        str_copy(g_warm[i].key, sizeof(g_warm[i].key), key);
+        str_copy(g_warm[i].event, sizeof(g_warm[i].event), event);
+        g_warm[i].lines = *ls;
+    }
+    load_unlock(LOCK_LIVERY_LINES);
+}
+
+/* The set of an opponent drawn with its own paint: its DefaultLivery and the livery lines of the VEH in that folder
+   that names it (TrackLivery for the current event, PitCrewLivery, ExtraN). Made once per folder, livery and event. */
+LiverySet *ghost_set(const char *dir, const char *livery, int vslot1) {
+    char sig[400];
+    const char *event = current_event();
+    LiverySet *ls;
+    int i;
+    /* A set per car: its <material>_nnn.dds candidates carry its vehicle slot. */
+    snprintf(sig, sizeof(sig), "%.300s|%.88s|%d", dir, livery, vslot1);
+    for (i = 0; i < g_sets_n; i++) {
+        if (g_sets[i].sig[0] && str_eq(g_sets[i].sig, sig) && str_eq(g_sets[i].event, event)) {
+            return &g_sets[i];
+        }
+    }
+    ls = &g_sets[g_set_next];
+    g_set_next = (g_set_next + 1) % g_sets_n;
+    memset(ls, 0, sizeof(*ls));
+    str_copy(ls->sig, sizeof(ls->sig), sig);
+    str_copy(ls->event, sizeof(ls->event), event);
+    str_copy(ls->dir, sizeof(ls->dir), dir);
+    /* (a car the load thread made with its paint: its folder read there) */
+    if (!warm_lines_take(ls, dir, livery, event)) set_lines_read(ls, dir, livery, event);
     str_copy(ls->def, sizeof(ls->def), livery);
     ls->vslot1 = vslot1;
     return ls;
+}
+
+void livery_warm(const char *dir, const char *livery, const char *event) {
+    static PLAT_THREAD_LOCAL LiverySet ls;
+    unsigned char seen[GENERIC_SLOTS];
+    int p;
+    if (!dir || !dir[0] || !livery || !livery[0]) return;
+    memset(&ls, 0, sizeof(ls));
+    memset(seen, 0, sizeof(seen));
+    str_copy(ls.dir, sizeof(ls.dir), dir);
+    str_copy(ls.event, sizeof(ls.event), event);
+    set_lines_read(&ls, dir, livery, event);
+    str_copy(ls.def, sizeof(ls.def), livery);
+    warm_lines_keep(&ls, dir, livery, event);
+    /* the maps its parts take from the set when drawn (spin_car.c), made now: the draw finds them in the model's list */
+    for (p = 0; p < g_part_count; p++) {
+        const SpinPart *part = &g_parts[p];
+        int slot = part->generic;
+        if (slot < 0 || slot >= GENERIC_SLOTS || seen[slot] || part->light || part->dash || !livery_on_base(&ls, slot)) continue;
+        seen[slot] = 1;
+        livery_tex(&ls, slot);
+    }
+    {
+        /* its crew's colours from its body map (the generic slot wccarbody, as crew_kinds_journal reads it) */
+        uint8_t *data = 0;
+        size_t size = 0;
+        char file[112];
+        if (crew_team_ahead_wanted() && livery_lent_bytes(&ls, 0, &data, &size, file, sizeof(file))) {
+            crew_team_ahead(file, data, size);
+        }
+        free(data);
+    }
 }
 
 /* A slot of a set whose map goes to another stage than the base one (ExtraNTexStage): the drawn texture stays. */

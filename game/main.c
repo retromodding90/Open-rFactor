@@ -6,6 +6,7 @@
 
 #include "ai.h"
 #include "ai_plugin.h"
+#include "addon.h"
 
 #include "apps.h"
 #include "cartool.h"
@@ -42,6 +43,7 @@
 #include "porttext.h"
 #include "project.h"
 #include "race.h"
+#include "readahead.h"
 #include "replay.h"
 #include "rfm.h"
 #include "settings.h"
@@ -86,10 +88,13 @@ static const ThemeHost k_theme_host = {th_widget, th_capture,  th_press,  th_lis
                                        th_page_tab};
 
 static int g_log = -1;
+/* log.txt kept open between its lines where it may (plat_log_stays_open: the PC), -1 otherwise */
+static int g_log_fd = -1;
 const Menu *g_menu;
 
-/* Each line opens, appends and closes the file, so the log survives a crash
-   and is readable while the game runs (Vita3K only flushes on close). */
+/* Each line opens, appends and closes the file on the Vita, so the log survives a crash and is readable while the game
+   runs (Vita3K only flushes on close); the PC keeps the file open, its writes reaching the system at once (the same
+   guarantees, without a file's opening and an antivirus's scan at its close for each line). */
 /* Port tool: the lines of the 5 s block of measures ("perf:", "prof ...") are kept (log_hold) and written together by
    one open and one close (log_release), beside the steps of the next driving frame. Measured on the console: each line
    opened, appended and closed the file, and the ten lines of a block cost 0.4 to 0.5 s in one frame every 5 s ("longest
@@ -99,6 +104,21 @@ static size_t g_log_kept_len, g_log_kept_cap;
 static int g_log_holding;
 
 /* A file of the port's folder (plat_port_dir: ux0:data/rfvita on the Vita). */
+
+/* log.txt opened for a write (flags: the first one truncates it), or the one kept open. */
+static int log_file_open(int flags) {
+    char path[PATH_CAP];
+    if (g_log_fd >= 0) return g_log_fd;
+    port_dir_path(path, sizeof(path), "log.txt");
+    return plat_open(path, flags);
+}
+
+/* A write to log.txt over: the file closed, or kept open where it may. */
+static void log_file_done(int fd) {
+    if (fd < 0) return;
+    if (plat_log_stays_open()) g_log_fd = fd;
+    else plat_close(fd);
+}
 
 void log_line(const char *text) {
     char path[PATH_CAP];
@@ -134,12 +154,11 @@ void log_line(const char *text) {
         flags = PLAT_O_WRITE | PLAT_O_CREATE | PLAT_O_TRUNC;
         g_log = 1;
     }
-    port_dir_path(path, sizeof(path), "log.txt");
-    fd = plat_open(path, flags);
+    fd = log_file_open(flags);
     if (fd >= 0) {
         plat_write(fd, text, strlen(text));
         plat_write(fd, "\n", 1);
-        plat_close(fd);
+        log_file_done(fd);
     }
 }
 
@@ -147,8 +166,20 @@ void log_hold(void) {
     g_log_holding = 1;
 }
 
+/* A run of lines (glview_set_log_batch: the models' load thread's, written between two frames) kept and written by one
+   open, unless lines are already kept (the block of measures, written as it is). */
+static void log_batch(int on) {
+    static int began;
+    if (on && !g_log_holding) {
+        began = 1;
+        log_hold();
+    } else if (!on && began) {
+        began = 0;
+        log_release();
+    }
+}
+
 void log_release(void) {
-    char path[PATH_CAP];
     int fd;
     g_log_holding = 0;
     if (!g_log_kept_len) return;
@@ -156,11 +187,10 @@ void log_release(void) {
         g_log_kept_len = 0;
         return;
     }
-    port_dir_path(path, sizeof(path), "log.txt");
-    fd = plat_open(path, PLAT_O_WRITE | PLAT_O_CREATE | PLAT_O_APPEND);
+    fd = log_file_open(PLAT_O_WRITE | PLAT_O_CREATE | PLAT_O_APPEND);
     if (fd >= 0) {
         plat_write(fd, g_log_kept, g_log_kept_len);
-        plat_close(fd);
+        log_file_done(fd);
     }
     g_log_kept_len = 0;
 }
@@ -270,6 +300,11 @@ static void machine_start(void) {
         static const DedHost k_ded_host = {log_line, leave_session, ded_test_step, net_profile_dir};
         if (ded_start(&k_ded_host) < 0) plat_exit();
     }
+    /* A closed program with a mode of its own (addon.h), told at the same start; rfpc.exe's piece does nothing. */
+    {
+        static const AddonHost k_addon_host = {log_line, leave_session};
+        if (addon_start(&k_addon_host) < 0) plat_exit();
+    }
     mem_set_log(mem_note);
     mem_reserve(MEM_RESERVE);
 }
@@ -336,8 +371,10 @@ static void mods_start(const char *root) {
     /* The servers' copies no longer needed deleted before the archives are mounted (the game's, never the dedicated
        server's: it downloads none). */
     if (root[0] && !ded_on()) srvcopy_menus(root);
-    if (root[0]) modfs_mount(root, (int)port_value(PORT_MOD_ARCHIVES), plat_mods_disabled(), log_line);
+    /* (the series' rules set before the mount, whose lines say them) */
     modfs_set_menus(port_on(PORT_MOD_MENUS));
+    modfs_set_apart((int)port_value(PORT_MOD_SERIES_APART));
+    if (root[0]) modfs_mount(root, (int)port_value(PORT_MOD_ARCHIVES), plat_mods_disabled(), log_line);
     if (root[0] && modfs_count() > 0) {
         /* The archive of the profile's series read first (modfs.h modfs_select), before the menus, the shaders and the
            catalogue read their files; the game's open_mod chooses again at each series. */
@@ -357,6 +394,7 @@ static int display_open(const char *root) {
     if (trace_level() > 0) log_pair("trace: level %d, <LogDir>trace.txt (tracedyn.txt from 3; %d)", trace_level(), trace_level() >= 3);
     TRACE(2, "Entered main()");
     glview_set_log(log_line);
+    glview_set_log_batch(log_batch);
     TRACE(2, "Entered glview_init()");
     if (!glview_init()) {
         log_line("vitaGL init failed");
@@ -504,7 +542,8 @@ static void content_start(ProgramState *state) {
     start_step("the start's pictures, the port's choices and the cars' texture cache");
     /* The first reading of the menus' file: the game's pictures of the start, faded from black (intro.h). The
        dedicated program reads no menus' file (its Options::Setup returns at once) and plays no video: none. */
-    if (ded_on()) {
+    if (ded_on() || addon_on()) {
+        /* (a program's own mode plays none either: addon.h) */
         movie_init(state->root, log_line);
         movie_none();
     } else {
@@ -578,7 +617,7 @@ static void startup_tests_run(void) {
 
 /* The current rFm's scan: VEH and scenes accepted and left out (spec_shared 1.1.6, spec_petits_systemes 5). */
 static void rfm_scan_log(void) {
-    char line[640];
+    char line[1024];
     const char *notes = rfm_scan_notes(), *p;
     content_filter_report(line, sizeof(line));
     log_line(line);
@@ -869,7 +908,7 @@ static void driving_frame(ProgramState *state, FrameInput *frame) {
                 exit_menu_frame(&frame->pad);
             }
         }
-    } else if (frame->pressed & PLAT_BTN_START) {
+    } else if ((frame->pressed & PLAT_BTN_START) && !addon_escape()) {
         /* Escape during an instant replay only ends it; otherwise the menu (Exit Confirmation) or the monitor. */
         if (race_instant_active()) race_instant_replay_stop();
         else race_exit_request();
@@ -1863,6 +1902,7 @@ static void request_load_track(ProgramState *state) {
            is ready. (The test words do the same in their own steps.) The dedicated server opens on the circuit
            it loaded (dedicated.h ded_track_loaded: 1 opened, -1 its end). */
         int ded = ded_track_loaded(1);
+        addon_track_loaded(1);
         if (ded < 0) {
             state->running = 0;
         } else if (!ded && apps_mp_take_host()) {
@@ -1887,6 +1927,7 @@ static void request_load_track(ProgramState *state) {
         /* The kiosk's launch without a track: what it set is put back. */
         if (g_kiosk_quick) kiosk_leave();
         if (ded_track_loaded(0) < 0) state->running = 0;
+        addon_track_loaded(0);
     }
 }
 
@@ -1962,8 +2003,10 @@ static void requests_frame(ProgramState *state) {
     }
     /* The dedicated server's circuit (ded_request) likewise. */
     if (!req) req = ded_request();
+    /* A program's own mode (addon.h) sets up its session itself, a test copy's words aside. */
+    if (!req) req = addon_request();
     /* Test mode: load the selected track half a second in, then the race and the car. */
-    if (g_auto.on) req = autotest_frame(state, req);
+    if (g_auto.on && !addon_on()) req = autotest_frame(state, req);
     autotest_monitor_frame(state);
     switch (req) {
     case APPS_REQ_LOAD_TRACK:
@@ -2053,7 +2096,13 @@ static void menus_frame_steps(ProgramState *state) {
     {
         /* The texture cache's line on the car loads just made (written once they are over). */
         char line[400];
-        if (texcache_take_line(line, sizeof(line))) log_line(line);
+        if (texcache_take_line(line, sizeof(line))) {
+            log_line(line);
+            /* the files read ahead for them (readahead.h), the models made on their own thread (spin.h) */
+            if (readahead_take_line(line, sizeof(line))) log_line(line);
+            spin_async_line(line, sizeof(line));
+            log_line(line);
+        }
     }
     if (!str_eq(state->spin_logged, spin_status())) {
         str_copy(state->spin_logged, sizeof(state->spin_logged), spin_status());
@@ -2199,9 +2248,22 @@ int main(void) {
             state.running = 0;
             continue;
         }
+        /* A program's own mode between the frames (addon.h): its network, its car changed; its end. */
+        g_frame_head.addon = thread_now_us();
+        if (addon_turn()) {
+            state.running = 0;
+            continue;
+        }
+        g_frame_head.net = thread_now_us();
+        g_frame_head.addon = g_frame_head.net - g_frame_head.addon;
         /* The multiplayer's datagrams in and out (net.h): between the frames' steps (none runs here). */
         net_frame();
         if (net_session_lost()) session_lost(&state);
+        g_frame_head.bodies = thread_now_us();
+        g_frame_head.net = g_frame_head.bodies - g_frame_head.net;
+        /* The opponents' models made on their own thread: their GPU part, then one put in its body (spin.h). */
+        spin_bodies_frame(!race_driving());
+        g_frame_head.bodies = thread_now_us() - g_frame_head.bodies;
         memset(&frame, 0, sizeof(frame));
         frame.layer = nav_layer();
         frame.page = nav_page();
@@ -2220,7 +2282,8 @@ int main(void) {
                 state.prev_buttons = frame.pad.buttons;
                 continue;
             }
-            menus_input(&state, &frame);
+            /* (a program's own mode shows its own screen in the menus' place: addon.h) */
+            if (!addon_screen()) menus_input(&state, &frame);
         }
         state.prev_buttons = frame.pad.buttons;
         state.prev_touch = frame.touching;
@@ -2238,6 +2301,10 @@ int main(void) {
         menus_frame_steps(&state);
         /* The dedicated program draws nothing. */
         if (ded_on()) continue;
+        if (addon_screen()) {
+            addon_screen_draw();
+            continue;
+        }
         menus_draw(&state, &frame);
     }
 
@@ -2259,6 +2326,8 @@ int main(void) {
     movie_set_library(0);
     mas_free(&state.library);
     menu_free(&state.menu);
+    spin_async_stop();
+    readahead_stop();
     spin_shutdown();
     glview_shutdown();
     plat_exit();

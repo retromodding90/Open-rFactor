@@ -141,16 +141,19 @@ static void bodies_finish(void) {
     unsigned kib[4];
     char label[96];
     int i, k, maps = 0, models = 0, level = 0, was, skip = 0;
-    for (i = 1; i <= BODY_MODELS; i++) models += g_models[i] && g_models[i]->defer;
+    for (i = 1; i <= g_body_slots; i++) models += g_models[i] && g_models[i]->defer;
     if (!models) return;
+    /* Every model's textures read ahead in the models' order, while the first ones are bound (spin_plans.c). */
+    read_ahead_open();
     was = glview_mem_category(GLM_OPP_TEX);
     glview_budget_done(GLM_OPP_GEO);
     g_est_seen_n = 0;
     g_est_seen_on = 1;
-    for (i = 1; i <= BODY_MODELS; i++) {
+    for (i = 1; i <= g_body_slots; i++) {
         BodyDefer *d;
         if (!g_models[i] || !g_models[i]->defer) continue;
         d = defer_load(g_models[i]);
+        read_ahead_textures();
         maps += estimate_textures(0, sum);
         skip = d->tex_skip;
         defer_park(d);
@@ -161,41 +164,47 @@ static void bodies_finish(void) {
     if (maps) level = glview_budget_level(GLM_OPP_TEX, label, kib, 1);
     if (level > g_auto_opp) g_auto_opp = level;
     g_body_load = 1;
-    for (i = 1; i <= BODY_MODELS; i++) {
+    for (i = 1; i <= g_body_slots; i++) {
         BodyDefer *d;
-        char line[200];
+        char line[240];
+        uint64_t t0 = thread_now_us();
         if (!g_models[i] || !g_models[i]->defer) continue;
         d = defer_load(g_models[i]);
         g_tex_skip = d->tex_skip + level;
+        memset(&g_lt, 0, sizeof(g_lt));
+        plan_record_more(g_models[i]->loaded);
         bind_wants();
         bind_pending(0);
+        plan_record_end(1, 1);
         mas_search_free(&g_search);
-        snprintf(line, sizeof(line), "body %d (%s): %d textures, %u KiB (%u KiB in the registry)", i, d->name, g_texture_count,
-                 model_tex_bytes() / 1024u, g_tex_total / 1024u);
+        snprintf(line, sizeof(line), "body %d (%s): %d textures, %u KiB (%u KiB in the registry), %.1f ms (read %.1f, made %.1f)",
+                 i, d->name, g_texture_count, model_tex_bytes() / 1024u, g_tex_total / 1024u,
+                 (thread_now_us() - t0) / 1000.0, g_lt.tex_read / 1000.0, g_lt.tex_make / 1000.0);
         glview_log(line);
         defer_free(g_models[i]);
     }
     g_body_load = 0;
     g_tex_skip = 0;
+    read_ahead_close();
     glview_budget_done(GLM_OPP_TEX);
     glview_mem_category(was);
     use_player();
 }
-int g_sv_on;
-SvMat *g_sv;
-int g_sv_n, g_sv_cap;
-char (*g_sv_miss)[64];
-int g_sv_miss_n, g_sv_miss_cap;
-SvUnread *g_sv_unr;
-int g_sv_unr_n, g_sv_unr_cap;
-char (*g_sv_reg)[64];
-int g_sv_reg_n, g_sv_reg_cap;
+PLAT_THREAD_LOCAL int g_sv_on;
+PLAT_THREAD_LOCAL SvMat *g_sv;
+PLAT_THREAD_LOCAL int g_sv_n, g_sv_cap;
+PLAT_THREAD_LOCAL char (*g_sv_miss)[64];
+PLAT_THREAD_LOCAL int g_sv_miss_n, g_sv_miss_cap;
+PLAT_THREAD_LOCAL SvUnread *g_sv_unr;
+PLAT_THREAD_LOCAL int g_sv_unr_n, g_sv_unr_cap;
+PLAT_THREAD_LOCAL char (*g_sv_reg)[64];
+PLAT_THREAD_LOCAL int g_sv_reg_n, g_sv_reg_cap;
 /* A cube stage's file found but not a cube map: a picture (the port draws the stage without it); a DDS (the game's
    filled cube). Both lists are the current car's (its maps are loaded again for it: the previous car's are given back). */
-char (*g_sv_flat)[64];
-int g_sv_flat_n, g_sv_flat_cap;
-char (*g_sv_dds)[64];
-int g_sv_dds_n, g_sv_dds_cap;
+PLAT_THREAD_LOCAL char (*g_sv_flat)[64];
+PLAT_THREAD_LOCAL int g_sv_flat_n, g_sv_flat_cap;
+PLAT_THREAD_LOCAL char (*g_sv_dds)[64];
+PLAT_THREAD_LOCAL int g_sv_dds_n, g_sv_dds_cap;
 
 /* The player's livery files: the VEH's livery lines, the skin picked for this car, and the profile's helmet
    (PLR Helmet=, a file of HelmetsDir, the rFm's ConfigOverrides first). */
@@ -520,7 +529,15 @@ void wheel_offsets(const char *p) {
 static char *cockpit_text(const char *veh_path, const char *file) {
     char path[PATH_CAP], line[PATH_CAP + 96];
     int merged = 0;
-    char *text = phys_cockpit_text(veh_path, g_body_load, veh_ref(file, ".ini", path, sizeof(path)) ? path : "", &merged);
+    char *text;
+    BodyAsk *a = fill_ask();
+    if (a && a->main_read) {
+        /* read when the model was asked for (body_ask_main_reads): the physics' files are the main thread's */
+        text = a->cockpit;
+        a->cockpit = 0;
+        return text;
+    }
+    text = phys_cockpit_text(veh_path, g_body_load, veh_ref(file, ".ini", path, sizeof(path)) ? path : "", &merged);
     /* (the wiper tool's export edits the player's: spin_wipers_cockpit) */
     if (!g_body_load) str_copy(g_wt_cockpit, sizeof(g_wt_cockpit), file && file[0] && veh_ref(file, ".ini", path, sizeof(path)) ? path : "");
     if (text && merged > 0) {
@@ -1211,34 +1228,32 @@ static unsigned model_buf_spill(void) {
     return sum;
 }
 
-/* Texture bytes of the current model that vitaGL put in the newlib heap (shared ones counted in each holder). */
-static unsigned model_tex_spill(void) {
+/* A model's textures as the registry counts them: their bytes on the card, or (spill) what vitaGL put of them in the
+   newlib heap (a texture it shares with another model counts in both). */
+static unsigned model_reg_sum(const SpinModel *m, int spill) {
     unsigned sum = 0;
     int t, r;
-    for (t = 0; t < g_texture_count; t++) {
+    load_lock(LOCK_TEX_REGISTRY);
+    for (t = 0; t < m->texture_count; t++) {
         for (r = 0; r < g_reg_count; r++) {
-            if (g_reg[r].tex == g_textures[t]) {
-                sum += g_reg[r].spill;
+            if (g_reg[r].tex == m->textures[t]) {
+                sum += spill ? g_reg[r].spill : g_reg[r].bytes;
                 break;
             }
         }
     }
+    load_unlock(LOCK_TEX_REGISTRY);
     return sum;
 }
 
-/* Texture bytes the current model holds (a texture it shares with another model counts in both). */
+/* Texture bytes of the current model that vitaGL put in the newlib heap. */
+static unsigned model_tex_spill(void) {
+    return model_reg_sum(g_m, 1);
+}
+
+/* Texture bytes the current model holds. */
 static unsigned model_tex_bytes(void) {
-    unsigned sum = 0;
-    int t, r;
-    for (t = 0; t < g_texture_count; t++) {
-        for (r = 0; r < g_reg_count; r++) {
-            if (g_reg[r].tex == g_textures[t]) {
-                sum += g_reg[r].bytes;
-                break;
-            }
-        }
-    }
-    return sum;
+    return model_reg_sum(g_m, 0);
 }
 
 /* LOD of the loaded meshes (spec_modeles_voiture 3.5): the meshes of each instance are walked in file order; where
@@ -1550,8 +1565,17 @@ static int scn_body(const char *path);
 /* A model's load, timed for the texture cache's line of log.txt. */
 static int load_vehicle(const char *veh_path, const SpinUpgradePick *picks, int pick_count, int variant) {
     uint64_t t0 = thread_now_us();
-    int ok = load_vehicle_do(veh_path, picks, pick_count, variant);
+    int ok;
+    /* One model is made at a time: on the main thread, the load thread's model finished first and none taken
+       meanwhile (spin_async.c). */
+    async_loads_hold();
+    /* Its files read ahead (spin_plans.c) and its plan recorded; a model of a field being planted completes it with
+       its textures (bodies_finish). */
+    plan_record_begin(veh_path, variant);
+    ok = load_vehicle_do(veh_path, picks, pick_count, variant);
+    plan_record_end(ok, !g_m->defer);
     texcache_note_model(thread_now_us() - t0, 1);
+    async_loads_release();
     return ok;
 }
 
@@ -1627,29 +1651,45 @@ static void gen_detail(GenCtx *ctx, int variant, int spinner_own, uint8_t *text)
     }
 }
 
+/* The block the track keeps for big files (track_build.c track_scratch_alloc): the main thread's alone. A model loaded on
+   its own thread (spin.h spin_body_ask) takes the heap; its blocks are freed the same way (track_scratch_free takes
+   both kinds). */
+typedef void *(*BlockAlloc)(size_t bytes);
+
+static BlockAlloc big_block_alloc(void) {
+    return load_thread() ? 0 : track_scratch_alloc;
+}
+
 /* One mesh of the GEN read: its GMT, its pose, its parts, its materials. */
 static void load_request(int i, int variant, GmtMesh *mesh, int *aux_count) {
     uint8_t *owned = 0;
     size_t bytes_size = 0;
     MeshReq *r = &g_ld_reqs.v[i];
     r->first_part = r->part_end = g_part_count;
-    if (g_ps_on && !r->feel_only && !r->reg_only) ps_mesh(r);
+    if (g_ps_on && !load_thread() && !r->feel_only && !r->reg_only) ps_mesh(r);
     /* Port load peak: a big GMT is read into the block the track keeps for it (track_scratch_alloc), and the file
        goes as soon as it is parsed, before its meshes join the model. */
-    owned = mas_search_read_alloc(&g_search, r->file, &bytes_size, track_scratch_alloc, track_scratch_free);
+    uint64_t t0 = thread_now_us(), t1;
+    owned = mas_search_read_alloc(&g_search, r->file, &bytes_size, big_block_alloc(), track_scratch_free);
     if (owned || pull_named(r->file, &owned, &bytes_size)) {
         /* A file of the track's block stays whole; one of the heap may be cut as it is read (~Mesh File Shrink:
            RallyWorld's safety car body, 25.6 MiB, at the start of a race). */
         int parsed, hull = hull_wanted(r), scratch = track_scratch_holds(owned), light = LIGHT_NONE;
+        t1 = thread_now_us();
+        g_lt.mesh_read += t1 - t0;
+        t0 = t1;
         /* An opponent model keeps none of its meshes' arrays once they are in the GPU's buffers: they come from
            that block too. The player's deformable pieces keep theirs for the session: from the heap. A mesh of the
            collision hull is game geometry: its own triangle list is read (the order the game tests it in). */
-        gmt_set_allocator(g_body_load ? track_scratch_alloc : 0, track_scratch_free);
+        gmt_set_allocator(g_body_load ? big_block_alloc() : 0, track_scratch_free);
         if (hull) gmt_need_geometry(1);
         wf_keep_mesh(r, owned, bytes_size);
         parsed = scratch ? gmt_parse_full_owned(owned, bytes_size, mesh) : gmt_parse_full_heap(&owned, bytes_size, mesh);
         if (hull) gmt_need_geometry(0);
         gmt_set_allocator(0, track_scratch_free);
+        t1 = thread_now_us();
+        g_lt.mesh_parse += t1 - t0;
+        t0 = t1;
         if (!parsed && g_ps_on && !r->feel_only && !r->reg_only) ps_refused(r);
         g_adopt_lay = 0;
         if (parsed && r->blk >= 0 && r->blk < g_blk_n && !g_blk[r->blk].dropped) {
@@ -1753,6 +1793,9 @@ static void load_request(int i, int variant, GmtMesh *mesh, int *aux_count) {
             if (r->inst >= 0) wiper_pivot(mesh, first, r->inst, r->blk);
         }
         gmt_free(mesh);
+        g_lt.mesh_adopt += thread_now_us() - t0;
+    } else {
+        g_lt.mesh_read += thread_now_us() - t0;
     }
     free(owned);
     peak_watch(r->file, bytes_size);
@@ -1780,8 +1823,16 @@ static void log_car_materials(void) {
     glview_log(line);
 }
 
+/* Adds the time since *t to *slot and starts the next step's there (the "load" line's steps, g_lt). */
+static void lt_step(uint64_t *slot, uint64_t *t) {
+    uint64_t now = thread_now_us();
+    *slot += now - *t;
+    *t = now;
+}
+
 /* The parts' measures and the race model's tables read on its CPU meshes, then the parts' upload. */
 static void prepare_parts(int car_parts, int variant, const char *hdv, const char *veh_path) {
+    uint64_t t = thread_now_us();
     wf_end();
     classify_instances();
     wf_views();
@@ -1800,7 +1851,7 @@ static void prepare_parts(int car_parts, int variant, const char *hdv, const cha
         /* The deformation's tables (spec_deformation): the player's model always; an opponent model with ~Deform AI
            Cars (its deformable meshes kept on the CPU, a port choice of memory). The cars' lists done again on the
            model's new meshes. */
-        if (!g_body_load || port_on(PORT_DEFORM_AI_CARS)) {
+        if (!g_body_load || load_port_on(PORT_DEFORM_AI_CARS)) {
             dent_prepare();
             /* The port's soft pieces (~Soft Pieces, ~Part Torn Off By The Air): their groups, their parts cut by panel
                (the deformation's tables then made again on the parts cut), each vertex's panels, the CPU meshes they
@@ -1820,17 +1871,22 @@ static void prepare_parts(int car_parts, int variant, const char *hdv, const cha
            before the upload frees them: rain_own_wipers). */
         rain_own_wipers();
     }
+    lt_step(&g_lt.measure, &t);
     upload_parts();
+    lt_step(&g_lt.upload, &t);
 }
 
 /* The model's textures planned and bound, or kept for later for a model of the field being planted. */
 static void bind_textures(const char *veh_path, int car_parts) {
     const char *slash = strrchr(veh_path, '/');
-    if (g_body_load && g_defer_on && car_parts > 0) {
-        /* A model of the field being planted: its textures wait for the other models' geometry (bodies_finish). */
+    if (g_body_load && g_defer_on && car_parts > 0 && !load_thread()) {
+        /* A model of the field being planted: its textures wait for the other models' geometry (bodies_finish). One
+           made on the models' load thread binds its own now (the field is planted on the main thread). */
         defer_save(slash ? slash + 1 : veh_path);
     } else {
-        int add = plan_textures(0, slash ? slash + 1 : veh_path);
+        int add;
+        read_ahead_textures();
+        add = plan_textures(0, slash ? slash + 1 : veh_path);
         g_tex_skip += add;
         if (g_body_load && add > g_auto_opp) g_auto_opp = add;
         bind_wants();
@@ -1866,6 +1922,7 @@ static int load_vehicle_run(const char *veh_path, const SpinUpgradePick *picks, 
     int aux_count = 0;
     int i;
     GenCtx ctx;
+    uint64_t t = thread_now_us();
     parent_of(veh_path, g_veh_dir, sizeof(g_veh_dir));
     g_variant = variant;
     peak_sync();
@@ -1925,8 +1982,11 @@ static int load_vehicle_run(const char *veh_path, const SpinUpgradePick *picks, 
     inst_scratch_room(g_inst_count);
     free(text);
     text = 0;
+    lt_step(&g_lt.gen, &t);
     open_window(&g_ld_dirs, variant, veh_path);
     gen_poses();
+    read_ahead_meshes();
+    lt_step(&g_lt.window, &t);
     g_pose_moved = 0;
     g_pose_most = 0.0f;
     g_pose_most_mesh[0] = 0;
@@ -1935,6 +1995,7 @@ static int load_vehicle_run(const char *veh_path, const SpinUpgradePick *picks, 
         piece_begin();
     }
     for (i = 0; i < g_ld_reqs.n; i++) load_request(i, variant, &mesh, &aux_count);
+    t = thread_now_us();
     g_adopt_lay = 0;
     if (g_pose_moved) log_poses();
     /* The meshes the shadows reach, as the game lists them (the showroom's and the race's alike). */
@@ -1950,7 +2011,8 @@ static int load_vehicle_run(const char *veh_path, const SpinUpgradePick *picks, 
     }
     compound_tyres(g_ld_reqs.v, g_ld_reqs.n);
     lod_chains(g_ld_reqs.v, g_ld_reqs.n);
-    if (g_ps_on) ps_census(g_ld_reqs.v, g_ld_reqs.n, g_part_count);
+    /* (the census is a test tool of the main thread's loads) */
+    if (g_ps_on && !load_thread()) ps_census(g_ld_reqs.v, g_ld_reqs.n, g_part_count);
     log_car_materials();
     car_parts = g_part_count;
     if (variant != VARIANT_RACE && car_parts > 0) {
@@ -1964,7 +2026,9 @@ static int load_vehicle_run(const char *veh_path, const SpinUpgradePick *picks, 
        no longer sit on top of every CPU mesh of the model). What reads the CPU meshes comes first: the UV spans of the
        textures to come, the measures, the deformation. The same is loaded, in another order. */
     pending_spans(0);
+    lt_step(&g_lt.finish, &t);
     if (car_parts > 0) prepare_parts(car_parts, variant, keys.hdv, veh_path);
+    t = thread_now_us();
     if (variant == VARIANT_RACE) {
         upload_projector();
     }
@@ -1973,7 +2037,9 @@ static int load_vehicle_run(const char *veh_path, const SpinUpgradePick *picks, 
     if (variant != VARIANT_RACE && g_m->shadow.valid) shader_shadow_ready(g_m->shadow.spec.blot != 0, 1);
     /* GPU memory budget (port): the geometry is in; the model's textures at the level their sizes allow. */
     if (variant == VARIANT_RACE && !g_body_load) glview_budget_done(GLM_PLAYER_GEO);
+    lt_step(&g_lt.upload, &t);
     bind_textures(veh_path, car_parts);
+    lt_step(&g_lt.tex, &t);
     g_tex_skip = 0;
     if (!g_body_load) g_player_set.body_known = 1;
     if (car_parts <= 0) {
@@ -2117,6 +2183,15 @@ static void slot_defaults(SpinModel *m) {
     m->front_in_cockpit = 1;
 }
 
+void body_model_free(SpinModel *m) {
+    g_m = m;
+    clear_model();
+    dent_model_free(g_m, 1);
+    wslots_free(g_m);
+    free(m);
+    use_player();
+}
+
 /* An opponent model given back: its meshes, buffers and its references in the texture registry (a texture another model
    shares stays with it), then the slot. Its account in log.txt (port tool): what the model held and what the heap got
    back. */
@@ -2125,6 +2200,11 @@ static int free_body(int i) {
     size_t heap0;
     unsigned cpu, tex, spill, bspill;
     int parts, texn;
+    if (g_models[i] && g_models[i]->asked) {
+        /* held for a model being made on the load thread: the body is let go of, its job gives back the rest */
+        g_models[i] = 0;
+        return 0;
+    }
     g_m = g_models[i];
     parts = g_part_count;
     texn = g_texture_count;
@@ -2133,12 +2213,8 @@ static int free_body(int i) {
     spill = model_tex_spill();
     bspill = model_buf_spill();
     heap0 = heap_in_use();
-    clear_model();
-    dent_model_free(g_m, 1);
-    wslots_free(g_m);
-    free(g_models[i]);
     g_models[i] = 0;
-    use_player();
+    body_model_free(g_m);
     if (parts <= 0) return 0;
     snprintf(line, sizeof(line),
              "body %d freed: %d pieces, %d textures (%u KiB); heap %+ld KiB (CPU meshes %u KiB, put in the heap by vitaGL: "
@@ -2149,11 +2225,18 @@ static int free_body(int i) {
     return 1;
 }
 
+/* On the main thread: one model given back (spin_drop_body). */
+static void drop_body_main(void *arg) {
+    free_body(*(const int *)arg);
+}
+
 /* On the main thread (vitaGL): every opponent model (*all) or those the field did not take. */
 static void drop_bodies_main(void *arg) {
     int all = *(const int *)arg, i, dropped = 0, kept = 0;
+    /* the models asked on the load thread put in their bodies first (spin_async.c) */
+    spin_bodies_settle();
     hd_free();
-    for (i = 1; i <= BODY_MODELS; i++) {
+    for (i = 1; i <= g_body_slots; i++) {
         if (!g_models[i]) continue;
         if (all || !g_models[i]->wanted) dropped += free_body(i);
         else kept++;
@@ -2182,7 +2265,7 @@ static void drop_bodies_main(void *arg) {
             /* The occlusion's boxes and cones (occl.h): kept in each model, counted here. */
             int used = g_player_model.occ_used, models = 1;
             size_t held = (size_t)g_player_model.occ_cap * sizeof(OcclPiece);
-            for (i = 1; i <= BODY_MODELS; i++) {
+            for (i = 1; i <= g_body_slots; i++) {
                 if (!g_models[i]) continue;
                 used += g_models[i]->occ_used;
                 held += (size_t)g_models[i]->occ_cap * sizeof(OcclPiece);
@@ -2197,7 +2280,7 @@ static void drop_bodies_main(void *arg) {
 
 size_t spin_survey_lamps(int body, char *out, size_t cap) {
     static const char *const role_name[] = {"none", "head", "brake", "reverse", "rain", "warning"};
-    const SpinModel *m = body >= 0 && body <= BODY_MODELS ? g_models[body] : 0;
+    const SpinModel *m = body >= 0 && body <= g_body_slots ? g_models[body] : 0;
     size_t at = 0;
     int i, p, mirrors = 0, mirror_tris = 0, switched[6] = {0, 0, 0, 0, 0, 0};
     if (!cap) return 0;
@@ -2302,18 +2385,8 @@ int spin_veh_graphics(const char *veh_path, char *out, size_t cap) {
 
 unsigned spin_showroom_tex_kib(const char *veh_path) {
     SpinModel *m = g_models[0];
-    unsigned sum = 0;
-    int t, r;
     if (!m || m->variant == VARIANT_RACE || m->car_count <= 0 || !veh_path || strncmp(m->loaded, veh_path, strlen(veh_path)) != 0) return 0;
-    for (t = 0; t < m->texture_count; t++) {
-        for (r = 0; r < g_reg_count; r++) {
-            if (g_reg[r].tex == m->textures[t]) {
-                sum += g_reg[r].bytes;
-                break;
-            }
-        }
-    }
-    return sum / 1024u;
+    return model_reg_sum(m, 0) / 1024u;
 }
 
 void spin_field_room(int cars) {
@@ -2328,17 +2401,50 @@ void spin_field_room(int cars) {
     g_ghost_set = 0;
 }
 
+/* On the main thread: the models asked on the load thread put in their bodies (spin_bodies_begin). */
+static void settle_main(void *arg) {
+    (void)arg;
+    spin_bodies_settle();
+}
+
 void spin_bodies_begin(void) {
     int i;
+    sim_on_main(settle_main, 0, "spin settle");
     sim_exclusive("spin bodies");
     g_defer_on = 1;
-    for (i = 1; i <= BODY_MODELS; i++) {
+    for (i = 1; i <= g_body_slots; i++) {
         if (g_models[i]) g_models[i]->wanted = 0;
     }
 }
 
 void spin_body_keep(int id) {
-    if (id >= 1 && id <= BODY_MODELS && g_models[id]) g_models[id]->wanted = 1;
+    if (id >= 1 && id <= g_body_slots && g_models[id]) g_models[id]->wanted = 1;
+}
+
+void spin_drop_body(int id) {
+    if (id >= 1 && id <= g_body_slots && g_models[id]) sim_on_main(drop_body_main, &id, "spin drop");
+}
+
+int spin_body_find(const char *veh_path) {
+    int i;
+    for (i = 1; veh_path && i <= g_body_slots; i++) {
+        if (spin_body_live(i) && strcasecmp(g_models[i]->loaded, veh_path) == 0) return i;
+    }
+    return 0;
+}
+
+int spin_body_live(int id) {
+    return id >= 1 && id <= g_body_slots && g_models[id] && g_models[id]->part_count > 0;
+}
+
+size_t spin_body_bytes(int id) {
+    SpinModel *was = g_m;
+    size_t n;
+    if (!spin_body_live(id)) return 0;
+    g_m = g_models[id];
+    n = (size_t)model_geom_bytes() + model_tex_bytes();
+    g_m = was;
+    return n;
 }
 
 void spin_bodies_end(void) {
@@ -2349,23 +2455,77 @@ void spin_bodies_end(void) {
 void spin_use_body(int id) {
     /* The current model is the drawing's: a step that selects one waits for the main thread to be done with it. */
     sim_exclusive("spin body");
-    if (id < 1 || id > BODY_MODELS || !g_models[id] || g_models[id]->part_count <= 0) {
+    if (id < 1 || id > g_body_slots || !g_models[id] || g_models[id]->part_count <= 0) {
         use_player();
         return;
     }
     g_m = g_models[id];
 }
 
-static int load_body(const char *veh_path);
-
+/* The ask's model in a body (body_fill / body_after), on the main thread: spin_load_body (read: its reads made
+   beforehand, spin_load_body_read). */
 typedef struct LoadBody {
     const char *path;
+    BodyAsk *read;
     int body;
 } LoadBody;
 
+struct SpinBodyRead {
+    BodyAsk ask;
+};
+
 static void load_body_main(void *arg) {
     LoadBody *l = arg;
-    l->body = load_body(l->path);
+    BodyAsk own, *a = l->read ? l->read : &own;
+    int slot, ok;
+    if (l->read) {
+        /* the main thread's state for a model it loads itself (body_fill), as body_ask_begin keeps it */
+        thread_state_get(&a->state);
+        slot = body_ask_search(a);
+    } else {
+        slot = body_ask_read(l->path, 0, 0, a);
+    }
+    l->body = slot > 0 ? slot : 0;
+    if (slot != 0) return;
+    /* a model asked of the load thread meanwhile is waited for, not loaded twice (spin_async.c) */
+    if ((l->body = async_body_waited(a)) > 0) return;
+    slot = body_slot();
+    if (!slot) return;
+    if (!g_models[slot]) {
+        g_models[slot] = calloc(1, sizeof(SpinModel));
+        if (!g_models[slot]) return;
+    }
+    ok = body_fill(a, g_models[slot], slot);
+    body_after(slot, ok);
+    l->body = ok ? slot : 0;
+}
+
+SpinBodyRead *spin_body_read(const char *veh_path) {
+    SpinBodyRead *r;
+    if (!veh_path || !veh_path[0] || !(r = calloc(1, sizeof(*r)))) return 0;
+    body_ask_begin(veh_path, 0, 0, &r->ask);
+    body_ask_reads(&r->ask, 0);
+    return r;
+}
+
+int spin_load_body_read(const char *veh_path, SpinBodyRead *r) {
+    LoadBody l;
+    if (!r || strcmp(r->ask.path, veh_path ? veh_path : "") != 0) {
+        spin_body_read_free(r);
+        return spin_load_body(veh_path);
+    }
+    l.path = veh_path;
+    l.read = &r->ask;
+    l.body = 0;
+    sim_on_main(load_body_main, &l, "spin load");
+    spin_body_read_free(r);
+    return l.body;
+}
+
+void spin_body_read_free(SpinBodyRead *r) {
+    if (!r) return;
+    free(r->ask.cockpit);
+    free(r);
 }
 
 /* A model loads its textures through vitaGL: on the main thread, a step waiting (simthread.h: the safety car, loaded at
@@ -2373,9 +2533,41 @@ static void load_body_main(void *arg) {
 int spin_load_body(const char *veh_path) {
     LoadBody l;
     l.path = veh_path;
+    l.read = 0;
     l.body = 0;
     sim_on_main(load_body_main, &l, "spin load");
     return l.body;
+}
+
+/* Where a model's load started: the clock and the archives' totals (mas_stats), for its "load" line. */
+typedef struct LtStart {
+    uint64_t t, io, zlib;
+    unsigned opens;
+} LtStart;
+
+static void lt_begin(LtStart *s) {
+    memset(&g_lt, 0, sizeof(g_lt));
+    mas_stats(&s->io, &s->zlib, &s->opens);
+    s->t = thread_now_us();
+}
+
+/* The log (port tool): an opponent model's load by step, in ms (PORTING "Files read ahead on the load
+   threads"). */
+static void lt_line(int slot, const char *veh_path, const LtStart *s) {
+    uint64_t io, zlib, total = thread_now_us() - s->t;
+    unsigned opens;
+    char line[PATH_CAP + 400];
+    mas_stats(&io, &zlib, &opens);
+    snprintf(line, sizeof(line),
+             "body %d load: %s, %.1f ms: gen %.1f, window %.1f, meshes read %.1f parse %.1f adopt %.1f, finish %.1f, "
+             "measures %.1f, upload %.1f, textures %.1f (read %.1f, made %.1f), logs %.1f; archives io %.1f zlib %.1f "
+             "(%u opened)",
+             slot, base_name_of(veh_path), total / 1000.0, g_lt.gen / 1000.0, g_lt.window / 1000.0,
+             g_lt.mesh_read / 1000.0, g_lt.mesh_parse / 1000.0, g_lt.mesh_adopt / 1000.0, g_lt.finish / 1000.0,
+             g_lt.measure / 1000.0, g_lt.upload / 1000.0, g_lt.tex / 1000.0, g_lt.tex_read / 1000.0,
+             g_lt.tex_make / 1000.0, g_lt.logs / 1000.0, (io - s->io) / 1000.0, (zlib - s->zlib) / 1000.0,
+             opens - s->opens);
+    glview_log(line);
 }
 
 /* The log: the model's GEN tokens' levels (its types above level 0) and their key. */
@@ -2393,85 +2585,229 @@ static void log_body_levels(int slot, const char *veh_path, const SpinUpgradePic
     glview_log(line);
 }
 
-static int load_body(const char *veh_path) {
-    char graphics[96], upgrades[96] = "", up_path[PATH_CAP] = "";
-    char gen[320];
-    static SpinUpgradePick picks[32];
+/* A slot for a new model: an empty one; every slot taken, one whose model the field being planted has not taken
+   (spin_bodies_end would free it); every model still wanted (a crowd of cars about the player), the slots
+   doubled. 0 none. A slot held for a model being made (asked) is wanted. */
+int body_slot(void) {
+    int i;
+    for (i = 1; i <= g_body_slots; i++) {
+        if (!g_models[i] || !g_models[i]->graphics[0]) return i;
+    }
+    for (i = 1; i <= g_body_slots; i++) {
+        if (!g_models[i]->wanted) {
+            free_body(i);
+            return i;
+        }
+    }
+    i = g_body_slots + 1;
+    return body_slots_grow() ? i : 0;
+}
+
+/* Its upgrade levels as its physics takes them (the vehicle's list, its AIUpgradeClass, or a replayed car's code, then
+   the track's configuration; spec_son 19.3, spec_modeles_voiture 3.1): the names copied into the ask. */
+static void ask_levels(BodyAsk *a) {
     const char *types[32];
-    int levels[32], np, k;
-    unsigned key;
-    static char saved_dir[PATH_CAP], saved_root[PATH_CAP], saved_gen[24];
-    static GlviewScene saved_view;
-    int i, slot = 0, ok;
-    size_t heap0;
-    if (!read_graphics(veh_path, graphics, sizeof(graphics))) return 0;
-    str_copy(saved_dir, sizeof(saved_dir), g_veh_dir);
-    str_copy(saved_root, sizeof(saved_root), g_root);
-    /* The GEN file this VEH loads, found the game's way: two vehicles share a model only through the same file. */
-    parent_of(veh_path, g_veh_dir, sizeof(g_veh_dir));
+    int levels[32], k;
+    if (a->flags & SPIN_ASK_CODE) phys_ai_code_begin(a->has_code ? a->code : 0);
+    a->np = phys_veh_levels(a->path, 1, types, levels, 32);
+    if (a->flags & SPIN_ASK_CODE) phys_ai_code_end();
+    for (k = 0; k < a->np; k++) {
+        str_copy(a->type[k], sizeof(a->type[k]), types[k] ? types[k] : "");
+        a->picks[k].type = types[k] ? a->type[k] : 0;
+        a->picks[k].level = levels[k];
+    }
+}
+
+void body_ask_picks_own(BodyAsk *a) {
+    int k;
+    for (k = 0; k < a->np; k++) {
+        if (a->picks[k].type) a->picks[k].type = a->type[k];
+    }
+}
+
+/* The folders a VEH's names are found from (its own, the game's root), this thread's kept meanwhile. */
+typedef struct AskDirs {
+    char dir[PATH_CAP], root[PATH_CAP];
+    int load;
+} AskDirs;
+
+static void ask_dirs_enter(const BodyAsk *a, AskDirs *was) {
+    str_copy(was->dir, sizeof(was->dir), g_veh_dir);
+    str_copy(was->root, sizeof(was->root), g_root);
+    was->load = g_body_load;
+    parent_of(a->path, g_veh_dir, sizeof(g_veh_dir));
     find_root();
-    shaders_init(g_root);
-    if (scn_body(veh_path)) {
-        str_copy(gen, sizeof(gen), veh_path);
-    } else if (!veh_ref(graphics, ".gen", gen, sizeof(gen))) {
-        str_copy(gen, sizeof(gen), graphics);
+}
+
+static void ask_dirs_leave(const AskDirs *was) {
+    str_copy(g_veh_dir, sizeof(g_veh_dir), was->dir);
+    str_copy(g_root, sizeof(g_root), was->root);
+    g_body_load = was->load;
+}
+
+/* The GEN file this VEH loads, found the game's way: two vehicles share a model only through the same file. 0 when the
+   VEH names none. */
+static int ask_gen(BodyAsk *a) {
+    char graphics[96];
+    AskDirs was;
+    if (!read_graphics(a->path, graphics, sizeof(graphics))) return 0;
+    ask_dirs_enter(a, &was);
+    /* (the shaders are the main thread's: a thread that prepares cars reads after them, physics.h phys_work_private) */
+    if (!phys_work_is_private()) shaders_init(g_root);
+    else if (!shaders_ready()) phys_work_refuse();
+    if (scn_body(a->path)) {
+        str_copy(a->gen, sizeof(a->gen), a->path);
+    } else if (!veh_ref(graphics, ".gen", a->gen, sizeof(a->gen))) {
+        str_copy(a->gen, sizeof(a->gen), graphics);
     }
-    if (!(read_veh_value(veh_path, "Upgrades", upgrades, sizeof(upgrades)) && veh_ref(upgrades, ".ini", up_path, sizeof(up_path)))) up_path[0] = 0;
-    str_copy(g_veh_dir, sizeof(g_veh_dir), saved_dir);
-    str_copy(g_root, sizeof(g_root), saved_root);
-    /* Its GEN tokens of its own levels (the vehicle's list as its physics takes it, its AIUpgradeClass, or a replayed
-       car's code, then the track's configuration; spec_son 19.3, spec_modeles_voiture 3.1). */
-    np = phys_veh_levels(veh_path, 1, types, levels, 32);
-    for (k = 0; k < np; k++) {
-        picks[k].type = types[k];
-        picks[k].level = levels[k];
-    }
-    key = up_tokens_key(up_path, picks, np);
+    ask_dirs_leave(&was);
+    return 1;
+}
+
+static void ask_upgrades(BodyAsk *a) {
+    char upgrades[96] = "";
+    AskDirs was;
+    ask_dirs_enter(a, &was);
+    if (!(read_veh_value(a->path, "Upgrades", upgrades, sizeof(upgrades)) &&
+          veh_ref(upgrades, ".ini", a->up_path, sizeof(a->up_path))))
+        a->up_path[0] = 0;
+    ask_dirs_leave(&was);
+}
+
+/* Its levels and their key. */
+static void ask_levels_key(BodyAsk *a) {
+    ask_levels(a);
+    a->key = up_tokens_key(a->up_path, a->picks, a->np);
+}
+
+/* The body that has its model already (> 0), -1 when it is not to be loaded, 0 none: the main thread's models. */
+static int ask_search(BodyAsk *a) {
+    int i;
+    a->twin = g_models[0]->graphics[0] && strcasecmp(g_models[0]->graphics, a->gen) == 0;
     /* An opponent with the player's GEN is still loaded at Opponent Detail with <DASHLOW> (spec_cameras 5.2.3,
        spec_perf 3.5); its textures are the player's, shared by name through the registry, as in the game. "notwin" in
        vita3k.txt (emulator only, memory measures) gives it the player's model instead. */
-    if ((glview_compat_flags() & 4096u) && g_models[0]->graphics[0] && strcasecmp(g_models[0]->graphics, gen) == 0) return 0;
+    if ((glview_compat_flags() & 4096u) && a->twin) return -1;
     /* A GEN already loaded: another car of the field, or this car at an earlier session of the weekend (the game loads
        a car once and keeps it from session to session). */
-    for (i = 1; i <= BODY_MODELS; i++) {
-        if (g_models[i] && g_models[i]->part_count > 0 && strcasecmp(g_models[i]->graphics, gen) == 0 && g_models[i]->up_key == key) {
+    for (i = 1; i <= g_body_slots; i++) {
+        if (g_models[i] && g_models[i]->part_count > 0 && strcasecmp(g_models[i]->graphics, a->gen) == 0 && g_models[i]->up_key == a->key) {
             g_models[i]->wanted = 1;
             return i;
         }
     }
-    for (i = 1; i <= BODY_MODELS && !slot; i++) {
-        if (!g_models[i] || !g_models[i]->graphics[0]) slot = i;
+    return 0;
+}
+
+/* Its paint (SPIN_ASK_PAINT: the VEH's folder and DefaultLivery as apps_ai_paint takes them, the track's event) and its
+   cockpit's text (physics_load.c phys_cockpit_text: the physics' files are the main thread's). */
+static void ask_cockpit(BodyAsk *a) {
+    char file[96];
+    AskDirs was;
+    if (a->flags & SPIN_ASK_PAINT) {
+        parent_of(a->path, a->paint_dir, sizeof(a->paint_dir));
+        if (!read_veh_value(a->path, "DefaultLivery", a->paint, sizeof(a->paint))) a->paint[0] = 0;
+        str_copy(a->event, sizeof(a->event), current_event());
     }
-    for (i = 1; i <= BODY_MODELS && !slot; i++) {
-        /* Every slot taken: a model the field being planted has not taken (spin_bodies_end would free it) gives its
-           slot. */
-        if (!g_models[i]->wanted) {
-            free_body(i);
-            slot = i;
-        }
-    }
-    if (!slot) return 0;
-    if (!g_models[slot]) {
-        g_models[slot] = calloc(1, sizeof(SpinModel));
-        if (!g_models[slot]) return 0;
-    }
-    str_copy(saved_gen, sizeof(saved_gen), g_genstring);
-    memcpy(&saved_view, &g_view, sizeof(saved_view));
-    heap0 = heap_in_use();
-    g_m = g_models[slot];
-    clear_model();
-    slot_defaults(g_m);
-    g_keep_cockpit = 1;
-    g_body_twin = g_models[0]->graphics[0] && strcasecmp(g_models[0]->graphics, gen) == 0;
+    ask_dirs_enter(a, &was);
     g_body_load = 1;
-    ok = load_vehicle(veh_path, picks, np, VARIANT_RACE);
-    g_body_load = 0;
-    g_m->up_key = key;
-    log_body_levels(slot, veh_path, picks, np, key);
-    g_keep_cockpit = 0;
-    g_body_twin = 0;
+    if (!scn_body(a->path) && !read_veh_value(a->path, "Cockpit", file, sizeof(file))) file[0] = 0;
+    a->cockpit = scn_body(a->path) ? 0 : cockpit_text(a->path, file);
+    ask_dirs_leave(&was);
+}
+
+static void ask_eye(BodyAsk *a) {
+    AskDirs was;
+    ask_dirs_enter(a, &was);
+    g_body_load = 1;
+    a->eye_own = race_vehicle_eye(a->path, 1, a->eye);
+    a->main_read = 1;
+    ask_dirs_leave(&was);
+}
+
+void body_ask_begin(const char *veh_path, const unsigned char *code, unsigned flags, BodyAsk *a) {
+    memset(a, 0, sizeof(*a));
+    a->flags = flags;
+    str_copy(a->path, sizeof(a->path), veh_path);
+    a->has_code = code != 0;
+    if (code) memcpy(a->code, code, sizeof(a->code));
+    thread_state_get(&a->state);
+}
+
+int body_ask_step(BodyAsk *a) {
+    switch (a->step++) {
+    case ASK_STEP_GEN:
+        if (ask_gen(a)) return 0;
+        a->found = -1;
+        return 1;
+    case ASK_STEP_UPGRADES: ask_upgrades(a); return 0;
+    case ASK_STEP_LEVELS:
+        ask_levels_key(a);
+        return (a->found = ask_search(a)) != 0;
+    case ASK_STEP_COCKPIT: ask_cockpit(a); return 0;
+    case ASK_STEP_EYE: ask_eye(a); return 1;
+    }
+    return 1;
+}
+
+int body_ask_read(const char *veh_path, const unsigned char *code, unsigned flags, BodyAsk *a) {
+    body_ask_begin(veh_path, code, flags, a);
+    while (!body_ask_step(a) && a->step < ASK_STEP_COCKPIT) {
+    }
+    return a->found;
+}
+
+void body_ask_main_reads(BodyAsk *a) {
+    while (!body_ask_step(a)) {
+    }
+}
+
+int body_ask_reads(BodyAsk *a, int whole) {
+    a->step = ASK_STEP_GEN;
+    if (!ask_gen(a)) {
+        a->found = -1;
+        a->step = ASK_STEPS;
+        return 0;
+    }
+    ask_upgrades(a);
+    ask_levels_key(a);
+    a->step = ASK_STEP_LEVELS;
+    if (!whole) return 1;
+    ask_cockpit(a);
+    ask_eye(a);
+    a->step = ASK_STEPS;
+    return 1;
+}
+
+int body_ask_search(BodyAsk *a) {
+    if (a->step == ASK_STEPS && a->found < 0) return -1;
+    return a->found = ask_search(a);
+}
+
+static PLAT_THREAD_LOCAL BodyAsk *g_fill;
+
+BodyAsk *fill_ask(void) {
+    return g_fill;
+}
+
+/* The model's account in log.txt (port tool): heap taken by the load (heap0 before it), CPU meshes kept, textures and
+   buffers vitaGL put in the heap; its tables. */
+static void body_account_line(int slot, size_t heap0) {
+    char line[400];
+    long delta = (long)heap_in_use() - (long)heap0;
+    snprintf(line, sizeof(line),
+             "body %d account: load heap %+ld KiB (CPU meshes kept %u KiB; put in the heap by vitaGL: textures %u KiB, "
+             "buffers %u KiB; all models' textures there %u KiB); its tables %u KiB (%d parts, %d instances, %d materials, %d images, %d boxes)",
+             slot, delta / 1024, model_cpu_bytes() / 1024u, model_tex_spill() / 1024u, model_buf_spill() / 1024u,
+             g_spill_total / 1024u, model_table_bytes(g_m) / 1024u, g_m->part_cap, g_m->inst_cap, g_m->mat_cap,
+             g_m->frame_cap + g_m->bf_cap, g_m->occ_cap);
+    glview_log(line);
+}
+
+/* The log lines of a model just made (port tools): why it has no race model, its instruments, its lit ones. */
+static void body_made_lines(int slot, const char *veh_path, int ok) {
+    char who[24];
     if (!ok) {
-        /* Port tool (log.txt): why an opponent's race model did not load. */
         char line[PATH_CAP + 120];
         snprintf(line, sizeof(line), "body %d: %s: no race model (%s)", slot, veh_path, g_spin_status);
         glview_log(line);
@@ -2483,57 +2819,81 @@ static int load_body(const char *veh_path) {
         cockpit_report(line + n, sizeof(line) - (size_t)n);
         glview_log(line);
     }
-    {
-        char who[24];
-        snprintf(who, sizeof(who), " of body %d", slot);
-        lit_report(who);
-    }
+    snprintf(who, sizeof(who), " of body %d", slot);
+    lit_report(who);
+}
+
+int body_fill(BodyAsk *a, SpinModel *m, int slot) {
+    char saved_dir[PATH_CAP], saved_root[PATH_CAP], saved_gen[24];
+    static PLAT_THREAD_LOCAL GlviewScene saved_view;
+    size_t heap0 = heap_in_use();
+    LtStart lt0;
+    uint64_t t_logs;
+    int ok;
+    str_copy(saved_dir, sizeof(saved_dir), g_veh_dir);
+    str_copy(saved_root, sizeof(saved_root), g_root);
+    str_copy(saved_gen, sizeof(saved_gen), g_genstring);
+    memcpy(&saved_view, &g_view, sizeof(saved_view));
+    lt_begin(&lt0);
+    g_fill = a;
+    g_m = m;
+    clear_model();
+    slot_defaults(g_m);
+    g_keep_cockpit = 1;
+    g_body_twin = a->twin;
+    g_body_load = 1;
+    ok = load_vehicle(a->path, a->picks, a->np, VARIANT_RACE);
+    t_logs = thread_now_us();
+    g_body_load = 0;
+    g_m->up_key = a->key;
+    log_body_levels(slot, a->path, a->picks, a->np, a->key);
+    g_keep_cockpit = 0;
+    g_body_twin = 0;
+    body_made_lines(slot, a->path, ok);
     /* Its instruments were read into its own set: the player's is current again. */
     cockpit_set_use(0);
-    /* One opponent model less to come (GPU memory budget): what is held back for their geometry follows. */
-    if (g_plan_models_left > 0) g_plan_models_left--;
-    glview_budget_models(g_plan_models_left);
     if (!ok || g_part_count <= 0) {
         clear_model();
         g_m->graphics[0] = 0;
         g_m->loaded[0] = 0;
         ok = 0;
     } else {
-        str_copy(g_m->loaded, sizeof(g_m->loaded), veh_path);
+        str_copy(g_m->loaded, sizeof(g_m->loaded), a->path);
         g_m->wanted = 1;
-        g_m->twin = g_models[0]->graphics[0] && strcasecmp(g_models[0]->graphics, gen) == 0;
+        g_m->twin = a->twin;
         /* Logged by the main loop: the memory the opponent models take, and what the GPU heaps have left. */
         snprintf(g_spin_status, sizeof(g_spin_status), "body %d: %d pieces %d textures, tex %u/%u KiB, gpu free %u KiB", slot,
-                 g_part_count, g_texture_count, model_tex_bytes() / 1024u, g_tex_total / 1024u,
-                 gfx_mem_free_kib());
-        {
-            /* Each load in log.txt with what is left (port tool): the main loop shows only the last status line. The
-               model's account: heap taken by the load, CPU meshes kept, textures and buffers vitaGL put in the heap. */
-            char what[160], line[400];
-            long delta = (long)heap_in_use() - (long)heap0;
-            snprintf(what, sizeof(what), "after body %d%s, %d pieces (%u KiB), %d textures (%u KiB, %u KiB in the registry)", slot,
-                     g_m->twin ? " (opponent model of the player's GEN, Opponent Detail)" : "", g_part_count,
-                     model_geom_bytes() / 1024u, g_texture_count, model_tex_bytes() / 1024u, g_tex_total / 1024u);
-            glview_mem_log(what);
-            track_scratch_note(line, sizeof(line));
-            if (line[0]) glview_log(line);
-            snprintf(line, sizeof(line),
-                     "body %d account: load heap %+ld KiB (CPU meshes kept %u KiB; put in the heap by vitaGL: textures %u KiB, "
-                     "buffers %u KiB; all models' textures there %u KiB); its tables %u KiB (%d parts, %d instances, %d materials, %d images, %d boxes)",
-                     slot, delta / 1024, model_cpu_bytes() / 1024u, model_tex_spill() / 1024u, model_buf_spill() / 1024u,
-                     g_spill_total / 1024u, model_table_bytes(g_m) / 1024u, g_m->part_cap, g_m->inst_cap, g_m->mat_cap,
-                     g_m->frame_cap + g_m->bf_cap, g_m->occ_cap);
-            glview_log(line);
-            piece_log();
-        }
+                 g_part_count, g_texture_count, model_tex_bytes() / 1024u, g_tex_total / 1024u, gfx_mem_free_kib());
+        body_account_line(slot, heap0);
+        piece_log();
     }
+    g_fill = 0;
     str_copy(g_veh_dir, sizeof(g_veh_dir), saved_dir);
     str_copy(g_root, sizeof(g_root), saved_root);
     str_copy(g_genstring, sizeof(g_genstring), saved_gen);
     memcpy(&g_view, &saved_view, sizeof(g_view));
-    i = ok ? slot : 0;
+    g_lt.logs += thread_now_us() - t_logs;
+    lt_line(slot, a->path, &lt0);
     use_player();
-    return i;
+    return ok;
+}
+
+void body_after(int slot, int ok) {
+    /* One opponent model less to come (GPU memory budget): what is held back for their geometry follows. */
+    if (g_plan_models_left > 0) g_plan_models_left--;
+    glview_budget_models(g_plan_models_left);
+    if (ok && slot > 0 && slot <= g_body_slots && g_models[slot]) {
+        /* Each load in log.txt with what is left (port tool): the main loop shows only the last status line. */
+        char what[160], line[400];
+        g_m = g_models[slot];
+        snprintf(what, sizeof(what), "after body %d%s, %d pieces (%u KiB), %d textures (%u KiB, %u KiB in the registry)", slot,
+                 g_m->twin ? " (opponent model of the player's GEN, Opponent Detail)" : "", g_part_count,
+                 model_geom_bytes() / 1024u, g_texture_count, model_tex_bytes() / 1024u, g_tex_total / 1024u);
+        glview_mem_log(what);
+        track_scratch_note(line, sizeof(line));
+        if (line[0]) glview_log(line);
+        use_player();
+    }
 }
 
 int spin_sync(const char *veh_path, const SpinUpgradePick *picks, int pick_count) {

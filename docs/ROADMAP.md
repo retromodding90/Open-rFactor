@@ -1123,6 +1123,19 @@ painted clouds and, at night, its stars: a cheap cloud layer (the dynamic sky's 
 
 Labels: PC
 
+### A car model loaded without a long frame
+
+Labels: PC
+
+The files of a load are read ahead on threads of their own (manual, "Files read ahead on the load threads"), but what
+is left of an opponent model's load stays on the main thread in one piece: its meshes adopted, its upload, its textures
+made (about 60 ms a model, up to 400 ms for the largest), and in the race the deformation's tables (`dent_prepare`,
+`soft_prepare`: 65 ms a model, measured on 19 December 2026). A closed program's mode (`game/addon.h`) loads its
+cars' models while it is played, one a frame: such a frame is long. What remains: the meshes parsed and the textures
+decoded and encoded on the threads too (their own memory, handed to the main thread), the upload spread over the
+frames by a budget, the deformation's tables made beside the frames or kept in the cache as the rain's exposure is; for
+hundreds of cars, impostors or grouped draws of the cars sharing a model.
+
 ### A Direct3D 11 renderer for the PCs without Vulkan 1.3
 
 Labels: PC
@@ -1332,6 +1345,57 @@ the version the build uses, checked by its SHA-256 as the other dependencies are
 
 Items closed since the roadmap was written, with where their evidence is, so that no one opens them again.
 
+- **Car Tool lists every mod's cars again** (21 December 2026, the author's report: "now that the mods are well
+  isolated, Car Tool no longer sees them"; manual, "Each series' mod apart (port choice)"; CAR_TOOL.md, "The list:
+  one rule with the launcher"). Car Tool's list came from the catalogue of the profile's series, which the series'
+  isolation limits to its own mod. The list is now read with every mod, as rFactor's own series read them, and a car
+  is loaded under a series of its own, opened over its own archive as its race opens it: the author's copy 158 cars
+  (OrF Historic chosen) before, 2,241 after, as without the isolation; nothing of the previous car stays when the next
+  one is of another series. The launcher's lists never lost a car (2,241, the same before and after); each series'
+  cars and tracks unchanged. Harness and smoke identical.
+- **A joining player at his own garage at once** (21 December 2026, seen in the arrival's trials; the author's answer:
+  before 0.8.3; manual, "The joiner's own car at its garage"). A client's car, loaded at the track's load and placed
+  by its own search, was driven before its own record came and stayed at another player's garage on every machine
+  (already in the public 0.8.2). As the game, which loads it with that record, a client now gets in once the record is
+  in, the car at its garage first, the monitor without a picture meanwhile; no port choice, protocol unchanged. The
+  test AI that stood in its garage was the port's `~AI Careful In Pit Lane` holding a car that leaves its garage
+  across the lane behind the safety car parked beside its way (offline too, Brianza_JR's garage 0/0): it now follows
+  only while heading along the lane. Harness and smoke identical.
+- **A silent remote car no longer goes under the road** (21 December 2026, found while checking a picture of the
+  arrival's work; the author's answer: before 0.8.3; manual, "The remote cars on the ground"). The game's extrapolation
+  takes a remote car whose latest state ages down by the gravity's share (0.49 m at 0.5 s, 1.96 m at 2 s), and only its
+  collision within `Remote Vehicle Collision` (200 m) of the machine's own car holds it up; farther, a cut of half a
+  second put its wheels under the asphalt, one of 2 s the whole car and the cameras that watch it. `~MP Grounded Cars`
+  (PC 1, Vita 1): the port's floor at any distance; the driving machine untouched. With 3 % lost and 80 ms of round
+  trip, cuts of 0.5 s and 2 s: poses over 0.3 m under the ground 74 to 100 % beyond 0.4 s of age before, 0 % at every
+  age now (lowest -0.02 m); Swingman and trackside pictures before and after. Harness and smoke identical.
+- **A joining car with its real car, no temporary car, no frame held** (21 December 2026, the author's request: "a
+  player who arrives on the server while we drive must have his real car without a temp car, and without lag";
+  manual, "A car's arrival prepared on another thread"; MULTIPLAYER.md, "A joining car added when ready"). Protocol
+  28, `~MP Car When Ready` (PC 1, Vita 0): a joining car is added on each machine once its model is made and its
+  vehicle (setup, definition, AI's values and tables) and new sounds are read on a thread that prepares cars, with a
+  working state of its own; its addition 8.6 to 10.2 ms of the racing driver's frame before, 0.5 to 0.7 ms after,
+  within his median + 2 ms on the big PC in High and on four cores in Low; a new sound bank no longer decoded in the
+  frame it first sounds (11.8 ms of the big PC's frame before). Harness and smoke identical. Left: the frames of the
+  arrived car's model being made and put in (5 to 7 ms on the big PC, up to 11 ms on four cores, as before).
+- **A series sees no other series' mod at all** (21 December 2026, the author's second report: "cars appear in my
+  EnduRacers mod although it is not complete; the other mods must not be detected when I select a series"; manual,
+  "Each series' mod apart (port choice)"). `~Mod Series Apart` 2, the new default: while a mod's series is chosen, no
+  file of another series' mod is read, in its own folders as in the game's, and its folders are not listed; the series
+  sees the game, its own archive and the archives without an rFm (`Mods\Locations`). Every mod series of the author's
+  copy now lists with all the mods exactly the cars and tracks of its mod alone: SP3 0 cars (217 before, made of the
+  Flat6 mod's files), each series its own tracks (44 to 140) instead of every series' 209; the game's series
+  unchanged. The catalogue's cache keeps the other series' records, the start's catalogue 380 ms to 81 ms.
+- **Each series keeps its mod to itself, and the mods mounted in a quarter of a second** (21 December 2026, the
+  author's report: "the zipped mods influence each other; with EnduRacers SP3 not every car is listed, alone no car at
+  all"; manual, "Each series' mod apart (port choice)"). SP3 is a service pack of EnduRacers' Endurance Series: alone
+  its 224 cars miss the base mod's files, in the real game as in the port (0 cars), and with the Flat6 mod both list
+  217; the `rFm scan:` line now names the files missed most. What did leak from one series to another were the files a
+  series' mod puts into the game's own folders (1,054 in the author's copy: Shift Street's shader pack in
+  `GameData\Shared`, 369 programs compiled for every series; a GT mod's 170 drivers in `GameData\Talent`...):
+  `~Mod Series Apart` reads them only with their own series and the game's. The cars of every series unchanged and
+  equal to the real game's; the mount of 17 archives 3.9 s, now 0.27 s (the index's names sorted by a stable qsort
+  instead of an insertion sort).
 - **The AI on the player's physics off by default** (18 December 2026, the author's decision; manual
   [AI_PLAYER_PHYSICS.md](AI_PLAYER_PHYSICS.md), "The choice"). `~AI Player Physics` is 0 on the PC as on the Vita
   (`game/port.c`, the one place): a new copy, rfpc without any setting, the server a player hosts and the dedicated

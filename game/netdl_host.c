@@ -373,8 +373,11 @@ void netdl_host_open(const char *root, int enabled, NetDlSend send, NetDlRoom ro
     for (k = 0; k < HOST_PEERS; k++) H.peer[k].fd = -1;
     if (thread_mutex_create(&H.lock, "netdl") == 0) {
         H.run = 1;
-        H.threaded = thread_create(&H.sender, "netdl sender", sender_main, 0, THREAD_CORE_ANY, 256 * 1024) == 0;
-        H.hashing = H.threaded && thread_create(&H.hasher, "netdl hasher", hasher_main, 0, THREAD_CORE_ANY, 256 * 1024) == 0;
+        /* (below the game's threads: a host who drives while a player downloads loses no frame to it) */
+        H.threaded = thread_create_prio(&H.sender, "netdl sender", sender_main, 0, THREAD_CORE_ANY, 256 * 1024,
+                                        THREAD_PRIO_BACKGROUND) == 0;
+        H.hashing = H.threaded && thread_create_prio(&H.hasher, "netdl hasher", hasher_main, 0, THREAD_CORE_ANY,
+                                                     256 * 1024, THREAD_PRIO_BACKGROUND) == 0;
         if (!H.threaded) H.run = 0;
     }
 }

@@ -1635,7 +1635,8 @@ GfxProg *vk_hlsl_make(const HlslShader *s) {
     p->fs_code = pcode;
     p->fs_words = pwords;
     vcode = pcode = 0;
-    vk_pipeline_prewarm(p);
+    if (vk_load_thread()) vk_load_prog(p);
+    else vk_pipeline_prewarm(p);
     {
         char line[400], dayl[120];
         dayl[0] = 0;

@@ -270,6 +270,13 @@ void crew_hold(int slot, int near);
    Once per car at its load (the caller keeps what it gave); no colours (no map, the choice at 0, no set loaded, a set
    without those keys): the set's own maps. */
 void crew_team_livery(int slot, int kind, const char *file, const uint8_t *data, size_t size);
+/* The same made ahead on the models' load thread from a car's livery body map as it finds it (spin_livery.c
+   livery_warm): its colours and its crew's coloured maps, for every set a car's kind can take, kept for
+   crew_team_livery, which uses them when it is given the same file (PORTING "Models loaded without holding a
+   frame"). */
+void crew_team_ahead(const char *file, const uint8_t *data, size_t size);
+/* 1 when crew_team_ahead would make them (a crew drawn with its team's colours on the AI's cars: a race's track). */
+int crew_team_ahead_wanted(void);
 /* The pit crew's livery slots the loaded sets' materials wear (crew.ini Livery=): bit k the slot CREW_LIVERY_FIRST + k.
    0: no set names one, and no car's map is looked for. */
 unsigned crew_livery_slots(void);

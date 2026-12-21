@@ -124,8 +124,11 @@ All of `plat.h` is implemented. `plat_id` = `PLAT_PC`: the whole `port.h` table 
 
 - `plat_start`: console in UTF-8, clock, `timeBeginPeriod(1)`, the exe's folder taken as the current folder (relative paths, `run/` by default, start from the exe wherever it is launched from; they no longer need to be short: the common code's buffers are `PATH_CAP`, 512 bytes, since 4200676), reading the settings, roots, SDL (pad of the menus, sound; SDL kept out of DirectInput), check of the installation, copy of `UserData`, then the enumeration of the game's controllers (DirectInput, §6.7).
 - **Installation not found** (without `UIData/UI.OSC`): with a window, the game's screen says so (`show_message` of `main.c`, drawn like the rest, End = Start to quit); without a window (`Headless`), a message box and exit.
-- **Settings**: `rfpc.ini` beside the exe (`Key=Value`), then the command line (`--Key value`, `--Key` alone is 1), which wins. Keys: `GameRoot` (`--root`), `RunDir` (`--run`), the window (`Width`, `Height`, `Fullscreen`, `Display`, `Refresh`, §7.1), the display keys of `Config.ini` read again on top (`WidescreenUI`, `FSAA`, `VSync`, `SubViews`, `ShaderLevel`, §7.3), `Validation`, `Checkpoints` (diagnostic of a device's loss: a checkpoint before each draw, §30.5, §30.6, and what held a faulting GPU address, §30.8), `Robustness` (diagnostic of a device's loss: the GPU's accesses bounded, §30.7), `Headless`, `QuitAfter` (tests: number of frames before a clean exit), `TestVolume` (tests: volume of the output in per cent when `autotest.txt` is there, 2 by default), `TestWindowed` (tests: a full screen asked drawn in a window, the exclusive full screen's steps without its display mode, §75.2), the options off by default (`ControllerHotPlug`, §6.7; `ExclusiveFullscreen`, `Tearing`, `NoFocusPause`, §7.5; `NoOverlays`, §75.4); test settings of the rendering: `TestAllPrograms`, `TestNoShaders` (§8.6); the folder of the animated pit crew's sets, a port feature: `PitCrewDir` (§34); the port's choices, `~Name=value` (the machine's value of a choice of `game/port.h`, under a profile's `rfvita_options.ini`; the Open-rFactor launcher writes them, §40.5). The `rfpc.ini` that `platforms/pc/build_pc.ps1` writes (if it is missing) names them all, as commented lines except `GameRoot`, `RunDir` and `Headless`.
+- **Settings**: `rfpc.ini` beside the exe (`Key=Value`), then the command line (`--Key value`, `--Key` alone is 1), which wins. Keys: `GameRoot` (`--root`), `RunDir` (`--run`), the window (`Width`, `Height`, `Fullscreen`, `Display`, `Refresh`, §7.1), the display keys of `Config.ini` read again on top (`WidescreenUI`, `FSAA`, `VSync`, `SubViews`, `ShaderLevel`, §7.3), `Validation`, `Checkpoints` (diagnostic of a device's loss: a checkpoint before each draw, §30.5, §30.6, and what held a faulting GPU address, §30.8), `Robustness` (diagnostic of a device's loss: the GPU's accesses bounded, §30.7), `Headless`, `QuitAfter` (tests: number of frames before a clean exit), `TestVolume` (tests: volume of the output in per cent when `autotest.txt` is there, 2 by default), `TestWindowed` (tests: a full screen asked drawn in a window, the exclusive full screen's steps without its display mode, §75.2), `TestBackground` (tests: the window beyond the screens without the focus, §78), the options off by default (`ControllerHotPlug`, §6.7; `ExclusiveFullscreen`, `Tearing`, `NoFocusPause`, §7.5; `NoOverlays`, §75.4); test settings of the rendering: `TestAllPrograms`, `TestNoShaders` (§8.6); the folder of the animated pit crew's sets, a port feature: `PitCrewDir` (§34); the loads: `ReadAheadThreads`, `ReadAheadMemory` (below), `AsyncLoads`, `BackgroundEco` (§79); the port's choices, `~Name=value` (the machine's value of a choice of `game/port.h`, under a profile's `rfvita_options.ini`; the Open-rFactor launcher writes them, §40.5). The `rfpc.ini` that `platforms/pc/build_pc.ps1` writes (if it is missing) names them all, as commented lines except `GameRoot`, `RunDir`, `Headless` and the loads' four keys.
 - **Journal**: `log.txt` in `run/` (the one of `main.c`, with its three previous journals); each line also on the console and in the debugger (`plat_log_echo`). Since 4 December 2026 `rfpc.exe` is a window program (linked with `-Wl,--subsystem,windows`: zig cc ignores `-mwindows`), so no console opens beside the game; its output goes to the file or the pipe it is given (the tests'), else to the console it was started from, when there is one (`shared/orf_console.h` `orf_console`, which `plat_pc.c` calls). `Open-rFactor.exe` is linked the same way (`launcher.cmake`; its `orf_console` attaches the same way for the command line). The platform's lines (`pc_log`) written before `main.c` gives its writer are kept, then written: `gfx_init`, called just after `glview_set_log`, plugs `pc_log` into `glview_log` (since step D1; before, they went only to the console).
+- `plat_read_ahead`: `rfpc.ini`'s `ReadAheadThreads` (-1: the logical cores but the game's two, one at least, 16 at most; 0 none) and
+  `ReadAheadMemory` (768 MiB): the files a load reads, read ahead on threads of their own (manual, "Files read ahead on
+  the load threads").
 - `plat_emulator_words` = 0; `plat_exit`: Vulkan stopped (its validation summary), SDL, exit.
 
 ### 6.2 Roots and data
@@ -5450,3 +5453,153 @@ a session online refuses another one: `docs/MULTIPLAYER.md`, "The pit crews onli
 of the project shares (`game/signedtext.c`, those of the list servers' file `servers.txt` too).
 `Open-rFactor.exe`, the installer and launcher (a closed program), reads it and downloads the packs it names: not in
 this repository.
+## 78. The frames' durations and the threads' census (19 December 2026)
+
+(19 December 2026; the author's request: a load or a download in the background must never disturb the game, and the
+machine's threads must all serve.) The `perf` lines give averages, which hide a frame that stops the picture; two
+port tools give what they hide.
+
+**The frames' durations** (`game/frametimes.c`). Every frame's end (`gfx_frame_end`) notes the time since the previous
+one. With the driving's `perf` block and a closed program's `perf` word, a line gives the frames since the last one:
+`frames drive: N, median X ms, p99 Y ms, p99.9 Z ms, longest W ms; K over the median + 2 ms, J over their neighbours'
++ 2 ms (the most M ms over)` (its mode's name for `drive` there). A frame of a background load that holds the picture
+shows in the longest and in those counts, whatever the average. The first count also takes a cost that grows with what
+is drawn (cars arriving into view: the median of the whole span is below the frames that draw them all); the second
+compares each frame with the median of the 30 frames before and after it, and counts only a frame that stands out
+from its neighbours: a stutter. The test word `jumpframe=N` says each driving frame N ms over the median of the 31
+before it (`perf long:`, its parts: before the steps, the models' share, the steps, the drawing, the swap; forty a
+block at most), so that the stutters among frames that grow are each named; `longframe=N` (frames over N ms, twenty a
+block) names only the first ones of a block when the frames grow past N.
+
+**The threads' census** (`plat_pc_threads.c`, `plat_thread_census_line`). Every thread of the process with its name
+(`thread_create`'s, `main`, the driver's and the system's unnamed), its processor time since the last census summed by
+name: `threads: N over S s on L logical cores, C cores busy on average; name xT (B busy) secs; ...`, B the threads of
+that name that ran more than 1 % of the span, the names under 0.1 % of a core left out, and the census's own time.
+Logged after the frames' line. The Vita has none. The census walks the process's own threads (`NtGetNextThread` of
+`ntdll`: 0.1 to 0.3 ms); the system's list of every process's threads (`CreateToolhelp32Snapshot`), its fallback,
+takes about 26 ms on a machine with thousands of threads, and the frames drawn meanwhile took 10 ms more (measured in
+a load test of hundreds of cars, two frames after each block). It runs on a thread of its own (`rfv_census`, below the
+game's), and the block takes the line it made since the last one.
+
+**The block's lines over several frames.** The block's own lines (`perf drive:`, `perf:`, `cmd timeacc:`, the
+frames' and the threads' lines, the models') are made in its frame; its other lines (`cmd steps`, `prof thr`, `prof`,
+the physics', the AI's, the track's... the GPU's and the memory's) one group a frame over the 24 frames after it, each
+the totals of as many frames as the block's, the same span a few frames later (`main_drive.c` `drive_prof_group`).
+Made in one frame, they took 3 to 4 ms of it every 5 s with hundreds of cars. The `perf:` line says how the block before
+made its lines (`lines made over N frames, at most X ms in one`) and which of them took longest (`the slowest Y ms:
+<its first words>`, the track's line at 0.8 to 1.3 ms).
+
+**A test window kept out of the way** (`rfpc.ini` or command line `TestBackground=1`, only in a test: `autotest.txt` in
+the own folder, a window and not the full screen). The window opens beyond the screens' left edge, without taking the
+focus, and the program behaves as if it had it (no pause, no `Inactive Sleep Time`): a measure runs while the author
+uses the machine, and before and after compare under the same conditions. The journal says so (`rfpc: TestBackground:
+the window beyond the screens, without taking the focus (a test)`).
+
+## 79. The models' load thread and the GPU (21 December 2026)
+
+A model made on the models' load thread (manual, "Models loaded without holding a frame") makes its textures, buffers
+and programs there. Vulkan's queue, the frames' command buffers, the bindless table of the textures and the pipelines'
+table stay the main thread's, so the work is split (`platforms/pc/src/vulkan/vk_load.c`, `gfx.h` `gfx_load_*`):
+- On the load thread a texture, a buffer or a program gets its handle and its CPU part at once: the texture's copy of
+  its levels (`vk_tex.c`, its place taken under the table's small lock, marked pending), the buffer's bytes
+  (`vk_frame_draw.c`: the buffers are a table of pieces that never moves, a new one under its lock), the program's
+  SPIR-V (`vk_prog.c`, its table under its lock). The device's objects of a texture and a buffer are made there too:
+  the texture's image, its memory and its view (`tex_gpu_ahead`), the buffer's storage (`buf_ahead`), each with a
+  staging piece holding its texels or bytes, from the renderer's pools (`vk_mem.c`: one lock over the pages and their
+  free ranges, held only while a piece is taken or given back; a new page's memory allocated outside it, so that the
+  main thread never waits for a load's `vkAllocateMemory`; the staging pool `VK_POOL_STAGE`, system memory, keeps only
+  what is on its way: its empty pages given back by the load thread but one). What needs the queue, the frames'
+  command buffers or the tables is put on a list, in the order asked: the copy from the staging into the image or the
+  storage and the texture's descriptor; a program's pipelines given to the background threads (`vk_pipeline_prewarm`)
+  and prepared for the world's passes; what the load gives back.
+- The main thread runs that list at each frame (`gfx_load_pump`), with the frame's own uploads: 1 ms at most a frame
+  while the game is driven (one piece at least), 8 ms under a loading screen. It runs it when the frame opens
+  (`vk_load_frame_opened`): opening a frame waits for the card's frame before last, which the frame does at its first
+  command, after the steps; run before the steps, the list's first copy opened the frame there and the frame was
+  longer by its steps. A texture or a buffer made ahead costs it
+  only its copy's recording (tens of microseconds; one the load thread could not make ahead, without the memory, is
+  made whole by the main thread as before). No submission is added and the main thread never waits for the GPU on a
+  load's account.
+- The load thread notes the list's count when a model is made (`gfx_load_flush`); the model is put in its body once
+  the main thread has run that far (`gfx_load_done`), so nothing of it is drawn before its images exist.
+- A device lost meanwhile: the main thread holds the device's use (`vk_load_device_hold`) while it lets the device go
+  and makes it again, and the load thread makes its objects only while it holds it with the device alive
+  (`vk_load_device_enter`); what was made ahead is let go of with the device (the image, the storage, the staging), and
+  a pending texture or buffer is made whole at its turn on the new device (`vk_tex_remake` and `device_remake` leave
+  them alone).
+- The pages ahead: the load thread keeps half a page of room in the pools the main thread takes from too (the
+  vertices and indices, the images; `vk_mem.c` `pool_spare`), making the next page before the last one is full, so
+  that a render target or a buffer the frame makes never waits for a page's memory (3 ms for a page of 256 MiB of
+  images, measured). `prof vk:` counts the pages each thread made.
+- What the load thread asks of the main thread itself (the scene's MIRROR, the track's hold of a map: `loadlock.h`
+  `load_on_main`) is done when a frame's drawing begins (`glview_set_frame_begun`), its frame open: done before the
+  steps, a render target's clearing opened the frame there, and the frame's wait for the card (up to 7 ms with 600
+  cars drawn) was counted in it.
+- A cockpit face's render target (21 December 2026; before, asked of the main thread as above) is made as the load
+  thread's textures are (`vk_frame_targets.c` `target_make_ahead`): its place in the targets' table taken under a lock
+  of its own, its images and their memory made while the load thread holds the device, its texture registered
+  pending (`vk_tex.c` `vk_tex_target_place`); the main thread clears its images and gives the texture its view at its
+  turn in the list (`vk_load.c` `LOAD_TARGET`, `vk_target_load_finish`), before the model is drawn; a target the load
+  thread frees is let go of by the main thread at its turn (`LOAD_TARGET_FREE`). The same images and clearing; the
+  faces drawn by the card the same (113 to 118 a run of the load test, before and after). With the main thread's
+  making, a wave of models gave frames of 80 to 135 ms whose own drawing on the card took that long (8 in the four
+  High runs of main, at the waves' arrival); none since in the runs below.
+- No inversion of priorities. The background threads run below the game's (`THREAD_PRIO_BACKGROUND`); a lock they
+  share with the frames (the load locks of `loadlock.h`, the memory's, the textures' and the buffers' tables, the
+  programs', the list of the GPU's work, the read-ahead's lists, the jobs' list) and the load thread's use of the device
+  (the driver's own locks are the frames' too) are held at the frames' priority (`plat.h` `thread_hold_begin`). Without
+  it, a load thread the system set aside while it held one stopped the frame that waited for it: the main thread's
+  waits for the memory's lock reached 11.5 ms, a render target's making 79 ms, frames of 161 ms; with it, 0.5 ms at
+  most. The `prof models:` line gives the main thread's longest wait for the load locks, the `prof vk:` line its longest
+  for the memory's.
+- A thread a background thread makes at its own priority (the load thread's texture encoders, `glview.c`
+  `auto_dxt_pool`) is a background thread too (`thread_create_prio`): before, it took only its maker's level, with the
+  system's boosts, without EcoQoS, and at the frames' level when its maker held a lock at that moment.
+- On a processor of two kinds of cores, the background threads are marked for efficiency (Windows' EcoQoS,
+  `plat_pc.c` `background_eco`; `rfpc.ini` `BackgroundEco`, 1 by default): the scheduler puts them on the efficient
+  cores first, leaving the frames' cores and their twin threads alone. Measured in a load test of hundreds of cars
+  (High, the same build, one after the other): the frames over their neighbours' + 2 ms fell from 43 to 50 to 8 to 9 a
+  block while 100 models arrived, from 46 to 23 with 300, from 60 to 44 with 600; the models took longer to arrive
+  (100: 5.0 s instead of 3.6, 300: 13.8 s instead of 8.4). `BackgroundEco=0` gives the speed back.
+- log.txt stays open on the PC (`plat.h` `plat_log_stays_open`): each of its writes reaches the system at once, as
+  when it was opened and closed for each line (the Vita still does that: Vita3K writes a file only at its close),
+  without a file's opening and an antivirus's scan at its close for each line; the lines are said to a debugger only
+  when one listens (`IsDebuggerPresent`: without one, each call costs the system an exception).
+
+The remaining stutters (21 December 2026, perf/saccades-restantes; the manual's "A car's files read ahead" for the
+main thread's reads). A load test (three waves of cars about the player: 100 cars of 40 models, 300 of
+120, 600 of 200), the frames while the models arrive, median / p99 / p99.9 / longest in ms, main 58c1e2f9 then this
+branch; "cold": the mods' cache emptied before (the system's file cache cannot be):
+
+| run | 100 cars | 300 cars | 600 cars |
+|---|---|---|---|
+| High, 32 logical cores | 6.1/8.7/16.9/16.9, then 6.0/8.1/10.6/10.6 | 11.0/15.0/17.1/17.1, then 11.3/13.9/18.1/18.1 | 14.3/40.7/135.7/135.7, then 13.8/21.5/30.2/30.2 |
+| High, cold | 5.8/8.6/14.2/14.2, then 5.9/8.5/13.7/13.7 | 10.9/17.1/27.1/27.1, then 11.3/14.8/18.2/18.2 | 14.7/63.3/111.8/111.8, then 13.8/20.8/31.5/31.5 |
+| Low, 8 logical cores | 5.7/8.6/11.9/11.9, then 6.0/8.5/10.6/10.6 | 11.8/18.5/21.7/21.7, then 11.2/18.0/19.3/19.3 | 15.9/25.4/35.2/35.2, then 16.0/23.8/34.0/34.0 |
+| Low, 4 logical cores | 6.5/11.1/18.5/18.5, then 6.1/10.2/14.4/14.4 | 13.5/23.5/30.2/30.2, then 12.8/20.2/21.6/21.6 | 18.0/29.0/38.7/38.7, then 18.3/28.0/31.5/31.5 |
+| Low, 4 logical cores, cold | 6.4/11.9/16.5/16.5, then 6.2/10.9/11.9/11.9 | 12.8/25.4/62.5/62.5, then 13.1/20.1/22.4/22.4 | 18.3/31.4/39.0/39.0, then 18.0/28.6/37.2/37.2 |
+
+On four logical cores the waves arrived in 3.1, 9.3 and 19.2 s instead of 5.0, 10.4 and 23.3, the frames over their
+neighbours' + 2 ms fell from 65, 140 and 250 to 32, 92 and 149. What is left on four cores is the cores' sharing: the
+main thread, its recording thread, the load thread and the two read-ahead threads keep 3.0 to 3.4 of the 4 logical
+cores busy while models arrive (the census line), so that the frame shares its physical core. Tried and left out:
+the background threads kept off the frame's physical core and its twin (a hard affinity): on four logical cores the
+models arrived 1.5 to 2 times later (the last wave not in 30 s) and the frames were no steadier; one read-ahead thread
+instead of two (`ReadAheadThreads=1`): the same frames (29.0 ms instead of 31.5 at most in the last wave).
+
+Not done: a transfer queue of its own (the copies ride on the frame's upload command buffer, which needs no wait of
+its own; with the objects and their staging made on the load thread, what is left to the main thread is the copy's
+recording, which a second queue would not make shorter).
+
+The log: `prof vk: the load thread's GPU work: N pieces done by the main thread in ms, the longest frame's share ms`.
+
+## 80. The thread that prepares cars (21 December 2026)
+
+A joining car's reads (manual, "A car's arrival prepared on another thread") run on `rfv_carprep` (`game/carprep.c`),
+one thread at the background's priority (`THREAD_PRIO_BACKGROUND`) with a stack of 2 MiB (the physics' definition
+readers keep large tables on theirs), started at the first job. The working states it makes its own are thread-local
+variables (`plat.h` `PLAT_THREAD_LOCAL`, zig's `_Thread_local`): a pointer per state, the program's shared instance
+for every other thread, so the main thread pays one indirection per access (the smoke's steps 0.28 ms a frame before
+and after). The census names it (`rfv_carprep x1`: 0.02 s of a core for a joining car in the online trial). Its job
+runs with the main thread's floating-point control register and random word at its put (`plat.h` `ThreadState`,
+`thread_state_get` / `thread_state_set`), so its values are the bits the main thread would have read.

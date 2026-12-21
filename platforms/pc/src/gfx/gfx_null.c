@@ -29,7 +29,8 @@ static int g_lit;
 static unsigned g_draws, g_tris;
 
 static unsigned new_name(void) {
-    return ++g_names;
+    /* (the models' load thread names its own too: gfx_load_thread_begin) */
+    return __atomic_add_fetch(&g_names, 1u, __ATOMIC_RELAXED);
 }
 
 static GlTex tex_of(int w, int h) {
@@ -665,6 +666,33 @@ static void n_mark_clock(float seconds) {
 
 static unsigned n_targets_epoch(void) {
     return 0;
+}
+
+/* The models' load thread: nothing is made on a GPU, so nothing waits for the main thread. */
+static int n_load_able(void) {
+    return 1;
+}
+
+static void n_load_thread_begin(void) {
+}
+
+static void n_load_thread_end(void) {
+}
+
+static unsigned n_load_flush(void) {
+    return 0;
+}
+
+static int n_load_done(unsigned ticket) {
+    (void)ticket;
+    return 1;
+}
+
+static void n_load_pump(unsigned budget_us) {
+    (void)budget_us;
+}
+
+static void n_load_settle(void) {
 }
 
 const GfxBackend gfx_null_backend = {

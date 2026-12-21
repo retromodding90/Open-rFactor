@@ -712,7 +712,53 @@ float g_pace_skill = 1.0f;
 
 void phys_pace_skill(float skill) {
     if (!(skill > 0)) skill = 1.0f;
-    g_pace_skill = skill;
+    phys_session_float(&g_pace_skill, skill);
+}
+
+/* ---------- a thread's own working state (physics_internal.h PhysWork) ---------- */
+
+int phys_work_private(void) {
+#if PLAT_HAS_THREAD_LOCAL
+    if (g_pw == &g_pw_shared) {
+        PhysWork *w = xmalloc(sizeof(PhysWork));
+        memset(w, 0, sizeof(*w));
+        w->cp = w->own = xmalloc(sizeof(Car));
+        memset(w->cp, 0, sizeof(Car));
+        /* a definition of its own until a load gives it one: the shared g_def0 is the player's */
+        w->def = w->own_def = xmalloc(sizeof(VehDef));
+        memset(w->def, 0, sizeof(VehDef));
+        g_pw = w;
+        phys_load_tables_private();
+        phys_files_tables_private();
+    }
+    return 1;
+#else
+    return 0;
+#endif
+}
+
+int phys_work_is_private(void) {
+    return PHYS_WORK != &g_pw_shared;
+}
+
+void phys_session_int(int *var, int value) {
+    if (!phys_work_is_private()) *var = value;
+    else if (*var != value) PHYS_WORK->conflict = 1;
+}
+
+void phys_session_float(float *var, float value) {
+    if (!phys_work_is_private()) *var = value;
+    else if (memcmp(var, &value, sizeof(value)) != 0) PHYS_WORK->conflict = 1;
+}
+
+void phys_work_refuse(void) {
+    PHYS_WORK->conflict = 1;
+}
+
+int phys_work_conflict_take(void) {
+    int c = PHYS_WORK->conflict;
+    PHYS_WORK->conflict = 0;
+    return c;
 }
 
 float phys_gear_ratio(int gear) {

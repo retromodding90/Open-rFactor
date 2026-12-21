@@ -206,7 +206,7 @@ static const char *const k_lit_not[] = {"WIND",     "GLASS", "DIRT", "LENS",  "V
                                         "RING",     "BEZEL", "REFL", "_REF",  "LIGHT", "ATTACH", "NAVIGAT"};
 /* The log's list of what a model's load lit (lit_report): by the cockpit info, by the model, its switches; then the
    pictures ~Lit Cockpit Pictures switches (head_image_part). */
-static char g_lit_names[4][480];
+static PLAT_THREAD_LOCAL char g_lit_names[4][480];
 
 static int names_have(const GmtMaterial *m, const char *const *words, size_t count) {
     size_t i;

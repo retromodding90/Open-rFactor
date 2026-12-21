@@ -87,8 +87,6 @@ float g_ai_run;
 double g_clock_s;
 float g_ai_clock;
 float g_pit_ms;
-/* HDV AIAimSpeedsPerWP. The constructor's values, replaced when the file has the key. */
-float *g_lim_in, *g_lim_out;
 int g_pit_open, g_bytes;
 void *g_hold, *g_scratch;
 /* PLR fractions of the theoretical tyre, used when the HDV AIPerfUsage entry is negative. */

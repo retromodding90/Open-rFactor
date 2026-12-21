@@ -218,7 +218,7 @@ typedef struct CockpitSet {
 #define H_SET 512
 _Static_assert(H_FULL_END <= H_SET, "the handles of a set fit below the next set's");
 #define COCKPIT_SETS GAME_SLOTS
-extern CockpitSet *g_cockpit_set;
+extern PLAT_THREAD_LOCAL CockpitSet *g_cockpit_set;
 #define g_digital (g_cockpit_set->digital)
 #define g_relative_tach (g_cockpit_set->relative_tach)
 #define g_rev_limit (g_cockpit_set->rev_limit)

@@ -9,6 +9,7 @@
 #include <strings.h>
 
 #include "common.h"
+#include "loadlock.h"
 #include "port.h"
 
 typedef struct Clock {
@@ -24,9 +25,9 @@ static unsigned g_steps;
 /* The game time every frame added (texanim_tick), the one clock of the timed kind (~Timed Texture Animations). */
 static double g_time;
 
-int texanim_clock(const char *material, float rate) {
+/* The clock of that material (made at its first one), -1 none. */
+static int clock_of(const char *material, float rate) {
     int i;
-    if (!material) material = "";
     for (i = 0; i < g_clock_n; i++) {
         if (strcasecmp(g_clock[i].name, material) == 0) return i;
     }
@@ -42,6 +43,28 @@ int texanim_clock(const char *material, float rate) {
     /* The loader keeps 1 / rate: a rate of 0 is a period no frame reaches. */
     g_clock[g_clock_n].period = rate != 0.0f ? 1.0f / rate : INFINITY;
     return g_clock_n++;
+}
+
+int texanim_clock(const char *material, float rate) {
+    int i;
+    /* (the models' load thread adds clocks while the frames tick them: loadlock.h) */
+    load_lock(LOCK_TEX_CLOCKS);
+    i = clock_of(material ? material : "", rate);
+    load_unlock(LOCK_TEX_CLOCKS);
+    return i;
+}
+
+/* A clock's period and whether it is due this frame, read under its lock; 0 when there is no such clock. */
+static int clock_read(int i, float *period, int *due) {
+    int ok;
+    load_lock(LOCK_TEX_CLOCKS);
+    ok = i >= 0 && i < g_clock_n;
+    if (ok) {
+        *period = g_clock[i].period;
+        *due = g_clock[i].due;
+    }
+    load_unlock(LOCK_TEX_CLOCKS);
+    return ok;
 }
 
 void texanim_init(TexAnim *a, int clock, int type, const uint16_t *seq, int n) {
@@ -61,6 +84,7 @@ void texanim_tick(float dt) {
     if (!(dt >= 0.0f)) dt = 0.0f;
     g_time += dt;
     g_due_n = 0;
+    load_lock(LOCK_TEX_CLOCKS);
     for (i = 0; i < g_clock_n; i++) {
         Clock *c = &g_clock[i];
         /* Under the period the time adds up and the clock rests; reached, it is due for this frame and keeps the rest of
@@ -74,6 +98,7 @@ void texanim_tick(float dt) {
             g_due_n++;
         }
     }
+    load_unlock(LOCK_TEX_CLOCKS);
 }
 
 /* The timed kind's port choice (~Timed Texture Animations): its stage plays by the time alone. */
@@ -87,8 +112,8 @@ int texanim_moves(int type) {
 }
 
 /* The timed kind: the entry the time is at, floor(t / period) mod n, whether the mesh was drawn before or not. */
-static int timed_drawn(TexAnim *a) {
-    double k = floor(g_time / (double)g_clock[a->clock].period);
+static int timed_drawn(TexAnim *a, float period) {
+    double k = floor(g_time / (double)period);
     int c, before = texanim_file(a);
     if (!(k >= 0.0 && k < 1e15)) return 0;
     c = (int)fmod(k, (double)a->n);
@@ -99,10 +124,11 @@ static int timed_drawn(TexAnim *a) {
 }
 
 int texanim_drawn(TexAnim *a) {
-    int c, n, before;
-    if (a->clock < 0 || a->clock >= g_clock_n || a->stop || a->hold) return 0;
-    if (timed(a->type)) return timed_drawn(a);
-    if (!g_clock[a->clock].due) return 0;
+    int c, n, before, due;
+    float period;
+    if (a->stop || a->hold || !clock_read(a->clock, &period, &due)) return 0;
+    if (timed(a->type)) return timed_drawn(a, period);
+    if (!due) return 0;
     n = a->n;
     c = a->counter;
     if (c >= n) return 0;

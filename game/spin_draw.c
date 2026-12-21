@@ -312,7 +312,7 @@ void spin_set_display(int mode, int rear_view) {
 /* The wipers of every model, once a frame (every car, whatever its distance; spec_retros_cockpit 5). */
 void spin_wipers_step(float dt) {
     int m, k;
-    for (m = 0; m < 1 + BODY_MODELS; m++) {
+    for (m = 0; m < 1 + g_body_slots; m++) {
         SpinModel *sm = g_models[m];
         if (!sm || sm->part_count <= 0) continue;
         /* The game's frame moves two of them, WIPERLEFT and WIPERFIGHT (the game's loop runs twice): WIPERREAR keeps
@@ -1144,7 +1144,7 @@ void reflect_setup(const float view[16], const float plane[4]) {
 const float *spin_scene_plane(void) {
     const float *pl = 0;
     int i;
-    for (i = 0; i <= BODY_MODELS; i++)
+    for (i = 0; i <= g_body_slots; i++)
         if (g_models[i] && g_models[i]->rplane_on) pl = g_models[i]->rplane;
     return pl;
 }

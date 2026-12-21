@@ -34,16 +34,18 @@ static const uint8_t k_zigzag[64] = {
 };
 
 static float g_cos[8][8]; /* g_cos[x][u] = C(u)/2 cos((2x+1)u pi/16) */
+static int g_cos_made;    /* set once the table is whole (two threads may decode at once: the same values) */
 
 static void cos_table(void) {
     int x, u;
-    if (g_cos[0][0] != 0.0f) return;
+    if (__atomic_load_n(&g_cos_made, __ATOMIC_ACQUIRE)) return;
     for (x = 0; x < 8; x++) {
         for (u = 0; u < 8; u++) {
             float c = u == 0 ? 0.70710678f : 1.0f;
             g_cos[x][u] = 0.5f * c * cosf((float)((2 * x + 1) * u) * 3.14159265f / 16.0f);
         }
     }
+    __atomic_store_n(&g_cos_made, 1, __ATOMIC_RELEASE);
 }
 
 static void huff_build(Huff *h, const uint8_t *counts, const uint8_t *vals, int total) {

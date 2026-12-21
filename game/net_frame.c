@@ -24,6 +24,7 @@
 #include "race.h"
 #include "replay.h"
 #include "settings.h"
+#include "track.h"
 #include "weather.h"
 
 #include <math.h>
@@ -331,10 +332,19 @@ void net_gap_drawn(double t) {
     if (!g_gap || g_role == NET_ROLE_NONE || !race_active()) return;
     for (s = 0; s < NET_SLOTS; s++) {
         Slot *sl = &g_slot[s];
-        float p[3], r[9];
+        float p[3], r[9], gy, from;
+        int tri = 0;
         if (!sl->used || sl->local || sl->ai < 0 || !sl->rc.shown_ok || !ai_present(sl->ai)) continue;
         ai_pose_shown(sl->ai, p, r);
-        net_say("mpgap drawn s=%d t=%.4f p=%.3f,%.3f,%.3f", s, t, (double)p[0], (double)p[1], (double)p[2]);
+        /* sink: the drawn car's height under its latest state's height over the ground beneath it (< 0: lower; the
+           ground looked for from above the car or its latest state, whichever is higher) */
+        from = fmaxf(p[1], sl->rc.s.pos[1]) + 1.0f;
+        if (sl->ride > -1.0e8f && track_ground_mt(p[0], from, p[2], 0.5f, &tri, &gy, 0, 0)) {
+            net_say("mpgap drawn s=%d t=%.4f p=%.3f,%.3f,%.3f sink=%.3f", s, t, (double)p[0], (double)p[1],
+                    (double)p[2], (double)(p[1] - gy - sl->ride));
+        } else {
+            net_say("mpgap drawn s=%d t=%.4f p=%.3f,%.3f,%.3f", s, t, (double)p[0], (double)p[1], (double)p[2]);
+        }
     }
 }
 
@@ -636,6 +646,7 @@ static int client_frame(double now) {
         clock_frame(now);
         client_session_follow();
         if (race_active()) client_garages();
+        client_drive_held();
         client_weather_apply();
         ready_start_client_frame();
         send_crossings();
@@ -667,6 +678,7 @@ void net_frame(void) {
     } else if (!client_frame(now)) {
         return;
     }
+    net_models_frame();
     gap_lines();
     hidden_watch();
     contact_watch();

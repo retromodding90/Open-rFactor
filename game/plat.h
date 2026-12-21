@@ -26,6 +26,9 @@ void plat_start(void);
    must be written before the end (the force feedback's recorder closes its file). */
 void plat_exit(void);
 void plat_at_exit(void (*fn)(void));
+/* The code the program ends with (plat_exit; 0 by default): what a program that a launcher starts says of its end
+   (addon.h). The Vita's programs end without one. */
+void plat_set_exit_code(int code);
 /* Ends the program at once from any thread, without plat_exit's cleanup (the renderer and the sound are left to the
    system: the thread using them may be in their middle): the dedicated server stopped while it starts or loads a
    circuit (the dedicated program's stop: dedicated.h). */
@@ -228,6 +231,16 @@ typedef struct ThreadState {
     unsigned long long rand_next; /* *thread_rand_state() */
 } ThreadState;
 
+/* A variable each thread holds its own copy of: the state a model's load shares with the frame, where models load on a
+   thread of their own (plat_async_loads; the PC's build defines it _Thread_local). Elsewhere one copy.
+   PLAT_HAS_THREAD_LOCAL: 1 where each thread has its own. */
+#ifdef PLAT_THREAD_LOCAL
+#define PLAT_HAS_THREAD_LOCAL 1
+#else
+#define PLAT_THREAD_LOCAL
+#define PLAT_HAS_THREAD_LOCAL 0
+#endif
+
 #define THREAD_CORE_ANY (-1)    /* any user core */
 #define THREAD_CORE_SYSTEM (-2) /* where the system puts it (Vita: affinity mask 0) */
 
@@ -235,12 +248,29 @@ typedef struct ThreadState {
    machine's logical cores on a PC. Work split between them: jobs.h. */
 int thread_core_count(void);
 
-/* Priorities: the calling thread's, or two above it for the sound (Vita: 0x40 for its output, 0x50 for the decoding of
-   its streams). */
-enum { THREAD_PRIO_CALLER = 0, THREAD_PRIO_SOUND_OUT = 1, THREAD_PRIO_SOUND_FEED = 2 };
+/* The files read ahead on the load threads (readahead.h; the same bytes, not a change of the game): the threads (< 0:
+   the logical cores but the game's own two, one at least) and the MiB the files read may hold before they are asked
+   for; 0 for either, none (every file read by its asker). The PC: rfpc.ini's ReadAheadThreads (-1) and
+   ReadAheadMemory (768); the Vita: none. */
+void plat_read_ahead(int *threads, int *mib);
+
+/* The opponents' models loaded on a thread of their own while the frames go on (spin.h spin_body_ask; the same model,
+   not a change of the game): 1 when the machine does, 0 when each loads on the main thread between two frames. The PC:
+   rfpc.ini's AsyncLoads (1); the Vita: 0 (its renderer makes its objects on the main thread). */
+int plat_async_loads(void);
+
+/* The program's threads (a port tool): the line of what each name of thread took on the processor between the last
+   two calls ("threads: ...", the first one only begins the census; the PC counts on a thread of its own, the frame
+   takes the line made since; the Vita: none). */
+void plat_thread_census_line(char *out, size_t cap);
+
+/* Priorities: the calling thread's, two above it for the sound (Vita: 0x40 for its output, 0x50 for the decoding of
+   its streams), or below it for work in the background (the files read ahead, readahead.h: the frames first). */
+enum { THREAD_PRIO_CALLER = 0, THREAD_PRIO_SOUND_OUT = 1, THREAD_PRIO_SOUND_FEED = 2, THREAD_PRIO_BACKGROUND = 3 };
 
 /* Starts fn(arg) on a new thread bound to a core 0 .. thread_core_count() - 1 (or THREAD_CORE_ANY /
-   THREAD_CORE_SYSTEM), at the calling thread's priority, with stack_bytes of stack. Returns 0 on success. */
+   THREAD_CORE_SYSTEM), at the calling thread's priority (on the PC, a thread of background work's: at
+   THREAD_PRIO_BACKGROUND, the priority its holds lift aside), with stack_bytes of stack. Returns 0 on success. */
 int thread_create(Thread *t, const char *name, void (*fn)(void *arg), void *arg, int core, int stack_bytes);
 /* The same at a priority of THREAD_PRIO_*. */
 int thread_create_prio(Thread *t, const char *name, void (*fn)(void *arg), void *arg, int core, int stack_bytes, int prio);
@@ -259,11 +289,22 @@ void thread_sema_post(ThreadSema *s);
 void thread_sema_wait(ThreadSema *s);
 void thread_sema_free(ThreadSema *s);
 
-/* A mutex (not recursive). Returns 0 on success; lock and unlock do nothing on one that failed. */
+/* A mutex (not recursive). Returns 0 on success; lock and unlock do nothing on one that failed. Taken shared, by
+   threads that only read what it guards: they hold it together, and only a thread that takes it whole waits for them
+   (the PC's slim reader-writer lock; the Vita takes it whole). A thread holding it shared never takes it whole. */
 int thread_mutex_create(ThreadMutex *m, const char *name);
 void thread_mutex_lock(ThreadMutex *m);
 void thread_mutex_unlock(ThreadMutex *m);
+void thread_mutex_lock_shared(ThreadMutex *m);
+void thread_mutex_unlock_shared(ThreadMutex *m);
 void thread_mutex_free(ThreadMutex *m);
+
+/* Background work holding what the frames may wait for (a lock it shares with them, the graphics device): a thread
+   made at THREAD_PRIO_BACKGROUND runs at the frames' priority from begin to its matching end (nested), so that a frame
+   never waits for a thread the system set aside for the frames' sake (an inversion of priorities). Nothing on any
+   other thread; nothing on the Vita, whose models load on the main thread. */
+void thread_hold_begin(void);
+void thread_hold_end(void);
 
 /* The calling thread's state (see ThreadState), read and set. */
 void thread_state_get(ThreadState *out);
@@ -327,6 +368,10 @@ void plat_mspace_free(void *ms, void *p);
    main.c's log_line writes log.txt in plat_port_dir() (lines kept in blocks, the former runs' logs kept). Each line is
    also handed here: nothing on the Vita, the console or the debugger on a PC. */
 void plat_log_echo(const char *line);
+/* log.txt may stay open between its lines: 1 on the PC (each write reaches the system at once: the log survives a
+   crash and reads while the game runs, and no line pays the file's opening and an antivirus's scan at its close); 0 on
+   the Vita (Vita3K writes a file only at its close). */
+int plat_log_stays_open(void);
 /* The start's step under way (main.c start_step), 0 once the first frame is drawn. The PC watches it from a thread: a
    step that lasts is said again in the log with where the main thread is, and a crash's report names it
    (plat_pc_crash.c). Nothing on the Vita. */

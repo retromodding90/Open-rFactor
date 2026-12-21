@@ -204,6 +204,11 @@ void trk_sync(void) {
     uint8_t *data = 0;
     size_t size = 0;
     if (g_trk.read && strcmp(gdb, g_trk.gdb) == 0) return;
+    if (phys_work_is_private()) {
+        /* a thread that prepares a car reads the track's values, never sets them: its load is given up */
+        phys_work_refuse();
+        return;
+    }
     memset(&g_trk, 0, sizeof(g_trk));
     str_copy(g_trk.gdb, sizeof(g_trk.gdb), gdb);
     g_trk.read = 1;
@@ -1389,8 +1394,21 @@ void garage_prepare_car(void) {
 /* An AI car's setup file, read in setting mode over the factory setup of the vehicle being read, as the player's: the
    steps go to its settings, the physics applies them after. 0 when the file cannot be read or is refused (the vehicle
    keeps the HDV's setup). */
+/* The garage objects the two functions below fill, the program's or, on a thread that prepares cars, the thread's own
+   (garage_tables_private). */
+static Garage g_setup_shared, g_rules_shared;
+static PLAT_THREAD_LOCAL Garage *g_setup_t = &g_setup_shared, *g_rules_t = &g_rules_shared;
+
+void garage_tables_private(void) {
+    if (g_setup_t != &g_setup_shared) return;
+    g_setup_t = xmalloc(sizeof(Garage));
+    g_rules_t = xmalloc(sizeof(Garage));
+    memset(g_setup_t, 0, sizeof(Garage));
+    memset(g_rules_t, 0, sizeof(Garage));
+}
+
 int garage_vehicle_setup(const char *path) {
-    static Garage t;
+    Garage *t = g_setup_t;
     Veh v;
     uint8_t *data = 0;
     size_t size = 0;
@@ -1400,23 +1418,23 @@ int garage_vehicle_setup(const char *path) {
     data[size] = 0;
     veh_read(&v);
     trk_sync();
-    gar_from_phys(&t, &v, 1);
-    ok = svm_parse(&t, &v, (const char *)data);
-    if (ok) push_phys(&t);
+    gar_from_phys(t, &v, 1);
+    ok = svm_parse(t, &v, (const char *)data);
+    if (ok) push_phys(t);
     free(data);
     return ok;
 }
 
 void garage_rules_vehicle(void) {
-    static Garage t;
+    Garage *t = g_rules_t;
     Veh v;
     int i;
     veh_read(&v);
     trk_sync();
-    gar_from_phys(&t, &v, 0);
-    for (i = 0; i < SET_ALL; i++) t.s[i].factory = t.s[i].cur;
-    rules(&t, &v, -1);
-    push_phys(&t);
+    gar_from_phys(t, &v, 0);
+    for (i = 0; i < SET_ALL; i++) t->s[i].factory = t->s[i].cur;
+    rules(t, &v, -1);
+    push_phys(t);
 }
 
 /* ---------- harness ---------- */

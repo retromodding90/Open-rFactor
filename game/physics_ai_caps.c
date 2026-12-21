@@ -530,7 +530,7 @@ static int g_ai_oval;
 
 /* The AI's downshift points depend on the course type (road or oval). */
 void phys_ai_oval(int oval) {
-    g_ai_oval = oval != 0;
+    phys_session_int(&g_ai_oval, oval != 0);
 }
 
 /* AI downshift rpm of gear g (> 1), as the game sets them up when the car loads: D_g = up x (r_g / r_g-1) x f, f = low

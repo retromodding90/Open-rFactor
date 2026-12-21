@@ -19,6 +19,7 @@
 
 #include "glview.h"
 #include "image.h"
+#include "plat.h"
 #include "scalar.h"
 
 #include <stdio.h>
@@ -27,6 +28,9 @@
 
 VkTex vk_tex[VK_TEX_MAX];
 static int g_free_slots[VK_TEX_MAX], g_nfree, g_next = 0;
+/* The places taken and given back by the main thread and the models' load thread (vk_load.c). */
+static ThreadMutex g_slot_lock;
+static int g_slot_lock_made;
 static VkDescriptorSetLayout g_layout;
 static VkDescriptorPool g_pool;
 static VkDescriptorSet g_set;
@@ -76,10 +80,31 @@ void vk_tex_figures(unsigned *count, uint64_t *bytes) {
 
 /* ---- the table ---- */
 
+static void slots_lock(void) {
+    if (!g_slot_lock_made && thread_mutex_create(&g_slot_lock, "vk tex slots") == 0) g_slot_lock_made = 1;
+    /* (the load thread at the frames' priority while it holds the table: plat.h thread_hold_begin) */
+    thread_hold_begin();
+    if (g_slot_lock_made) thread_mutex_lock(&g_slot_lock);
+}
+
+static void slots_unlock(void) {
+    if (g_slot_lock_made) thread_mutex_unlock(&g_slot_lock);
+    thread_hold_end();
+}
+
 static int slot_take(void) {
-    if (g_nfree) return g_free_slots[--g_nfree];
-    if (g_next < VK_TEX_MAX) return g_next++;
-    return -1;
+    int s = -1;
+    slots_lock();
+    if (g_nfree) s = g_free_slots[--g_nfree];
+    else if (g_next < VK_TEX_MAX) s = g_next++;
+    slots_unlock();
+    return s;
+}
+
+static void slot_give(int s) {
+    slots_lock();
+    g_free_slots[g_nfree++] = s;
+    slots_unlock();
 }
 
 /* The diagnostic option Checkpoints (vk_frame_checkpoints.c): the name each place's texture was made from (its file, a
@@ -121,7 +146,7 @@ void vk_tex_slot_release(int slot) {
     memset(&vk_tex[slot], 0, sizeof(VkTex));
     if (g_names) g_names[slot][0] = 0;
     g_gen[slot]++;
-    g_free_slots[g_nfree++] = slot;
+    slot_give(slot);
     /* the place given back holds the defaults again, not the destroyed view (its frames are done) */
     if (vk_live()) table_fill(slot, 1);
 }
@@ -145,11 +170,12 @@ static void write_descriptor(int slot) {
     vkUpdateDescriptorSets(VC.device, 1, &w, 0, 0);
 }
 
-unsigned vk_tex_register(VkImage image, VkImageView view, int w, int h, int cube, int target) {
+/* A place for an image made elsewhere, filled; -1 when the table is full. */
+static int place_of_image(VkImage image, VkImageView view, int w, int h, int cube, int target) {
     int s = slot_take();
     if (s < 0) {
         pc_log("vulkan: the texture table is full (%d)", VK_TEX_MAX);
-        return 0;
+        return -1;
     }
     memset(&vk_tex[s], 0, sizeof(VkTex));
     vk_tex[s].image = image;
@@ -161,8 +187,21 @@ unsigned vk_tex_register(VkImage image, VkImageView view, int w, int h, int cube
     vk_tex[s].used = 1;
     vk_tex[s].target = target;
     vk_tex[s].layout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+    return s;
+}
+
+unsigned vk_tex_register(VkImage image, VkImageView view, int w, int h, int cube, int target) {
+    int s = place_of_image(image, view, w, h, cube, target);
+    if (s < 0) return 0;
     write_descriptor(s);
     vk_tex_note((unsigned)s + 1u, "(a render target)");
+    return (unsigned)s + 1u;
+}
+
+unsigned vk_tex_target_place(int w, int h, int target) {
+    int s = place_of_image(0, 0, w, h, 0, target);
+    if (s < 0) return 0;
+    vk_tex[s].pending = 1;
     return (unsigned)s + 1u;
 }
 
@@ -179,6 +218,7 @@ void vk_tex_target_view(unsigned tex, VkImage image, VkImageView view) {
     vk_tex[i].image = image;
     vk_tex[i].view = view;
     vk_tex[i].layout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+    vk_tex[i].pending = 0;
     if (view) write_descriptor(i);
 }
 
@@ -239,7 +279,8 @@ static void copy_free(VkTexCopy *c) {
 
 /* The image of place s made on the GPU from its copy (levels, six layers for a cube map), filled through staging, its
    descriptor written; 0 when the GPU has no room (quiet: the caller says it). */
-static int tex_gpu(int s) {
+/* The texture's image, its memory and its view; 0 without the GPU memory. */
+static int tex_image_make(int s, VkImage *image_out, VkImageView *view_out, VkAlloc *mem_out) {
     VkTex *t = &vk_tex[s];
     const VkTexCopy *c = t->copy;
     VkImageCreateInfo ci;
@@ -248,11 +289,7 @@ static int tex_gpu(int s) {
     VkImage image = 0;
     VkImageView view = 0;
     VkAlloc mem;
-    VkBufferImageCopy regions[16 * 6];
-    VkCommandBuffer cb;
-    VkSpan st;
-    int i, layers = t->cube ? 6 : 1;
-    if (!c || !vk_live() || c->nlv <= 0 || c->nlv > 16 * 6) return 0;
+    int layers = t->cube ? 6 : 1;
     memset(&ci, 0, sizeof(ci));
     ci.sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO;
     ci.flags = t->cube ? VK_IMAGE_CREATE_CUBE_COMPATIBLE_BIT : 0;
@@ -294,25 +331,22 @@ static int tex_gpu(int s) {
         vk_mem_free_now(&mem);
         return 0;
     }
-    st = vk_staging(c->bytes);
-    if (!st.map) {
-        vkDestroyImageView(VC.device, view, 0);
-        vkDestroyImage(VC.device, image, 0);
-        vk_mem_free_now(&mem);
-        return 0;
-    }
-    cb = vk_cmd_upload();
-    if (!cb) {
-        /* the device lost by the staging's flush: the image is let go of with the device and made again from the copy */
-        t->image = image;
-        t->view = view;
-        t->mem = mem;
-        return 1;
-    }
-    memcpy(st.map, c->data, c->bytes);
+    *image_out = image;
+    *view_out = view;
+    *mem_out = mem;
+    return 1;
+}
+
+/* The texture's levels copied into its image from `buffer` (each at `base` plus its offset in the copy), recorded in
+   the upload command buffer; its layout made the shaders', its descriptor written. */
+static void tex_copy_record(int s, VkCommandBuffer cb, VkBuffer buffer, VkDeviceSize base) {
+    VkTex *t = &vk_tex[s];
+    const VkTexCopy *c = t->copy;
+    VkBufferImageCopy regions[16 * 6];
+    int i, layers = t->cube ? 6 : 1;
     memset(regions, 0, sizeof(regions));
     for (i = 0; i < c->nlv; i++) {
-        regions[i].bufferOffset = st.offset + c->lv[i].off;
+        regions[i].bufferOffset = base + c->lv[i].off;
         regions[i].imageSubresource.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
         regions[i].imageSubresource.mipLevel = (uint32_t)c->lv[i].level;
         regions[i].imageSubresource.baseArrayLayer = (uint32_t)c->lv[i].layer;
@@ -321,21 +355,87 @@ static int tex_gpu(int s) {
         regions[i].imageExtent.height = (uint32_t)c->lv[i].h;
         regions[i].imageExtent.depth = 1;
     }
-    vk_barrier(cb, image, VK_IMAGE_ASPECT_COLOR_BIT, (uint32_t)t->levels, (uint32_t)layers, VK_IMAGE_LAYOUT_UNDEFINED,
-               VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_PIPELINE_STAGE_2_NONE, 0, VK_PIPELINE_STAGE_2_COPY_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT);
-    vkCmdCopyBufferToImage(cb, st.buffer, image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, (uint32_t)c->nlv, regions);
-    vk_barrier(cb, image, VK_IMAGE_ASPECT_COLOR_BIT, (uint32_t)t->levels, (uint32_t)layers, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
-               VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_PIPELINE_STAGE_2_COPY_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT,
-               VK_PIPELINE_STAGE_2_VERTEX_SHADER_BIT | VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT);
+    vk_barrier(cb, t->image, VK_IMAGE_ASPECT_COLOR_BIT, (uint32_t)t->levels, (uint32_t)layers,
+               VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_PIPELINE_STAGE_2_NONE, 0,
+               VK_PIPELINE_STAGE_2_COPY_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT);
+    vkCmdCopyBufferToImage(cb, buffer, t->image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, (uint32_t)c->nlv, regions);
+    vk_barrier(cb, t->image, VK_IMAGE_ASPECT_COLOR_BIT, (uint32_t)t->levels, (uint32_t)layers,
+               VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+               VK_PIPELINE_STAGE_2_COPY_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT,
+               VK_PIPELINE_STAGE_2_VERTEX_SHADER_BIT | VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT,
+               VK_ACCESS_2_SHADER_SAMPLED_READ_BIT);
     vk_stats.uploads++;
     vk_stats.upload_bytes += c->bytes;
+    t->layout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+    g_bytes += t->mem.size;
+    write_descriptor(s);
+}
+
+static int tex_gpu(int s) {
+    VkTex *t = &vk_tex[s];
+    const VkTexCopy *c = t->copy;
+    VkImage image = 0;
+    VkImageView view = 0;
+    VkAlloc mem;
+    VkCommandBuffer cb;
+    VkSpan st;
+    if (!c || !vk_live() || c->nlv <= 0 || c->nlv > 16 * 6) return 0;
+    if (!tex_image_make(s, &image, &view, &mem)) return 0;
+    st = vk_staging(c->bytes);
+    if (!st.map) {
+        vkDestroyImageView(VC.device, view, 0);
+        vkDestroyImage(VC.device, image, 0);
+        vk_mem_free_now(&mem);
+        return 0;
+    }
     t->image = image;
     t->view = view;
     t->mem = mem;
-    t->layout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
-    g_bytes += mem.size;
-    write_descriptor(s);
+    /* (the device lost by the staging's flush: the image is let go of with the device and made again from the copy) */
+    cb = vk_cmd_upload();
+    if (!cb) return 1;
+    memcpy(st.map, c->data, c->bytes);
+    tex_copy_record(s, cb, st.buffer, st.offset);
     return 1;
+}
+
+/* The models' load thread: the texture's image, memory and view made there, its texels written into a block the CPU
+   writes, so that the main thread only records their copy (tex_ahead_finish). 0 without the memory (the main thread
+   then makes it whole: tex_gpu). */
+static int tex_gpu_ahead(int s) {
+    VkTex *t = &vk_tex[s];
+    const VkTexCopy *c = t->copy;
+    VkImage image = 0;
+    VkImageView view = 0;
+    VkAlloc mem, stage;
+    int made = 0;
+    if (!c || c->nlv <= 0 || c->nlv > 16 * 6 || !vk_load_device_enter()) return 0;
+    if (vk_mem_buffer(VK_POOL_STAGE, c->bytes, &stage)) {
+        if (stage.map && tex_image_make(s, &image, &view, &mem)) {
+            memcpy(stage.map, c->data, c->bytes);
+            t->image = image;
+            t->view = view;
+            t->mem = mem;
+            t->stage = stage;
+            t->ahead = 1;
+            made = 1;
+        } else {
+            vk_mem_free_now(&stage);
+        }
+    }
+    vk_load_device_leave();
+    return made;
+}
+
+/* A texture made ahead: its copy recorded from its block (given back once the frames that read it are done), its
+   descriptor written. The device lost meanwhile: its image is made again with the others (vk_tex_remake). */
+static void tex_ahead_finish(int s) {
+    VkTex *t = &vk_tex[s];
+    VkCommandBuffer cb = vk_live() ? vk_cmd_upload() : 0;
+    t->ahead = 0;
+    if (cb) tex_copy_record(s, cb, t->stage.buffer, t->stage.offset);
+    vk_mem_free_later(&t->stage);
+    memset(&t->stage, 0, sizeof(t->stage));
 }
 
 /* An image of w x h (levels, six layers for a cube map) filled from `levels` pieces of data, kept on the CPU too (the
@@ -364,17 +464,23 @@ static unsigned tex_make(VkFormat fmt, int w, int h, int nlevels, int cube, cons
     vk_tex[s].repeat = (uint8_t)(repeat != 0);
     vk_tex[s].mode = (uint8_t)(mode < 0 ? 0 : mode > 6 ? 6 : mode);
     vk_tex[s].copy = c;
-    if (vk_live() && !tex_gpu(s)) {
+    if (vk_load_thread()) {
+        /* its image made here, its copy recorded by the main thread between two frames (vk_load.c): its place drawn as
+           none until then */
+        vk_tex[s].pending = 1;
+        tex_gpu_ahead(s);
+        vk_load_tex(s);
+    } else if (vk_live() && !tex_gpu(s)) {
         const char *name = glview_upload_name_get();
         pc_log("vulkan: texture %s %dx%d: no GPU memory", name ? name : "?", w, h);
         copy_free(c);
         memset(&vk_tex[s], 0, sizeof(VkTex));
-        g_free_slots[g_nfree++] = s;
+        slot_give(s);
         return 0;
     }
     tex = (unsigned)s + 1u;
     vk_tex_note(tex, glview_upload_name_get());
-    g_count++;
+    __atomic_add_fetch(&g_count, 1u, __ATOMIC_RELAXED);
     glview_acct_add(1, tex, (size_t)(vk_tex[s].mem.size ? vk_tex[s].mem.size : c->bytes));
     return tex;
 }
@@ -778,14 +884,32 @@ void vk_tex_repeat(unsigned tex, int repeat) {
     if (i >= 0) vk_tex[i].repeat = (uint8_t)(repeat != 0);
 }
 
+/* The image of a place the models' load thread made, made now by the main thread (vk_load.c), unless the device made
+   it again meanwhile (vk_tex_remake) or it was given back. Without the GPU memory its place stays without an image:
+   drawn as no texture, as after a device lost. */
+void vk_tex_load_finish(int s) {
+    VkTex *t = s >= 0 && s < VK_TEX_MAX ? &vk_tex[s] : 0;
+    if (!t || !t->used || !t->pending) return;
+    t->pending = 0;
+    if (t->ahead) {
+        tex_ahead_finish(s);
+        return;
+    }
+    if (t->image || !vk_live()) return;
+    if (!tex_gpu(s)) pc_log("vulkan: texture #%d %dx%d of a model loaded on its thread: no GPU memory", s + 1, t->w, t->h);
+}
+
 void vk_tex_free(unsigned tex) {
     int i = tex_slot(tex);
     if (i < 0 || vk_tex[i].target >= 0) return;
     if (tex == g_default[0] || tex == g_default[1] || tex == g_default[2] || tex == g_black_cube) return;
     if (vk_tex[i].image) vk_later_image(vk_tex[i].image, vk_tex[i].view);
     vk_mem_free_later(&vk_tex[i].mem);
-    g_count--;
-    g_bytes -= vk_tex[i].mem.size;
+    __atomic_sub_fetch(&g_count, 1u, __ATOMIC_RELAXED);
+    /* (one made ahead and never recorded: its block given back, its memory never counted) */
+    if (vk_tex[i].ahead) vk_mem_free_later(&vk_tex[i].stage);
+    else g_bytes -= vk_tex[i].mem.size;
+    vk_tex[i].ahead = 0;
     copy_free(vk_tex[i].copy);
     vk_tex[i].copy = 0;
     vk_tex[i].used = 0;
@@ -1149,6 +1273,8 @@ void vk_tex_drop(void) {
             if (t->image) vkDestroyImage(VC.device, t->image, 0);
         }
         vk_mem_free_now(&t->mem);
+        vk_mem_free_now(&t->stage);
+        t->ahead = 0;
         t->image = 0;
         t->view = 0;
     }
@@ -1160,7 +1286,8 @@ int vk_tex_remake(void) {
     int i, made = 0, failed = 0;
     if (!table_make(g_sampler_n > VK_SAMPLER_BASE ? g_sampler_n : VK_SAMPLER_BASE)) return 0;
     for (i = 0; i < VK_TEX_MAX; i++) {
-        if (!vk_tex[i].used || vk_tex[i].target >= 0 || !vk_tex[i].copy) continue;
+        /* (a place the load thread made waits for the main thread's turn: vk_tex_load_finish) */
+        if (!vk_tex[i].used || vk_tex[i].target >= 0 || !vk_tex[i].copy || vk_tex[i].pending) continue;
         if (tex_gpu(i)) made++;
         else failed++;
     }

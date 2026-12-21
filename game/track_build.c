@@ -1113,13 +1113,14 @@ static void adopt_dyn_mesh(const GmtMesh *mesh, const MeshReq *req, Dyn *d, int 
     }
 }
 
-/* The centre of the box of a mesh with a LOD range. */
+/* The centre of the box of a mesh with a LOD range (a height grid's skirts left out: its ground's box). */
 void lod_centre(const GmtMesh *mesh, float lod_c[3]) {
     int i;
     float lo[3] = {1e30f, 1e30f, 1e30f}, hi[3] = {-1e30f, -1e30f, -1e30f};
     for (i = 0; i < mesh->prim_count; i++) {
         const GmtPrim *prim = &mesh->prims[i];
         int v, k;
+        if (prim->skirt) continue;
         for (v = 0; v < prim->vcount; v++) {
             for (k = 0; k < 3; k++) {
                 float x = prim->verts[(size_t)v * 8 + k];
@@ -1248,8 +1249,9 @@ static void adopt_prim(const Adoption *a, int i) {
        camera otherwise than SKYBOXI's x and z, or a SKYBOXI that is not the game's keeps batches of its own; the
        rest of SKYBOXI shares cell -1. */
     if (a->cloud || (a->req->sky_follow & ~SKY_XZ) || ((a->flags & MESH_SKY) && !a->req->sky_follow) || a->req->sky_dome) cell = -(1 << 23) - a->req_index;
-    /* A night lamp's glow keeps batches of its own: shown and hidden with its lamp. */
-    if (a->glow && a->dyn < 0) cell = -(1 << 24) - a->glow;
+    /* A night lamp's glow keeps batches of its own: shown and hidden with its lamp. A glow mesh with a LOD range has
+       them already (its instance's, above), one for each of its meshes: they switch at their own ranges. */
+    if (a->glow && a->dyn < 0 && !a->lod) cell = -(1 << 24) - a->glow;
     /* An animated map keeps batches of its own, per instance and material (its counter is the instance's); the
        pylon's too (its map is replaced). */
     if (amat) cell = -(1 << 26) - a->req_index * 64 - prim->material;

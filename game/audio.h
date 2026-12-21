@@ -39,6 +39,16 @@ AudioSample *audio_sample(const char *path, int group);
    now (the same samples; docs/PORTING_PC.md "No load during the race"). Returns the samples read. */
 struct Jobs;
 int audio_samples_read(const char *const *paths, int n, int group, struct Jobs *pool);
+/* Samples decoded off the main thread (port; sound.c sound_ahead_*; PORTING "A car's arrival prepared on another
+   thread"): audio_reads_new names them (copies of the paths) and audio_reads_decode decodes them, by any thread;
+   audio_reads_keep, main thread, takes into the cache those it does not hold yet, in the list's order (as audio_sample
+   would have read them later; the KiB taken in *kib), the rest given up, and frees the list; audio_reads_free: one
+   given up whole. */
+typedef struct AudioReads AudioReads;
+AudioReads *audio_reads_new(const char *const *paths, int n, int group);
+void audio_reads_decode(AudioReads *a);
+int audio_reads_keep(AudioReads *a, unsigned *kib);
+void audio_reads_free(AudioReads *a);
 /* Port tool ("carsurvey"): whether audio_sample would take the file at path, from its first bytes only (modfs_peek: an
    archive's member is not unpacked): 1 taken, 0 refused (why says why: the format, the channels, the rate...). An MP3 is
    taken when its first bytes are an ID3 tag or an MPEG frame. */

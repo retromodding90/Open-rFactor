@@ -316,7 +316,7 @@ void slip_freeze_mark(Bot *b, float dt) {
    - the ceiling caps the throttle and climbs each step by (1 - U) Rt / V, held to 0.02..1.
    A wheel under 50 N freezes the oversteer, the front-wheel drive's cut and the prediction (slip_freeze_mark). */
 void slip_reaction(Bot *b, float *thr) {
-    AiVeh *const AV = veh_sel(b);
+    AiVeh *const av = veh_sel(b);
     float g[4], u[4], F, R, Ur, U, V = b->speed, d;
     int frozen;
     phys_wheel_grip(g);
@@ -342,7 +342,7 @@ void slip_reaction(Bot *b, float *thr) {
         {
             float du = Ur - b->u_prev, P;
             if (du < 0) du = 0;
-            P = 1.0f - du * V / AV->rp;
+            P = 1.0f - du * V / av->rp;
             if (P >= Ur) {
                 if (V > 10.0f) {
                     *thr *= F * F;
@@ -367,7 +367,7 @@ void slip_reaction(Bot *b, float *thr) {
        +0x3E7C, is read by nothing before the next tick writes that field again). */
     b->u_prev = Ur;
     if (b->thr_cap < *thr) *thr = b->thr_cap;
-    d = (1.0f - U) * AV->rt / (V > 1.0f ? V : 1.0f);
+    d = (1.0f - U) * av->rt / (V > 1.0f ? V : 1.0f);
     if (d < 0.02f) d = 0.02f;
     if (d > 1.0f) d = 1.0f;
     b->thr_cap += d;

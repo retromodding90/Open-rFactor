@@ -35,21 +35,51 @@
 
 /* ---- the index ---- */
 
-ModfsIndex g_modfs = {.sel = -1, .folders = 1};
+ModfsIndex g_modfs = {.sel = -1, .folders = 1, .apart = 2, .rfm_node = -1};
 
 /* ---- the index's lock ----
    The index is made at the start and again when a download added an archive (modfs_remount, netdl.h): its readers on
-   any thread hold this lock while they use it (a lookup, a member's opening, a folder's merge), the remount while it
-   makes it again. The machine's own calls are made outside it. Made at the first mount with ~Mod Archives on. */
+   any thread hold this lock shared while they use it (a lookup, a member's opening, a folder's merge: idx_read_lock),
+   together, so that the main thread never waits for a load's or a read-ahead's reading; the mount, the remount, the
+   selection of a series and the session's archives hold it whole while they change it. Made at the first mount with
+   ~Mod Archives on. */
 static ThreadMutex g_idx;
 int g_idx_on, g_mutexes;
 
+/* (each of the file system's locks held at the frames' priority by a background thread, plat.h thread_hold_begin: a
+   frame that waits for one never waits for a thread the system set aside) */
 void idx_lock(void) {
-    if (g_idx_on) thread_mutex_lock(&g_idx);
+    if (!g_idx_on) return;
+    thread_hold_begin();
+    thread_mutex_lock(&g_idx);
 }
 
 void idx_unlock(void) {
-    if (g_idx_on) thread_mutex_unlock(&g_idx);
+    if (!g_idx_on) return;
+    thread_mutex_unlock(&g_idx);
+    thread_hold_end();
+}
+
+void idx_read_lock(void) {
+    if (!g_idx_on) return;
+    thread_hold_begin();
+    thread_mutex_lock_shared(&g_idx);
+}
+
+void idx_read_unlock(void) {
+    if (!g_idx_on) return;
+    thread_mutex_unlock_shared(&g_idx);
+    thread_hold_end();
+}
+
+void modfs_lock(ThreadMutex *m) {
+    thread_hold_begin();
+    thread_mutex_lock(m);
+}
+
+void modfs_unlock(ThreadMutex *m) {
+    thread_mutex_unlock(m);
+    thread_hold_end();
 }
 
 /* ---- Mods folder only (modfs.h) ----
@@ -252,6 +282,18 @@ int node_of(const char *path) {
     return cur;
 }
 
+/* An archive's file is read at node n for the series in use: a file node whose member the rule gives (none for a
+   file of another series' mod set apart, ~Mod Series Apart, that no other archive gives: resolve). */
+int file_at(int n) {
+    return n > 0 && !g_modfs.nodes[n].is_dir && g_modfs.nodes[n].arc >= 0;
+}
+
+/* The archives have a folder at node n for the series in use: a folder node not left out with its mod (Node.unseen:
+   another series' mod's own folder, ~Mod Series Apart 2). */
+int dir_at(int n) {
+    return n >= 0 && g_modfs.nodes[n].is_dir && !g_modfs.nodes[n].unseen;
+}
+
 /* A node's path under the game's root ("GameData/Vehicles/x"). */
 void node_rel(int n, char *out, size_t cap) {
     int chain[64], k = 0;
@@ -274,7 +316,7 @@ void note(const char *fmt, ...) {
     vsnprintf(line, sizeof(line), fmt, ap);
     va_end(ap);
     n = strlen(line) + 1;
-    thread_mutex_lock(&g_modfs.lock);
+    modfs_lock(&g_modfs.lock);
     if (g_modfs.notes_n + n <= 256 * 1024) {
         if (g_modfs.notes_n + n > g_modfs.notes_cap) {
             size_t cap = g_modfs.notes_cap ? g_modfs.notes_cap * 2 : 4096;
@@ -291,14 +333,14 @@ void note(const char *fmt, ...) {
             g_modfs.notes_n += n;
         }
     }
-    thread_mutex_unlock(&g_modfs.lock);
+    modfs_unlock(&g_modfs.lock);
 }
 
 void modfs_flush(ModfsLog log) {
     char *text;
     size_t n, at;
     if (!g_modfs.live || !log) return;
-    thread_mutex_lock(&g_modfs.unpack);
+    modfs_lock(&g_modfs.unpack);
     if (g_modfs.pend_files) {
         unsigned files = g_modfs.pend_files;
         uint64_t bytes = g_modfs.pend_bytes, us = g_modfs.pend_us;
@@ -309,13 +351,13 @@ void modfs_flush(ModfsLog log) {
              files, (double)bytes / 1048576.0, (double)us / 1000.0, g_modfs.unpack_files, (double)g_modfs.unpack_bytes / 1048576.0,
              (double)g_modfs.unpack_us / 1000.0);
     }
-    thread_mutex_unlock(&g_modfs.unpack);
-    thread_mutex_lock(&g_modfs.lock);
+    modfs_unlock(&g_modfs.unpack);
+    modfs_lock(&g_modfs.lock);
     text = g_modfs.notes;
     n = g_modfs.notes_n;
     g_modfs.notes = 0;
     g_modfs.notes_n = g_modfs.notes_cap = 0;
-    thread_mutex_unlock(&g_modfs.lock);
+    modfs_unlock(&g_modfs.lock);
     for (at = 0; at < n; at += strlen(text + at) + 1) log(text + at);
     free(text);
 }
@@ -376,6 +418,10 @@ int ends_with_ci(const char *s, const char *ext) {
 
 void modfs_set_menus(int on) {
     g_modfs.menus = on != 0;
+}
+
+void modfs_set_apart(int mode) {
+    g_modfs.apart = mode < 0 ? 0 : mode > 2 ? 2 : mode;
 }
 
 unsigned modfs_generation(void) {
@@ -521,6 +567,9 @@ int modfs_remount(const char *root, const char *disabled, const char *rfm_path, 
         g_modfs.pool_n = g_modfs.pool_cap = 0;
         g_modfs.slots = 0;
         g_modfs.slot_cap = 0;
+        free(g_modfs.holders);
+        g_modfs.holders = 0;
+        g_modfs.holder_n = 0;
         g_modfs.sel = -1;
         g_modfs.first_n = 0;
         g_modfs.live = 0;
@@ -877,9 +926,9 @@ static void found_mount(Mount *m, int i, int mode, const char *disabled, ModfsLo
     mount_entries(g_modfs.arc_n - 1);
 }
 
-/* The index finished: the made-over entries, the folders' names, the children's order, the game's own names, each
-   file's member without a series chosen; an entry made over another archive's file that is not the one read at its
-   path is set aside for the log. */
+/* The index finished: the made-over entries, the folders' names, the children's order, the game's own names, the
+   files the series' rule may leave (holders_find), each file's member without a series chosen; an entry made
+   over another archive's file that is not the one read at its path is set aside for the log. */
 static void index_finish(void) {
     int i;
     for (i = 0; i < g_modfs.arc_n; i++) mount_overs(i);
@@ -889,6 +938,7 @@ static void index_finish(void) {
     }
     sort_children();
     game_clashes(0, g_modfs.root);
+    holders_find();
     resolve(-1, 0);
     for (i = 1; i < g_modfs.node_n; i++) {
         const Node *n = &g_modfs.nodes[i];
@@ -1046,6 +1096,37 @@ static void clashes_log(ModfsLog log) {
     g_clash_n = g_clash_cap = g_clash_game = g_clash_arcs = 0;
 }
 
+/* The series' rule in the log (holders_find): the series' mods' files in the game's own folders (how many, of how
+   many mods), the other paths several archives have, and what ~Mod Series Apart leaves out while a mod's series is
+   chosen. */
+static void holders_log(ModfsLog log) {
+    static const char *const k_apart[3] = {"every archive read by the archives' rule",
+                                           "another series' mod's files in the game's own folders not read",
+                                           "no file of another series' mod read, its own folders' too"};
+    char line[700];
+    uint8_t *has = xmalloc((size_t)(g_modfs.arc_n ? g_modfs.arc_n : 1));
+    int i, mods = 0, files = 0, shared = 0;
+    memset(has, 0, (size_t)(g_modfs.arc_n ? g_modfs.arc_n : 1));
+    for (i = 0; i < g_modfs.holder_n; i++) {
+        const Holder *h = &g_modfs.holders[i];
+        if (!g_modfs.nodes[h->node].in_game) {
+            shared += i == 0 || g_modfs.holders[i - 1].node != h->node;
+            continue;
+        }
+        if (g_modfs.arcs[h->arc].rfm <= 0) continue;
+        files++;
+        mods += !has[h->arc];
+        has[h->arc] = 1;
+    }
+    free(has);
+    snprintf(line, sizeof(line),
+             "mods: %d files of %d series' mods in the game's own folders (GameData\\Shared, GameData\\Talent, "
+             "UIData...), %d other paths that several archives have; while a mod's series is chosen, "
+             "~Mod Series Apart %d: %s; found in %.1f ms",
+             files, mods, shared, g_modfs.apart, k_apart[g_modfs.apart], (double)g_modfs.holders_us / 1000.0);
+    log(line);
+}
+
 /* The mount's summary line: what was mounted and left out, the index's size, the cache, the time it took. */
 static void mount_summary(const Mount *m, int mode, int rooms, uint64_t t0, ModfsLog log) {
     char line[900 + 2 * PATH_CAP];
@@ -1131,6 +1212,7 @@ static int mount_idx(const char *root, int mode, const char *disabled, ModfsLog 
     archives_log(log);
     asides_log(log);
     clashes_log(log);
+    holders_log(log);
     mount_summary(&m, mode, rooms, t0, log);
     g_modfs.live = g_modfs.arc_n > 0;
     if (!g_modfs.live) {

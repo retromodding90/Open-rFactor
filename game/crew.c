@@ -18,6 +18,7 @@
  */
 #include "crew.h"
 
+#include "addon.h"
 #include "ai.h"
 #include "common.h"
 #include "crewpack.h"
@@ -1403,6 +1404,8 @@ void crew_hold(int slot, int near) {
 void crew_draw(const CrewDrawCtx *ctx) {
     int i, r, c, any = 0, all = 0;
     uint64_t t0;
+    /* A program's own people and things drawn in the same passes (addon.h). */
+    addon_draw_scene(ctx);
     if (!crew_active() || !ctx || !ctx->view_mv) return;
     t0 = prof_now();
     gfx_mark("animated pit crew", -1);

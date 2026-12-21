@@ -232,7 +232,7 @@ static preal stall_share(preal d, preal b) {
     return 0;
 }
 
-/* Steering Help's command towards the line (spec_aides 3.1, 3.2). The aim is D = 3 + 0.29 max(0, V.dir) metres along
+/* Steering Help's command towards the line (spec_aides 3.1, 3.2). The aim is reach = 3 + 0.29 max(0, V.dir) m along
    the line from the nearest waypoint, x the car's CG: E itself when it is that far ahead (p = (E - x).dir), else
    waypoint by waypoint, then straight on along the last one's direction. The stop test adds a length to the distance
    walked: first |dir| (1), then the length of the segment just left (the game's), so it may stop a waypoint early and
@@ -244,7 +244,7 @@ static preal stall_share(preal d, preal b) {
    rear axis: h -w h for w in (-1, 1], -h above 1). 0 without the line. */
 static int steer_line_h(Car *c, preal lock, int use_pull, preal pull, preal *h_out) {
     LineWp w0, cur, nx;
-    preal x[3], aim[3], D, p, s, left, f = 0, h, w;
+    preal x[3], aim[3], reach, p, s, left, f = 0, h, w;
     int k, guard;
 #if PR_FLOAT
     LineWp nb;
@@ -252,29 +252,29 @@ static int steer_line_h(Car *c, preal lock, int use_pull, preal pull, preal *h_o
     int n = line_near(c, 0), have_nb;
     if (n < 0 || !line_wp(n, &w0)) return 0;
     aid_point(c, x);
-    D = PR(3.0) + PR(0.29) * PR_FMAX(PR(0.0), PDOT3(c->pl_vel, w0.dir));
+    reach = PR(3.0) + PR(0.29) * PR_FMAX(PR(0.0), PDOT3(c->pl_vel, w0.dir));
     for (k = 0; k < 3; k++) t[k] = w0.e[k] - x[k];
     p = PDOT3(t, w0.dir);
 #else
-    /* The line point as the game works it out (line_pt): p a float, the offset's floats; D from the velocity's floats
-       (the game's store). */
+    /* The line point as the game works it out (line_pt): p a float, the offset's floats; reach from the velocity's
+       floats (the game's store). */
     LinePt lp;
     preal vf[3];
     if (!line_pt(c, &lp)) return 0;
     w0 = lp.w0;
     aid_point(c, x);
     for (k = 0; k < 3; k++) vf[k] = PR_F32(c->pl_vel[k]);
-    D = PR(3.0) + PR(0.29) * PR_FMAX(PR(0.0), PDOT3(vf, w0.dir));
+    reach = PR(3.0) + PR(0.29) * PR_FMAX(PR(0.0), PDOT3(vf, w0.dir));
     p = lp.p;
     f = lp.f;
 #endif
-    if (p >= D) {
+    if (p >= reach) {
         PCOPY(aim, w0.e, 3);
     } else {
         left = PL_FD(PR_SQRT(PDOT3(w0.dir, w0.dir)), PR_SQRT((w0.dir[1] * w0.dir[1] + w0.dir[2] * w0.dir[2]) + w0.dir[0] * w0.dir[0]));
         s = p;
         cur = w0;
-        for (guard = 0; guard < 256 && s + left < D && cur.next >= 0 && line_wp(cur.next, &nx); guard++) {
+        for (guard = 0; guard < 256 && s + left < reach && cur.next >= 0 && line_wp(cur.next, &nx); guard++) {
             s += cur.len;
             left = cur.len;
             cur = nx;
@@ -282,7 +282,7 @@ static int steer_line_h(Car *c, preal lock, int use_pull, preal pull, preal *h_o
         if (cur.next < 0 || left == 0) {
             PCOPY(aim, cur.e, 3);
         } else {
-            for (k = 0; k < 3; k++) aim[k] = PR_F32(cur.e[k] + cur.dir[k] * (D - s)); /* the game's float */
+            for (k = 0; k < 3; k++) aim[k] = PR_F32(cur.e[k] + cur.dir[k] * (reach - s)); /* the game's float */
         }
     }
 #if PR_FLOAT

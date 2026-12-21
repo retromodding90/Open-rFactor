@@ -46,16 +46,19 @@ static DirWin *dwin_of(int fd) {
 static Win *win_find(int fd) {
     Win *w;
     if (!g_wins) return 0;
-    thread_mutex_lock(&g_modfs.lock);
+    modfs_lock(&g_modfs.lock);
     w = win_of(fd);
-    thread_mutex_unlock(&g_modfs.lock);
+    modfs_unlock(&g_modfs.lock);
     return w;
 }
 
 int member_open(int n) {
     const Node *node = &g_modfs.nodes[n];
-    Arc *a = &g_modfs.arcs[node->arc];
-    const ArcEntry *e = &a->list.e[node->entry];
+    Arc *a;
+    const ArcEntry *e;
+    if (!file_at(n)) return -1;
+    a = &g_modfs.arcs[node->arc];
+    e = &a->list.e[node->entry];
     if (!e->readable) return -1;
     if (a->kind == ARC_DIR) {
         /* a folder's file, opened where it is: what the modder saved last */
@@ -72,7 +75,7 @@ int member_open(int n) {
             plat_sys_close(s.fd);
             return -1;
         }
-        thread_mutex_lock(&g_modfs.lock);
+        modfs_lock(&g_modfs.lock);
         for (i = 0; i < WINS_MAX && i < g_win_top && g_win[i].fd >= 0; i++) {
         }
         if (i < WINS_MAX) {
@@ -83,7 +86,7 @@ int member_open(int n) {
             if (i == g_win_top) g_win_top++;
             g_wins++;
         }
-        thread_mutex_unlock(&g_modfs.lock);
+        modfs_unlock(&g_modfs.lock);
         if (i >= WINS_MAX) {
             plat_sys_close(s.fd);
             return -1;
@@ -91,10 +94,12 @@ int member_open(int n) {
         return s.fd;
     } else {
         char path[PATH_CAP];
-        int ok;
-        thread_mutex_lock(&g_modfs.unpack);
-        ok = cache_ready(a, node->entry);
-        thread_mutex_unlock(&g_modfs.unpack);
+        int ok = cache_found(a, node->entry);
+        if (!ok) {
+            modfs_lock(&g_modfs.unpack);
+            ok = cache_ready(a, node->entry);
+            modfs_unlock(&g_modfs.unpack);
+        }
         if (!ok) return -1;
         cache_path(a, node->entry, path, sizeof(path), 0);
         return plat_sys_open(path, PLAT_O_READ);
@@ -115,15 +120,26 @@ int modfs_from_archive(const char *path) {
     PlatStat st;
     int n, r;
     if (!g_modfs.live) return 0;
-    idx_lock();
+    idx_read_lock();
     r = g_modfs.live && first_node(path) > 0;
-    idx_unlock();
+    idx_read_unlock();
     if (r) return 1;
     if (loose_stat(path, &st) == 0) return 0;
-    idx_lock();
+    idx_read_lock();
     n = g_modfs.live ? node_of(path) : -1;
-    r = n > 0 && !g_modfs.nodes[n].is_dir;
-    idx_unlock();
+    r = file_at(n);
+    idx_read_unlock();
+    return r;
+}
+
+int modfs_unseen(const char *path) {
+    int n, r;
+    if (!g_modfs.live) return 0;
+    idx_read_lock();
+    n = g_modfs.live ? node_of(path) : -1;
+    r = n > 0 && !g_modfs.nodes[n].is_dir && !g_modfs.nodes[n].game && g_modfs.nodes[n].base_arc >= 0 &&
+        g_modfs.nodes[n].arc < 0;
+    idx_read_unlock();
     return r;
 }
 
@@ -137,15 +153,15 @@ int modfs_archive_file(const char *path, char *name, size_t cap, char *file, siz
     if (cap) name[0] = 0;
     if (fcap) file[0] = 0;
     if (!g_modfs.live) return 0;
-    idx_lock();
+    idx_read_lock();
     n = g_modfs.live ? first_node(path) : -1;
     if (n <= 0 && g_modfs.live) {
         if (loose_stat(path, &st) == 0) {
-            idx_unlock();
+            idx_read_unlock();
             return 0;
         }
         n = node_of(path);
-        if (n > 0 && g_modfs.nodes[n].is_dir) n = -1;
+        if (n > 0 && !file_at(n)) n = -1;
     }
     if (n > 0) {
         if (g_modfs.nodes[n].arc >= 0 && g_modfs.nodes[n].arc < g_modfs.arc_n) {
@@ -154,28 +170,28 @@ int modfs_archive_file(const char *path, char *name, size_t cap, char *file, siz
         }
         r = 1;
     }
-    idx_unlock();
+    idx_read_unlock();
     return r;
 }
 
 int plat_open(const char *path, int flags) {
     int fd, n, live;
     if (!g_idx_on || (flags & ~PLAT_O_READ)) return plat_sys_open(path, flags);
-    idx_lock();
+    idx_read_lock();
     live = g_modfs.live;
     if (live && (n = first_node(path)) > 0 && (fd = member_open(n)) >= 0) {
-        idx_unlock();
+        idx_read_unlock();
         return fd;
     }
-    idx_unlock();
+    idx_read_unlock();
     fd = loose_open(path, flags);
     if (fd >= 0 || !live) return fd;
-    idx_lock();
+    idx_read_lock();
     if (g_modfs.live) {
         n = node_of(path);
-        if (n > 0 && !g_modfs.nodes[n].is_dir) fd = member_open(n);
+        if (file_at(n)) fd = member_open(n);
     }
-    idx_unlock();
+    idx_read_unlock();
     return fd;
 }
 
@@ -216,14 +232,14 @@ int64_t plat_seek(int fd, int64_t offset, int whence) {
 int plat_close(int fd) {
     if (g_wins) {
         Win *w;
-        thread_mutex_lock(&g_modfs.lock);
+        modfs_lock(&g_modfs.lock);
         w = win_of(fd);
         if (w) {
             w->fd = -1;
             g_wins--;
             while (g_win_top > 0 && g_win[g_win_top - 1].fd < 0) g_win_top--;
         }
-        thread_mutex_unlock(&g_modfs.lock);
+        modfs_unlock(&g_modfs.lock);
     }
     return plat_sys_close(fd);
 }
@@ -271,22 +287,22 @@ static void node_stat_now(int n, PlatStat *out) {
 int plat_stat(const char *path, PlatStat *out) {
     int r, n, live;
     if (!g_idx_on) return plat_sys_stat(path, out);
-    idx_lock();
+    idx_read_lock();
     live = g_modfs.live;
     if (live && (n = first_node(path)) > 0) {
         node_stat_now(n, out);
-        idx_unlock();
+        idx_read_unlock();
         return 0;
     }
-    idx_unlock();
+    idx_read_unlock();
     r = loose_stat(path, out);
     if (r == 0 || !live) return r;
-    idx_lock();
-    if (g_modfs.live && (n = node_of(path)) > 0) {
+    idx_read_lock();
+    if (g_modfs.live && (n = node_of(path)) > 0 && (dir_at(n) || file_at(n))) {
         node_stat_now(n, out);
         r = 0;
     }
-    idx_unlock();
+    idx_read_unlock();
     return r;
 }
 
@@ -306,9 +322,9 @@ static int dir_open_idx(const char *path);
 int plat_dir_open(const char *path) {
     int r;
     if (!g_idx_on) return plat_sys_dir_open(path);
-    idx_lock();
+    idx_read_lock();
     r = dir_open_idx(path);
-    idx_unlock();
+    idx_read_unlock();
     return r;
 }
 
@@ -319,7 +335,7 @@ static int dir_open_idx(const char *path) {
     int fd = -1, n, nr = 0, rcap = 0, nv = 0, c, i, j, k, filt, gone;
     char rel[PATH_CAP];
     n = g_modfs.live ? node_of(path) : -1;
-    if (n >= 0 && (!g_modfs.nodes[n].is_dir || g_modfs.nodes[n].child < 0)) n = -1;
+    if (n >= 0 && (!dir_at(n) || g_modfs.nodes[n].child < 0)) n = -1;
     /* Mods folder only: a folder whose entries may be a mod's installed loose (left out), or such a folder itself
        (listed from the archives alone, or not there). */
     filt = only_listed(path, rel, sizeof(rel));
@@ -361,7 +377,9 @@ static int dir_open_idx(const char *path) {
     k = 0;
     c = n >= 0 ? g_modfs.nodes[n].child : -1;
     while (c >= 0 || i < nr) {
-        while (c >= 0 && listed(real, nr, slots, cap, node_name(c))) c = g_modfs.nodes[c].next;
+        /* (a file or a folder of another series' mod set apart, none read there: not listed, file_at, dir_at) */
+        while (c >= 0 && (listed(real, nr, slots, cap, node_name(c)) || !(dir_at(c) || file_at(c))))
+            c = g_modfs.nodes[c].next;
         if (c >= 0 && (i >= nr || nt_order(node_name(c), real[i].name) < 0)) {
             PlatDirEntry *e = &items[k++];
             str_copy(e->name, sizeof(e->name), node_name(c));
@@ -378,7 +396,7 @@ static int dir_open_idx(const char *path) {
     }
     free(slots);
     free(real);
-    thread_mutex_lock(&g_modfs.lock);
+    modfs_lock(&g_modfs.lock);
     for (j = 0; j < 64 && j < g_dwin_top && g_dwin[j].fd >= 0; j++) {
     }
     if (j < 64) {
@@ -389,7 +407,7 @@ static int dir_open_idx(const char *path) {
         if (j == g_dwin_top) g_dwin_top++;
         g_dwins++;
     }
-    thread_mutex_unlock(&g_modfs.lock);
+    modfs_unlock(&g_modfs.lock);
     if (j >= 64) {
         free(items);
         plat_sys_dir_close(fd);
@@ -401,9 +419,9 @@ static int dir_open_idx(const char *path) {
 int plat_dir_read(int dir, PlatDirEntry *out) {
     DirWin *d = 0;
     if (g_dwins) {
-        thread_mutex_lock(&g_modfs.lock);
+        modfs_lock(&g_modfs.lock);
         d = dwin_of(dir);
-        thread_mutex_unlock(&g_modfs.lock);
+        modfs_unlock(&g_modfs.lock);
     }
     if (!d) return plat_sys_dir_read(dir, out);
     if (d->at >= d->n) return 0;
@@ -415,7 +433,7 @@ int plat_dir_close(int dir) {
     if (g_dwins) {
         DirWin *d;
         PlatDirEntry *items = 0;
-        thread_mutex_lock(&g_modfs.lock);
+        modfs_lock(&g_modfs.lock);
         d = dwin_of(dir);
         if (d) {
             items = d->items;
@@ -424,7 +442,7 @@ int plat_dir_close(int dir) {
             g_dwins--;
             while (g_dwin_top > 0 && g_dwin[g_dwin_top - 1].fd < 0) g_dwin_top--;
         }
-        thread_mutex_unlock(&g_modfs.lock);
+        modfs_unlock(&g_modfs.lock);
         free(items);
     }
     return plat_sys_dir_close(dir);

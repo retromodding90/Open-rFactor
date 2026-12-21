@@ -866,6 +866,9 @@ void race_start_drive(void) {
     /* The port's start when every driver is ready (~MP Ready Start): DRIVE before its outcome says Ready, the driver left
        at the monitor until every ready driver gets in at once (net_ready.c). */
     if (g_active && g_net_mode && !g_driving && net_ready_hold_drive()) return;
+    /* A client gets in once its own car's garage has come from the server, the car placed there first (the game loads
+       the player's car with its own record, spec_multijoueur 8.10; net_drive_waits_garage). */
+    if (g_active && g_net_mode && !g_driving && net_drive_waits_garage()) return;
     if (g_active) {
         /* Getting in ends an instant replay still playing at the monitor (Auto Monitor Replay's, the tape delay): the
            camera of its start back, no bars. */

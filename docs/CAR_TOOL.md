@@ -39,7 +39,10 @@ module.
    rFm with a vehicle filter of its own, its cars under it), then "Other cars (in no series)" by folder; each car
    "name - example"; sorted by folder, then series, then name; the search box above (a car's name or its HDV, as typed,
    no case). Each car carries its state for the modules (for the wipers: **Your wiper file**, **Modder's file**,
-   **Exported**, **The game's wipers**, or nothing). A click on a series opens it; a click on a car loads it.
+   **Exported**, **The game's wipers**, or nothing). A click on a series opens it; a click on a car loads it. Every mod
+   is listed whatever the series chosen in the game, even though a race reads each series' mod apart (`MODS.md`, "Each
+   series sees its own mod only"): the list reads every mod as rFactor's own series do, and a car is read in the studio
+   with its own series' files, as its race reads it (below, "The list: one rule with the launcher").
 3. **The car's page**: the car in the studio (it turns slowly until the right button turns it; the wheel zooms), and
    on the right its name, its example, its VEH file, then **Modifications**: one card per module, with its sentence and
    the car's state for it (for the wipers: the player's file and its path, the modder's file, the export, the game's
@@ -88,6 +91,20 @@ and the series (`rfm.h`), with the same rule (`game/carlist.c`):
 - its group in "Other cars" is its first folder under `VehiclesDir`; its example is a VEH's `Description=`, else its
   team;
 - the car loaded is a VEH of its first series (a series taking every vehicle comes last), opened as the game opens it.
+
+**Every mod in the list, each car in its own series** (21 December 2026). A race reads each series' mod apart
+(`~Mod Series Apart`, 2: no file of another series' mod), so the game's catalogue of a mod's series holds that mod's
+cars only. The list is therefore read with every mod, as rFactor's own series read them (`game/apps.c`
+`apps_every_mod`: no series' archive chosen, the catalogue read again), each time it is shown; the series chosen in
+the game is not changed. A car chosen is then loaded under one of its series, opened over its own archive as a race
+opens it (`game/cartool.c` `car_series_open`): the series of the mod its vehicle comes from first, then rFactor's own
+series, then the other series (`game/carlist.h` `CarListTry`, four at most); the first whose race lists the vehicle is
+the one, as the log says (`cartool: <car> read in the series <rFm>`). A series taking every vehicle (`*`, "All Tracks
+and Vehicles") reads every mod, so it is tried only for a car no other series takes. A car that its own series cannot
+race alone (EnduRacers' SP3 cars, whose files are in the Flat6 mod's archive) is listed, as before, but not opened:
+Car Tool says that the series does not have it, as that series' race lists none of them. Opening another series lets
+go of what the previous one read (its models, shaders, sounds: `~Series Refresh`), so nothing of a car of another mod
+stays in the studio.
 
 The tree of the list (the groups, the search, the rows' text) is the launcher's own `cartree.c`, shared: it moved to
 `game/cartree.c` (MPL-2.0, no dependency), and the launcher's lists build it from `orf_cars.c` as before.

@@ -15,6 +15,7 @@
 
 #include "image.h"
 #include "lang.h"
+#include "loadlock.h"
 #include "settings.h"
 
 
@@ -54,7 +55,16 @@ static const char *const k_digital_bg[D_COUNT] = {"READOUT.BMP", "READOUT.BMP", 
                                                   "LCD00.BMP", "", "", "", ""};
 static CockpitSet g_set0;
 static CockpitSet *g_sets[COCKPIT_SETS] = {&g_set0};
-CockpitSet *g_cockpit_set = &g_set0;
+/* The current set, one for each thread: the models' load thread reads an opponent's instruments into its set while
+   the frames draw the player's (spin_async.c). */
+PLAT_THREAD_LOCAL CockpitSet *g_cockpit_set = &g_set0;
+/* What the load thread falls back on where the main thread takes the player's set: a spare set of its own, so that an
+   opponent's load never writes into the player's instruments. */
+static CockpitSet g_load_spare;
+
+static CockpitSet *home_set(void) {
+    return load_thread() ? &g_load_spare : &g_set0;
+}
 
 static int g_inside;
 int g_lcd_trace_on; /* tests: keep the LCD's texts with their pixels */
@@ -125,6 +135,19 @@ static void rects_add(RectList *l, const int a[4]) {
     memcpy(l->r[l->n++], c, sizeof(c));
 }
 
+/* A face's render target, made on any thread (the models' load thread's: its images made there, cleared by the main
+   thread before the model is drawn; gfx.h gfx_load_*). */
+static int face_target_make(GlTarget *t, int w, int h, int mode) {
+    if (!glview_target_create(t, w, h, mode)) return 0;
+    /* The cockpit's material then samples the target as any of its maps (spec_aiguilles 1.2): wrapped, as every
+       material shader of the game (spec_shaders 1.3, the shader's SamplerState; spec_modeles_voiture 4.6), like the CPU
+       path's faces (glview_upload_face) and the rear view's target. A target is made clamped (gfx_target_create); the
+       Hammer's dials and readouts run outside 0..1 (v from -1 to 0), so clamped they showed the edge of their picture:
+       a black face, no needle. */
+    gfx_tex_repeat(t->tex, 1);
+    return 1;
+}
+
 static void face_free(Face *f) {
     int k;
     if (f->target.fbo) glview_target_free(&f->target);
@@ -144,15 +167,9 @@ static int face_init(Face *f, const uint8_t *bg, int w, int h) {
     f->h = h;
     if (glview_target_mode() > 0) {
         f->bg = glview_upload_rgba(bg, w, h, 0);
-        if (f->bg.tex && glview_target_create(&f->target, w, h, glview_target_mode() == 2)) {
+        if (f->bg.tex && face_target_make(&f->target, w, h, glview_target_mode() == 2)) {
             f->gpu = 1;
             f->tex = f->target.tex;
-            /* The cockpit's material then samples the target as any of its maps (spec_aiguilles 1.2): wrapped, as every
-               material shader of the game (spec_shaders 1.3, the shader's SamplerState; spec_modeles_voiture 4.6), like
-               the CPU path's faces (glview_upload_face) and the rear view's target. A target is made clamped
-               (gfx_target_create); the Hammer's dials and readouts run outside 0..1 (v from -1 to 0), so clamped
-               they showed the edge of their picture: a black face, no needle. */
-            gfx_tex_repeat(f->target.tex, 1);
             return 1;
         }
         face_free(f);
@@ -331,22 +348,26 @@ void cockpit_reset(void) {
 /* ---- sets of instruments (one per cockpit model; set 0 the player's) ---- */
 
 int cockpit_set_new(void) {
-    int i;
-    for (i = 1; i < COCKPIT_SETS; i++) {
+    int i, got = 0;
+    /* (the sets are taken by the main thread and the models' load thread: spin_async.c) */
+    load_lock(LOCK_COCKPIT_SETS);
+    for (i = 1; i < COCKPIT_SETS && !got; i++) {
         if (g_sets[i] && g_sets[i]->used) continue;
-        if (!g_sets[i]) {
-            g_sets[i] = calloc(1, sizeof(CockpitSet));
-            if (!g_sets[i]) return 0;
-        }
-        g_cockpit_set = g_sets[i];
-        cockpit_reset();
-        return i;
+        if (!g_sets[i] && !(g_sets[i] = calloc(1, sizeof(CockpitSet)))) break;
+        g_sets[i]->used = 1;
+        got = i;
     }
-    return 0;
+    load_unlock(LOCK_COCKPIT_SETS);
+    /* (made empty outside the lock: a set given back was emptied then, cockpit_set_free) */
+    if (got) {
+        g_cockpit_set = g_sets[got];
+        cockpit_reset();
+    }
+    return got;
 }
 
 void cockpit_set_use(int set) {
-    g_cockpit_set = set > 0 && set < COCKPIT_SETS && g_sets[set] && g_sets[set]->used ? g_sets[set] : &g_set0;
+    g_cockpit_set = set > 0 && set < COCKPIT_SETS && g_sets[set] && g_sets[set]->used ? g_sets[set] : home_set();
 }
 
 int cockpit_set_current(void) {
@@ -360,10 +381,13 @@ int cockpit_set_current(void) {
 void cockpit_set_free(int set) {
     CockpitSet *was = g_cockpit_set;
     if (set <= 0 || set >= COCKPIT_SETS || !g_sets[set] || !g_sets[set]->used) return;
+    /* (emptied while still taken, then given back under the lock: no other thread takes it meanwhile) */
     g_cockpit_set = g_sets[set];
     cockpit_reset();
+    load_lock(LOCK_COCKPIT_SETS);
     g_cockpit_set->used = 0;
-    g_cockpit_set = was == g_sets[set] ? &g_set0 : was;
+    load_unlock(LOCK_COCKPIT_SETS);
+    g_cockpit_set = was == g_sets[set] ? home_set() : was;
 }
 
 /* A handle's set made current for the call (handles of set n > 0 are n x H_SET apart); the local handle, -1 none. */
@@ -375,7 +399,7 @@ int handle_set(int handle) {
         g_cockpit_set = g_sets[set];
         return handle - set * H_SET;
     }
-    g_cockpit_set = &g_set0;
+    g_cockpit_set = home_set();
     return handle;
 }
 
@@ -1618,9 +1642,37 @@ static int dds_dxt(const uint8_t *data, size_t size) {
     return size >= 88 && memcmp(data, "DDS ", 4) == 0 && memcmp(data + 84, "DXT", 3) == 0;
 }
 
+/* The texture MIRROR a stage made (cockpit_mirror_note): its file, its material, its name's kind and its size (0: the
+   size before kept). */
+typedef struct MirrorMade {
+    char file[80];
+    const char *material;
+    int bmp, target, w, h;
+} MirrorMade;
+
+/* The scene's MIRROR kept, on the main thread (the rear view reads it while the frames go on; a model loaded on the
+   load thread may be the first to name it). */
+static void mirror_keep(void *arg) {
+    const MirrorMade *n = arg;
+    char line[200];
+    if (g_mtex.made) return;
+    g_mtex.bmp = n->bmp;
+    g_mtex.target = n->target;
+    if (n->w) {
+        g_mirror_w = n->w;
+        g_mirror_h = n->h;
+    }
+    __atomic_store_n(&g_mtex.made, 1, __ATOMIC_RELEASE);
+    snprintf(line, sizeof(line), "rear view: texture MIRROR made from %s of material %s (%s, %s render target, %dx%d)%s", n->file,
+             n->material, g_mtex.bmp ? "MIRROR.BMP" : "not MIRROR.BMP: no rear view", g_mtex.target ? "a" : "not a", g_mirror_w,
+             g_mirror_h, g_mtex.bmp && !g_mtex.target ? ": no rear view, the game's grey" : "");
+    glview_log(line);
+}
+
 void cockpit_mirror_note(const GmtMaterial *m, const CockpitIo *io) {
     int s, end;
-    if (g_mtex.made || !m || m->level < 0 || m->level > 2) return;
+    MirrorMade made;
+    if (__atomic_load_n(&g_mtex.made, __ATOMIC_ACQUIRE) || !m || m->level < 0 || m->level > 2) return;
     end = m->levels[m->level].first + m->levels[m->level].count;
     if (end > m->stage_count) end = m->stage_count;
     for (s = m->levels[m->level].first; s >= 0 && s < end; s++) {
@@ -1655,26 +1707,22 @@ void cockpit_mirror_note(const GmtMaterial *m, const CockpitIo *io) {
             free(data);
             continue;
         }
-        g_mtex.made = 1;
-        g_mtex.bmp = !dds && strcmp(ext, ".BMP") == 0;
-        g_mtex.target = target;
+        memset(&made, 0, sizeof(made));
+        str_copy(made.file, sizeof(made.file), file);
+        made.material = m->name;
+        made.bmp = !dds && strcmp(ext, ".BMP") == 0;
+        made.target = target;
         memset(&img, 0, sizeof(img));
         if (image_decode(file, data, size, &img)) {
             /* The rear view renders at the texture's own size (spec_perf 1.2, 1.5; a target is never reduced). */
             if (img.width >= 8 && img.height >= 8 && img.width <= 2048 && img.height <= 2048) {
-                g_mirror_w = img.width;
-                g_mirror_h = img.height;
+                made.w = img.width;
+                made.h = img.height;
             }
             image_free(&img);
         }
         free(data);
-        {
-            char line[200];
-            snprintf(line, sizeof(line), "rear view: texture MIRROR made from %s of material %s (%s, %s render target, %dx%d)%s", file, m->name,
-                     g_mtex.bmp ? "MIRROR.BMP" : "not MIRROR.BMP: no rear view", g_mtex.target ? "a" : "not a", g_mirror_w, g_mirror_h,
-                     g_mtex.bmp && !g_mtex.target ? ": no rear view, the game's grey" : "");
-            glview_log(line);
-        }
+        load_on_main("the scene's MIRROR kept", mirror_keep, &made);
         return;
     }
 }

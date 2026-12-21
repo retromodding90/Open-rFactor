@@ -5,6 +5,10 @@
    of the drawing, and the functions one spin file calls in another. */
 #pragma once
 
+#include "loadlock.h"
+#include "plat.h"
+#include "vehline.h"
+
 /* The game reads a GEN line by line without a bound (search paths, MAS files, instances and meshes made one at a time)
    and makes every primitive and material of the GMTs it loads: the model's parts, materials, instances, texture images,
    occlusion boxes and impacts, the load's mesh requests, search paths and upgrade tokens are lists that grow
@@ -453,7 +457,8 @@ typedef struct LiverySet {
 /* One loaded GEN. Slot 0 is the player. Other slots are opponent GEN files (Levin and Trueno are different
    meshes), allocated when first used: the game loads every car of the field with its own model, so there is one
    slot per opponent GEN (the game's 103 opponents and the safety car fit: spec_nombre_adversaires 1). The same GEN
-   file shares a slot. */
+   file shares a slot. BODY_MODELS slots at the start; a load that finds every slot held by a model still wanted
+   doubles them (g_body_slots: a crowd of cars, as many models as its memory budget holds). */
 #define BODY_MODELS (GAME_SLOTS - 1)
 
 /* g7 (spec_retros_cockpit 3): the instances a car's display modes switch, found by name under SLOT<ID> as the game
@@ -676,8 +681,10 @@ typedef struct SpinModel {
     signed char rg_own_k[RAIN_WIPERS];
     /* ~Rain Car Drips: its drops' sources (rainfx.h rainfx_drips_model), 0 none. */
     RainDripModel *rd;
+    /* A body's place held while its model is made on the load thread (spin_async.c): nothing in it is drawn. */
+    int asked;
 } SpinModel;
-extern SpinModel *g_m;
+extern PLAT_THREAD_LOCAL SpinModel *g_m;
 
 #define g_parts g_m->parts
 #define g_part_count g_m->part_count
@@ -1162,19 +1169,98 @@ extern float g_pose_most;
 extern char g_pose_most_mesh[64];
 extern PoseMove g_pose_list[POSE_LIST];
 extern SpinModel g_player_model;
-extern SpinModel *g_models[1 + BODY_MODELS];
-extern int g_keep_cockpit;
-extern int g_body_twin;
-extern char g_spin_status[96];
+extern SpinModel **g_models; /* [0] the player's, 1 .. g_body_slots the opponents' */
+extern int g_body_slots;
+/* The opponents' slots doubled, the table before kept to the end (a step may be reading it); 0 without memory. */
+int body_slots_grow(void);
+/* What an opponent model's load reads of the game's own state, read on the main thread when it is asked for, so that
+   the rest may run on the load thread (spin_async.c; PORTING "Models loaded without holding a frame"): its GEN and
+   upgrade levels (their key, up_tokens_key), whether it is the player's GEN, its cockpit info (physics_load.c
+   phys_cockpit_text) and its driver's eye (race_cameras.c race_vehicle_eye), what the ask leaves out (SPIN_ASK_*), and
+   the main thread's floating-point state and random word (plat.h ThreadState). */
+typedef struct BodyAsk {
+    char path[PATH_CAP];
+    char gen[320];
+    char type[32][64]; /* its upgrade types' names: picks[k].type points here */
+    SpinUpgradePick picks[32];
+    int np;
+    unsigned key;
+    int twin;
+    unsigned flags;
+    char *cockpit; /* the merged text (0 none), the load's to free */
+    int cockpit_merged;
+    float eye[3];
+    int eye_own;
+    int main_read; /* cockpit and eye read (body_ask_main_reads) */
+    /* SPIN_ASK_PAINT: the car's folder, its DefaultLivery and the track's event (its maps made with it: livery_warm) */
+    char paint_dir[PATH_CAP], paint[96], event[72];
+    ThreadState state;
+    /* its reads in steps (body_ask_step): the next one, the AI's upgrade code (has_code), its upgrade file, and what its
+       levels found (> 0 the body that has that model, -1 no model to load, 0 one to make) */
+    int step;
+    unsigned char code[8];
+    int has_code;
+    char up_path[PATH_CAP];
+    int found;
+} BodyAsk;
+/* spin_load.c: the ask's reads on the main thread, in steps a frame may take one at a time (spin_async.c): the VEH's
+   GEN, its upgrade file, its levels with their key and the body that has that model already, then, for a model to
+   make, its cockpit's text and its driver's eye. */
+enum { ASK_STEP_GEN, ASK_STEP_UPGRADES, ASK_STEP_LEVELS, ASK_STEP_COCKPIT, ASK_STEP_EYE, ASK_STEPS };
+/* spin_load.c: an ask begun (no read yet): its VEH, its AI upgrade code (0 none) and flags (SPIN_ASK_*), the main
+   thread's state. */
+void body_ask_begin(const char *veh_path, const unsigned char *code, unsigned flags, BodyAsk *a);
+/* spin_load.c: the ask's next read step; 1 when it has none left (a->found: after its levels, the body that has its
+   model or -1; after its eye, 0: a model to make). */
+int body_ask_step(BodyAsk *a);
+/* spin_load.c: the ask read on the main thread up to its levels: the body loaded already (> 0), 0 when it is to be
+   loaded (a filled), -1 when it has no race model to load. */
+int body_ask_read(const char *veh_path, const unsigned char *code, unsigned flags, BodyAsk *a);
+/* spin_load.c: a free body for a new model (one not wanted freed, or the table grown); 0 none. */
+int body_slot(void);
+/* spin_load.c: the model made from the ask into m, as body `slot` (the load thread's or the main thread's); 1 when it has
+   a race model. */
+int body_fill(BodyAsk *a, SpinModel *m, int slot);
+/* spin_load.c: a model given back whole (its meshes, buffers, textures' references, its own memory); the player's
+   current again. */
+void body_model_free(SpinModel *m);
+/* spin_load.c: what follows a model's load on the main thread (the GPU memory budget's count, the memory's log lines). */
+void body_after(int slot, int ok);
+/* spin_load.c: what the load reads on the main thread of the game's identity files (its cockpit info, its driver's eye),
+   read there for a model the load thread makes. */
+void body_ask_main_reads(BodyAsk *a);
+/* spin_load.c, the ask's reads on a thread that prepares cars (carprep.h; its physics' tables its own: physics.h
+   phys_work_private): its GEN, upgrade file, levels and their key, and with whole its cockpit's text and its driver's
+   eye too (read whether a model is made or not); 0 when the VEH names no GEN (found -1). body_ask_search, main thread
+   after them: the body that has its model (> 0), -1 none to load, 0 one to make, as the steps' answer (body_ask_step;
+   with whole, the ask is then over: body_job_add takes it). */
+int body_ask_reads(BodyAsk *a, int whole);
+int body_ask_search(BodyAsk *a);
+/* spin_load.c: a copy of an ask (a job's) made to name its upgrade types from its own names: its picks pointed into the
+   ask it was copied from, freed once its asker has the answer (the load would then have fitted the wrong tokens). */
+void body_ask_picks_own(BodyAsk *a);
+/* spin_load.c: the ask whose model this thread is making (body_fill), 0 none. */
+BodyAsk *fill_ask(void);
+/* spin_async.c: a port choice as a model's load reads it: off when its ask leaves out what it makes (SPIN_ASK_*). */
+int load_port_on(PortChoice c);
+/* spin_async.c: the model asked of the load thread with the same GEN and levels, waited for (its body), 0 none. */
+int async_body_waited(const BodyAsk *a);
+/* spin_async.c: the track's texture of that name for the load thread (track_textures.c track_tex_known,
+   track_borrow_tex, read on the main thread: a seen region adds textures while the frames go on). */
+int async_track_tex_known(const char *key);
+unsigned async_track_borrow_tex(const char *key);
+extern PLAT_THREAD_LOCAL int g_keep_cockpit;
+extern PLAT_THREAD_LOCAL int g_body_twin;
+extern PLAT_THREAD_LOCAL char g_spin_status[96];
 extern float g_yaw;
 extern ShowroomTurn g_turn;
 extern float g_room_dist, g_room_move[3];
 extern int g_room_last_y;
-extern GlviewScene g_view;
-extern char g_veh_dir[PATH_CAP];
-extern char g_root[PATH_CAP];
+extern PLAT_THREAD_LOCAL GlviewScene g_view;
+extern PLAT_THREAD_LOCAL char g_veh_dir[PATH_CAP];
+extern PLAT_THREAD_LOCAL char g_root[PATH_CAP];
 extern char g_vehicles_override[96];
-extern char g_genstring[24];
+extern PLAT_THREAD_LOCAL char g_genstring[24];
 extern LiverySet g_player_set;
 extern LiverySet g_sets0[LIVERY_SETS];
 extern LiverySet *g_sets;
@@ -1186,7 +1272,7 @@ extern float g_ghost_brake_temp[4], g_ghost_glow[4];
 extern int g_ghost_glow_on;
 extern int g_ghost_on;
 extern int g_focus_cockpit;
-extern char g_ghost_sig[400];
+extern PLAT_THREAD_LOCAL char g_ghost_sig[400];
 extern float g_ghost_steer;
 extern int g_watched;
 extern unsigned g_hd_tex[GENERIC_SLOTS];
@@ -1194,12 +1280,12 @@ extern unsigned char g_hd_got[GENERIC_SLOTS];
 extern char g_hd_sig[400];
 extern unsigned g_hd_bytes;
 extern unsigned g_tex_total;
-extern int g_occ_over;
+extern PLAT_THREAD_LOCAL int g_occ_over;
 extern unsigned g_run_mask;
 extern SpinCarState g_state;
 extern unsigned g_tick, g_tick_show, g_tick_car;
 extern char g_veh_path[PATH_CAP];
-extern int g_glow_n;
+extern PLAT_THREAD_LOCAL int g_glow_n;
 extern char (*g_pick_type)[48];
 extern SpinUpgradePick *g_picks;
 extern int g_pick_count, g_pick_cap, g_pick_type_cap;
@@ -1212,9 +1298,16 @@ extern int g_ghost_head, g_ghost_rain, g_ghost_reverse, g_ghost_backfire;
 extern int g_ghost_driver;
 extern float g_cam_eye[3];
 extern int g_cam_valid;
-extern MasSearch g_search;
-extern int g_tex_skip;
-extern int g_body_load;
+extern PLAT_THREAD_LOCAL MasSearch g_search;
+extern PLAT_THREAD_LOCAL int g_tex_skip;
+extern PLAT_THREAD_LOCAL int g_body_load;
+/* A model's load timed by step, in microseconds (port tool: each opponent model's "load" line in log.txt, PORTING "Files
+   read ahead on the load threads"): its VEH and GEN read, its window opened, its meshes read, parsed and
+   adopted, what follows them, the parts measured and uploaded, its textures (of them: read, made), its log lines. */
+typedef struct SpinLoadTimes {
+    uint64_t gen, window, mesh_read, mesh_parse, mesh_adopt, finish, measure, upload, tex, tex_read, tex_make, logs;
+} SpinLoadTimes;
+extern PLAT_THREAD_LOCAL SpinLoadTimes g_lt;
 extern int g_cat_tex, g_cat_geo;
 extern int g_plan_models_left, g_auto_opp;
 extern RegTex *g_reg;
@@ -1244,16 +1337,15 @@ void mark_corner(int first, int corner, int tyre_token, int geom);
 int mesh_light(int inst, const char *mesh_name);
 void lamp_pairs(void);
 int name_match(const char *name, const char *want);
-extern unsigned char *g_dv_on, *g_dv_walk, *g_dv_mesh;
-extern OmniList *g_car_lights;
-extern int *g_light_pick;
-extern signed char *g_feel_role;
-extern int g_dv_on_cap, g_dv_walk_cap, g_dv_mesh_cap, g_car_lights_cap, g_light_pick_cap, g_feel_role_cap;
+extern PLAT_THREAD_LOCAL unsigned char *g_dv_on, *g_dv_walk, *g_dv_mesh;
+extern PLAT_THREAD_LOCAL OmniList *g_car_lights;
+extern PLAT_THREAD_LOCAL int *g_light_pick;
+extern PLAT_THREAD_LOCAL signed char *g_feel_role;
+extern PLAT_THREAD_LOCAL int g_dv_on_cap, g_dv_walk_cap, g_dv_mesh_cap, g_car_lights_cap, g_light_pick_cap, g_feel_role_cap;
 int inst_scratch_room(int n);
 int add_instance(const char *name);
 void grab_token(const char *line, const char *key, char *out, size_t cap);
 int line_key(const char *line, const char *key, char *out, size_t cap);
-int veh_key(const char *line, const char *key, char *out, size_t cap);
 extern SpinSurveyNote g_survey_fn;
 extern void *g_survey_ctx;
 
@@ -1287,12 +1379,28 @@ unsigned upload_bytes(const char *key, const char *name, uint8_t *data, size_t s
 GlTex make_tex(const char *file, TexSrc *src, const TexUse *use, int skip, int max_side, int tiled, int opaque,
                unsigned *bytes);
 unsigned upload_tex(const char *key, const char *file, TexSrc *src, const TexUse *use, int tiled);
-extern int g_win_late;
-extern char g_late_kept[LATE_KEPT][64];
-extern unsigned char g_late_cube[LATE_KEPT];
-extern int g_late_kept_n, g_late_cube_n, g_tex_cube;
+extern PLAT_THREAD_LOCAL int g_win_late;
+extern PLAT_THREAD_LOCAL char g_late_kept[LATE_KEPT][64];
+extern PLAT_THREAD_LOCAL unsigned char g_late_cube[LATE_KEPT];
+extern PLAT_THREAD_LOCAL int g_late_kept_n, g_late_cube_n, g_tex_cube;
 void late_kept_line(void);
 int texture_files(const char *base, const char *ext, char files[2][224]);
+int texture_order(const char *base, const char *ext, char files[2][224], int *late);
+/* 1 when a texture is held already, no file to read for it: a material's (upload_named), a listed stage's (g_want). */
+int named_tex_known(const char *name, int frame);
+int want_known(int i);
+/* A car model's files read ahead (spin_plans.c, readahead.h): its load recorded as its plan; within the load, the
+   files of its window put for the threads as soon as it names them (its meshes, then its textures). */
+void plan_record_begin(const char *veh_path, int variant);
+void plan_record_more(const char *veh_path);
+/* write 0: kept in memory only (a model of a field: completed with its textures by bodies_finish) */
+void plan_record_end(int ok, int write);
+/* The files the loads between them put, let go of when the outermost ends (what they did not ask for). */
+void read_ahead_open(void);
+void read_ahead_close(void);
+int read_ahead_file(const char *name);
+void read_ahead_meshes(void);
+void read_ahead_textures(void);
 void lamp_glow_note(const GmtMaterial *m);
 int disc_glow_material(const GmtMaterial *m);
 TexUse material_use(const GmtMaterial *m);
@@ -1319,12 +1427,18 @@ void veh_livery_lines(const char *text, LiverySet *ls, const char *event);
 int livery_files(const LiverySet *ls, int slot, LiveryFile out[3]);
 void livery_key(const LiveryFile *lf, char *key, size_t cap);
 int livery_read(const LiveryFile *lf, char *file, size_t fcap, uint8_t **data, size_t *size);
+/* A livery slot's file as lent_tex finds it (the same candidates, the same order), read into memory (malloc'd, the
+   caller's), its name in file. */
+int livery_lent_bytes(const LiverySet *ls, int slot, uint8_t **data, size_t *size, char *file, size_t fcap);
 void livery_first_file(const LiverySet *ls, int slot, char *out, size_t cap);
 unsigned upload_generic(int slot);
 unsigned livery_tex(const LiverySet *ls, int slot);
 void hd_free(void);
 unsigned hd_livery_tex(int slot);
 LiverySet *ghost_set(const char *dir, const char *livery, int vslot1);
+/* spin_livery.c: the paint of a car of that folder and DefaultLivery made into the current model, as its first draw
+   would make it, and the folder's livery lines kept for that draw (the models' load thread: SPIN_ASK_PAINT). */
+void livery_warm(const char *dir, const char *livery, const char *event);
 int livery_on_base(const LiverySet *ls, int slot);
 void forget_ghost_textures(void);
 
@@ -1336,8 +1450,6 @@ void forget_ghost_textures(void);
    it by its name in the car's scene, a Render=False mesh in it (SSTR's 997s' HlightDS) or none read; not when a
    VisGroups bit outside the load mask leaves its block out. */
 unsigned visgroup_load_mask(void);
-const char *next_line(const char *cursor, char *line, size_t cap);
-int comment_line(const char *line);
 size_t normalize_line(const char *in, char *out, size_t cap);
 void gen_dir_line(const char *line, GenDirs *list);
 /* The SearchPath and MASFile lines of a scene's text, in order: a GEN's with its tokens replaced (ctx), or a scene
@@ -1350,7 +1462,7 @@ int picked_level(const SpinUpgradePick *picks, int pick_count, const char *type)
 void parse_upgrade_defs(const char *path, TokenDefs *list, const SpinUpgradePick *picks, int pick_count);
 void susp_free(SpinModel *m);
 void clear_model(void);
-extern LampGlow g_glow[8];
+extern PLAT_THREAD_LOCAL LampGlow g_glow[8];
 
 /* spin_meshes.c: the model's meshes made from the GMTs. */
 /* ---- the opponent models of a field: geometry first, then one plan for all their textures (port) ----
@@ -1405,8 +1517,8 @@ unsigned susp_vbo(SpinPart *part);
 DentCar *dent_car_of(int car, int make);
 const float *dent_verts(const DentCar *dc, int p);
 void dent_model_free(SpinModel *m, int lists);
-extern unsigned g_dent_ops, g_dent_uploads;
-extern uint64_t g_dent_us;
+extern PLAT_THREAD_LOCAL unsigned g_dent_ops, g_dent_uploads;
+extern PLAT_THREAD_LOCAL uint64_t g_dent_us;
 void dent_car_drop(DentCar *dc);
 void dent_prepare(void);
 void dent_run(DentCar *dc, const DeformPlan *plan);
@@ -1422,7 +1534,7 @@ extern unsigned g_soft_loose;
 extern int g_soft_measure;
 extern SoftEdgeMeasure g_soft_edges;
 extern int g_dent_census;
-extern RainSurvey g_rsv;
+extern PLAT_THREAD_LOCAL RainSurvey g_rsv;
 
 /* spin_soft.c: the soft body panels. */
 void soft_car_free(struct SoftCar *sc);
@@ -1460,19 +1572,19 @@ void piece_log(void);
 
 /* spin_load.c: loading a car's model. */
 void defer_free(SpinModel *m);
-extern int g_sv_on;
-extern SvMat *g_sv;
-extern int g_sv_n, g_sv_cap;
-extern char (*g_sv_miss)[64];
-extern int g_sv_miss_n, g_sv_miss_cap;
-extern SvUnread *g_sv_unr;
-extern int g_sv_unr_n, g_sv_unr_cap;
-extern char (*g_sv_reg)[64];
-extern int g_sv_reg_n, g_sv_reg_cap;
-extern char (*g_sv_flat)[64];
-extern int g_sv_flat_n, g_sv_flat_cap;
-extern char (*g_sv_dds)[64];
-extern int g_sv_dds_n, g_sv_dds_cap;
+extern PLAT_THREAD_LOCAL int g_sv_on;
+extern PLAT_THREAD_LOCAL SvMat *g_sv;
+extern PLAT_THREAD_LOCAL int g_sv_n, g_sv_cap;
+extern PLAT_THREAD_LOCAL char (*g_sv_miss)[64];
+extern PLAT_THREAD_LOCAL int g_sv_miss_n, g_sv_miss_cap;
+extern PLAT_THREAD_LOCAL SvUnread *g_sv_unr;
+extern PLAT_THREAD_LOCAL int g_sv_unr_n, g_sv_unr_cap;
+extern PLAT_THREAD_LOCAL char (*g_sv_reg)[64];
+extern PLAT_THREAD_LOCAL int g_sv_reg_n, g_sv_reg_cap;
+extern PLAT_THREAD_LOCAL char (*g_sv_flat)[64];
+extern PLAT_THREAD_LOCAL int g_sv_flat_n, g_sv_flat_cap;
+extern PLAT_THREAD_LOCAL char (*g_sv_dds)[64];
+extern PLAT_THREAD_LOCAL int g_sv_dds_n, g_sv_dds_cap;
 int wslot_of_name(const char *name);
 void wheel_offsets(const char *p);
 /* g7: a wiper turns about its instance's origin (as the steering wheel): its first mesh's object origin, else that

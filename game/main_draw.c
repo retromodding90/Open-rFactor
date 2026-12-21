@@ -15,6 +15,7 @@
 #include "modfs.h"
 #include "movie.h"
 #include "nav.h"
+#include "net.h"
 #include "plat.h"
 #include "race.h"
 #include "settings.h"
@@ -355,7 +356,9 @@ void draw_gizmo(const Gizmo *gizmo, int cursor_x, int cursor_y, int selected) {
     }
     if (str_eq(gizmo->kind, "APP_PICTURE_REPLAYDISPLAY") || str_eq(gizmo->kind, "APP_PICTURE_RF_REPLAYDISPLAY_LOWQUALITY") ||
         str_eq(gizmo->kind, "APP_RF_FULLDISPLAY")) {
-        if (race_active()) {
+        /* No picture while a client waits for its own car's garage from the server (net_own_garage_pending: the game
+           is still on its loading screen then): its car is not seen at this machine's own search. */
+        if (race_active() && !net_own_garage_pending()) {
             float sx, sy;
             Gizmo whole;
             if (str_eq(gizmo->kind, "APP_RF_FULLDISPLAY")) {

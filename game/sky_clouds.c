@@ -6,6 +6,7 @@
 #include "sky.h"
 
 #include "common.h"
+#include "frametimes.h"
 #include "glview.h"
 #include "hash.h"
 #include "port.h"
@@ -426,11 +427,6 @@ float cloud_at(const CloudShape *s, const float w0[3], float h) {
     return clamp01((base - thr) / fmaxf(1.0f - thr, 1e-3f));
 }
 
-static int cmp_float(const void *a, const void *b) {
-    float x = *(const float *)a, y = *(const float *)b;
-    return x < y ? -1 : x > y;
-}
-
 /* The coverage's thresholds, measured on the volume: each column's highest shape value over its height (the kind's
    profile), sorted; the threshold of a coverage c leaves the share c of the columns over it. They depend on the kind
    and the anvil (the profile) only: measured once a run for the kinds 0, 1/16 .. 1 and the anvils 0, 1/2 and 1 (an
@@ -457,7 +453,7 @@ static void thr_measure(const float *col, float kind, float anvil, float *v, flo
         }
         v[c] = best;
     }
-    qsort(v, THR_COLS * THR_COLS, sizeof(float), cmp_float);
+    qsort(v, THR_COLS * THR_COLS, sizeof(float), float_order);
     for (k = 0; k <= 4; k++) out[k] = v[(int)((1.0f - (float)k / 4.0f) * (float)(THR_COLS * THR_COLS - 1))];
     /* Nothing passes at the coverage 0 (the shape is at most 1); everything that holds a cloud at 1. */
     out[0] = fminf(out[0] + 0.01f, 1.0f);
@@ -699,7 +695,7 @@ void quantiles_2d(void) {
             v[2][i * N + j] = high_field(x * 1.9f, z * 1.7f, 1.0f);
         }
     for (k = 0; k < 3; k++) {
-        qsort(v[k], N * N, sizeof(float), cmp_float);
+        qsort(v[k], N * N, sizeof(float), float_order);
         for (j = 0; j < 4; j++) g_sky.q2d[k][j] = v[k][(int)((1.0f - (float)(j + 1) / 4.0f) * (float)(N * N - 1))];
     }
 }

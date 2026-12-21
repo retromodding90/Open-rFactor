@@ -955,6 +955,72 @@ static void sample_read_one(void *arg, int item) {
     r->ok = r->s ? sample_decode(r->s, r->path, rs->group, &r->why) : 0;
 }
 
+struct AudioReads {
+    SampleReads rs;
+    char *paths; /* the list's own copies */
+    int n;
+};
+
+void audio_reads_free(AudioReads *a) {
+    int i;
+    if (!a) return;
+    for (i = 0; a->rs.r && i < a->n; i++) {
+        if (a->rs.r[i].s && a->rs.r[i].ok) pcm_free(&a->rs.r[i].s->pcm);
+        free(a->rs.r[i].s);
+    }
+    free(a->rs.r);
+    free(a->paths);
+    free(a);
+}
+
+AudioReads *audio_reads_new(const char *const *paths, int n, int group) {
+    AudioReads *a = n > 0 ? calloc(1, sizeof(*a)) : 0;
+    size_t bytes = 0, at = 0;
+    int i;
+    if (!a) return 0;
+    for (i = 0; i < n; i++) bytes += strlen(paths[i]) + 1;
+    a->rs.group = group;
+    a->rs.r = calloc((size_t)n, sizeof(*a->rs.r));
+    a->paths = malloc(bytes);
+    if (!a->rs.r || !a->paths) {
+        audio_reads_free(a);
+        return 0;
+    }
+    for (i = 0; i < n; i++) {
+        size_t len = strlen(paths[i]) + 1;
+        memcpy(a->paths + at, paths[i], len);
+        a->rs.r[i].path = a->paths + at;
+        a->rs.r[i].why = "no memory";
+        a->rs.r[i].s = calloc(1, sizeof(AudioSample));
+        at += len;
+    }
+    a->n = n;
+    return a;
+}
+
+void audio_reads_decode(AudioReads *a) {
+    int i;
+    for (i = 0; a && i < a->n; i++) sample_read_one(&a->rs, i);
+}
+
+int audio_reads_keep(AudioReads *a, unsigned *kib) {
+    int i, kept = 0;
+    if (kib) *kib = 0;
+    if (!a) return 0;
+    for (i = 0; i < a->n; i++) {
+        SampleRead *r = &a->rs.r[i];
+        if (!r->s || !r->ok || cached(r->path)) continue;
+        if (cache_keep(r->s, r->path, 1, r->why)) {
+            size_t bytes = (size_t)r->s->pcm.frames * (size_t)r->s->pcm.channels * sizeof(int16_t);
+            kept++;
+            if (kib) *kib += (unsigned)(bytes / 1024u);
+        }
+        r->s = 0;
+    }
+    audio_reads_free(a);
+    return kept;
+}
+
 int audio_samples_read(const char *const *paths, int n, int group, Jobs *pool) {
     SampleReads rs;
     int i, j, k = 0, ok = 0;

@@ -1,8 +1,9 @@
 /* SPDX-License-Identifier: MPL-2.0 */
 /* Copyright (c) 2026 retromodding90 and the Open-rFactor contributors */
 /* The game's registry of materials by name (matreg.h): the materials of a car's load, its generic materials renamed
-   after it. */
+   after it. The models' load thread and the main thread share it (loadlock.h LOCK_MATERIALS). */
 #include "matreg.h"
+#include "loadlock.h"
 #include "port.h"
 
 #include <stddef.h>
@@ -107,6 +108,7 @@ static int add(const GmtMaterial *m) {
 int matreg_mesh(GmtMesh *mesh, MatRegHold *hold) {
     int k, taken = 0;
     if (!mesh) return 0;
+    load_lock(LOCK_MATERIALS);
     for (k = 0; k < mesh->material_count; k++) {
         GmtMaterial *m = &mesh->materials[k];
         int i;
@@ -137,6 +139,7 @@ int matreg_mesh(GmtMesh *mesh, MatRegHold *hold) {
             hold_add(hold, i);
         }
     }
+    load_unlock(LOCK_MATERIALS);
     return taken;
 }
 
@@ -145,6 +148,7 @@ static const char *const k_tread[] = {"TREAD", "TREADMED", "TREADLOW"};
 
 void matreg_car_end(int tag) {
     size_t g;
+    load_lock(LOCK_MATERIALS);
     for (g = 0; g < sizeof(k_generic) / sizeof(k_generic[0]); g++) {
         int i = find(k_generic[g]);
         /* Renamed whoever registered it (the game looks the name up): no later load finds it again. */
@@ -156,11 +160,13 @@ void matreg_car_end(int tag) {
         int i = find(k_tread[g]);
         if (i >= 0) snprintf(g_e[i].name, sizeof(g_e[i].name), "%s#%03d", k_tread[g], tag);
     }
+    load_unlock(LOCK_MATERIALS);
 }
 
 void matreg_release(MatRegHold *hold) {
     int k;
     if (!hold) return;
+    load_lock(LOCK_MATERIALS);
     for (k = 0; k < hold->n; k++) {
         unsigned id = (unsigned)hold->ids[k];
         int i = (int)(id & 0xFFFFFu) - 1;
@@ -182,11 +188,14 @@ void matreg_release(MatRegHold *hold) {
         g_n = 0;
         g_gen++;
     }
+    load_unlock(LOCK_MATERIALS);
 }
 
 void matreg_line(char *out, size_t cap) {
     int i, live = 0;
+    load_lock(LOCK_MATERIALS);
     for (i = 0; i < g_n; i++) live += g_e[i].used;
+    load_unlock(LOCK_MATERIALS);
     snprintf(out, cap, "materials: %d registered by name (%u KiB), %u drawn with an earlier GMT's definition so far", live,
              (unsigned)(g_bytes / 1024u), g_taken);
 }

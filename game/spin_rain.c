@@ -264,7 +264,7 @@ void rain_expo_prepare(const char *veh_path) {
     g_m->rg_own_done = g_m->rg_own_n = 0;
     for (p = 0; p < g_part_count; p++) g_parts[p].rx_at = g_parts[p].rg_at = 0;
     rsv_reset();
-    if (!port_on(PORT_RAIN_CAR_WET) || !gfx_rain_able() || g_part_count <= 0) return;
+    if (!load_port_on(PORT_RAIN_CAR_WET) || !gfx_rain_able() || g_part_count <= 0) return;
     pp = calloc((size_t)g_part_count, sizeof(*pp));
     first = calloc((size_t)g_part_count, sizeof(*first));
     if (!pp || !first) {
@@ -343,14 +343,15 @@ void rain_expo_prepare(const char *veh_path) {
     in.name = slash ? slash + 1 : veh_path;
     in.parts = pp;
     in.nparts = g_part_count;
-    in.keep = port_on(PORT_RAIN_WINDSCREEN) || g_rsv_on ? &expo : 0;
+    /* (the rain survey is a test tool of the main thread's loads) */
+    in.keep = port_on(PORT_RAIN_WINDSCREEN) || (g_rsv_on && !load_thread()) ? &expo : 0;
     t = rainfx_expo_model(&in, first);
     if (t.tex) {
         g_m->rx_tex = t.tex;
         for (p = 0; p < g_part_count; p++)
             if (pp[p].verts) g_parts[p].rx_at = first[p] + 1;
         if (expo && port_on(PORT_RAIN_WINDSCREEN)) rain_glass_prepare(veh_path, in.name, expo, first);
-        if (expo && g_rsv_on) rain_survey_parts(expo, first);
+        if (expo && g_rsv_on && !load_thread()) rain_survey_parts(expo, first);
         /* ~Rain Car Drips: its drops' sources, its wheels (each tyre's box: its centre, half its height) */
         {
             float wh[4][4];
@@ -426,7 +427,14 @@ void rain_body_box(float lo[3], float hi[3]) {
    (the tyres' boxes) + (0, 0.75, 0) (spec_cameras 4.1). 1 when the eye is the vehicle's own. */
 static int rain_driver_eye(const char *veh_path, float eye[3]) {
     int c, k, n = 0;
-    if (race_vehicle_eye(veh_path, g_body_load != 0, eye)) return 1;
+    const BodyAsk *a = fill_ask();
+    if (a && a->main_read) {
+        /* read when the model was asked for (body_ask_main_reads): the cameras' files are the main thread's */
+        memcpy(eye, a->eye, sizeof(a->eye));
+        if (a->eye_own) return 1;
+    } else if (race_vehicle_eye(veh_path, g_body_load != 0, eye)) {
+        return 1;
+    }
     eye[0] = eye[1] = eye[2] = 0.0f;
     for (c = 0; c < 4; c++) {
         if (!g_wheel_found[c]) continue;

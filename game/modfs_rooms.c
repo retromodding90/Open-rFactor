@@ -253,14 +253,14 @@ int modfs_widget(int i, char *name, size_t name_cap, char *base, size_t cap) {
     int r, n = 0, found = 0;
     if (cap) base[0] = 0;
     if (name_cap) name[0] = 0;
-    idx_lock();
+    idx_read_lock();
     for (r = 0; r < g_room_n && !found; r++) {
         if (g_room[r].shelf != MODFS_SHELF_WIDGETS || n++ != i) continue;
         str_copy(base, cap, g_room[r].base);
         str_copy(name, name_cap, g_room[r].name);
         found = 1;
     }
-    idx_unlock();
+    idx_read_unlock();
     return found;
 }
 
@@ -295,10 +295,10 @@ int modfs_showroom(const char *name, char *base, size_t cap) {
     int r;
     if (cap) base[0] = 0;
     if (!name || !name[0]) return 0;
-    idx_lock();
+    idx_read_lock();
     r = room_of(MODFS_SHELF_SHOWROOMS, name);
     if (r >= 0) str_copy(base, cap, g_room[r].base);
-    idx_unlock();
+    idx_read_unlock();
     return r >= 0;
 }
 
@@ -317,13 +317,13 @@ int modfs_pit_crew(int k, char *name, size_t name_cap, char *base, size_t cap) {
     if (cap) base[0] = 0;
     if (name_cap) name[0] = 0;
     if (k < 0 || k >= MODFS_CREW_KINDS) return 0;
-    idx_lock();
+    idx_read_lock();
     r = crew_room(k);
     if (r >= 0) {
         str_copy(base, cap, g_room[r].base);
         str_copy(name, name_cap, g_room[r].name);
     }
-    idx_unlock();
+    idx_read_unlock();
     return r >= 0;
 }
 
@@ -421,13 +421,13 @@ int modfs_pit_crew_print(int k, uint8_t out[32]) {
     int r, ok;
     memset(out, 0, 32);
     if (k < 0 || k >= MODFS_CREW_KINDS) return 0;
-    idx_lock();
+    idx_read_lock();
     r = crew_room(k);
     if (r >= 0) {
         str_copy(base, sizeof(base), g_room[r].base);
         str_copy(arc, sizeof(arc), g_room[r].arc);
     }
-    idx_unlock();
+    idx_read_unlock();
     if (r < 0) return 0;
     net_sha256_init(&h);
     ok = arc[0] ? print_file(&h, arc, &size) : print_folder(&h, base);

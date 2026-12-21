@@ -26,19 +26,29 @@
 #include <string.h>
 #include <strings.h>
 
+/* The catalogue as a series sees it: its archive chosen (modfs_select, as open_mod does) and the catalogue read again
+   when that changed one of its files. Returns 1 when it was read again (the career closed: catalog_read_again). */
+static int catalog_under(const Rfm *rfm) {
+    ModfsChange c;
+    modfs_select(rfm ? rfm->path : "", 0, &c);
+    if (c.catalog) catalog_read_again();
+    return c.catalog != 0;
+}
+
 void apps_catalog_report(void (*log)(const char *line)) {
     char line[1024];
-    int r, owned_only;
+    int r, owned_only, read_again = 0;
     content_scan_report(line, sizeof(line));
     log(line);
     if (!g_cat) return;
     owned_only = g_cat->only_owned;
-    g_cat->only_owned = 0;
     for (r = 0; r < g_rfms.count; r++) {
         const Rfm *rfm = &g_rfms.items[r];
         char names[24][48];
         int counts[24], kinds = 0, i, k;
         size_t n;
+        read_again |= catalog_under(rfm);
+        g_cat->only_owned = 0;
         rfm_set_current(rfm);
         content_filter(g_cat, rfm, owned_test, 0);
         for (i = 0; i < g_cat->visible_count; i++) {
@@ -70,9 +80,13 @@ void apps_catalog_report(void (*log)(const char *line)) {
             log(line);
         }
     }
+    read_again |= catalog_under(current_rfm());
     g_cat->only_owned = owned_only;
     rfm_set_current(current_rfm());
     content_filter(g_cat, current_rfm(), owned_test, 0);
+    /* Each series counted with its own archive read the catalogue again: the series in use opened again over it (its
+       career, closed with the catalogue), as lists_reload_ex does. */
+    if (read_again && g_rfm >= 0) open_mod(g_rfm);
     reset_tree();
     {
         /* Every vehicle's skins at once (the menu makes them one car at a time): counts, time, control values of

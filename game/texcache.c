@@ -14,6 +14,7 @@
 #include "common.h"
 #include "fsutil.h"
 #include "image.h"
+#include "loadlock.h"
 #include "mas.h"
 #include "plat.h"
 
@@ -1343,9 +1344,11 @@ int texcache_get(const char *path, const char *member, uint32_t key, uint8_t **d
     }
     if (!raw) {
         /* Missing or not holding together: made again at the next start, read from the game's file now. */
+        load_lock(LOCK_TEX_CACHE);
         job->state = TJ_PENDING;
         g_ld.bad++;
         note_wanted(path, member, job->key);
+        load_unlock(LOCK_TEX_CACHE);
         return 0;
     }
     *data = raw;
@@ -1353,22 +1356,32 @@ int texcache_get(const char *path, const char *member, uint32_t key, uint8_t **d
     *w = job->type == TT_PIC ? job->ow : 0;
     *h = job->type == TT_PIC ? job->oh : 0;
     if (falpha) *falpha = alpha;
+    load_lock(LOCK_TEX_CACHE);
     g_ld.hits++;
     g_ld.hit_file += job->file_bytes;
     g_ld.hit_raw += raw_n;
     g_ld.hit_us += thread_now_us() - t0;
     g_ld.last_us = thread_now_us();
+    load_unlock(LOCK_TEX_CACHE);
     return 1;
 }
 
-void texcache_note_whole(const char *path, const char *member, uint32_t key, size_t file_bytes, uint64_t us, int capped) {
+/* The figures of a file read whole (the load thread's too: under the cache's lock, loadlock.h); 1 when it was capped. */
+static int note_whole_figures(size_t file_bytes, uint64_t us, int capped) {
+    load_lock(LOCK_TEX_CACHE);
     g_ld.last_us = thread_now_us();
-    if (file_bytes < TC_MIN_BYTES) return;
-    g_ld.wholes++;
-    g_ld.whole_bytes += file_bytes;
-    g_ld.whole_us += us;
-    if (!capped) return;
-    g_ld.capped++;
+    if (file_bytes >= TC_MIN_BYTES) {
+        g_ld.wholes++;
+        g_ld.whole_bytes += file_bytes;
+        g_ld.whole_us += us;
+        if (capped) g_ld.capped++;
+    }
+    load_unlock(LOCK_TEX_CACHE);
+    return file_bytes >= TC_MIN_BYTES && capped;
+}
+
+void texcache_note_whole(const char *path, const char *member, uint32_t key, size_t file_bytes, uint64_t us, int capped) {
+    if (!note_whole_figures(file_bytes, us, capped)) return;
     if (!g_ready || !g_use || !path || !path[0]) return;
     if (!member) member = "";
     /* Known to the index (to convert, or not convertible): nothing to note. A file under GameData\Vehicles the index
@@ -1380,16 +1393,31 @@ void texcache_note_whole(const char *path, const char *member, uint32_t key, siz
         if (base && base->type == TT_DDS) return;
         if (!base && under_vehicles(path)) return;
     }
+    load_lock(LOCK_TEX_CACHE);
     note_wanted(path, member, key);
+    load_unlock(LOCK_TEX_CACHE);
 }
 
 void texcache_note_model(uint64_t us, int models) {
+    load_lock(LOCK_TEX_CACHE);
     g_ld.models += (unsigned)models;
     g_ld.model_us += us;
     g_ld.last_us = thread_now_us();
+    load_unlock(LOCK_TEX_CACHE);
 }
 
+static int texcache_line_locked(char *out, size_t cap);
+
 int texcache_take_line(char *out, size_t cap) {
+    int taken;
+    load_lock(LOCK_TEX_CACHE);
+    taken = texcache_line_locked(out, cap);
+    load_unlock(LOCK_TEX_CACHE);
+    return taken;
+}
+
+/* The line of the loads' figures, taken (texcache_take_line, its lock held). */
+static int texcache_line_locked(char *out, size_t cap) {
     if (!g_ld.hits && !g_ld.wholes && !g_ld.models) return 0;
     if (thread_now_us() - g_ld.last_us < 1500000u) return 0;
     snprintf(out, cap,

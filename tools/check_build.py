@@ -49,7 +49,8 @@ def common_sources():
     return (source_list("RFV_SOURCES_COMMON") + source_list("RFV_SOURCES_CREW_KEY") + source_list("RFV_SOURCES_VIDEO")
             + source_list("RFV_SOURCES_VIDEO_NONE")
             + source_list("RFV_SOURCES_CARTOOL_PUBLIC") + source_list("RFV_SOURCES_CARTOOL")
-            + source_list("RFV_SOURCES_DEDICATED_PUBLIC") + source_list("RFV_SOURCES_DEDICATED"))
+            + source_list("RFV_SOURCES_DEDICATED_PUBLIC") + source_list("RFV_SOURCES_DEDICATED")
+            + source_list("RFV_SOURCES_ADDON_PUBLIC"))
 
 
 # The common files the PC's definitions change (mbody.h's mbreal, simreal.h's preal, the AI's files' evaluation).

@@ -11,10 +11,13 @@ VkCmdState vk_cmd;
 
 VkInterfaceState vk_state;
 
-Buf *vk_buffers;
-int vk_buffer_count, vk_buffer_cap;
+Buf *vk_buf_pieces[VK_BUF_PIECES];
+int vk_buffer_count;
 unsigned *vk_free_buffers;
 int vk_free_buffer_count, vk_free_buffer_cap;
+/* The handles taken and given back by the main thread and the models' load thread. */
+static ThreadMutex g_buf_lock;
+static int g_buf_lock_made;
 Block *vk_blocks;
 int vk_block_count, vk_block_cap;
 
@@ -62,36 +65,73 @@ void vkg_depth_bias(int bias) {
 /* ---- buffers ---- */
 
 static Buf *buf_of(unsigned id) {
-    return id && (int)id <= vk_buffer_count && vk_buffers[id - 1].used ? &vk_buffers[id - 1] : 0;
+    return id && (int)id <= __atomic_load_n(&vk_buffer_count, __ATOMIC_ACQUIRE) && vk_buf_at((int)id - 1)->used
+               ? vk_buf_at((int)id - 1)
+               : 0;
+}
+
+static void bufs_lock(void) {
+    if (!g_buf_lock_made && thread_mutex_create(&g_buf_lock, "vk buffers") == 0) g_buf_lock_made = 1;
+    /* (the load thread at the frames' priority while it holds the table: plat.h thread_hold_begin) */
+    thread_hold_begin();
+    if (g_buf_lock_made) thread_mutex_lock(&g_buf_lock);
+}
+
+static void bufs_unlock(void) {
+    if (g_buf_lock_made) thread_mutex_unlock(&g_buf_lock);
+    thread_hold_end();
+}
+
+/* A handle never given (its piece made at its first handle), 0 when none is left. Lock held. */
+static unsigned buf_handle_new(void) {
+    int k = vk_buffer_count, piece = k / VK_BUF_PIECE;
+    if (piece >= VK_BUF_PIECES) return 0;
+    if (!vk_buf_pieces[piece] && !(vk_buf_pieces[piece] = calloc(VK_BUF_PIECE, sizeof(Buf)))) return 0;
+    __atomic_store_n(&vk_buffer_count, k + 1, __ATOMIC_RELEASE);
+    return (unsigned)k + 1u;
 }
 
 unsigned vkg_buf_new(void) {
     unsigned id;
-    if (vk_free_buffer_count) {
-        id = vk_free_buffers[--vk_free_buffer_count];
-    } else {
-        if (vk_buffer_count >= vk_buffer_cap) {
-            int cap = vk_buffer_cap ? vk_buffer_cap * 2 : 1024;
-            Buf *n = realloc(vk_buffers, (size_t)cap * sizeof(Buf));
-            if (!n) return 0;
-            vk_buffers = n;
-            vk_buffer_cap = cap;
-        }
-        id = (unsigned)++vk_buffer_count;
+    bufs_lock();
+    id = vk_free_buffer_count ? vk_free_buffers[--vk_free_buffer_count] : buf_handle_new();
+    if (id) {
+        memset(vk_buf_at((int)id - 1), 0, sizeof(Buf));
+        vk_buf_at((int)id - 1)->used = 1;
     }
-    memset(&vk_buffers[id - 1], 0, sizeof(Buf));
-    vk_buffers[id - 1].used = 1;
+    bufs_unlock();
     return id;
 }
 
 /* A buffer's GPU storage: a new piece of the device's pages, filled from data (copied through staging) when there is
    some. 0 without the GPU memory. */
-int buf_upload(Buf *b, size_t bytes, const void *data) {
-    VkAlloc a;
-    VkSpan st;
+/* The copy of `bytes` from a staging buffer into a storage, recorded in the upload command buffer, the vertex input
+   waiting for it. */
+static void buf_copy_record(VkCommandBuffer cb, VkBuffer src, VkDeviceSize src_off, const VkAlloc *dst, size_t bytes) {
     VkBufferCopy c;
     VkMemoryBarrier2 mb;
     VkDependencyInfo di;
+    c.srcOffset = src_off;
+    c.dstOffset = dst->offset;
+    c.size = bytes;
+    vkCmdCopyBuffer(cb, src, dst->buffer, 1, &c);
+    memset(&mb, 0, sizeof(mb));
+    mb.sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER_2;
+    mb.srcStageMask = VK_PIPELINE_STAGE_2_COPY_BIT;
+    mb.srcAccessMask = VK_ACCESS_2_TRANSFER_WRITE_BIT;
+    mb.dstStageMask = VK_PIPELINE_STAGE_2_VERTEX_INPUT_BIT | VK_PIPELINE_STAGE_2_INDEX_INPUT_BIT;
+    mb.dstAccessMask = VK_ACCESS_2_VERTEX_ATTRIBUTE_READ_BIT | VK_ACCESS_2_INDEX_READ_BIT;
+    memset(&di, 0, sizeof(di));
+    di.sType = VK_STRUCTURE_TYPE_DEPENDENCY_INFO;
+    di.memoryBarrierCount = 1;
+    di.pMemoryBarriers = &mb;
+    vkCmdPipelineBarrier2(cb, &di);
+    vk_stats.upload_bytes += bytes;
+}
+
+int buf_upload(Buf *b, size_t bytes, const void *data) {
+    VkAlloc a;
+    VkSpan st;
     VkCommandBuffer cb;
     if (!vk_mem_buffer(VK_POOL_DEVICE_BUF, bytes, &a)) return 0;
     b->a = a;
@@ -100,29 +140,96 @@ int buf_upload(Buf *b, size_t bytes, const void *data) {
         cb = st.map ? vk_cmd_upload() : 0;
         if (!cb) return 1; /* stored, its bytes not written (the device lost meanwhile: written when made again) */
         memcpy(st.map, data, bytes);
-        c.srcOffset = st.offset;
-        c.dstOffset = a.offset;
-        c.size = bytes;
-        vkCmdCopyBuffer(cb, st.buffer, a.buffer, 1, &c);
-        memset(&mb, 0, sizeof(mb));
-        mb.sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER_2;
-        mb.srcStageMask = VK_PIPELINE_STAGE_2_COPY_BIT;
-        mb.srcAccessMask = VK_ACCESS_2_TRANSFER_WRITE_BIT;
-        mb.dstStageMask = VK_PIPELINE_STAGE_2_VERTEX_INPUT_BIT | VK_PIPELINE_STAGE_2_INDEX_INPUT_BIT;
-        mb.dstAccessMask = VK_ACCESS_2_VERTEX_ATTRIBUTE_READ_BIT | VK_ACCESS_2_INDEX_READ_BIT;
-        memset(&di, 0, sizeof(di));
-        di.sType = VK_STRUCTURE_TYPE_DEPENDENCY_INFO;
-        di.memoryBarrierCount = 1;
-        di.pMemoryBarriers = &mb;
-        vkCmdPipelineBarrier2(cb, &di);
-        vk_stats.upload_bytes += bytes;
+        buf_copy_record(cb, st.buffer, st.offset, &a, bytes);
     }
     return 1;
+}
+
+/* The models' load thread: the buffer's storage and a staging piece holding its bytes made there, so that the main
+   thread only records their copy (buf_ahead_finish); nothing made without the memory (the main thread then makes the
+   storage itself: buf_upload). */
+static void buf_ahead(Buf *b, size_t bytes, const void *data) {
+    VkAlloc dst, stage;
+    memset(&stage, 0, sizeof(stage));
+    /* (filled twice before the main thread's turn: the second fill takes the main thread's way) */
+    if (!data || __atomic_load_n(&b->ahead, __ATOMIC_ACQUIRE) || !vk_load_device_enter()) return;
+    if (vk_mem_buffer(VK_POOL_DEVICE_BUF, bytes, &dst)) {
+        if (vk_mem_buffer(VK_POOL_STAGE, bytes, &stage) && stage.map) {
+            memcpy(stage.map, data, bytes);
+            b->ahead_a = dst;
+            b->stage = stage;
+            b->ahead = 1;
+        } else {
+            vk_mem_free_now(&stage);
+            vk_mem_free_now(&dst);
+        }
+    }
+    vk_load_device_leave();
+}
+
+/* A buffer made ahead: its storage taken, its copy recorded from its staging (given back once the frames that read it
+   are done). The device lost meanwhile: its storage is made again with the others (device_remake). */
+static void buf_ahead_finish(Buf *b, size_t bytes) {
+    VkCommandBuffer cb = vk_live() ? vk_cmd_upload() : 0;
+    b->a = b->ahead_a;
+    if (cb) buf_copy_record(cb, b->stage.buffer, b->stage.offset, &b->a, bytes);
+    vk_mem_free_later(&b->stage);
+    memset(&b->ahead_a, 0, sizeof(b->ahead_a));
+    memset(&b->stage, 0, sizeof(b->stage));
+    __atomic_store_n(&b->ahead, 0, __ATOMIC_RELEASE);
+}
+
+void buf_ahead_drop(Buf *b) {
+    vk_mem_free_now(&b->ahead_a);
+    vk_mem_free_now(&b->stage);
+    b->ahead = 0;
+}
+
+/* The models' load thread's gfx_buf_data: its bytes copied and given to the main thread, which makes the storage
+   (vk_buf_load_finish); the draw state is left alone. */
+static int buf_data_later(Buf *b, unsigned id, size_t bytes, const void *data, const char *what) {
+    void *copy = 0;
+    if (data && !(copy = malloc(bytes))) {
+        pc_log("buffer %s: no memory for its copy, %u KiB not stored (not drawn)", what ? what : "?",
+               (unsigned)((bytes + 1023) / 1024));
+        return 0;
+    }
+    if (copy) memcpy(copy, data, bytes);
+    b->pending = 1;
+    b->stored = 1;
+    b->cpu_bytes = bytes;
+    buf_ahead(b, bytes, data);
+    vk_load_buf(id, copy, bytes);
+    glview_acct_add(2, id, bytes);
+    return 1;
+}
+
+void vk_buf_load_finish(unsigned id, void *bytes, size_t n) {
+    Buf *b = buf_of(id);
+    if (!b) {
+        free(bytes);
+        return;
+    }
+    b->pending = 0;
+    if (b->a.page) vk_mem_free_later(&b->a);
+    memset(&b->a, 0, sizeof(b->a));
+    free(b->cpu);
+    b->cpu = 0;
+    if (b->ahead) buf_ahead_finish(b, n);
+    else if (vk_live() && !buf_upload(b, n, bytes)) {
+        pc_log("buffer #%u of a model loaded on its thread: no GPU memory, %u KiB not stored (not drawn)", id,
+               (unsigned)((n + 1023) / 1024));
+        b->stored = 0;
+    }
+    /* its copy kept for a device made again, unless its owner keeps the bytes */
+    if (b->nocopy) free(bytes);
+    else b->cpu = bytes;
 }
 
 int vkg_buf_data(unsigned id, int kind, size_t bytes, const void *data, int dynamic, const char *what) {
     Buf *b = buf_of(id);
     (void)dynamic;
+    if (vk_load_thread()) return b ? buf_data_later(b, id, bytes ? bytes : 4, data, what) : 0;
     /* As OpenGL's glBindBuffer then glBufferData: the buffer is bound for the next draws (vitaGL's way). */
     if (kind == GFX_INDICES) vk_state.ibuf = id;
     else vk_state.vbuf = id;
@@ -170,12 +277,19 @@ int vkg_buf_data(unsigned id, int kind, size_t bytes, const void *data, int dyna
 void vkg_buf_free(unsigned *id) {
     Buf *b;
     if (!id || !*id) return;
+    if (vk_load_thread()) {
+        /* given back by the main thread, after what the load thread asked of it before */
+        vk_load_buf_free(*id);
+        *id = 0;
+        return;
+    }
     b = buf_of(*id);
     if (b) {
         glview_acct_del(2, *id);
         if (b->a.page) vk_mem_free_later(&b->a);
         free(b->cpu);
         memset(b, 0, sizeof(*b));
+        bufs_lock();
         if (vk_free_buffer_count >= vk_free_buffer_cap) {
             int cap = vk_free_buffer_cap ? vk_free_buffer_cap * 2 : 1024;
             unsigned *n = realloc(vk_free_buffers, (size_t)cap * sizeof(unsigned));
@@ -185,6 +299,7 @@ void vkg_buf_free(unsigned *id) {
             }
         }
         if (vk_free_buffer_count < vk_free_buffer_cap) vk_free_buffers[vk_free_buffer_count++] = *id;
+        bufs_unlock();
         if (vk_state.vbuf == *id) vk_state.vbuf = 0;
         if (vk_state.ibuf == *id) vk_state.ibuf = 0;
     }
@@ -207,6 +322,11 @@ size_t vkg_buf_copy_bytes(unsigned id) {
 void vkg_buf_drop_copy(unsigned id) {
     Buf *b = buf_of(id);
     if (!b) return;
+    if (vk_load_thread()) {
+        /* its bytes are on their way to the main thread: let go of there (vk_buf_load_finish) */
+        b->nocopy = 1;
+        return;
+    }
     free(b->cpu);
     b->cpu = 0;
     b->nocopy = 1;
@@ -249,12 +369,18 @@ void *vkg_block_new(size_t bytes) {
 }
 
 void vkg_block_free(void *p) {
-    Block *b = block_find(p);
+    Block *b;
     int i;
+    if (!p) return;
+    if (vk_load_thread()) {
+        vk_load_block_free(p);
+        return;
+    }
+    b = block_find(p);
     if (!b) return;
     vk_mem_free_later(&b->a);
     for (i = 0; i < vk_buffer_count; i++) {
-        if (vk_buffers[i].used && vk_buffers[i].block == p) vk_buffers[i].block = 0;
+        if (vk_buf_at(i)->used && vk_buf_at(i)->block == p) vk_buf_at(i)->block = 0;
     }
     *b = vk_blocks[--vk_block_count];
 }
@@ -280,11 +406,12 @@ void vkg_buf_block(int kind, unsigned id, const void *block) {
 }
 
 void vkg_bind_vertices(unsigned id) {
-    vk_state.vbuf = id;
+    /* (the draw state is the main thread's: nothing on the models' load thread) */
+    if (!vk_load_thread()) vk_state.vbuf = id;
 }
 
 void vkg_bind_indices(unsigned id) {
-    vk_state.ibuf = id;
+    if (!vk_load_thread()) vk_state.ibuf = id;
 }
 
 /* A buffer's storage for a draw: its own, or the block it reads in place. */
@@ -424,7 +551,7 @@ static VkDeviceAddress basic_params(void) {
 /* ---- programs' state ---- */
 
 void vkg_prog_use(GfxProg *p) {
-    vk_state.prog = p;
+    if (!vk_load_thread()) vk_state.prog = p;
 }
 
 void vkg_prog_frame(GfxProg *p, const GfxFrameParams *f) {
@@ -821,6 +948,11 @@ int vkg_prog_prepare(GfxProg *p, const GfxLayout *l, int blend, int src, int dst
     VkPipeKey k;
     if (!vk_pipeline_ahead_on()) return 0;
     if (!p || !l) return 1;
+    if (vk_load_thread()) {
+        /* the pipelines' table is the main thread's: prepared there (vk_load.c) */
+        vk_load_prepare(p, l, blend, src, dst, 0, 0);
+        return 1;
+    }
     memset(&k, 0, sizeof(k));
     k.prog = (uint16_t)p->id;
     k.blend = (uint8_t)(blend != 0);
@@ -839,6 +971,10 @@ int vkg_prog_prepare_target(GfxProg *p, const GfxLayout *l, int blend, int src, 
     VkPipeKey k;
     if (!vk_pipeline_ahead_on()) return 0;
     if (!p || !l) return 1;
+    if (vk_load_thread()) {
+        vk_load_prepare(p, l, blend, src, dst, 1, flags);
+        return 1;
+    }
     memset(&k, 0, sizeof(k));
     k.prog = (uint16_t)p->id;
     k.blend = (uint8_t)(blend != 0);

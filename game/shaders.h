@@ -71,6 +71,8 @@ float shader_map_bias(const RMat *r, int t);
 
 /* Once at start: Config.ini ShaderLevel, the shaders the GFX files of ShadersDir define (core MAS, then each *.GFX). */
 void shaders_init(const char *root);
+/* 1 once shaders_init has read them. */
+int shaders_ready(void);
 /* At a track's load, after shaders_init: the shaders the GFX files beside its SCN define (port choice ~Track Folder
    Shaders), a name already known keeping its block. */
 void shaders_track_gfx(const char *scn_dir);

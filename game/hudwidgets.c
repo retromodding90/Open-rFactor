@@ -4,6 +4,8 @@
    by hudwidgets_panel.c. */
 #include "hudwidgets_int.h"
 
+#include "addon.h"
+
 #include "common.h"
 #include "fsutil.h"
 #include "glview.h"
@@ -195,12 +197,17 @@ static void placed_box(const HudWidget *w, float dw, float dh, float *x, float *
     *k = kk;
 }
 
-int hudw_part(HudWidgetPart part, const HudwZone *base, const float box[4], HudwZone *out) {
+/* The virtual mirrors' box on the screen as last placed (hudw_mirror_box), with that frame's number. */
+static float g_mirror_box[4];
+static unsigned g_mirror_frame = ~0u;
+
+static int part_place(HudWidgetPart part, const HudwZone *base, const float box[4], HudwZone *out) {
     HudwState *s = &g_hudw;
     HudWidget *w;
     float bx = base->x + box[0] * base->w, by = base->y + box[1] * base->h;
     float dw = box[2] * base->w, dh = box[3] * base->h;
     *out = *base;
+    if (addon_hud_part_off((int)part)) return 0;
     if (!port_on(PORT_HUD_WIDGETS) || !s->read || (int)part >= s->n) return 1;
     w = &s->w[part];
     w->wanted = s->frame;
@@ -226,6 +233,25 @@ int hudw_part(HudWidgetPart part, const HudwZone *base, const float box[4], Hudw
     w->by = by;
     w->bw = dw;
     w->bh = dh;
+    return 1;
+}
+
+int hudw_part(HudWidgetPart part, const HudwZone *base, const float box[4], HudwZone *out) {
+    int shown = part_place(part, base, box, out);
+    /* the mirrors are drawn in *out whatever the answer (their on/off stays the game's) */
+    if (part == HUDW_MIRROR) {
+        g_mirror_box[0] = out->x + box[0] * out->w;
+        g_mirror_box[1] = out->y + box[1] * out->h;
+        g_mirror_box[2] = box[2] * out->w;
+        g_mirror_box[3] = box[3] * out->h;
+        g_mirror_frame = glview_frame_number();
+    }
+    return shown;
+}
+
+int hudw_mirror_box(float box[4]) {
+    if (g_mirror_frame != glview_frame_number()) return 0;
+    memcpy(box, g_mirror_box, sizeof(g_mirror_box));
     return 1;
 }
 

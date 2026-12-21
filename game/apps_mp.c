@@ -21,6 +21,7 @@
 #include "race.h"
 #include "rfm.h"
 #include "settings.h"
+#include "spin.h"
 #include "srvcopy.h"
 #include "textinput.h"
 #include "track.h"
@@ -200,6 +201,8 @@ void apps_net_session(const char *paths, size_t each, int n, const struct ModfsV
     if (n < 0) n = 0;
     if (n > MODFS_SESSION_MAX) n = MODFS_SESSION_MAX;
     for (k = 0; k < n; k++) p[k] = paths + (size_t)k * each;
+    /* (a model being made on its own thread reads the archives mounted now: made first, spin.h) */
+    spin_bodies_settle();
     r = modfs_session(p, n, views, nviews, apps_log, &c);
     g_net_sess = n > 0;
     /* the servers' copies this session reads: their last read now, in use until it ends (srvcopy.h) */

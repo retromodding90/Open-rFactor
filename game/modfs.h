@@ -82,6 +82,14 @@ int modfs_select(const char *rfm_path, ModfsLog log, ModfsChange *out);
    (the menus: UI.OSC, its MAS files) read first too, as the game with the mod unpacked over its folder; 0 (the default)
    every file under UIData read as without a series' archive: the game's menus whatever the series. */
 void modfs_set_menus(int on);
+/* ~Mod Series Apart (port.h; read at the start, before the first modfs_select), while a mod's series is chosen:
+   2 (the default) another series' mod (an archive with an rFm) is not read at all, neither in its own folders nor in
+   the game's (its folders that hold nothing read are not there either): the series sees the game, its own archive
+   and the archives without an rFm, as with its mod alone in the game's folder; 1 only its files in the game's own
+   folders (GameData\Shared, GameData\Talent, GameData\Vehicles' common files, UIData with ~Mod Menus 1, a stock
+   folder...) are not read; 0 every archive's file read by the rule above. rFm's files are every series'. The game's
+   own series (no series' archive) read every archive. */
+void modfs_set_apart(int mode);
 /* The folders of Mods (port choice ~Mod Folders; docs/MODS.md, "A mod as a folder (for modders)"; PORTING "A folder of
    Mods as a mod"). A folder at the top of Mods or of a category (Mods\<name>\, Mods\Series\<name>\...; Set aside,
    Downloading, Showrooms, Servers and the categories, Open-rFactor's own, and a name starting with a dot are never
@@ -125,6 +133,10 @@ const char *modfs_selected(void);
 /* 1 when the port reads the file at path from a mod archive (the series' archive's file before the game's own, or a
    file the game's folder does not have): the steering pack is for the game's own cars only (steering.c). */
 int modfs_from_archive(const char *path);
+/* 1 when an archive has a file at path (its full path under the game's root) that the series in use does not read
+   (~Mod Series Apart: another series' mod's, none read in its place), 0 else: the catalogue keeps its cache's record
+   for the series that reads it. */
+int modfs_unseen(const char *path);
 /* Port tool (the track survey): the file name of the archive the port reads the file at path from (as
    modfs_from_archive decides it), 1; 0 when it is read from the machine's folders. */
 int modfs_archive_of(const char *path, char *name, size_t cap);

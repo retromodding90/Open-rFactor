@@ -38,7 +38,7 @@ int ff_scn(const char *text) {
     return count >= 0;
 }
 
-/* A height grid (track_hgt.c): its header read, then its primitives made, with their uv sets and colours (the
+/* A height grid (track_hgt.c): its header read, then its primitives made, with their uv sets, colours and skirts (the
    material's GMT, read by name, is not there); then the same grid as a region loaded while driving builds it
    (hgt_mesh_plain: positions only, plain allocations). */
 int ff_hgt(const uint8_t *data, size_t size) {
@@ -47,7 +47,7 @@ int ff_hgt(const uint8_t *data, size_t size) {
     int ok;
     memset(&mesh, 0, sizeof(mesh));
     if (!hgt_head(data, size, &g)) return 0;
-    ok = hgt_geometry(&g, &mesh, 1, gmt_array_alloc);
+    ok = hgt_geometry(&g, &mesh, 1, 1, gmt_array_alloc);
     gmt_free(&mesh);
     if (hgt_mesh_plain(data, size, &mesh)) hgt_mesh_plain_free(&mesh);
     return ok;

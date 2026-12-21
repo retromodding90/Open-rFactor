@@ -5,6 +5,8 @@
    functions the game runs in its world pass stay between simeval.h and simeval_end.h in their own files. */
 #pragma once
 
+#include "plat.h" /* PLAT_THREAD_LOCAL */
+
 #define LOCAL_CAMS 36 /* the four fixed names and 32 onboard (spec_cameras 1.2) */
 #define TRACK_CAMS 128
 #define CAM_PATH 20
@@ -453,7 +455,7 @@ int label_project(const float p[3], float w, float h, float *sx, float *sy);
 const LocalCam *local_cam(const char *name);
 int onboard_count(void);
 const LocalCam *onboard_cam(int index);
-extern char g_veh_value[96];
+extern PLAT_THREAD_LOCAL char g_veh_value[96]; /* veh_value's answer, the calling thread's */
 void veh_value(const char *veh_path, const char *key);
 void load_vehicle_cams(VehCams *vc, const char *veh_path, int ai);
 void load_cameras(const char *gdb_path, const char *veh_path);

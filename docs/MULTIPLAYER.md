@@ -308,7 +308,9 @@ and how it was tried; the PC manual's "The network (multiplayer)" the sockets, t
   their pose from `netcar.c` at the tick's clock (§11.2 without the AI path's bend, §11.3 exactly, §11.4), set on their
   car's state for the contacts; their line crossings are their machine's (`CROSSING` events), scored as a field car's.
   A shown car is kept at its latest state's height over the ground (the port's stand-in for the game's collision of a
-  remote car with the track).
+  remote car with the track): within `Remote Vehicle Collision` of this machine's car as the game, and farther too with
+  `~MP Grounded Cars` (there the game's extrapolation takes a silent car under the road: `docs/PORTING.md`, "The
+  remote cars on the ground").
 - **The clock**: §11.1's rule; a client's session clock is moved to the server's (`race_clock_shift`), so the common
   clock is the session's clock on every machine.
 - **The session**: the client takes the server's series, track and session at its join, its weekend's field is the
@@ -373,7 +375,8 @@ The second part (`game/net.c`, `game/race.c`'s multiplayer part, `game/netproto.
   as the game); a contact with a remote car (the player's pass and the AI's): the impulse faded by its state's age
   (`Collision Fade Thresh`, `PhysRival.fade_cut`) and 75 % of its change of velocity given to the shown car
   (`netcar_kick`); the shown car kept
-  on the track only within `Remote Vehicle Collision` of the machine's own car; a remote car sounds while it is shown
+  on the track only within `Remote Vehicle Collision` of the machine's own car (the port: at any distance,
+  `~MP Grounded Cars`); a remote car sounds while it is shown
   (its engine from its machine's revs and throttle); a silent car disappears after `Extrapolation Time` and comes back
   with its next state (logged: "hidden", "shown again").
 - **The pages and the players**: `CLIENT TEAM SELECT` after the join (the server's series' vehicles; its LOAD CIRCUIT
@@ -382,7 +385,7 @@ The second part (`game/net.c`, `game/race.c`'s multiplayer part, `game/netproto.
   asked for its information, the vote page's Bookmark adds the server joined; the port keeps no password in it); the
   nationality's index in the join; spectators (no slot, every car and the session's messages, `Allow Spectators`,
   "Spectators Disallowed In Race", `Allow Spectator Chat`).
-- **The test words** (net.h): `mpdrive`, `mpsay=K,T,TEXT`, `mpkickname=`, `mpsilent=T0,T1` besides the first part's.
+- **The test words** (net.h): `mpdrive`, `mpsay=K,T,TEXT`, `mpkickname=`, `mpsilent=T0,T1[,T2,T3...]` besides the first part's.
 
 **What remained of step 2** after its second part is the next section's.
 
@@ -403,7 +406,9 @@ The third part (`game/net.c`, `game/ai.c`'s garages, remote safety car and conta
   vehicle record** (a port choice of the protocol, which is the port's own: every machine has the same garages, also
   for a joiner during a session, a driver who left and freed his garage, an AI car added between two joins); a record is
   sent again when a garage changes. A client takes every car's, its own included (`race_net_garage`: its car put there
-  again while it waits at the monitor).
+  again while it waits at the monitor). As the game, which loads a client's own car with its own record, a client gets
+  in only once that record is in, its car placed at its garage first, and its monitor shows no picture until then
+  (`net_own_garage_pending`, from its ready message, 15 s at most; manual, "The joiner's own car at its garage").
 - **The contacts** (§11.5, `spec_contact` §1.2): each machine judges its own cars' contacts as before; the AI against AI
   rate no longer filters an AI car's pass against a remote car (the game filters a pair only when both cars are its AI's):
   the host's AI cars meet a client's car at every pass, as they meet the host's own. The position correction's share
@@ -2647,7 +2652,8 @@ since before 0.8.2.
 - A car shown is hidden once its latest state is older than Extrapolation Time (2 s, spec_multijoueur §11.4), at its
   last shown pose: its latest state carried on by its velocity (a straight line in a bend) and by the gravity's share
   of the vertical (-9.81 h/2 dt, h 0.2 beyond 0.4 s: about 2 m lower at 2 s), unless it is within Remote Vehicle
-  Collision of this machine's car (then kept at its latest state's height over the ground, `remote_pose`). A lone
+  Collision of this machine's car (then kept at its latest state's height over the ground, `remote_pose`; since
+  21 December 2026 at any distance, `~MP Grounded Cars`). A lone
   backup takes the server 10 s after its last word: every field car hidden, 1.6 to 1.9 m under the road and up to 7 m
   beside its line. The take-over posed each there; CrashRecovery, with no pose recorded yet, recorded that one whatever
   the ground (spec_replacements §2.2) and put the car back to it at every check where its wheels found no ground.
@@ -2762,6 +2768,25 @@ said on the client whose own choice was 0, the client drawing the animated crews
 host's car), and without the forcing the game's still crew; the stops 25.80 s either way; a client without the
 server's crew pack refused with "The server has another pit crew pack: update Open-rFactor.", the server's log naming
 the kind and both prints.
+
+### A joining car added when ready (21 December 2026)
+
+The author's words of 21 December 2026: a player who arrives on the server while the others drive must have his real
+car, no temporary car, and no lag, in the normal game's multiplayer too.
+
+**What the game does** (spec_multijoueur §8.8): each machine adds the joining driver's car at once (Add AI's rule),
+its model, vehicle and sounds read on the main thread in that frame; with the server's Delay Vehicle Graphics the
+temporary vehicle (`MultiplayerVehicle.SCN`) stands for it until the monitor.
+
+**What the port does** (protocol 28; `docs/PORTING.md`, "A car's arrival prepared on another thread"; port choice
+`~MP Car When Ready`, PC 1): each machine adds the car once its model is made on the load thread and its vehicle and
+sounds are read on the thread that prepares cars; the addition then takes 0.5 to 0.7 ms of the main thread (8 to 10 ms
+before) and no temporary vehicle is drawn. The messages, their order and the values read are the game's; only the
+moment the car is added on each machine moves (its model's making, tens of milliseconds to a few seconds). A machine
+of protocol 27 still showed a temporary vehicle meanwhile: 27 and 28 do not meet ("Incompatible game versions."). The
+dedicated server prepares the cars the same way (its ticks are not held either). A driver whose car the AI held while
+he was away (`~MP Car Hold`) takes it back as before: the car never leaves the field; on his own machine the copy of
+his car still waiting for its model is not added once the car is his.
 
 ### Step 5: the inventory
 

@@ -251,7 +251,7 @@ static void spv_write(const char *path, const char *key, size_t key_n, const uin
     memcpy(buf + 16 + key_n, code, words * 4);
     snprintf(dir, sizeof(dir), "%s/spirv", plat_cache_dir());
     make_dirs(dir);
-    if (write_file(path, buf, size)) g_kept++;
+    if (write_file(path, buf, size)) __atomic_add_fetch(&g_kept, 1, __ATOMIC_RELAXED);
     free(buf);
 }
 
@@ -283,7 +283,7 @@ uint32_t *vk_spirv(const char *text, int stage, int hlsl, const char *entry, siz
     spv_path(text, stage, hlsl, entry, path, sizeof(path));
     code = spv_read(path, key, key_n, words);
     if (code) {
-        g_hits++;
+        __atomic_add_fetch(&g_hits, 1, __ATOMIC_RELAXED);
         free(key);
         return code;
     }
@@ -317,7 +317,7 @@ uint32_t *vk_spirv(const char *text, int stage, int hlsl, const char *entry, siz
         p_glslang_shader_set_entry_point(sh, "main");
         p_glslang_shader_set_source_entry_point(sh, entry ? entry : "main");
     }
-    g_compiled++;
+    __atomic_add_fetch(&g_compiled, 1, __ATOMIC_RELAXED);
     if (!p_glslang_shader_preprocess(sh, &in) || !p_glslang_shader_parse(sh, &in)) {
         if (err && cap) snprintf(err, cap, "%s", p_glslang_shader_get_info_log(sh));
         p_glslang_shader_delete(sh);
@@ -445,6 +445,22 @@ VkShaderModule vk_shader_module(const uint32_t *code, size_t words) {
 enum { PROGS_MAX = 1024 };
 static GfxProg *g_progs[PROGS_MAX];
 static int g_nprogs;
+/* The table's places taken and given back by the main thread and the models' load thread (vk_load.c); the draws read
+   a program by the number it got once in place. */
+static ThreadMutex g_progs_lock;
+static int g_progs_lock_made;
+
+static void progs_lock(void) {
+    if (!g_progs_lock_made && thread_mutex_create(&g_progs_lock, "vk programs") == 0) g_progs_lock_made = 1;
+    /* (a background thread at the frames' priority while it holds the table: plat.h thread_hold_begin) */
+    thread_hold_begin();
+    if (g_progs_lock_made) thread_mutex_lock(&g_progs_lock);
+}
+
+static void progs_unlock(void) {
+    if (g_progs_lock_made) thread_mutex_unlock(&g_progs_lock);
+    thread_hold_end();
+}
 static VkShaderModule g_basic_vs[VK_BASIC_VARIANTS], g_basic_fs;
 /* the depth programs of the sun's cascades, and their SPIR-V kept */
 static VkShaderModule g_depth_vs[VK_DEPTH_VARIANTS], g_depth_fs;
@@ -491,14 +507,17 @@ static int module_of(const char *text, int stage, const char *what, VkShaderModu
 
 int vk_prog_register(GfxProg *p) {
     int i;
+    progs_lock();
     /* a number given back (vk_prog_free) is given again: the registry stays as large as the programs alive */
     for (i = 0; i < g_nprogs && g_progs[i]; i++) {
     }
-    if (i >= PROGS_MAX) return 0;
-    g_progs[i] = p;
-    p->id = i + 1;
-    if (i == g_nprogs) g_nprogs++;
-    return 1;
+    if (i < PROGS_MAX) {
+        p->id = i + 1;
+        g_progs[i] = p;
+        if (i == g_nprogs) __atomic_store_n(&g_nprogs, i + 1, __ATOMIC_RELEASE);
+    }
+    progs_unlock();
+    return i < PROGS_MAX;
 }
 
 int vk_prog_count(void) {
@@ -562,7 +581,9 @@ GfxProg *vk_prog_make(const GfxProgDesc *d, const char *what) {
     shader_prog_units(d, unit);
     p->cube_unit = d->f.cube ? unit[RS_CUBE] : -1;
     gfx_mat_identity(p->mv);
-    vk_pipeline_prewarm(p);
+    /* (the pipelines' table is the main thread's: on the models' load thread, given to it, vk_load.c) */
+    if (vk_load_thread()) vk_load_prog(p);
+    else vk_pipeline_prewarm(p);
     return p;
 }
 
@@ -837,7 +858,9 @@ static void cache_save(int say);
    pipelines of every material it reads, known or not (gfx_prog_prepare: the first visit of a track, of the rain), and
    waits for them at its end (gfx_prog_prepared_wait; docs/PORTING_PC.md "Every pipeline prepared at the load"). */
 
-/* the threads that make them: the processor's less one, eight at most */
+/* the threads that make them: the processor's less one, eight at most, below the game's threads (a pipeline made for
+   a model arriving while the game is driven never takes a frame's processor; under a loading screen the processor is
+   theirs all the same) */
 #define PIPE_THREADS_MAX 8
 
 typedef struct PipeJob {
@@ -1014,7 +1037,9 @@ static void bg_start(void) {
     }
     if (n > PIPE_THREADS_MAX) n = PIPE_THREADS_MAX;
     for (BG.nthreads = 0; BG.nthreads < (n > 1 ? n : 1); BG.nthreads++) {
-        if (thread_create(&BG.thread[BG.nthreads], "rfpc_pipes", bg_thread, 0, THREAD_CORE_ANY, 256 * 1024) != 0) break;
+        if (thread_create_prio(&BG.thread[BG.nthreads], "rfpc_pipes", bg_thread, 0, THREAD_CORE_ANY, 256 * 1024,
+                               THREAD_PRIO_BACKGROUND) != 0)
+            break;
     }
     if (!BG.nthreads) {
         thread_sema_free(&BG.sema);
@@ -1906,7 +1931,9 @@ void vk_prog_free(GfxProg *p) {
     free(p->fs_hdr_code);
     vk_later_memory(p->vregs);
     vk_later_memory(p->pregs);
+    progs_lock();
     g_progs[p->id - 1] = 0;
     while (g_nprogs > 0 && !g_progs[g_nprogs - 1]) g_nprogs--;
+    progs_unlock();
     vk_later_memory(p);
 }

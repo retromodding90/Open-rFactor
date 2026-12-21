@@ -32,6 +32,7 @@
 #define HGT_ALPHA 0x1u        /* flags: one alpha byte a height follows the heights */
 #define HGT_UV_SETS 0x2u      /* flags: uv sets 1 to 3 of their own follow (u0, v0, du, dv each), else the header's */
 #define HGT_UV_SETS_BYTES 48
+#define HGT_SKIRT 0x4u        /* flags: a skirt depth a border cell follows (16 bits, centimetres): hgt_skirt_prim */
 /* A primitive's streams as the GMT writers give a triangle list: positions, the four uv sets, 32-byte vertices. */
 #define HGT_PRIM_TAG (0x20000000u | 0x4000u | 0x10u | 0x1u)
 #define HGT_MESH_LISTS 0x20u  /* the mesh's flag: its primitives are triangle lists */
@@ -44,11 +45,17 @@ typedef struct Hgt {
     char material[64];
     const uint8_t *heights; /* rows x cols, 16 bits, little-endian */
     const uint8_t *alpha;   /* rows x cols, or 0 */
+    const uint8_t *skirt;   /* the border cells' skirt depths (hgt_border_cells of them, 16 bits), or 0 */
 } Hgt;
+
+/* The cells along the grid's four sides: its first row's, its last row's, its first column's, its last column's. */
+static size_t hgt_border_cells(const Hgt *g) {
+    return 2u * (size_t)(g->cols - 1) + 2u * (size_t)(g->rows - 1);
+}
 
 /* The header read and checked against the file's size; 0 when the file is not a height grid this reader takes. */
 static int hgt_head(const uint8_t *d, size_t size, Hgt *g) {
-    size_t n, need, sets;
+    size_t n, need, sets, skirt;
     int s, k;
     if (size < HGT_HEAD || memcmp(d, "HGT1", 4) != 0) return 0;
     g->cols = (int)read_le32(d + 4);
@@ -65,10 +72,12 @@ static int hgt_head(const uint8_t *d, size_t size, Hgt *g) {
     g->material[sizeof(g->material) - 1] = 0;
     if (!(fabsf(g->dx) > 0.0f) || !(fabsf(g->dz) > 0.0f) || !g->material[0]) return 0;
     sets = HGT_HEAD + n * 2 + ((g->flags & HGT_ALPHA) ? n : 0);
-    need = sets + ((g->flags & HGT_UV_SETS) ? HGT_UV_SETS_BYTES : 0);
+    skirt = sets + ((g->flags & HGT_UV_SETS) ? HGT_UV_SETS_BYTES : 0);
+    need = skirt + ((g->flags & HGT_SKIRT) ? 2u * hgt_border_cells(g) : 0);
     if (size < need) return 0;
     g->heights = d + HGT_HEAD;
     g->alpha = (g->flags & HGT_ALPHA) ? d + HGT_HEAD + n * 2 : 0;
+    g->skirt = (g->flags & HGT_SKIRT) ? d + skirt : 0;
     for (s = 1; s < 4; s++) {
         for (k = 0; k < 4; k++) {
             size_t at = sets + (size_t)(16 * (s - 1) + 4 * k);
@@ -192,12 +201,95 @@ static void hgt_bounds(GmtMesh *mesh) {
     mesh->basis[0] = mesh->basis[4] = mesh->basis[8] = 1.0f;
 }
 
-/* The grid's primitives, HGT_BLOCK cells a side at most, and the mesh's bounds; 0 when there was no room (the mesh then
+/* A side of the grid: its first height's column and row, the step along it, its cells, where its depths start among
+   the border cells', the direction out of the grid. Sides 0 to 3: the first row, the last row, the first column, the
+   last column. */
+typedef struct HgtSide {
+    int c, r, dc, dr, cells;
+    size_t depths;
+    float out[3];
+} HgtSide;
+
+static void hgt_side(const Hgt *g, int s, HgtSide *side) {
+    float sx = g->dx > 0.0f ? 1.0f : -1.0f, sz = g->dz > 0.0f ? 1.0f : -1.0f;
+    size_t row = (size_t)(g->cols - 1), col = (size_t)(g->rows - 1);
+    memset(side, 0, sizeof(*side));
+    side->c = s == 3 ? g->cols - 1 : 0;
+    side->r = s == 1 ? g->rows - 1 : 0;
+    side->dc = s < 2;
+    side->dr = s >= 2;
+    side->cells = s < 2 ? g->cols - 1 : g->rows - 1;
+    side->depths = s == 0 ? 0 : s == 1 ? row : s == 2 ? 2 * row : 2 * row + col;
+    if (s < 2) side->out[2] = s == 0 ? -sz : sz;
+    else side->out[0] = s == 2 ? -sx : sx;
+}
+
+/* Cell k of a side's skirt depth, in metres. */
+static float hgt_skirt_depth(const Hgt *g, const HgtSide *side, int k) {
+    const uint8_t *p = g->skirt + (side->depths + (size_t)k) * 2;
+    return (float)(p[0] | (p[1] << 8)) * 0.01f;
+}
+
+/* A side's skirt (HGT_SKIRT): under each of its cells of a depth, a wall hung from the cell's edge as deep as the file
+   says, its corners copies of the edge's two vertices (their normal, uv and colour: the ground's own look) and the same
+   lowered, its front facing out of the grid. Where the grid meets a surface of another level (a grid of another step,
+   a mesh), each one's edge is straight between its own vertices and the two part along the line: the wall closes the
+   slot (PORTING "Large scenes: regions, shared meshes, scaled instances and height grids (port choices)"). The
+   primitive is marked a skirt: drawn, and out of its mesh's LOD box (lod_centre). 1 with no cell of a depth (vcount
+   0, nothing allocated). */
+static int hgt_skirt_prim(const Hgt *g, int s, int full, HgtAlloc alloc, GmtPrim *p) {
+    HgtSide side;
+    int k, n = 0, v = 0, i = 0, flip;
+    float front[3];
+    hgt_side(g, s, &side);
+    for (k = 0; k < side.cells; k++) n += hgt_skirt_depth(g, &side, k) > 0.0f;
+    memset(p, 0, sizeof(*p));
+    p->skirt = 1;
+    if (!n) return 1;
+    p->vcount = 4 * n;
+    p->icount = 6 * n;
+    p->tag = HGT_PRIM_TAG;
+    p->verts = alloc((size_t)p->vcount * 8 * sizeof(float), 1);
+    p->indices = alloc((size_t)p->icount * sizeof(uint16_t), 1);
+    if (full) {
+        p->uv4 = alloc((size_t)p->vcount * 8 * sizeof(float), 0);
+        p->colors = alloc((size_t)p->vcount * 2 * sizeof(uint32_t), 0);
+    }
+    if (!p->verts || !p->indices || (full && (!p->uv4 || !p->colors))) return 0;
+    /* The wall's first triangle (top, next top, bottom) faces minus its corners' cross product, the game's winding. */
+    front[0] = -(float)side.dr * g->dz, front[1] = 0.0f, front[2] = (float)side.dc * g->dx;
+    flip = front[0] * side.out[0] + front[2] * side.out[2] < 0.0f;
+    for (k = 0; k < side.cells; k++) {
+        float depth = hgt_skirt_depth(g, &side, k);
+        int c = side.c + k * side.dc, r = side.r + k * side.dr, j;
+        uint16_t t[6];
+        if (!(depth > 0.0f)) continue;
+        hgt_vertex(g, c, r, full, p, v);
+        hgt_vertex(g, c + side.dc, r + side.dr, full, p, v + 1);
+        for (j = 0; j < 2; j++) {
+            memcpy(p->verts + (size_t)(v + 2 + j) * 8, p->verts + (size_t)(v + j) * 8, 8 * sizeof(float));
+            p->verts[(size_t)(v + 2 + j) * 8 + 1] -= depth;
+            if (!full) continue;
+            memcpy(p->uv4 + (size_t)(v + 2 + j) * 8, p->uv4 + (size_t)(v + j) * 8, 8 * sizeof(float));
+            memcpy(p->colors + (size_t)(v + 2 + j) * 2, p->colors + (size_t)(v + j) * 2, 2 * sizeof(uint32_t));
+        }
+        t[0] = (uint16_t)v, t[1] = (uint16_t)(v + 1), t[2] = (uint16_t)(v + 2);
+        t[3] = (uint16_t)(v + 1), t[4] = (uint16_t)(v + 3), t[5] = (uint16_t)(v + 2);
+        if (flip) t[1] = (uint16_t)(v + 2), t[2] = (uint16_t)(v + 1), t[4] = (uint16_t)(v + 2), t[5] = (uint16_t)(v + 3);
+        memcpy(p->indices + i, t, sizeof(t));
+        v += 4, i += 6;
+    }
+    return 1;
+}
+
+/* The grid's primitives, HGT_BLOCK cells a side at most, and the mesh's bounds; then, when drawn (skirts) and the file
+   has them, its sides' skirts, out of the bounds and of the triangles counted. 0 when there was no room (the mesh then
    freed by the caller's rule: gmt_free, or hgt_mesh_plain_free). */
-static int hgt_geometry(const Hgt *g, GmtMesh *mesh, int full, HgtAlloc alloc) {
-    int cells_c = g->cols - 1, cells_r = g->rows - 1, r, c, i = 0;
+static int hgt_geometry(const Hgt *g, GmtMesh *mesh, int full, int skirts, HgtAlloc alloc) {
+    int cells_c = g->cols - 1, cells_r = g->rows - 1, r, c, i = 0, s;
     int bc = (cells_c + HGT_BLOCK - 1) / HGT_BLOCK, br = (cells_r + HGT_BLOCK - 1) / HGT_BLOCK;
-    mesh->prims = calloc((size_t)bc * (size_t)br, sizeof(GmtPrim));
+    skirts = skirts && g->skirt;
+    mesh->prims = calloc((size_t)bc * (size_t)br + (skirts ? 4u : 0u), sizeof(GmtPrim));
     if (!mesh->prims) return 0;
     mesh->flags |= HGT_MESH_LISTS;
     for (r = 0; r < br; r++) {
@@ -210,10 +302,16 @@ static int hgt_geometry(const Hgt *g, GmtMesh *mesh, int full, HgtAlloc alloc) {
         }
     }
     hgt_bounds(mesh);
+    for (s = 0; skirts && s < 4; s++) {
+        mesh->prim_count = i + 1;
+        if (!hgt_skirt_prim(g, s, full, alloc, &mesh->prims[i])) return 0;
+        if (mesh->prims[i].vcount) i++;
+        else mesh->prim_count = i;
+    }
     return 1;
 }
 
-int hgt_mesh(const uint8_t *data, size_t size, GmtMesh *mesh, int full) {
+int hgt_mesh(const uint8_t *data, size_t size, GmtMesh *mesh, int full, int skirts) {
     Hgt g;
     memset(mesh, 0, sizeof(*mesh));
     if (!hgt_head(data, size, &g)) return 0;
@@ -223,7 +321,7 @@ int hgt_mesh(const uint8_t *data, size_t size, GmtMesh *mesh, int full) {
         return 0;
     }
     mesh->material_count = 1;
-    if (hgt_geometry(&g, mesh, full, gmt_array_alloc)) return 1;
+    if (hgt_geometry(&g, mesh, full, skirts, gmt_array_alloc)) return 1;
     gmt_free(mesh);
     return 0;
 }
@@ -237,7 +335,7 @@ int hgt_mesh_plain(const uint8_t *data, size_t size, GmtMesh *mesh) {
     Hgt g;
     memset(mesh, 0, sizeof(*mesh));
     if (!hgt_head(data, size, &g)) return 0;
-    if (hgt_geometry(&g, mesh, 0, plain_alloc)) return 1;
+    if (hgt_geometry(&g, mesh, 0, 0, plain_alloc)) return 1;
     hgt_mesh_plain_free(mesh);
     return 0;
 }
@@ -251,7 +349,7 @@ int hgt_mesh_full_plain(const uint8_t *data, size_t size, const GmtMaterial *mat
     mesh->materials[0] = *material;
     mesh->material_count = 1;
     mesh->flags = flags;
-    if (hgt_geometry(&g, mesh, 1, plain_alloc)) return 1;
+    if (hgt_geometry(&g, mesh, 1, 1, plain_alloc)) return 1;
     hgt_mesh_plain_free(mesh);
     return 0;
 }
@@ -278,6 +376,6 @@ int hgt_material_file(const uint8_t *head, size_t size, char *out, size_t cap) {
 }
 
 int req_mesh_parse(const MeshReq *req, uint8_t *data, size_t size, GmtMesh *mesh, int full) {
-    if (req->height) return hgt_mesh(data, size, mesh, full);
+    if (req->height) return hgt_mesh(data, size, mesh, full, full && !req_is_game(req));
     return full ? gmt_parse_full_owned(data, size, mesh) : gmt_parse(data, size, mesh);
 }

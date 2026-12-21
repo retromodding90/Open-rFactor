@@ -549,7 +549,7 @@ void form_follow(double clock) {
    reconnaissance's states 17 and 25). With ~Queue Places Kept, in a formation, at most row_hold. Floor 5 m/s; the
    output climbs by S per tick, drops to the target at once below o - 0.1, else by 0.1. */
 static float law_on(const Bot *b, int lead_e, float extra, int use3d) {
-    AiVeh *const AV = veh_sel(b);
+    AiVeh *const av = veh_sel(b);
     float V = b->speed, VL = ent_v(lead_e), aL = ent_a(lead_e), VLt = aL > 0 ? VL + 2.0f * aL : VL + aL;
     float d = ent_x(lead_e) - b->fx;
     TrackPoint here;
@@ -563,8 +563,8 @@ static float law_on(const Bot *b, int lead_e, float extra, int use3d) {
     } else if ((d >= 0 && d < 50.0f) || !main_loop) {
         d = sim_dist3(pl, pb);
     }
-    if (VLt <= V) return VLt + 0.4f * (d - (AV->len + 2.0f + 2.0f * (V - VLt)));
-    return VLt + 0.2f * (d - (AV->len + 2.0f));
+    if (VLt <= V) return VLt + 0.4f * (d - (av->len + 2.0f + 2.0f * (V - VLt)));
+    return VLt + 0.2f * (d - (av->len + 2.0f));
 }
 
 /* A car the file law may read: in the formation and the caution the files are kept up each second (a car in its garage

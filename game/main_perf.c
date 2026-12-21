@@ -92,6 +92,7 @@ static size_t perf_zones_text(char *out, size_t cap, const GfxGpuTimes *g, doubl
 }
 
 PerfSpan g_pspan;
+FrameHead g_frame_head;
 
 static void perf_span_take(int place, const GfxGpuTimes *g) {
     uint64_t now = thread_now_us();

@@ -66,6 +66,19 @@ const char *pc_setting(const char *key, const char *def) {
     return def;
 }
 
+int plat_async_loads(void) {
+    return pc_setting_int("AsyncLoads", 1) != 0;
+}
+
+int plat_log_stays_open(void) {
+    return 1;
+}
+
+void plat_read_ahead(int *threads, int *mib) {
+    *threads = pc_setting_int("ReadAheadThreads", -1);
+    *mib = pc_setting_int("ReadAheadMemory", 768);
+}
+
 int pc_setting_int(const char *key, int def) {
     const char *v = pc_setting(key, 0);
     return v && v[0] ? atoi(v) : def;
@@ -167,8 +180,11 @@ void plat_log_echo(const char *line) {
     fputs(line, stdout);
     fputc('\n', stdout);
     fflush(stdout);
-    OutputDebugStringA(line);
-    OutputDebugStringA("\n");
+    /* (only to a debugger that listens: without one, each call costs the system an exception) */
+    if (IsDebuggerPresent()) {
+        OutputDebugStringA(line);
+        OutputDebugStringA("\n");
+    }
 }
 
 void pc_log(const char *fmt, ...) {
@@ -220,6 +236,10 @@ void pc_fatal(const char *title, const char *text) {
         return;
     }
     SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, title, text, pc_window());
+}
+
+void plat_set_exit_code(int code) {
+    g_exit_code = code;
 }
 
 static char g_gfx_refusal[320];
@@ -758,8 +778,12 @@ typedef struct PcThread {
     DWORD tid;
     void (*fn)(void *arg);
     void *arg;
+    int prio; /* THREAD_PRIO_* */
     char name[32];
 } PcThread;
+
+/* The calling thread was made at THREAD_PRIO_BACKGROUND, and its holds begun and not ended (thread_hold_begin). */
+static PLAT_THREAD_LOCAL int g_background, g_holds;
 
 /* The machine's logical cores, held to those the process may run on when whoever started it limited its affinity (a
    measure on a few cores: tools/perf_bench.py --affinity; one group of 64 at most, the affinity's reach). */
@@ -776,6 +800,7 @@ int thread_core_count(void) {
 
 static DWORD WINAPI thread_entry(LPVOID p) {
     PcThread *t = (PcThread *)p;
+    g_background = t->prio == THREAD_PRIO_BACKGROUND;
     pc_sample_thread_self(t->name);
     t->fn(t->arg);
     pc_sample_thread_end();
@@ -797,6 +822,25 @@ static void thread_name(HANDLE h, const char *name) {
     free(w);
 }
 
+/* A thread of background work marked for efficiency (Windows' EcoQoS: on a processor of two kinds of cores, the
+   scheduler puts it on the efficient ones first), so that the files read ahead and the models being made leave the
+   frames' cores and their twin threads alone (rfpc.ini's BackgroundEco, 1 by default; docs/PORTING_PC.md, "The
+   models' load thread and the GPU"). Nothing on a Windows without it. */
+static void background_eco(HANDLE h) {
+    typedef BOOL(WINAPI * SetInfo)(HANDLE, int, LPVOID, DWORD);
+    struct {
+        ULONG version, mask, state;
+    } power = {1, 1, 1}; /* THREAD_POWER_THROTTLING_CURRENT_VERSION, EXECUTION_SPEED on */
+    static SetInfo set;
+    static int looked, on;
+    if (!looked) {
+        looked = 1;
+        on = pc_setting_int("BackgroundEco", 1) != 0;
+        set = (SetInfo)(void (*)(void))GetProcAddress(GetModuleHandleW(L"kernel32.dll"), "SetThreadInformation");
+    }
+    if (on && set) set(h, 3 /* ThreadPowerThrottling */, &power, sizeof(power));
+}
+
 /* A core of the PC is a hint (the ideal processor), never a hard affinity: the system's scheduler knows the machine
    (hybrid cores, other programs) better than a fixed binding. */
 static void ideal_core(HANDLE h, int core) {
@@ -808,8 +852,12 @@ int thread_create_prio(Thread *t, const char *name, void (*fn)(void *arg), void 
     int level;
     t->id = -1;
     if (!p) return -1;
+    /* A background thread's own threads (the models' load thread's texture encoders: glview.c) are background threads,
+       whatever its holds at that moment: without the system's boosts, at the efficient cores, behind the frames. */
+    if (prio == THREAD_PRIO_CALLER && g_background) prio = THREAD_PRIO_BACKGROUND;
     p->fn = fn;
     p->arg = arg;
+    p->prio = prio;
     snprintf(p->name, sizeof(p->name), "%s", name ? name : "thread");
     /* The stack sizes are the Vita's (32 KiB for the sound's mixer): on x64 the frames are larger and the system's
        calls (SDL, the C library) deeper, so the PC reserves at least 1 MiB, the system's default (address space; the
@@ -822,13 +870,31 @@ int thread_create_prio(Thread *t, const char *name, void (*fn)(void *arg), void 
     }
     if (prio == THREAD_PRIO_SOUND_OUT) level = THREAD_PRIORITY_HIGHEST;
     else if (prio == THREAD_PRIO_SOUND_FEED) level = THREAD_PRIORITY_ABOVE_NORMAL;
+    else if (prio == THREAD_PRIO_BACKGROUND) level = THREAD_PRIORITY_BELOW_NORMAL;
     else level = GetThreadPriority(GetCurrentThread());
     if (level != THREAD_PRIORITY_ERROR_RETURN) SetThreadPriority(p->h, level);
+    if (prio == THREAD_PRIO_BACKGROUND) {
+        /* Without the system's passing boosts (a wait's or a read's end lifts a thread above its level for a while): a
+           background thread never runs at the frames' priority but by thread_hold_begin. */
+        SetThreadPriorityBoost(p->h, TRUE);
+        background_eco(p->h);
+    }
     ideal_core(p->h, core);
     thread_name(p->h, name);
     t->id = (intptr_t)p;
     ResumeThread(p->h);
     return 0;
+}
+
+/* (a background thread's priority is THREAD_PRIORITY_BELOW_NORMAL: thread_create_prio) */
+void thread_hold_begin(void) {
+    if (g_background && g_holds++ == 0) SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_NORMAL);
+}
+
+void thread_hold_end(void) {
+    if (g_background && g_holds > 0 && --g_holds == 0) {
+        SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
+    }
 }
 
 int thread_create(Thread *t, const char *name, void (*fn)(void *arg), void *arg, int core, int stack_bytes) {
@@ -892,6 +958,14 @@ void thread_mutex_lock(ThreadMutex *m) {
 
 void thread_mutex_unlock(ThreadMutex *m) {
     if (m->id > 0) ReleaseSRWLockExclusive((SRWLOCK *)m->id);
+}
+
+void thread_mutex_lock_shared(ThreadMutex *m) {
+    if (m->id > 0) AcquireSRWLockShared((SRWLOCK *)m->id);
+}
+
+void thread_mutex_unlock_shared(ThreadMutex *m) {
+    if (m->id > 0) ReleaseSRWLockShared((SRWLOCK *)m->id);
 }
 
 void thread_mutex_free(ThreadMutex *m) {

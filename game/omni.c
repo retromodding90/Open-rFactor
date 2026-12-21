@@ -27,11 +27,14 @@ typedef struct Light {
     int on;
     int moveable;
     float eye[3];    /* position in the current view's eye space (omni_view) */
+    float dir[3];    /* a spot's direction, of length 1 (0 without) */
+    float cos_half;  /* the cosine of half a spot's cone (Hotspot) */
 } Light;
 
 static Light *g_light;
 static int g_count, g_cap, g_omni, g_live;
 static unsigned g_epoch = 1;
+static unsigned g_spot_epoch = 1;
 static float g_sun_i = 1.0f;
 static int g_sun_set;
 
@@ -52,6 +55,7 @@ void omni_clear(void) {
     g_sun_i = 1.0f;
     g_sun_set = 0;
     g_epoch++;
+    g_spot_epoch++;
     g_night_state = -1;
     g_night_switches = 0;
 }
@@ -64,12 +68,22 @@ static void set_on(Light *l, int on) {
         g_live += on ? 1 : -1;
         g_epoch++;
     }
+    if (l->type == OMNI_SPOT) g_spot_epoch++;
 }
 
-void omni_scene_light(const char *name, int type, const float pos[3], const float color[3], float range, float intensity, int active,
-                      int moveable) {
-    Light *l;
+/* A spot's direction made of length 1 and the cosine of half its cone (spec 3.4: Hotspot, degrees, the whole cone's
+   angle). */
+static void spot_shape(Light *l, const float dir[3], float hotspot) {
+    float len = sqrtf(dir[0] * dir[0] + dir[1] * dir[1] + dir[2] * dir[2]);
     int k;
+    for (k = 0; k < 3; k++) l->dir[k] = len > 0.0f ? dir[k] / len : 0.0f;
+    l->cos_half = cosf(hotspot * 0.5f * 0.017453293f);
+}
+
+void omni_scene_light(const OmniSceneLight *d) {
+    Light *l;
+    int k, type = d->type;
+    float intensity = d->intensity;
     if (type != OMNI_DIRECTIONAL && type != OMNI_OMNI && type != OMNI_VOLUME && type != OMNI_SPOT) return;
     if (type == OMNI_DIRECTIONAL && !g_sun_set) {
         /* The first directional takes the scene's default one's place: the time of day drives it and the materials take
@@ -81,20 +95,22 @@ void omni_scene_light(const char *name, int type, const float pos[3], const floa
     index_free();
     l = &g_light[g_count++];
     memset(l, 0, sizeof(*l));
-    str_copy(l->name, sizeof(l->name), name ? name : "");
+    str_copy(l->name, sizeof(l->name), d->name);
     for (k = 0; l->name[k]; k++) l->name[k] = (char)toupper((unsigned char)l->name[k]);
     l->type = type;
     for (k = 0; k < 3; k++) {
-        l->pos[k] = pos ? pos[k] : 0.0f;
+        l->pos[k] = d->pos[k];
         /* The colour already x its intensity, then once more. */
-        l->col[k] = (color ? color[k] : 0.0f) * intensity * intensity;
+        l->col[k] = d->color[k] * intensity * intensity;
     }
-    l->range = range;
+    l->range = d->range;
     l->intensity = intensity;
-    l->moveable = moveable != 0;
+    l->moveable = d->moveable != 0;
+    if (type == OMNI_SPOT) spot_shape(l, d->dir, d->hotspot);
     if (type == OMNI_OMNI) g_omni++;
-    set_on(l, active);
+    set_on(l, d->active);
     g_epoch++;
+    g_spot_epoch++;
 }
 
 int omni_take(const char *name) {
@@ -161,13 +177,17 @@ static struct {
     int wide_n, wide_cap;
     int *lamp; /* the night lamps by name, then the scene's order */
     int lamp_n;
+    int *spot; /* the spots, in the scene's order (~Spot Lights) */
+    int spot_n;
 } g_ix;
 
 static void index_free(void) {
     free(g_ix.e);
     free(g_ix.wide);
     free(g_ix.lamp);
+    free(g_ix.spot);
     memset(&g_ix, 0, sizeof(g_ix));
+    g_spot_epoch++;
 }
 
 static uint64_t light_cell_key(int x, int z) {
@@ -227,7 +247,8 @@ void omni_index(void) {
         if (g_light[i].type == OMNI_OMNI) ok = index_light(i);
     }
     g_ix.lamp = malloc((size_t)(g_count ? g_count : 1) * sizeof(int));
-    if (!ok || !g_ix.lamp) {
+    g_ix.spot = malloc((size_t)(g_count ? g_count : 1) * sizeof(int));
+    if (!ok || !g_ix.lamp || !g_ix.spot) {
         /* Short of room: the lights are looked at one by one, as without an index. */
         index_free();
         return;
@@ -235,9 +256,11 @@ void omni_index(void) {
     qsort(g_ix.e, (size_t)g_ix.n, sizeof(CellEntry), cell_entry_order);
     for (i = 0; i < g_count; i++) {
         if (is_lamp(&g_light[i])) g_ix.lamp[g_ix.lamp_n++] = i;
+        if (g_light[i].type == OMNI_SPOT) g_ix.spot[g_ix.spot_n++] = i;
     }
     qsort(g_ix.lamp, (size_t)g_ix.lamp_n, sizeof(int), lamp_order);
     g_ix.made = 1;
+    g_spot_epoch++;
 }
 
 static int touches(const Light *l, const float c[3], float r, float *d2_out) {
@@ -519,6 +542,24 @@ int omni_glow_lamp(const char *instance) {
 
 int omni_on(int light) {
     return light >= 0 && light < g_count && g_light[light].on;
+}
+
+int omni_spot_count(void) {
+    return g_ix.made ? g_ix.spot_n : 0;
+}
+
+void omni_spot(int k, OmniSpot *out) {
+    const Light *l = &g_light[g_ix.spot[k]];
+    memcpy(out->pos, l->pos, sizeof(out->pos));
+    memcpy(out->dir, l->dir, sizeof(out->dir));
+    memcpy(out->col, l->col, sizeof(out->col));
+    out->cos_half = l->cos_half;
+    out->range = l->range;
+    out->on = l->on;
+}
+
+unsigned omni_spot_epoch(void) {
+    return g_spot_epoch;
 }
 
 void omni_status(char *out, size_t cap) {

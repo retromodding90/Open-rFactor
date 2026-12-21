@@ -37,6 +37,7 @@
 #include "shadows.h"
 #include "simthread.h"
 #include "sky.h"
+#include "spots.h"
 #include "spin.h"
 #include "pylon.h"
 #include "texanim.h"
@@ -686,17 +687,49 @@ static void sun_wet_views(GfxSunShadow *s, const float view[16], const float inv
     }
 }
 
+/* The eye's place in the world of a view (world -> eye, a rigid turn). */
+static void view_eye(const float view[16], float eye[3]) {
+    int j;
+    for (j = 0; j < 3; j++) {
+        double d = (double)view[12] * view[j * 4] + (double)view[13] * view[j * 4 + 1];
+        d += (double)view[14] * view[j * 4 + 2];
+        eye[j] = (float)-d;
+    }
+}
+
+/* A view that reads no sun shadow (the mirrors, the reflections' and the wet ground's own views; track_draw, before its
+   frame): the spots about its eye (~Spot Lights, spots.h) and nothing else, else no block at all. */
+void sun_view_spots(const float view[16]) {
+    GfxSunShadow s;
+    float eye[3], eye_o[4];
+    const GfxSpots *spots;
+    view_eye(view, eye);
+    spots = spots_about(eye, eye_o);
+    if (!spots) {
+        gfx_sun_shadow_set(0);
+        return;
+    }
+    memset(&s, 0, sizeof(s));
+    memcpy(s.cam, eye, sizeof(eye));
+    s.spots = spots;
+    memcpy(s.spot_eye, eye_o, sizeof(eye_o));
+    gfx_sun_shadow_set(&s);
+}
+
 /* The main view's reading of the cascades and of the clouds' map (track_draw, before its frame): the world's maps
-   turned to its eye space (view: world -> eye, a rigid turn). Any other view reads none. */
+   turned to its eye space (view: world -> eye, a rigid turn). Any other view reads none (sun_view_spots). */
 void sun_view_params(const float view[16]) {
     GfxSunShadow s;
-    float inv[16], cloud[16];
+    float inv[16], cloud[16], eye[3], eye_o[4];
     unsigned cloud_tex = 0;
     int k, j, have_cloud = sky_cloud_shadow(cloud, &cloud_tex), wet = port_on(PORT_WET_TRACK_LOOK);
+    const GfxSpots *spots;
     memcpy(g_hist.view, view, sizeof(g_hist.view));
     glview_projection(g_hist.proj);
     g_hist.have = 1;
-    if (!g_sun.on && !have_cloud && !wet) {
+    view_eye(view, eye);
+    spots = spots_about(eye, eye_o);
+    if (!g_sun.on && !have_cloud && !wet && !spots) {
         gfx_sun_shadow_set(0);
         return;
     }
@@ -796,5 +829,7 @@ void sun_view_params(const float view[16]) {
         s.cover_y[k][3] = (float)g_cover.made[k];
         s.cover_tex[k] = gfx_car_cover_tex(k);
     }
+    s.spots = spots;
+    if (spots) memcpy(s.spot_eye, eye_o, sizeof(eye_o));
     gfx_sun_shadow_set(&s);
 }

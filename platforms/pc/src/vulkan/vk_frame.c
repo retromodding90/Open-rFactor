@@ -247,6 +247,8 @@ static void frame_open(void) {
     vk_frame.ts_zoned[s] = vk_frame.zone_every || !vk_frame.ts_zone_at || vk_frame.t_open - vk_frame.ts_zone_at >= TS_ZONE_US;
     if (vk_frame.ts_zoned[s]) vk_frame.ts_zone_at = vk_frame.t_open;
     vk_state.bdirty = 1;
+    /* the models' load thread's part of this frame (vk_load.c), its wait for the card behind it */
+    vk_load_frame_opened();
 }
 
 void vk_frame_open(void) {
@@ -580,8 +582,8 @@ void vkg_shutdown(void) {
     cover_free(1);
     for (k = 0; k < vk_block_count; k++) vk_mem_free_now(&vk_blocks[k].a);
     for (k = 0; k < vk_buffer_count; k++) {
-        free(vk_buffers[k].cpu);
-        vk_buffers[k].cpu = 0;
+        free(vk_buf_at(k)->cpu);
+        vk_buf_at(k)->cpu = 0;
     }
     vk_tex_shutdown();
     vk_mem_shutdown();
@@ -1080,6 +1082,7 @@ void vkg_warm_up(void) {
 
 static void device_drop(void) {
     int k;
+    vk_load_device_hold(1); /* the models' load thread out of the device meanwhile */
     if (VC.device) vkDeviceWaitIdle(VC.device); /* lost: at once; else (a test) the work in flight ends first */
     readback_free();
     vk_mem_release(0, 1);
@@ -1103,7 +1106,8 @@ static void device_drop(void) {
         if (vk_targets[k].used) target_images_free(&vk_targets[k]);
     }
     for (k = 0; k < vk_buffer_count; k++) {
-        if (vk_buffers[k].used && vk_buffers[k].a.page) vk_mem_free_now(&vk_buffers[k].a);
+        if (vk_buf_at(k)->used && vk_buf_at(k)->a.page) vk_mem_free_now(&vk_buf_at(k)->a);
+        if (vk_buf_at(k)->ahead) buf_ahead_drop(vk_buf_at(k));
     }
     vk_tex_drop();
     frame_objects_free();
@@ -1117,6 +1121,7 @@ static void device_drop(void) {
     vk_state.bdirty = 1;
     /* (the screen made again with the interface's picture in place) */
     memset(&vk_world, 0, sizeof(vk_world));
+    vk_load_device_hold(0);
 }
 
 /* Counts of what was made again, for the log line. */
@@ -1157,8 +1162,9 @@ static int device_remake(Remade *n) {
     /* the buffers from their CPU copies; those whose owner keeps the bytes (gfx_buf_drop_copy) left empty, not drawn
        until the owner fills them again (the scene cache, as gfx_targets_epoch moves) */
     for (k = 0; k < vk_buffer_count; k++) {
-        Buf *b = &vk_buffers[k];
-        if (!b->used || b->block || !b->stored || b->a.page) continue;
+        Buf *b = vk_buf_at(k);
+        /* (one the models' load thread filled is made at the main thread's turn: vk_buf_load_finish) */
+        if (!b->used || b->block || !b->stored || b->a.page || b->pending) continue;
         if (b->nocopy && !b->cpu) n->buffers_owned++;
         else if (buf_upload(b, b->cpu_bytes, b->cpu)) n->buffers++;
         else n->buffers_failed++;
@@ -1173,6 +1179,7 @@ static int device_remake(Remade *n) {
 static void device_after_frame(void) {
     uint64_t now = thread_now_us(), t0;
     Remade n;
+    int made;
     if (VC.surface_lost && vk_live() && !vk_frame.dropped) {
         if (!vk_core_surface_remake() && !VC.lost) return; /* tried again at the next frame */
     }
@@ -1194,7 +1201,10 @@ static void device_after_frame(void) {
     }
     if (now < vk_frame.retry_at) return;
     t0 = thread_now_us();
-    if (!device_remake(&n)) {
+    vk_load_device_hold(1);
+    made = device_remake(&n);
+    vk_load_device_hold(0);
+    if (!made) {
         static unsigned fails;
         device_drop();
         vk_frame.retry_at = thread_now_us() + 1000000u;
@@ -1296,6 +1306,13 @@ void vkg_stats_lines(void (*log)(const char *line)) {
         vk_pipeline_stats(pl, sizeof(pl));
         snprintf(line, sizeof(line), "prof vk: %s; passes cut %u, secondaries %u, the main thread's wait %.2f ms (RecordThreads: %d workers)", pl,
                  vk_stats.rec_passes, vk_stats.rec_chunks, (double)vk_stats.rec_wait_us / 1000.0, vk_record.workers);
+        if (log) log(line);
+    }
+    {
+        char ld[200], pages[240];
+        vk_load_line(ld, sizeof(ld));
+        vk_mem_pages_line(pages, sizeof(pages));
+        snprintf(line, sizeof(line), "prof vk: %s; %s", ld, pages);
         if (log) log(line);
     }
     if (VC.losses) {
@@ -1452,6 +1469,11 @@ void vkg_tex_repeat(unsigned tex, int repeat) {
 }
 void vkg_tex_free(unsigned tex) {
     int i;
+    if (vk_load_thread()) {
+        /* given back by the main thread, after what the load thread asked of it before (vk_load.c) */
+        vk_load_tex_free(tex);
+        return;
+    }
     for (i = 0; i < 8; i++) {
         if (vk_state.unit[i] == tex) vk_state.unit[i] = 0;
     }

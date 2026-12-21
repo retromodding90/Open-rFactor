@@ -60,6 +60,19 @@ void ai_set_grid(const int *grid_of_slot, int n);
    ai_add_remote: the same entry as a remote car (online: another machine drives it), planted as one (ai_set_remote). */
 int ai_add(void);
 int ai_add_remote(void);
+/* A joining car's vehicle prepared on a thread of its own (port; PORTING "A car's arrival prepared on another thread"):
+   ai_work_private makes the AI's working state the calling thread's own (1; 0 where the build has no thread-local
+   variables). ai_vehicle_prepare, on such a thread with the physics' work private too (physics.h phys_work_private):
+   what the car's addition reads for its vehicle (ai_field.c veh_for: its setup file, its definition, its AI's values
+   and tables) for that VEH, upgrade code (8 bytes, 0 its AIUpgradeClass) and model (spin body); 0 when the main thread
+   must read it itself (~AI Player Physics, the fixed setups, a value of the session it would set). ai_vehicle_offer,
+   main thread: the next addition of a car of that VEH, code and model takes it instead of reading (the same values);
+   ai_vehicle_offer(0) frees the one not taken (1 when there was one). ai_vehicle_prep_free: one given up. */
+typedef struct AiVehPrep AiVehPrep;
+int ai_work_private(void);
+AiVehPrep *ai_vehicle_prepare(const char *veh_path, const unsigned char *code, int body);
+int ai_vehicle_offer(AiVehPrep *p);
+void ai_vehicle_prep_free(AiVehPrep *p);
 /* Boot: the car leaves the session (parked, out of the order and the drawing); its entry stays out of the weekend. */
 void ai_boot(int index);
 /* 0 for a car taken out by Boot; the cars still in the session. */

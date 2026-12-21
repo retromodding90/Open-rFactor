@@ -189,7 +189,7 @@ static void yel_split(void) {
     g_ts = g_ai_clock;
 }
 void yel_pit_decision(Bot *b) {
-    AiVeh *const AV = veh_sel(b);
+    AiVeh *const av = veh_sel(b);
     int f, R, T;
     if (b->want_pit || b->to_box || b->state != ST_TRACK || b->retired) return;
     if (b->finished || b->mech == 1) {
@@ -199,11 +199,11 @@ void yel_pit_decision(Bot *b) {
         float avg = 0.25f * (b->wg[0] + b->wg[1] + b->wg[2] + b->wg[3]);
         f = fuel_laps(b->fuel);
         R = session_laps() - b->laps;
-        T = fuel_laps(AV->cap);
+        T = fuel_laps(av->cap);
         if (T < 1) T = 1;
         if (b->window > 0 ? b->laps - b->n0 >= b->window / 2 - 1 : avg < 0.815f) b->want_pit = 1;
         else if (g_race.race && f < R && ((R - f + 1) / T > (R - f) / T || f < 2)) b->want_pit = 1;
-        else if (f < R && (float)R < AV->cap * AV->k - 0.2f) b->want_pit = 1;
+        else if (f < R && (float)R < av->cap * av->k - 0.2f) b->want_pit = 1;
     }
     /* The game has no queue of the pit here: at a caution's opening every car of a pit may ask at once. The port's
        choice holds the second one a lap (stall_wait_lap). */

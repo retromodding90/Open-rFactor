@@ -2,12 +2,13 @@
 /* Copyright (c) 2026 retromodding90 and the Open-rFactor contributors */
 /* Car Tool's list of the cars (carlist.h): the launcher's rule (orf_cars.c, the cars as its lists show them) read from
    the game's catalogue (content.h: every VEH of the copy, its mods' archives and folders included as modfs.c shows
-   them) and its series (rfm.h). */
+   them with every mod read) and its series (rfm.h), with the series each car is loaded under (its own mod's first). */
 #include "carlist.h"
 
 #include "apps.h"
 #include "content.h"
 #include "fsutil.h"
+#include "modfs.h"
 #include "rfm.h"
 
 #include <ctype.h>
@@ -46,7 +47,9 @@ static void game_dir(const char *root, const char *rel, char *out, size_t cap) {
 typedef struct Series {
     const Rfm *rfm;
     char vdir[PATH_CAP];
-    int all; /* its filter takes every vehicle ("*") */
+    char arc[128]; /* the archive its rFm is read from ("" the game's folder: one of the game's series, which read every
+                      mod) */
+    int all;       /* its filter takes every vehicle ("*") */
 } Series;
 
 static int cmp_car_by_folder(const void *a, const void *b) {
@@ -81,6 +84,7 @@ static Series *mod_series_read(CarList *l, const RfmList *rl, const char *root, 
         if (!r->vehicle_filter[0]) continue;
         s->rfm = r;
         s->all = filter_all(r->vehicle_filter);
+        modfs_archive_of(r->path, s->arc, sizeof(s->arc));
         if (r->vehicles_dir[0]) game_dir(root, r->vehicles_dir, s->vdir, sizeof(s->vdir));
         else str_copy(s->vdir, sizeof(s->vdir), base);
         if (!s->all) {
@@ -102,6 +106,50 @@ static const char *vehicle_vdir(const char *veh, const char *base, const Series 
         if (under(veh, ser[k].vdir) && strlen(ser[k].vdir) > strlen(vdir)) vdir = ser[k].vdir;
     }
     return under(veh, vdir) ? vdir : 0;
+}
+
+/* A series' rank among those that take a vehicle (CarListTry's order): 0 its own archive's (the one the vehicle comes
+   from, varc; "" the game's folder), 1 one of the game's series (they read every mod), 2 another archive's (it reads
+   the vehicle only when its archive is no series' mod); 3 and 4 a series taking every vehicle, its own archive's
+   first. */
+static int series_rank(const Series *s, const char *varc) {
+    int own = s->arc[0] && varc[0] && strcasecmp(s->arc, varc) == 0;
+    if (s->all) return own ? 3 : 4;
+    return own ? 0 : !s->arc[0] ? 1 : 2;
+}
+
+/* A series (its rFm file name rfm, its key: its rank, then its place in the list) takes one of the car's vehicles, veh:
+   kept among the car's tries in the order of their keys (keys[]: theirs), each series once with the first vehicle of
+   its best key, CARLIST_TRIES at most. 1 when it became the first try: the car's series and vehicle. */
+static int try_add(CarToolCar *c, int *keys, int key, const char *rfm, const char *veh) {
+    int i, at;
+    for (i = 0; i < c->ntries && strcasecmp(c->tries[i].rfm, rfm) != 0; i++) {
+    }
+    if (i < c->ntries) {
+        if (keys[i] <= key) return 0;
+        memmove(&c->tries[i], &c->tries[i + 1], (size_t)(c->ntries - i - 1) * sizeof(c->tries[0]));
+        memmove(&keys[i], &keys[i + 1], (size_t)(c->ntries - i - 1) * sizeof(keys[0]));
+        c->ntries--;
+    }
+    for (at = 0; at < c->ntries && keys[at] <= key; at++) {
+    }
+    if (at >= CARLIST_TRIES) return 0;
+    if (c->ntries == CARLIST_TRIES) c->ntries--;
+    memmove(&c->tries[at + 1], &c->tries[at], (size_t)(c->ntries - at) * sizeof(c->tries[0]));
+    memmove(&keys[at + 1], &keys[at], (size_t)(c->ntries - at) * sizeof(keys[0]));
+    str_copy(c->tries[at].rfm, sizeof(c->tries[at].rfm), rfm);
+    str_copy(c->tries[at].veh, sizeof(c->tries[at].veh), path_base(veh));
+    keys[at] = key;
+    c->ntries++;
+    return at == 0;
+}
+
+/* A car that a series of its own takes keeps no try of a series taking every vehicle (keys at or above every_key,
+   last in the order): such a series reads every mod, its car would not be read with its own series' files only. A car
+   that only such series take (the list's "in no series") keeps them. */
+static void tries_without_every_vehicle(CarToolCar *c, const int *keys, int every_key) {
+    if (c->ntries == 0 || keys[0] >= every_key) return;
+    while (keys[c->ntries - 1] >= every_key) c->ntries--;
 }
 
 int carlist_gen_vehicles(const char *gen, int (*each)(const char *veh, const char *vdir, void *ctx), void *ctx) {
@@ -136,15 +184,15 @@ int carlist_build(CarList *l) {
     Series *ser;
     int nser, i, cap = 0, last = -1;
     char base[PATH_CAP];
-    /* the series a car's loaded vehicle was taken for (CARLIST_MODS: one taking every vehicle, -1 none) */
-    int *pick_m = 0;
+    /* each car's tries' keys (try_add) */
+    int (*keys)[CARLIST_TRIES] = 0;
     memset(l, 0, sizeof(*l));
     if (!cat || !rl || !root || !(ser = mod_series_read(l, rl, root, base, sizeof(base), &nser))) return 0;
     fs_cache_begin();
     for (i = 0; i < cat->vehicle_count; i++) {
         const CatalogItem *v = &cat->vehicles[i];
         const char *hname = content_field(v, "HDVehicle"), *vdir, *in;
-        char dir[PATH_CAP], hdv[PATH_CAP], hrel[PATH_CAP];
+        char dir[PATH_CAP], hdv[PATH_CAP], hrel[PATH_CAP], varc[128];
         CarToolCar *c = 0;
         int k, mi;
         if (!hname || !hname[0]) continue;
@@ -167,16 +215,15 @@ int carlist_build(CarList *l) {
             if (l->n == cap) {
                 int nc = cap ? cap * 2 : 256;
                 CarToolCar *p = realloc(l->car, (size_t)nc * sizeof(*p));
-                int *q;
+                int(*q)[CARLIST_TRIES];
                 if (p) l->car = p;
-                q = p ? realloc(pick_m, (size_t)nc * sizeof(*q)) : 0;
-                if (q) pick_m = q;
+                q = p ? realloc(keys, (size_t)nc * sizeof(*q)) : 0;
+                if (q) keys = q;
                 if (!p || !q) break;
                 cap = nc;
             }
             c = &l->car[l->n];
             memset(c, 0, sizeof(*c));
-            pick_m[l->n] = -1;
             str_copy(c->hdv, sizeof(c->hdv), hrel);
             path_stem(hdv, c->name, sizeof(c->name));
             /* its folders under VehiclesDir: the first (its group when no series takes it), the second */
@@ -200,15 +247,14 @@ int carlist_build(CarList *l) {
             last = (int)(c - l->car);
         }
         c->vehicles++;
-        /* its series; the vehicle it is loaded by: one of the first series that takes one, else of a series taking every
-           vehicle */
+        /* its series (the tree's), and those it may be loaded under, its own mod's first (CarListTry): the vehicle it
+           is loaded by is the first try's */
+        modfs_archive_of(v->path, varc, sizeof(varc));
         for (k = 0, mi = 0; k < nser; k++) {
             const Series *s = &ser[k];
             int takes = under(v->path, s->vdir) && rfm_filter_match(s->rfm->vehicle_filter, v->classes ? v->classes : "");
-            int rank = s->all ? CARLIST_MODS : mi;
             if (takes && !s->all && mi < 32) c->in_mod |= 1u << mi;
-            if (takes && (pick_m[last] < 0 || rank < pick_m[last])) {
-                pick_m[last] = rank;
+            if (takes && try_add(c, keys[last], series_rank(s, varc) * (nser + 1) + k, s->rfm->file, v->path)) {
                 str_copy(c->rfm, sizeof(c->rfm), s->rfm->file);
                 str_copy(c->veh, sizeof(c->veh), v->path);
                 str_copy(c->vdir, sizeof(c->vdir), vdir);
@@ -217,7 +263,8 @@ int carlist_build(CarList *l) {
         }
     }
     fs_cache_end();
-    free(pick_m);
+    for (i = 0; i < l->n; i++) tries_without_every_vehicle(&l->car[i], keys[i], 3 * (nser + 1));
+    free(keys);
     free(ser);
     if (l->n > 1) qsort(l->car, (size_t)l->n, sizeof(*l->car), cmp_car_by_folder);
     return 1;

@@ -1444,6 +1444,7 @@ int crew_load(int start_box) {
         }
         crew_say("pitcrew: animated crew: %d sets loaded, each car's crew by its kind: %s", g_nsets, line);
     }
+    team_ahead_open();
     return g_nsets > 0;
 }
 

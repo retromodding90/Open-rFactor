@@ -492,8 +492,37 @@ VkDeviceAddress sun_block(void) {
     return sun_off_block();
 }
 
+/* ~Spot Lights (game/gfx.h GfxSpots): the spots' words in the frame's arena, copied once a frame for the same words
+   (every view of the frame points to that copy); 0 none, or short of room. */
+static VkDeviceAddress spot_words(const GfxSpots *sp) {
+    static VkDeviceAddress addr;
+    static unsigned serial, epoch;
+    VkSpan span;
+    if (!sp || sp->side <= 0 || !sp->words || !sp->nwords) return 0;
+    if (addr && serial == sp->serial && epoch == vk_arena_epoch) return addr;
+    span = vk_arena(sp->nwords * sizeof(uint32_t), 16);
+    if (!span.map || !span.addr) return 0;
+    memcpy(span.map, sp->words, sp->nwords * sizeof(uint32_t));
+    addr = span.addr;
+    serial = sp->serial;
+    epoch = vk_arena_epoch;
+    return addr;
+}
+
+/* The spots' part of the views' block: sp (the words' address), sn (the square's side, the records' first word), so
+   (the eye from the square's corner, 1 / the cell's side); a side of 0 when none. */
+static void spot_block_write(float *f, const GfxSunShadow *s) {
+    VkDeviceAddress a = spot_words(s->spots);
+    uint32_t *w = (uint32_t *)(f + SUN_SPOT_AT);
+    if (!a) return;
+    memcpy(w, &a, sizeof(a));
+    w[2] = (uint32_t)s->spots->side;
+    w[3] = s->spots->rec_at;
+    memcpy(f + SUN_SPOT_AT + 4, s->spot_eye, sizeof(s->spot_eye));
+}
+
 /* The views' block's values from the frame's sun and shadows: the cascades, the clouds, the wet look, the reflections,
-   the mirror, the lamps, the water's maps, the cover maps and the dry line, with their textures' words. */
+   the mirror, the lamps, the water's maps, the cover maps, the dry line and the spots, with their textures' words. */
 static void sun_block_write(float *f, const GfxSunShadow *s) {
     uint32_t *w = (uint32_t *)(f + 120);
     memset(f, 0, SUN_BLOCK);
@@ -558,6 +587,7 @@ static void sun_block_write(float *f, const GfxSunShadow *s) {
             else f[at[k] + 2] = 0.0f;
         }
     }
+    spot_block_write(f, s);
     /* ~Dry Line: the surface's atlas (ds, dw: its word), through the water's table */
     memcpy(f + 344, s->dry, 16);
     if (s->dry[0] > 0.5f && s->dry_tex && s->water_tex[0] && s->water_tex[1]) w[228] = tex_word(s->dry_tex, 0, 0.0f);

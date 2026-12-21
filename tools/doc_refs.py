@@ -16,9 +16,11 @@ such a word: `"..." in PORTING.md`, `« ... » de rfvita/docs/PORTING.md`, `« A
 name, PORTAGE (docs/PORTAGE.md until it was translated), is read the same way, for older branches. A title may run over
 two lines of a comment. `PORTAGE_PC` / `PORTING_PC`, "manuel PC" and "PC manual" name the PC manual
 (docs/PORTING_PC.md, docs/PORTAGE_PC.md until it was translated), checked when it is there; a bare "manual" / "manuel" that leads to no heading
-of the Vita manual is tried in the PC manual. `PORTING §N` names a chapter, whose number must exist. Inside the manuals
-themselves a quoted title has no such word (`voir « ... »`, `see "..."`) and cannot be told from another quotation: such
-quotes are counted when they lead to a heading, never reported as broken, and rewritten by --rename.
+of the Vita manual is tried in the PC manual. The Vita manual is docs/PORTING.md and its parts, the files of
+docs/porting/ (tools/manual_parts.py): a reference leads to a heading of any of them. `PORTING §N` names a chapter,
+whose number must exist. Inside the manuals themselves a quoted title has no such word (`voir « ... »`, `see "..."`) and
+cannot be told from another quotation: such quotes are counted when they lead to a heading, never reported as broken,
+and rewritten by --rename.
 
 When it leads to a heading. Accents, case, typographic apostrophes, backquotes and spacing ignored, mojibake read back
 as UTF-8 (UTF-8 once read as Windows-1252, `rÃ¨gle`), the reference is the heading's title (without its number) or the
@@ -48,6 +50,7 @@ HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 MANUAL = "docs/PORTING.md"
 PC_MANUAL = "docs/PORTING_PC.md"
 PC_MANUAL_OLD = "docs/PORTAGE_PC.md"                   # its name until it was translated (older branches)
+PARTS = "porting"                                     # the Vita manual's parts, beside it (tools/manual_parts.py)
 TABLE = "docs/translation/headings.tsv"
 PC_TABLE = "docs/translation/headings_pc.tsv"
 IGNORE = "docs/translation/doc_refs_ignore.tsv"
@@ -344,9 +347,18 @@ class Table:
 
 # ---- the run ----
 
+def manual_files(path):
+    """A manual's files: its own, then its parts (the .md files of the folder PARTS beside it) in their names' order."""
+    if not path or not os.path.isfile(path):
+        return []
+    parts = os.path.join(os.path.dirname(path), PARTS)
+    names = sorted(n for n in os.listdir(parts) if n.endswith(".md")) if os.path.isdir(parts) else []
+    return [path] + [os.path.join(parts, n) for n in names]
+
+
 def collect(repo, manuals, ignore):
-    heads = {k: read_headings(p) for k, p in manuals.items() if p and os.path.isfile(p)}
-    own = {os.path.normcase(os.path.abspath(p)): k for k, p in manuals.items() if p}
+    heads = {k: [h for p in paths for h in read_headings(p)] for k, paths in manuals.items() if paths}
+    own = {os.path.normcase(os.path.abspath(p)): k for k, paths in manuals.items() for p in paths}
     skip = {(path, norm(text)) for path, text, _, _ in ignore}
     refs, chapters = [], []
     for name in repo_files(repo):
@@ -501,7 +513,7 @@ def main(argv):
     vita = args.manual or first(*[os.path.join(base, d, f) for base in (args.repo, HERE)
                                   for d, f in (("docs", "PORTING.md"), ("docs", "PORTAGE.md"))])
     pc = args.pc_manual or first(os.path.join(args.repo, PC_MANUAL), os.path.join(args.repo, PC_MANUAL_OLD))
-    manuals = {"vita": vita and os.path.abspath(vita), "pc": pc and os.path.abspath(pc)}
+    manuals = {"vita": manual_files(vita and os.path.abspath(vita)), "pc": [os.path.abspath(pc)] if pc else []}
     tables = {"vita": Table(args.rename or args.table or os.path.join(HERE, TABLE)),
               "pc": Table(args.pc_table or os.path.join(HERE, PC_TABLE))}
     ignore = [r for r in read_tsv(os.path.join(args.repo, IGNORE), 3)] or \

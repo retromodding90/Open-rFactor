@@ -238,15 +238,15 @@ static size_t peek_idx(const char *path, void *buf, size_t n) {
             return r > 0 ? (size_t)r : 0;
         }
         nd = node_of(path);
-        if (nd <= 0 || g_modfs.nodes[nd].is_dir) return 0;
+        if (!file_at(nd)) return 0;
     }
     {
         Arc *a = &g_modfs.arcs[g_modfs.nodes[nd].arc];
         int entry = g_modfs.nodes[nd].entry, ready;
         const ArcEntry *e = &a->list.e[entry];
-        thread_mutex_lock(&g_modfs.unpack);
+        modfs_lock(&g_modfs.unpack);
         ready = a->ready[entry];
-        thread_mutex_unlock(&g_modfs.unpack);
+        modfs_unlock(&g_modfs.unpack);
         if (a->kind == ARC_ZIP && e->method != ARC_STORED && e->size && !ready) {
             PeekSink k;
             ArcSink sink;

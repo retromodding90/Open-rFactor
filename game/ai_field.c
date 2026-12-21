@@ -6,6 +6,7 @@
 #include "ai.h"
 
 #include "apps.h"
+#include "carprep.h"
 #include "common.h"
 #include "fsutil.h"
 #include "gamerand.h"
@@ -24,6 +25,7 @@
 #include "simthread.h"
 #include "spin.h"
 #include "track.h"
+#include "upfile.h"
 #include "vehrefs.h"
 #include "vfx.h"
 #include "water.h"
@@ -163,9 +165,9 @@ void capture(Bot *b) {
    player's model when full asks for it (~AI Player Physics), else, or when its PM gives no car the model can run, the
    AI's object, with the car's own launch draws; its vehicle's AI suspension and new tyres. 1 on the player's model. */
 static int plant_body(Bot *b, int full) {
-    AiVeh *const AV = veh_sel(b);
+    AiVeh *const av = veh_sel(b);
     int made;
-    if (AV->tmpl) phys_state_load(AV->tmpl);
+    if (av->tmpl) phys_state_load(av->tmpl);
     else if (g_hold) phys_state_load(g_hold);
     /* AI Power Calibration: gearing with bit 2, full-throttle torque with bit 1. */
     /* (not on the player's physics: its body is the human's, skill or not) */
@@ -174,14 +176,14 @@ static int plant_body(Bot *b, int full) {
     made = full && phys_full_make(b->launch_u, b->launch_nu);
     if (!made) phys_ai_launch(b->launch_u, b->launch_nu);
     /* Its vehicle's AI suspension, and new tyres (the game mounts them when it prepares an AI car: tread 1, cold). */
-    phys_ai_rates(AV->even, AV->spring, AV->damp);
+    phys_ai_rates(av->even, av->spring, av->damp);
     phys_new_tyres(15);
     return made;
 }
 
 /* One settled copy of the car of its vehicle (the player's car for the player's vehicle), brakes on. */
 void plant(Bot *b) {
-    AiVeh *const AV = veh_sel(b);
+    AiVeh *const av = veh_sel(b);
     PhysInput in;
     /* A car planted again: the model of its last state goes (phys_full_free; nothing without one). */
     phys_full_free(b->car);
@@ -215,7 +217,7 @@ void plant(Bot *b) {
     /* Settled alone: not against the list given to another car's step, where it would meet itself. */
     phys_set_rivals(0, 0);
     phys_set_pass_front(b->front_z);
-    phys_step_ai(&in, 1.0f / 60.0f, AV->passes > 0 ? AV->passes : 1);
+    phys_step_ai(&in, 1.0f / 60.0f, av->passes > 0 ? av->passes : 1);
     phys_halt();
     capture(b);
 }
@@ -250,16 +252,21 @@ int plant_taken(Bot *b) {
     return made;
 }
 
+/* A vehicle's tables and template freed, its values back to the defaults. */
+static void veh_release(AiVeh *e) {
+    free(e->lim);
+    free(e->walk_v);
+    free(e->cmp);
+    if (e->tmpl && e->tmpl != g_hold) free(e->tmpl);
+    veh_defaults(e);
+}
+
 static void vehs_free(void) {
     int v;
     for (v = 0; v < AI_VEH_MAX; v++) {
         AiVeh *e = g_veh[v];
         if (!e) continue;
-        free(e->lim);
-        free(e->walk_v);
-        free(e->cmp);
-        if (e->tmpl && e->tmpl != g_hold) free(e->tmpl);
-        veh_defaults(e);
+        veh_release(e);
         if (v > 0) {
             free(e);
             g_veh[v] = 0;
@@ -277,6 +284,9 @@ AiHooks g_hk;
 
 void ai_reset(void) {
     int i;
+    /* a joining car's reads on their thread read the session's tables freed here: waited for, given up */
+    car_prep_quiet();
+    ai_vehicle_offer(0);
     ai_plugin_end();
     g_hk.set = 0;
     for (i = 0; i < g_cap; i++) {
@@ -674,19 +684,178 @@ static void ai_setup_file(const char *veh, char *out, size_t cap, char *why, siz
     if (!step) out[0] = 0;
 }
 
+/* Its line in the log (ai_vehicle_line): with its collision feelers, read from its HDV or generated from its race model
+   (spec_contact 3.1), and its compounds as the port reads them: the game's rain names, and the slicks of ~Slicks In The
+   Wet (physics_files.c compound_slick). */
+static void veh_note(AiVeh *v, int d, const char *file, const char *why) {
+    size_t n;
+    int c;
+    snprintf(v->note, sizeof(v->note),
+             "vehicle %d %s: setup %s, top %.1f m/s, vmin %.1f, wb %.2f, len %.2f wid %.2f, %.0f kg, body %d; %s", d,
+             file, why, v->top, v->vmin, v->wb, v->len, v->wid, v->perf.m, v->body, phys_def_feelers_note(d));
+    n = strlen(v->note);
+    for (c = 0; c < v->ncmp && n + 64 < sizeof(v->note); c++) {
+        const char *kind = v->cmp[c].rain ? "rain" : (v->cmp[c].sw_s[0] | v->cmp[c].sw_s[2]) ? "slick" : "treaded";
+        n += (size_t)snprintf(v->note + n, sizeof(v->note) - n, "%s%d %s (%s)", c ? ", " : "; compounds: ", c,
+                              v->cmp[c].name, kind);
+    }
+}
+
+/* ---------- a joining car's vehicle prepared on another thread (ai.h ai_vehicle_prepare) ---------- */
+
+struct AiVehPrep {
+    char veh[PATH_CAP];
+    unsigned char code[UP_CODE_BYTES];
+    int has_code, body;
+    int kind; /* the session's kind its setup file was chosen for (ai_setup_file) */
+    char setup[PATH_CAP], why[PATH_CAP];
+    SpinBodyRead *read; /* its model's reads (bot_make's spin_load_body) */
+    struct VehDef *def;
+    void *car; /* its definition's settled car (phys_state_bytes) */
+    AiVeh *v;
+    unsigned lines; /* g_line_seq its speed profile was baked at; odd: the lines moved meanwhile */
+};
+
+/* The prepared vehicle the next veh_for of its VEH and model takes (ai_vehicle_offer). */
+static AiVehPrep *g_offer;
+
+void ai_vehicle_prep_free(AiVehPrep *p) {
+    if (!p) return;
+    spin_body_read_free(p->read);
+    phys_def_drop(p->def);
+    if (p->v) {
+        veh_release(p->v);
+        free(p->v);
+    }
+    free(p->car);
+    free(p);
+}
+
+/* Its AI's values and tables read from its definition's car, as veh_for reads them. Its speed profile is of the lines
+   as they were then (p->lines): the main thread, whose wet line's passes move them, bakes it again at its take when
+   they moved since (veh_for). */
+static void veh_prepare_params(AiVehPrep *p, int bytes) {
+    AiVeh *was = AV, *v = xmalloc(sizeof(AiVeh));
+    PerfT *was_pt = PT;
+    unsigned lines = __atomic_load_n(&g_line_seq, __ATOMIC_ACQUIRE);
+    veh_defaults(v);
+    v->tmpl = xmalloc((size_t)bytes);
+    memcpy(v->tmpl, p->car, (size_t)bytes);
+    v->body = p->body;
+    v->on = 1;
+    av_set(v);
+    phys_prep_use(p->def);
+    load_params();
+    p->v = v;
+    __atomic_thread_fence(__ATOMIC_ACQUIRE);
+    p->lines = __atomic_load_n(&g_line_seq, __ATOMIC_RELAXED) == lines ? lines : lines | 1u;
+    AV = was;
+    PT = was_pt;
+}
+
+AiVehPrep *ai_vehicle_prepare(const char *file, const unsigned char *code, int body) {
+    int bytes = phys_state_bytes();
+    AiVehPrep *p;
+    /* ~AI Player Physics loads the vehicle on the player's tyre, and the fixed setups' list is the garage's: the main
+       thread's way */
+    if (!phys_work_is_private() || !file || !file[0] || g_ai_full ||
+        (settings_value("Fixed Setups", 0) != 0 && settings_value("Fixed AI Setups", 0) != 0))
+        return 0;
+    if (!(p = calloc(1, sizeof(*p))) || !(p->car = malloc((size_t)bytes))) {
+        free(p);
+        return 0;
+    }
+    str_copy(p->veh, sizeof(p->veh), file);
+    p->has_code = code != 0;
+    if (code) memcpy(p->code, code, UP_CODE_BYTES);
+    p->body = body;
+    p->kind = g_race.kind;
+    phys_work_conflict_take();
+    ai_setup_file(file, p->setup, sizeof(p->setup), p->why, sizeof(p->why));
+    phys_ai_code_begin(code);
+    p->read = spin_body_read(file);
+    p->def = phys_def_prepare(file, p->setup, body, p->car);
+    if (p->def) veh_prepare_params(p, bytes);
+    phys_ai_code_end();
+    phys_prep_use(0);
+    if (phys_work_conflict_take() || !p->def || !p->v) {
+        ai_vehicle_prep_free(p);
+        return 0;
+    }
+    return p;
+}
+
+int ai_vehicle_offer(AiVehPrep *p) {
+    int dropped = g_offer && g_offer != p;
+    if (dropped) ai_vehicle_prep_free(g_offer);
+    g_offer = p;
+    return dropped;
+}
+
+/* The prepared vehicle offered for this car: its VEH, the upgrade code in use, the session's kind and, body >= 0, its
+   model; 0 when there is none. */
+static AiVehPrep *offer_match(const char *file, int body) {
+    AiVehPrep *p = g_offer;
+    unsigned char code[UP_CODE_BYTES];
+    int has;
+    if (!p || (body >= 0 && p->body != body) || strcmp(p->veh, file) != 0 || p->kind != g_race.kind || g_ai_full)
+        return 0;
+    has = phys_ai_code_now(code);
+    if (has < 0 || has != p->has_code || (has && memcmp(code, p->code, UP_CODE_BYTES) != 0)) return 0;
+    return p;
+}
+
+/* bot_make's body: the offered vehicle's reads taken (spin_load_body_read), else spin_load_body. */
+static int body_for(const char *file) {
+    AiVehPrep *p = offer_match(file, -1);
+    SpinBodyRead *r = p ? p->read : 0;
+    if (!r) return spin_load_body(file);
+    p->read = 0;
+    return spin_load_body_read(file, r);
+}
+
 int veh_for(const char *file, int body) {
     AiVeh *was = AV, *v;
     PerfT *was_pt = PT;
-    int d;
+    AiVehPrep *p = offer_match(file, body);
+    int d = 0, fresh = 0;
     char setup[PATH_CAP], why[PATH_CAP];
-    /* Its setup: never the player's garage setup, so a car of the player's vehicle has its own definition too. */
-    ai_setup_file(file, setup, sizeof(setup), why, sizeof(why));
-    if (!phys_def_load_setup(file, setup, body, g_scratch)) {
-        snprintf(g_note0, sizeof(g_note0), "vehicle not readable, player's car used: %s", file);
+    if (p) g_offer = 0;
+    if (p) {
+        /* Prepared on another thread: its definition entered among the session's (or one of the same files met). */
+        str_copy(why, sizeof(why), p->why);
+        d = phys_def_adopt(p->def, g_scratch, &fresh);
+        p->def = 0;
+    }
+    if (d <= 0) {
+        /* Its setup: never the player's garage setup, so a car of the player's vehicle has its own definition too. */
+        ai_setup_file(file, setup, sizeof(setup), why, sizeof(why));
+        if (!phys_def_load_setup(file, setup, body, g_scratch)) {
+            snprintf(g_note0, sizeof(g_note0), "vehicle not readable, player's car used: %s", file);
+            ai_vehicle_prep_free(p);
+            return 0;
+        }
+        d = phys_state_def(g_scratch);
+        fresh = 0;
+    }
+    if (d <= 0 || d >= AI_VEH_MAX) {
+        ai_vehicle_prep_free(p);
         return 0;
     }
-    d = phys_state_def(g_scratch);
-    if (d <= 0 || d >= AI_VEH_MAX) return 0;
+    if (p && fresh && (!g_veh[d] || !g_veh[d]->on)) {
+        /* its values and tables as read on that thread, its template the definition's car with its number */
+        if (g_veh[d]) {
+            veh_release(g_veh[d]);
+            free(g_veh[d]);
+        }
+        v = g_veh[d] = p->v;
+        p->v = 0;
+        memcpy(v->tmpl, g_scratch, (size_t)g_bytes);
+        /* its profile of the lines as they are now */
+        if (p->lines != __atomic_load_n(&g_line_seq, __ATOMIC_ACQUIRE)) veh_rebake(v);
+        veh_note(v, d, file, why);
+    }
+    ai_vehicle_prep_free(p);
     if (!g_veh[d]) {
         g_veh[d] = xmalloc(sizeof(AiVeh));
         memset(g_veh[d], 0, sizeof(AiVeh));
@@ -706,18 +875,7 @@ int veh_for(const char *file, int body) {
         av_set(v);
         phys_state_load(v->tmpl);
         load_params();
-        /* With its collision feelers: read from its HDV or generated from its race model (spec_contact 3.1). */
-        snprintf(v->note, sizeof(v->note), "vehicle %d %s: setup %s, top %.1f m/s, vmin %.1f, wb %.2f, len %.2f wid %.2f, %.0f kg, body %d; %s",
-                 d, file, why, v->top, v->vmin, v->wb, v->len, v->wid, v->perf.m, body, phys_def_feelers_note(d));
-        {
-            /* Its compounds as the port reads them: the game's rain names, and the slicks of ~Slicks In The Wet
-               (physics_files.c compound_slick); the log's only */
-            size_t n = strlen(v->note);
-            int c;
-            for (c = 0; c < v->ncmp && n + 64 < sizeof(v->note); c++)
-                n += (size_t)snprintf(v->note + n, sizeof(v->note) - n, "%s%d %s (%s)", c ? ", " : "; compounds: ", c, v->cmp[c].name,
-                                      v->cmp[c].rain ? "rain" : (v->cmp[c].sw_s[0] | v->cmp[c].sw_s[2]) ? "slick" : "treaded");
-        }
+        veh_note(v, d, file, why);
         AV = was;
         PT = was_pt;
         phys_state_load(live);
@@ -1174,7 +1332,7 @@ static int bot_make(int d, int on_grid, int *slot, int *place, int at) {
         /* A replayed car's own levels, its entry's code, for its body and its physics. */
         b->up_has = (unsigned char)apps_ai_upgrade_code(d, b->up_code);
         phys_ai_code_begin(b->up_has ? b->up_code : 0);
-        b->body = spin_load_body(file);
+        b->body = body_for(file);
         /* ~AI Player Physics: its vehicle's tables, profile and compounds on the player's tyre (a car of the field;
            the safety car's vehicle, ai_formation.c, stays on the AI's) */
         if (g_ai_full) phys_ai_plan_player(1);

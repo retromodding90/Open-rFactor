@@ -162,13 +162,16 @@ void ai_track_ctx(const Bot *b, PhysAiTrack *t) {
 
 void build_free(void) {
     int n = track_line_count(), i;
+    lines_change();
     free(g_ai_free);
     g_ai_free = 0;
     g_free_n = 0;
-    if (n <= 0) return;
-    g_ai_free = xmalloc(sizeof(float) * (size_t)n * 16);
-    g_free_n = n;
-    for (i = 0; i < n; i++) free_point(i);
+    if (n > 0) {
+        g_ai_free = xmalloc(sizeof(float) * (size_t)n * 16);
+        g_free_n = n;
+        for (i = 0; i < n; i++) free_point(i);
+    }
+    lines_change();
 }
 
 /* Entry k (1..7 m) of waypoint i: the distance, from this waypoint's segment on, to the first following waypoint whose
@@ -452,7 +455,7 @@ static int other_wp(const Bot *b, const float pos[3], float d, TrackPoint *out) 
    other slot's last d (after the opportunity: the five slots' 0x3F3C, whatever each holds now; spec_peloton2 6.3). */
 static const AiVeh *near_veh(const Near *o);
 static void keep_gap(Bot *b, Opp *r, const Near *o, int queue_o, float dv, float m, float wl, float *cap, float clock, float dt) {
-    AiVeh *const AV = veh_sel(b);
+    AiVeh *const av = veh_sel(b);
     float a = b->aggr, v = b->speed, n, f, beta, mu, vstar = 0, ab = b->b_dec, Lo = near_veh(o)->len;
     int have = 0;
     n = (float)(queue_o + 1);
@@ -472,15 +475,15 @@ static void keep_gap(Bot *b, Opp *r, const Near *o, int queue_o, float dv, float
                 float tau = (sqrtf(disc) - B) / (-2.0f * o->acc), tr, uprev = v, R;
                 TrackPoint p;
                 int cur = b->wp, steps = 0;
-                R = (AV->walk_v && cur >= 0 && cur < g_geo_n) ? AV->walk_v[cur] : v;
+                R = (av->walk_v && cur >= 0 && cur < g_geo_n) ? av->walk_v[cur] : v;
                 tr = tau - ((cur >= 0 && cur < g_geo_n && g_len3) ? g_len3[cur] : 5.0f) / (v > 0.1f ? v : 0.1f);
                 while (tr > 0 && steps++ < 200 && cur >= 0 && wp_line(cur, &p)) {
                     int nx = follow_next(b, &p, cur);
                     float u, len;
                     if (nx < 0 || nx >= g_geo_n) break;
                     cur = nx;
-                    R = AV->walk_v ? AV->walk_v[cur] : v;
-                    if (R <= 0.9f * AV->vmin) break;
+                    R = av->walk_v ? av->walk_v[cur] : v;
+                    if (R <= 0.9f * av->vmin) break;
                     /* The expected speed drops to R + H where that is under my speed; elsewhere it keeps the last one
                        (the running margin H - v + R, the speed taken only while it is negative), not my speed again. */
                     u = R + b->margin_h < v ? R + b->margin_h : uprev;
@@ -491,7 +494,7 @@ static void keep_gap(Bot *b, Opp *r, const Near *o, int queue_o, float dv, float
                 }
                 /* Where the walk stopped, the point's speed above 0.9 Vmin, the current waypoint's too when the gap
                    closes before it. */
-                if (R > 0.9f * AV->vmin) {
+                if (R > 0.9f * av->vmin) {
                     vstar = o->v_o - 1.0f + (v - R);
                     have = 1;
                 }
@@ -868,7 +871,7 @@ static float imposed_weight(const Bot *ob) {
 }
 
 static void pit_file(Bot *b, int self, const float *player, float player_speed, const TrackPoint *me, float clock, float dt) {
-    AiVeh *const AV = veh_sel(b);
+    AiVeh *const av = veh_sel(b);
     Near nb[5];
     float a = b->aggr, v = b->speed, lamL = car_lat(b, me) - me->dry, mh = track_heading(me);
     int n, k, stall = !b->outbound;
@@ -879,7 +882,7 @@ static void pit_file(Bot *b, int self, const float *player, float player_speed, 
         Opp *r = &b->opp[o->who >= 0 ? o->who : PL_ID];
         const Bot *ob = o->who >= 0 ? &g_bot[o->who] : 0;
         TrackPoint q, w;
-        float sx = 0, sz = -1.0f, sl, g = 0, D, kk, dlam, side, Lo = near_veh(o)->len, W = 0.5f * (AV->wid + near_veh(o)->wid);
+        float sx = 0, sz = -1.0f, sl, g = 0, D, kk, dlam, side, Lo = near_veh(o)->len, W = 0.5f * (av->wid + near_veh(o)->wid);
         int cur, steps, q_o = ob ? ob->queue : 0;
         if (o->wp < 0) continue;
         o->lat = point_lat(&o->p, o->pos);
@@ -913,7 +916,7 @@ static void pit_file(Bot *b, int self, const float *player, float player_speed, 
         /* On its road (the road test on its waypoint, as on the track). */
         if (!near_onroad(o, o->lat - o->p.dry)) continue;
         dlam = (o->lat - o->p.dry) - lamL;
-        if (o->d <= -AV->len || (near_is_pl(o) && o->d <= 0 && o->d >= -0.8f * a * AV->len)) {
+        if (o->d <= -av->len || (near_is_pl(o) && o->d <= 0 && o->d >= -0.8f * a * av->len)) {
             r->act = 5;
             r->act_until = -1.0f;
             continue;
@@ -982,6 +985,7 @@ static void pit_file(Bot *b, int self, const float *player, float player_speed, 
 #define CARE_RANGE 80.0f /* m along my heading: beyond, the lane's limit stops a car within it (27.8 m/s on b/2 >= 6) */
 #define CARE_SIDE 0.5f   /* m of side clearance across the lane */
 #define CARE_B_MIN 6.0f  /* m/s2: b below it (a corner of the lane) taken as this, a third of a car's full braking */
+#define CARE_ACROSS 0.8f /* rad from its waypoint's heading: a car more across the lane follows no one */
 
 /* The human player's stall's lane point, kept for the session's AIW and pit (lf_stall_point's search). */
 static int g_care_pl_pit = -2, g_care_pl_lp = -1;
@@ -1004,10 +1008,15 @@ static int care_pl_stall_lp(void) {
 }
 
 static void lane_care(Bot *b, int self, const float *player, const TrackPoint *me) {
-    AiVeh *const AV = veh_sel(b);
+    AiVeh *const av = veh_sel(b);
     float fx, fz, lx, lz, v = b->speed, bl = sim_fmaxf(b->b_dec, CARE_B_MIN), bf = CARE_SHARE * bl, lat_me = point_lat(me, b->cgw),
           cap = 1.0e9f;
     int j;
+    /* The rule follows a car along the lane. A car across it (out of its garage, towards the lane) has "ahead along its
+       heading" and "across the lane" in the same direction: a car parked along the lane beside its way (the safety car
+       at its place, a car at its stall) would hold it in its garage's exit for good. It follows no one until it turns
+       along the lane (the lane's file angle, pit_file). */
+    if (fabsf(wrap_pi(b->yaw - track_heading(me))) > CARE_ACROSS) return;
     heading_fwd(b->yaw, &fx, &fz);
     heading_fwd(track_heading(me), &lx, &lz);
     for (j = -2; j < g_count + 1; j++) {
@@ -1044,7 +1053,7 @@ static void lane_care(Bot *b, int self, const float *player, const TrackPoint *m
         if (!(d > 0) || d > CARE_RANGE || fabsf(dx * fz - dz * fx) > 12.0f || !(dx * lx + dz * lz > 0)) continue;
         if (other_wp(b, pos, d, &q) < 0) continue;
         lat = point_lat(&q, pos);
-        Lo_w = 0.5f * (AV->wid + (o ? veh_of(o)->wid : g_veh0.wid));
+        Lo_w = 0.5f * (av->wid + (o ? veh_of(o)->wid : g_veh0.wid));
         if (fabsf(lat - lat_me) >= Lo_w + (parked ? 0 : CARE_SIDE)) continue;
         vo = vel[0] * fx + vel[2] * fz;
         if (vo < 0) vo = 0;
@@ -1304,7 +1313,7 @@ static int traffic_begin(TrafficSelf *ts) {
 /* The modes of the formations and of the caution: their own rules for the cars ahead, and no other traffic rule. */
 static void traffic_queue(TrafficSelf *ts) {
     Bot *b = ts->b;
-    AiVeh *const AV = ts->av;
+    AiVeh *const av = ts->av;
     int k;
     /* The modes of the formations and of the caution (spec_peloton 4.2, 4.13): a car ahead
        heading for the pits still makes the outside line preferred for 90 s; then nothing more before a standing
@@ -1343,7 +1352,7 @@ static void traffic_queue(TrafficSelf *ts) {
             b->pref_next = ts->clock + 90.0f;
         }
         if (!ac) continue;
-        if (!(o->d > 0 && fabsf(o->y) < 0.55f * (AV->wid + veh_of(ob)->wid))) continue;
+        if (!(o->d > 0 && fabsf(o->y) < 0.55f * (av->wid + veh_of(ob)->wid))) continue;
         keep_gap(b, r, o, ob ? ob->queue : 0, o->v_o - ts->v, 2.0f, 1.0f, &b->cap_b, ts->clock, ts->dt);
         {
             /* The other's A: its last tick's; the player's car, 500 unless the AI drove it (reset with the
@@ -1427,7 +1436,7 @@ static void other_alongside(TrafficSelf *ts, TrafficOther *ot) {
    pass it and the speed I would pass it at; 1 when the decision is to be taken again. */
 static int ahead_measure(TrafficSelf *ts, TrafficOther *ot) {
     Bot *b = ts->b;
-    AiVeh *const AV = ts->av;
+    AiVeh *const av = ts->av;
     Near *o = ot->o;
     Opp *r = ot->r;
     const Bot *ob = ot->ob;
@@ -1458,7 +1467,7 @@ static int ahead_measure(TrafficSelf *ts, TrafficOther *ot) {
     }
     if (near_is_pl(o) && o->v_o < g_pl_ep) ot->cand = 1;
     if (b->margin_h < 5.0f) ot->cand = 0;
-    prof = (AV->walk_v && o->wp < g_geo_n) ? AV->walk_v[o->wp] : ((o->wp < AV->lim_n && AV->lim) ? AV->lim[o->wp] : AV->top);
+    prof = (av->walk_v && o->wp < g_geo_n) ? av->walk_v[o->wp] : ((o->wp < av->lim_n && av->lim) ? av->lim[o->wp] : av->top);
     ot->vc = 0.5f * (sim_fminf(prof + b->margin_h, ts->v) + ts->v) - o->v_o;
     if (ts->st8) ot->vc = ot->vc - 3.0f > 0 ? ot->vc - 3.0f : 0;
     /* With several driving lines, a quarter of the drag the wake takes away (drafting). */
@@ -1474,7 +1483,7 @@ static int ahead_measure(TrafficSelf *ts, TrafficOther *ot) {
    side leaves and the time the move takes. */
 static void ahead_decide(TrafficSelf *ts, TrafficOther *ot) {
     Bot *b = ts->b;
-    AiVeh *const AV = ts->av;
+    AiVeh *const av = ts->av;
     Near *o = ot->o;
     Opp *r = ot->r;
     const Bot *ob = ot->ob;
@@ -1500,7 +1509,7 @@ static void ahead_decide(TrafficSelf *ts, TrafficOther *ot) {
     /* A car beside me (|d| under my length) on that side, nearer than the move, closes the side: each other
        slot's last measure, whatever the slot holds now. */
     for (j = 0; j < 5; j++) {
-        if (j == o->slot || fabsf(b->sl_d[j]) >= AV->len) continue;
+        if (j == o->slot || fabsf(b->sl_d[j]) >= av->len) continue;
         if (b->sl_y[j] < 0 && lat_lo - ts->lamL < b->sl_y[j]) s_lo = 0;
         if (b->sl_y[j] > 0 && lat_hi - ts->lamL > b->sl_y[j]) s_hi = 0;
     }
@@ -1599,11 +1608,11 @@ static void ahead_pass(TrafficSelf *ts, TrafficOther *ot) {
 /* Following a neighbour ahead: its gap kept, at a distance that grows with my speed. */
 static void ahead_follow(TrafficSelf *ts, TrafficOther *ot) {
     Bot *b = ts->b;
-    AiVeh *const AV = ts->av;
+    AiVeh *const av = ts->av;
     Near *o = ot->o;
     Opp *r = ot->r;
     const Bot *ob = ot->ob;
-    float vt = AV->vmin > 1.0f ? AV->vmin : 1.0f, phi = (ts->v - 0.5f * vt) / (1.5f * vt);
+    float vt = av->vmin > 1.0f ? av->vmin : 1.0f, phi = (ts->v - 0.5f * vt) / (1.5f * vt);
     if (phi < 0) phi = 0;
     if (phi > 1.0f) phi = 1.0f;
     r->chance = -1.0f;
@@ -1637,7 +1646,7 @@ static void other_ahead(TrafficSelf *ts, TrafficOther *ot) {
    ahead), then the rule of that place. */
 static void traffic_other(TrafficSelf *ts, Near *o) {
     Bot *b = ts->b;
-    AiVeh *const AV = ts->av;
+    AiVeh *const av = ts->av;
     TrafficOther other, *ot = &other;
     Opp *r = &b->opp[o->who >= 0 ? o->who : PL_ID];
     const Bot *ob = o->who >= 0 ? &g_bot[o->who] : 0;
@@ -1647,7 +1656,7 @@ static void traffic_other(TrafficSelf *ts, Near *o) {
     ot->r = r;
     ot->ob = ob;
     /* The other's own length and the mean of the two widths (its 0x3ECC, 0x3ED0). */
-    ot->W = 0.5f * (AV->wid + near_veh(o)->wid);
+    ot->W = 0.5f * (av->wid + near_veh(o)->wid);
     ot->Lo = near_veh(o)->len;
     nb_o = ob ? ob->bound_n : 0;
     ot->q_o = ob ? ob->queue : 0;
@@ -1708,8 +1717,8 @@ static void traffic_other(TrafficSelf *ts, Near *o) {
     ot->dlam = ot->olatL - ts->lamL;
     /* Place relative to me; the player's car (whoever drives it) is behind while its nose is less than 0.8 a of my
        length behind mine. */
-    if (o->d <= -AV->len) ot->rel = 3;
-    else if (o->d <= 0) ot->rel = (near_is_pl(o) && o->d >= -0.8f * ts->a * AV->len) ? 3 : 1;
+    if (o->d <= -av->len) ot->rel = 3;
+    else if (o->d <= 0) ot->rel = (near_is_pl(o) && o->d >= -0.8f * ts->a * av->len) ? 3 : 1;
     else if (o->d <= ot->Lo && fabsf(o->y) >= 0.6f * ot->W) ot->rel = 0;
     else ot->rel = 2;
     /* Seen alongside at an earlier tick (the flag is set below, alongside): no more past 0x5880 + its length; the
@@ -1721,7 +1730,7 @@ static void traffic_other(TrafficSelf *ts, Near *o) {
         if (fabsf(o->y) > 0.75f * ot->W && fabsf(o->y) < 7.0f && fabsf(o->y) > 0.5f) {
             int sd = o->y > 0 ? 1 : 0;
             if (o->d > 0) b->gap_av[sd] = sim_fminf(b->gap_av[sd], o->d <= ot->Lo ? 0 : o->d - ot->Lo);
-            else b->gap_ar[sd] = sim_fminf(b->gap_ar[sd], o->d >= -AV->len ? 0 : -AV->len - o->d);
+            else b->gap_ar[sd] = sim_fminf(b->gap_ar[sd], o->d >= -av->len ? 0 : -av->len - o->d);
         }
         /* A car heading for the pits (its state 8, on the track or on the pit branch): the outside line is preferred
            for 90 s (spec_peloton 4.2). */

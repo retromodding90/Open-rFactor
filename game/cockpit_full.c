@@ -20,6 +20,7 @@
    revs. The choice off, nothing of it is drawn: the materials keep their image 0, the port's readouts are not bound. */
 #include "cockpit.h"
 #include "common.h"
+#include "plat.h"
 #include "port.h"
 
 #include <ctype.h>

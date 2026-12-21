@@ -5,7 +5,6 @@
    before them. */
 #pragma once
 
-#define D rp_D
 #define ab_account rp_ab_account
 #define ab_start rp_ab_start
 #define add_setting rp_add_setting
@@ -124,7 +123,6 @@
 #define g_call_shift_mode rp_g_call_shift_mode
 #define g_cold_slick rp_g_cold_slick
 #define g_contact_hook rp_g_contact_hook
-#define g_cp rp_g_cp
 #define g_ctx rp_g_ctx
 #define g_def0 rp_g_def0
 #define g_def_n rp_g_def_n
@@ -139,7 +137,6 @@
 #define g_ffbw rp_g_ffbw
 #define g_full_v0 rp_g_full_v0
 #define g_fx_ev rp_g_fx_ev
-#define g_generation rp_g_generation
 #define g_head rp_g_head
 #define g_heat_mult rp_g_heat_mult
 #define g_hold_key rp_g_hold_key
@@ -149,7 +146,6 @@
 #define g_limiter_on rp_g_limiter_on
 #define g_line rp_g_line
 #define g_line_cg_f rp_g_line_cg_f
-#define g_loaded rp_g_loaded
 #define g_mb rp_g_mb
 #define g_mb_freed rp_g_mb_freed
 #define g_mb_gen rp_g_mb_gen
@@ -160,11 +156,10 @@
 #define g_mbprof rp_g_mbprof
 #define g_mbsolve_prof rp_g_mbsolve_prof
 #define g_near_new rp_g_near_new
-#define g_notes rp_g_notes
 #define g_obj_advance rp_g_obj_advance
 #define g_obj_pass rp_g_obj_pass
 #define g_objects rp_g_objects
-#define g_own rp_g_own
+#define g_own_shared rp_g_own_shared
 #define g_pace_skill rp_g_pace_skill
 #define g_pad_detail rp_g_pad_detail
 #define g_pad_pull rp_g_pad_pull
@@ -195,6 +190,8 @@
 #define g_prof_aic_us rp_g_prof_aic_us
 #define g_prof_copies rp_g_prof_copies
 #define g_push_key rp_g_push_key
+#define g_pw rp_g_pw
+#define g_pw_shared rp_g_pw_shared
 #define g_react_n rp_g_react_n
 #define g_ref_mid rp_g_ref_mid
 #define g_ref_mid_on rp_g_ref_mid_on
@@ -213,7 +210,6 @@
 #define g_stall_b_ok rp_g_stall_b_ok
 #define g_stall_missed rp_g_stall_missed
 #define g_starter_bound rp_g_starter_bound
-#define g_status rp_g_status
 #define g_step_hook rp_g_step_hook
 #define g_tab rp_g_tab
 #define g_throttle_in rp_g_throttle_in
@@ -355,6 +351,7 @@
 #define phys_ai_caps_bc rp_phys_ai_caps_bc
 #define phys_ai_code_begin rp_phys_ai_code_begin
 #define phys_ai_code_end rp_phys_ai_code_end
+#define phys_ai_code_now rp_phys_ai_code_now
 #define phys_ai_coll_count rp_phys_ai_coll_count
 #define phys_ai_coll_stats rp_phys_ai_coll_stats
 #define phys_ai_compound_for rp_phys_ai_compound_for
@@ -425,10 +422,13 @@
 #define phys_compound_slick_grip rp_phys_compound_slick_grip
 #define phys_compound_wet rp_phys_compound_wet
 #define phys_damage_state rp_phys_damage_state
+#define phys_def_adopt rp_phys_def_adopt
+#define phys_def_drop rp_phys_def_drop
 #define phys_def_feelers rp_phys_def_feelers
 #define phys_def_feelers_note rp_phys_def_feelers_note
 #define phys_def_load rp_phys_def_load
 #define phys_def_load_setup rp_phys_def_load_setup
+#define phys_def_prepare rp_phys_def_prepare
 #define phys_def_upgrade_code rp_phys_def_upgrade_code
 #define phys_deform_radius rp_phys_deform_radius
 #define phys_defs_clear rp_phys_defs_clear
@@ -451,6 +451,7 @@
 #define phys_ffb_reference rp_phys_ffb_reference
 #define phys_ffb_steps rp_phys_ffb_steps
 #define phys_ffb_wheels rp_phys_ffb_wheels
+#define phys_files_tables_private rp_phys_files_tables_private
 #define phys_final_list rp_phys_final_list
 #define phys_final_teeth rp_phys_final_teeth
 #define phys_fuel rp_phys_fuel
@@ -491,6 +492,7 @@
 #define phys_load rp_phys_load
 #define phys_load_body rp_phys_load_body
 #define phys_load_notes rp_phys_load_notes
+#define phys_load_tables_private rp_phys_load_tables_private
 #define phys_neutral_throttle rp_phys_neutral_throttle
 #define phys_new_tyres rp_phys_new_tyres
 #define phys_origin_for rp_phys_origin_for
@@ -518,6 +520,7 @@
 #define phys_pose_angles rp_phys_pose_angles
 #define phys_power_skill rp_phys_power_skill
 #define phys_power_weight rp_phys_power_weight
+#define phys_prep_use rp_phys_prep_use
 #define phys_probe rp_phys_probe
 #define phys_probe_full rp_phys_probe_full
 #define phys_prof_copies rp_phys_prof_copies
@@ -545,6 +548,8 @@
 #define phys_same_vehicle rp_phys_same_vehicle
 #define phys_scrape rp_phys_scrape
 #define phys_scrape_sound rp_phys_scrape_sound
+#define phys_session_float rp_phys_session_float
+#define phys_session_int rp_phys_session_int
 #define phys_set_ai_track rp_phys_set_ai_track
 #define phys_set_ai_track_mults rp_phys_set_ai_track_mults
 #define phys_set_ai_wake rp_phys_set_ai_wake
@@ -677,6 +682,10 @@
 #define phys_wheel_surface rp_phys_wheel_surface
 #define phys_wheel_use rp_phys_wheel_use
 #define phys_wheels rp_phys_wheels
+#define phys_work_conflict_take rp_phys_work_conflict_take
+#define phys_work_is_private rp_phys_work_is_private
+#define phys_work_private rp_phys_work_private
+#define phys_work_refuse rp_phys_work_refuse
 #define piece_half rp_piece_half
 #define pit_option rp_pit_option
 #define pl_idle0 rp_pl_idle0

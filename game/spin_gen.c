@@ -795,7 +795,7 @@ void parse_gen(const char *text, const GenCtx *ctx, MeshReqs *list, GenDirs *dir
         /* The MeshFile key as the game reads it (gen_key): a line whose key an unknown token made another one loads no
            mesh, and is read as an instance's line without one. */
         mesh = gen_key(line, "MESHFILE");
-        if (!mesh && g_ps_on && strstr(line, "MESHFILE=")) ps_no_mesh(line, top);
+        if (!mesh && g_ps_on && !load_thread() && strstr(line, "MESHFILE=")) ps_no_mesh(line, top);
         if (gp.depth > 0 && top >= 0) gen_instance_line(&gp, top, line, mesh, list);
         if (!mesh || (gp.depth > 0 && gp.skip[gp.depth - 1])) {
             continue;
@@ -1010,4 +1010,4 @@ void clear_model(void) {
     wslots_room(WSLOTS_GAME);
     wf_drop();
 }
-LampGlow g_glow[8];
+PLAT_THREAD_LOCAL LampGlow g_glow[8];

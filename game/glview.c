@@ -10,6 +10,7 @@
 #include "d3dxdxt.h"
 #include "image.h"
 #include "jobs.h"
+#include "loadlock.h"
 #include "plat.h"
 #include "port.h"
 #include "settings.h"
@@ -44,11 +45,13 @@ static unsigned long g_take_draws;
 
 /* ---- port tool: the log (main.c's log.txt) and the textures made smaller for want of GPU memory ---- */
 static void (*g_log_fn)(const char *line);
-static const char *g_up_name; /* file of the texture being uploaded, for the log */
+/* The file of the texture being uploaded, for the log, and the category it is counted in: each thread's own (a model's
+   load on its own thread, spin.h spin_body_ask). */
+static PLAT_THREAD_LOCAL const char *g_up_name;
 static unsigned g_tex_reduced, g_tex_failed;
 /* The same by category of the GPU memory budget (below). */
 static unsigned g_cat_reduced[GLM_COUNT], g_cat_failed[GLM_COUNT];
-static int g_mem_cat;
+static PLAT_THREAD_LOCAL int g_mem_cat;
 /* The same for want of newlib heap (a picture decoded on the CPU, a file read whole: glview_heap_room). */
 static unsigned g_heap_reduced, g_heap_failed, g_cat_heap_reduced[GLM_COUNT], g_cat_heap_failed[GLM_COUNT];
 /* glview_upload_exact: a texture that does not fit as it is asked is not made at all (no smaller level, no count). */
@@ -58,8 +61,71 @@ void glview_set_log(void (*fn)(const char *line)) {
     g_log_fn = fn;
 }
 
+/* The log's writer told that a run of lines comes (1) and is over (0): written by one open of the file. */
+static void (*g_log_batch)(int on);
+
+void glview_set_log_batch(void (*fn)(int on)) {
+    g_log_batch = fn;
+}
+
+/* Run when a frame's drawing begins (glview_set_frame_begun). */
+static void (*g_frame_begun)(void);
+
+void glview_set_frame_begun(void (*fn)(void)) {
+    g_frame_begun = fn;
+}
+
+/* The lines the models' load thread logs, kept until the main thread writes them (log.txt is the main thread's). */
+static struct {
+    char *text;
+    size_t n, cap;
+} g_log_later;
+
+static void log_keep(const char *line) {
+    size_t n = strlen(line) + 1;
+    load_lock(LOCK_LOG);
+    if (g_log_later.n + n > g_log_later.cap) {
+        size_t cap = g_log_later.cap ? g_log_later.cap * 2 : 16384;
+        char *grown;
+        while (cap < g_log_later.n + n) cap *= 2;
+        grown = realloc(g_log_later.text, cap);
+        if (grown) {
+            g_log_later.text = grown;
+            g_log_later.cap = cap;
+        }
+    }
+    if (g_log_later.n + n <= g_log_later.cap) {
+        memcpy(g_log_later.text + g_log_later.n, line, n);
+        g_log_later.n += n;
+    }
+    load_unlock(LOCK_LOG);
+}
+
+void glview_log_flush(void) {
+    char *text;
+    size_t n, at;
+    if (!g_log_later.n || load_thread()) return;
+    load_lock(LOCK_LOG);
+    text = g_log_later.text;
+    n = g_log_later.n;
+    memset(&g_log_later, 0, sizeof(g_log_later));
+    load_unlock(LOCK_LOG);
+    if (g_log_batch) g_log_batch(1);
+    for (at = 0; at < n; at += strlen(text + at) + 1) {
+        if (g_log_fn) g_log_fn(text + at);
+    }
+    if (g_log_batch) g_log_batch(0);
+    free(text);
+}
+
 void glview_log(const char *line) {
-    if (g_log_fn && line) g_log_fn(line);
+    if (!g_log_fn || !line) return;
+    if (load_thread()) {
+        log_keep(line);
+        return;
+    }
+    if (g_log_later.n) glview_log_flush();
+    g_log_fn(line);
 }
 
 void glview_upload_name(const char *name) {
@@ -70,11 +136,30 @@ void glview_upload_name(const char *name) {
 static char (*g_nl_seen)[80];
 static int g_nl_n, g_nl_cap;
 
+/* 1 the first time a file is named (kept), 0 after (or without the memory to keep it). */
+static int nl_first(const char *key) {
+    int i, first = 1;
+    load_lock(LOCK_LOG);
+    for (i = 0; i < g_nl_n && first; i++) first = strcmp(g_nl_seen[i], key) != 0;
+    if (first && g_nl_n == g_nl_cap) {
+        int cap = g_nl_cap ? g_nl_cap * 2 : 64;
+        void *grown = realloc(g_nl_seen, (size_t)cap * sizeof(*g_nl_seen));
+        if (grown) {
+            g_nl_seen = grown;
+            g_nl_cap = cap;
+        } else {
+            first = 0;
+        }
+    }
+    if (first) str_copy(g_nl_seen[g_nl_n++], sizeof(g_nl_seen[0]), key);
+    load_unlock(LOCK_LOG);
+    return first;
+}
+
 void glview_tex_not_loaded(const char *owner, const char *asked, const char *found, const uint8_t *head, size_t got, size_t full, char *kind,
                            size_t kind_cap) {
     char what[160] = "", key[80], line[PATH_CAP + 400];
     const char *file = found ? found : asked;
-    int i;
     if (!file || !file[0]) return;
     if (found && !head) {
         str_copy(what, sizeof(what), "no room for its texels");
@@ -86,17 +171,7 @@ void glview_tex_not_loaded(const char *owner, const char *asked, const char *fou
     if (kind && kind_cap) str_copy(kind, kind_cap, what);
     snprintf(key, sizeof(key), "%c%s", found ? 'u' : 'n', file);
     str_tolower(key);
-    for (i = 0; i < g_nl_n; i++) {
-        if (strcmp(g_nl_seen[i], key) == 0) return;
-    }
-    if (g_nl_n == g_nl_cap) {
-        int cap = g_nl_cap ? g_nl_cap * 2 : 64;
-        void *grown = realloc(g_nl_seen, (size_t)cap * sizeof(*g_nl_seen));
-        if (!grown) return;
-        g_nl_seen = grown;
-        g_nl_cap = cap;
-    }
-    str_copy(g_nl_seen[g_nl_n++], sizeof(g_nl_seen[0]), key);
+    if (!nl_first(key)) return;
     if (found)
         snprintf(line, sizeof(line), "texture: %s found, not read (%s): %s", found, what, owner ? owner : "");
     else
@@ -208,8 +283,9 @@ static int auto_dxt_on(unsigned stage_flags) {
 static void up_digest_named(const char *name, const char *kind, int w, int h, int extra, const void *bytes, size_t n);
 
 /* The encoder's threads (port: ~Texture Encode Workers), made at the first encoding: the cores but one on the PC, none on
-   the Vita. From core 1 on (a load: the steps do not run). */
-static int g_enc_set;
+   the Vita. From core 1 on (a load: the steps do not run). One pool a thread that encodes (the main thread's, the
+   models' load thread's: spin.h spin_body_ask). */
+static PLAT_THREAD_LOCAL int g_enc_set;
 
 static void auto_dxt_pool(void) {
     Jobs *j;
@@ -236,14 +312,14 @@ static uint8_t *auto_dxt_encode(const char *name, const Image *src, int nsrc, co
             uint64_t us = thread_now_us() - t0;
             /* the test word updig: the encoded bytes, whatever the encoder's threads */
             up_digest_named(name, "encoded", img->width, img->height, format, dds, out_size ? *out_size : 0);
-            g_dxt_maps++;
-            g_dxt_texels += (uint64_t)img->width * (uint64_t)img->height;
-            g_dxt_us += us;
-            if (g_dxt_maps == 1)
+            unsigned first = __atomic_fetch_add(&g_dxt_maps, 1u, __ATOMIC_RELAXED) == 0;
+            __atomic_fetch_add(&g_dxt_texels, (uint64_t)img->width * (uint64_t)img->height, __ATOMIC_RELAXED);
+            __atomic_fetch_add(&g_dxt_us, us, __ATOMIC_RELAXED);
+            if (first)
                 glview_log(d3dx_dxt_machine() ? "Compressed Textures: D3DX's encoder, rounding with the machine's mode (checked against the software copy)"
                                               : d3dx_dxt_rounding_mode() ? "Compressed Textures: D3DX's encoder, rounding in software (the machine's mode failed the check)"
                                                                        : "Compressed Textures: D3DX's encoder, rounding in software (the machine does not round toward zero when asked)");
-            if (g_dxt_maps == 1) {
+            if (first) {
                 char line[400];
                 snprintf(line, sizeof(line), "%s; the machine rounds toward zero when asked: division %d, product %d, sum %d", d3dx_dxt_mismatch(), d3dx_dxt_rounding_mode() & 1,
                          (d3dx_dxt_rounding_mode() >> 1) & 1, (d3dx_dxt_rounding_mode() >> 2) & 1);
@@ -497,9 +573,23 @@ static void acct_add(int kind, uint32_t id, size_t bytes) {
     g_res_left[cat] = g_res_left[cat] > bytes ? g_res_left[cat] - bytes : 0;
 }
 
+/* The accounting's entries made and taken under its lock (a model's load on its own thread counts its textures and
+   buffers as the frames count theirs). */
+static void acct_add_locked(int kind, uint32_t id, size_t bytes) {
+    load_lock(LOCK_GPU_ACCOUNT);
+    acct_add(kind, id, bytes);
+    load_unlock(LOCK_GPU_ACCOUNT);
+}
+
+static void acct_del_locked(int kind, uint32_t id) {
+    load_lock(LOCK_GPU_ACCOUNT);
+    acct_del(kind, id);
+    load_unlock(LOCK_GPU_ACCOUNT);
+}
+
 void glview_mem_block(void *block, size_t bytes) {
-    if (bytes) acct_add(3, (uint32_t)(uintptr_t)block, bytes);
-    else acct_del(3, (uint32_t)(uintptr_t)block);
+    if (bytes) acct_add_locked(3, (uint32_t)(uintptr_t)block, bytes);
+    else acct_del_locked(3, (uint32_t)(uintptr_t)block);
 }
 /* Textures and buffers made since the start (the game's gauge of texture memory: its red mark, vidstats.c). */
 static unsigned g_made_count;
@@ -509,12 +599,12 @@ unsigned glview_made_count(void) {
 }
 
 void glview_acct_add(int kind, uint32_t id, size_t bytes) {
-    if (kind == 1 || kind == 2) g_made_count++;
-    acct_add(kind, id, bytes);
+    if (kind == 1 || kind == 2) __atomic_fetch_add(&g_made_count, 1u, __ATOMIC_RELAXED);
+    acct_add_locked(kind, id, bytes);
 }
 
 void glview_acct_del(int kind, uint32_t id) {
-    acct_del(kind, id);
+    acct_del_locked(kind, id);
 }
 
 int glview_gpu_room(size_t bytes) {
@@ -613,7 +703,7 @@ void glview_breathe(void) {
 }
 
 int glview_buffer_room(unsigned id, size_t bytes, const char *what) {
-    acct_del(2, id);
+    acct_del_locked(2, id);
     if (!room_for(bytes, 0)) {
         char line[200];
         g_room_buf++;
@@ -1354,6 +1444,7 @@ void glview_shutdown(void) {
 void glview_begin(void) {
     quad_flush();
     gfx_frame_begin();
+    if (g_frame_begun) g_frame_begun();
     {
         /* The frame's screen (a window may change size between frames on a PC; display.h lays the 2D out on it). */
         int w = (int)SCREEN_W, h = (int)SCREEN_H;
@@ -1465,20 +1556,25 @@ static size_t target_bytes(const GlTarget *t) {
     return (size_t)t->w * (size_t)t->h * (t->depth ? 8u : 4u);
 }
 
+/* (their counts under the GPU account's lock: the models' load thread makes and frees a cockpit's targets too) */
 int glview_target_create(GlTarget *t, int w, int h, int with_depth) {
     if (!gfx_target_create(t, w, h, with_depth)) return 0;
+    load_lock(LOCK_GPU_ACCOUNT);
     g_tg_made++;
     g_tg_live++;
     if (g_tg_live > g_tg_most) g_tg_most = g_tg_live;
     g_tg_bytes += target_bytes(t);
+    load_unlock(LOCK_GPU_ACCOUNT);
     return 1;
 }
 
 void glview_target_free(GlTarget *t) {
     if (t && t->tex) {
+        load_lock(LOCK_GPU_ACCOUNT);
         g_tg_freed++;
         if (g_tg_live) g_tg_live--;
         g_tg_bytes -= target_bytes(t) <= g_tg_bytes ? target_bytes(t) : g_tg_bytes;
+        load_unlock(LOCK_GPU_ACCOUNT);
     }
     if (t) gfx_target_free(t);
 }
@@ -1501,6 +1597,12 @@ void glview_target_bind(const GlTarget *t, int mirror_x) {
 }
 
 void glview_free_tex(unsigned tex) {
+    if (tex && load_thread()) {
+        /* A model's load on its own thread: none of the main thread's quads draws a texture it made. */
+        acct_del_locked(1, tex);
+        gfx_tex_free(tex);
+        return;
+    }
     if (tex && g_rec_on) {
         /* A recorded quad may still draw it: freed after the replay. */
         if (g_rec_free_n >= g_rec_free_cap) {
@@ -1520,7 +1622,7 @@ void glview_free_tex(unsigned tex) {
         if (g_quad_count && g_quad_tex == tex) {
             quad_flush();
         }
-        acct_del(1, tex);
+        acct_del_locked(1, tex);
         gfx_tex_free(tex);
     }
 }

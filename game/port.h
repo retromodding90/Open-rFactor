@@ -697,6 +697,13 @@ typedef enum PortChoice {
                                    blur brings it back to the screen's pixels, each pixel taking the measures whose
                                    points lie on its own plane (a bilateral upsampling): a quarter of the measure's
                                    cost. 0 the measure at every pixel of the screen */
+    PORT_SPOT_LIGHTS,           /* ~Spot Lights (docs/PORTING.md "Spot lights (port choice)"): the SCN's spot lights,
+                                   which the game reads and lights nothing with (spec_eclairage 3.4), light the port's
+                                   lit programs of the track and the cars at each pixel: the omni lights' rule (the
+                                   colour x Intensity^2 x (1 - d / range) x sqrt(N.l)) inside the spot's cone (Dir,
+                                   Hotspot), as many spots as reach the pixel (no list of six), those near the eye; a
+                                   NIGHTLIGHT spot on and off with the night as the omni lamps. No installed track has
+                                   a spot. 0 the game's: the spots light nothing. The Vita has none */
     PORT_MOD_SHADER_SHADOWS,    /* ~Mod Shader Shadows: a mod's own HLSL shader (RallyWorld's tracks) reads the sun's
                                    cascades and the clouds' map as the port's programs do: its pixel shader is wrapped by
                                    the backend, which finds the pixel's point from its depth and gives the shader the
@@ -1312,6 +1319,20 @@ typedef enum PortChoice {
                                    user's decision): the multiplayer, hosted, joined or dedicated, reads the archives
                                    alone. 0: the folders of Mods are not read, as before. With ~Mod Archives 0 no folder
                                    either. Read at the start: the machine's value or rfpc.ini's line */
+    PORT_MOD_SERIES_APART,      /* ~Mod Series Apart (PORTING "Mod archives (port choice)", "Each series' mod apart";
+                                   the user's wishes of 21 December 2026: "the zipped mods influence each other",
+                                   "the other mods must not be detected when I select a series"; modfs.h
+                                   modfs_set_apart): while a mod's series is chosen, 2 no file of another series'
+                                   mod (an archive with an rFm) is read, in its own folders as in the game's: the
+                                   series sees the game, its own archive and the archives without an rFm (tracks,
+                                   showrooms, patches), as with its mod alone in the game's folder. 1 only the files
+                                   another series' mod puts into the game's own folders (GameData\Shared's shaders,
+                                   GameData\Talent's drivers, GameData\Vehicles' common files, UIData with ~Mod Menus
+                                   1, a stock car's or sound's folder) are not read. 0 the archives' rule alone (the
+                                   series' archive first, then the last in alphabetical order). The game's series
+                                   read every mod's files, as the game with all of them unpacked. Hidden in the
+                                   launcher (it changes the cars, the tracks and the talents, so the race). Read at
+                                   the start: the machine's value or rfpc.ini's line */
     PORT_MENU_THEME,            /* ~Menu Theme (PORTING "Menu themes (port choice)"; docs/MODDING_THEMES.md; the user's
                                    wish): the menus, the monitor and the loading screen drawn by a theme, Lua scripts of
                                    a folder of the themes' folder (plat_themes_dir: themes beside rfpc.exe, the VPK's
@@ -1434,6 +1455,17 @@ typedef enum PortChoice {
                                    key, his machine taking the car where it is. Past it the game's rule
                                    (spec_multijoueur 8.8): the car removed, its laps kept for his return. 0: the game's
                                    at once. The host sets it (rfpc.ini or rfvita_options.ini). Hidden in the launcher */
+    PORT_MP_CAR_WHEN_READY,     /* ~MP Car When Ready (the author's request of 21 December 2026: "his real car, no temp
+                                   car and no lag"; PORTING "A car's arrival prepared on another thread"): a car that
+                                   joins a race already driven is added on each machine once its model is made and its
+                                   vehicle read on their threads (the models' load thread, the thread that prepares
+                                   cars), its own car from its first frame: no temporary vehicle with the server's Delay
+                                   Vehicle Graphics, no frame of the drivers held for its load. 0: the game's
+                                   (spec_multijoueur): added at once, its model loaded in that frame, or the temporary
+                                   vehicle shown meanwhile with Delay Vehicle Graphics. It needs the models' load
+                                   thread (rfpc.ini AsyncLoads, the technical switch); the Vita, whose models load on
+                                   the main thread, keeps the game's: there the real car would hold the race for its
+                                   load. PC 1, Vita 0. Hidden in the launcher */
     PORT_MP_NET_RATE,           /* ~MP Net Rate (docs/MULTIPLAYER.md, "The modern network"; manual "Multiplayer: the
                                    modern network"; the author's choice: one modern network, no choice of the game's):
                                    states a second, NET_HZ_MIN to NET_HZ_MAX. A client's car goes to its server at the
@@ -1456,6 +1488,14 @@ typedef enum PortChoice {
                                    lateness lost each time); a remote car's pose carried between the springs' sub-steps
                                    by the shown car's own velocity (the game's by the target's, 11.3, a saw-tooth at 40
                                    Hz while the springs pull). 0: the game's. Hidden in the launcher */
+    PORT_MP_GROUNDED_CARS,      /* ~MP Grounded Cars (docs/PORTING.md "The remote cars on the ground"; the author's
+                                   answer of 21 December 2026): a remote car shown at any distance is kept at its
+                                   latest state's height over the ground. The game keeps it on the track only within
+                                   Remote Vehicle Collision (200 m) of the machine's own car (spec_multijoueur 11.5);
+                                   farther, the gravity of its extrapolation (11.2) takes a car whose latest state is
+                                   old under the road, about 1 m a second of silence past 0.4 s, and the cameras that
+                                   watch it go down with it. 0: the game's. PC 1, Vita 1 (one ground query per remote
+                                   car at each of the AI's ticks). Hidden in the launcher */
     PORT_MP_CHEAT_CHECKS,       /* ~MP Cheat Checks (docs/MULTIPLAYER.md, "Cheating"; manual "Multiplayer: the cheating
                                    checks"; the author's request): the server reads each state a client sends of its own
                                    car, and each line it crosses, against what a car can do (netcheat.h: a move longer

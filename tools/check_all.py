@@ -221,18 +221,43 @@ def check_documents(results):
     results.record("site_stats", code == 0, stale or "the site's figures are the repository's")
 
 
+def cmake_sets(text):
+    """The variables a CMake file sets with a value (set(NAME value...)): each one's tokens, its last such set's."""
+    sets = {}
+    for m in re.finditer(r"\bset\((\w+)\s+([^)]*)\)", text):
+        tokens = [t.strip('"') for t in m.group(2).split()]
+        if tokens and tokens[0]:
+            sets[m.group(1)] = tokens
+    return sets
+
+
 def launcher_text_sources(launcher, shared):
     """The files whose interface texts gen_ui_data reads: ORF_TEXT_SOURCES of launcher.cmake, as the build gives
-    them."""
+    them; a list of launcher.cmake's own in it (a part some checkouts have) gives its files that are there."""
     text = open(os.path.join(launcher, "launcher.cmake"), encoding="utf-8").read()
+    sets = cmake_sets(text)
+    known = {"ORF_LAUNCHER_DIR": launcher, "ORF_SHARED_DIR": shared, "RFPC_REPO_DIR": ROOT}
+
+    def path_of(token):
+        """A path with its variables replaced: the folders above, or a variable launcher.cmake sets to one path."""
+        def value(m):
+            name = m.group(1)
+            if name in known:
+                return known[name]
+            return path_of(sets[name][0]) if len(sets.get(name, ())) == 1 else m.group(0)
+        return re.sub(r"\$\{(\w+)\}", value, token)
+
     listed = re.search(r"set\(ORF_TEXT_SOURCES(.*?)\)", text, re.S)
     files = []
     for token in (listed.group(1).split() if listed else []):
         token = token.strip('"')
+        whole = re.fullmatch(r"\$\{(\w+)\}", token)
         if token == "${ORF_SLINT_FILES}":
             files += sorted(glob.glob(os.path.join(launcher, "ui", "ui", "*.slint")))
+        elif whole and whole.group(1) not in known and whole.group(1) in sets:
+            files += [p for p in map(path_of, sets[whole.group(1)]) if os.path.isfile(p)]
         else:
-            files.append(token.replace("${ORF_LAUNCHER_DIR}", launcher).replace("${ORF_SHARED_DIR}", shared))
+            files.append(path_of(token))
     return files
 
 

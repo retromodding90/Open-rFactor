@@ -141,10 +141,13 @@ void pl_publish(Car *c) {
 
 /* The loaded car (port; PORTING "Cost of the simulation"): g_car is the car g_cp points to. g_own is the module's own
    place, where phys_state_load copies a state; in the AI's tick phys_state_use points g_cp at a car's own buffer, so
-   that its save has nothing to copy. */
-Car g_own;
-Car *g_cp = &g_own;
-int g_generation;
+   that its save has nothing to copy. The working state that holds them (physics_internal.h PhysWork): every thread's
+   but a thread's that prepares cars (phys_work_private). */
+Car g_own_shared;
+PhysWork g_pw_shared = {&g_own_shared, &g_def0, &g_own_shared};
+#if PLAT_HAS_THREAD_LOCAL
+PLAT_THREAD_LOCAL PhysWork *g_pw = &g_pw_shared;
+#endif
 
 /* ---------- the game's shared draws ---------- The game draws its two tables of 256 when a mod loads (u = rand /
    32767, nu = rand x 2 / 32767 - 1: both uniform, nu in [-1, 1]) and walks them with one byte counter that every user
@@ -218,15 +221,9 @@ float tab_normal(void) {
     for (w = g_norm_word; w; w &= w - 1u) bits++;
     return ((float)(bits - 16) + 0.5f * tab_nu()) * 0.35355338f;
 }
-char g_status[128];
-int g_loaded;
-/* What the reading of the player's vehicle could not take from its files, or took from a fallback of the port (port
-   tool: the harness inventory, the log). Written at the load only, each note once. */
-char g_notes[640];
 VehDef g_def0 = {0};
 VehDef *g_defs[PHYS_DEF_MAX] = {&g_def0};
 int g_def_n = 1;
-VehDef *D = &g_def0;
 
 void load_note(const char *fmt, ...) {
     char one[160];

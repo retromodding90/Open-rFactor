@@ -319,8 +319,8 @@ void vk_frame_addr_owner(VkDeviceMemory memory, VkDeviceSize offset, char *out, 
     if (!found && alloc_holds(&vk_depth_copy.mem, memory, offset)) snprintf(what, sizeof(what), "the depth's copy (%dx%d)", vk_depth_copy.w, vk_depth_copy.h), found = 1;
     if (!found && alloc_holds(&vk_sun.mem, memory, offset)) snprintf(what, sizeof(what), "the sun's cascades (%d of %d)", vk_sun.n, vk_sun.side), found = 1;
     for (i = 0; i < vk_buffer_count && !found; i++) {
-        if (!vk_buffers[i].used || !alloc_holds(&vk_buffers[i].a, memory, offset)) continue;
-        snprintf(what, sizeof(what), "buffer %d (%u KiB)", i + 1, (unsigned)(vk_buffers[i].a.size >> 10));
+        if (!vk_buf_at(i)->used || !alloc_holds(&vk_buf_at(i)->a, memory, offset)) continue;
+        snprintf(what, sizeof(what), "buffer %d (%u KiB)", i + 1, (unsigned)(vk_buf_at(i)->a.size >> 10));
         found = 1;
     }
     for (i = 0; i < vk_block_count && !found; i++) {

@@ -72,8 +72,12 @@
    the player's physics (NetServerInfo.ai_physics, ~AI Player Physics); docs/MULTIPLAYER.md, "The AI the server
    chooses". 27 (the pit crews online): the server's information says whether it shows the animated crews on every
    machine (crews_forced, ~MP Force Pit Crews) and names its crew pack of each kind (crew); a client's JOIN gives its
-   own packs' prints, and another one is refused (NET_REFUSE_CREW); docs/MULTIPLAYER.md, "The pit crews online". */
-#define NET_PROTOCOL 27
+   own packs' prints, and another one is refused (NET_REFUSE_CREW); docs/MULTIPLAYER.md, "The pit crews online". 28
+   (a car's arrival prepared on another thread): a car that joins a race already driven is added on each machine once
+   its model is made and its vehicle read on their threads, its own car from its first frame, no temporary vehicle
+   (~MP Car When Ready, port.h): the machines of 27 still showed one with Delay Vehicle Graphics, so the two do not
+   meet; PORTING "A car's arrival prepared on another thread". */
+#define NET_PROTOCOL 28
 /* Below every common MTU (IPv4 576 less nothing the port sends beyond it; IPv6 1280 less its 48 bytes of headers). */
 #define NET_MTU 1200
 #define NET_HEADER 24

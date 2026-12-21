@@ -30,6 +30,7 @@ set(RFV_SOURCES_COMMON
   ${RFV_SRC_DIR}/common.c
   ${RFV_SRC_DIR}/port.c
   ${RFV_SRC_DIR}/prof.c
+  ${RFV_SRC_DIR}/frametimes.c
   ${RFV_SRC_DIR}/jobs.c
   ${RFV_SRC_DIR}/fsutil.c
   ${RFV_SRC_DIR}/modfs.c
@@ -44,6 +45,8 @@ set(RFV_SOURCES_COMMON
   ${RFV_SRC_DIR}/stocklist_names.c
   ${RFV_SRC_DIR}/simthread.c
   ${RFV_SRC_DIR}/mas.c
+  ${RFV_SRC_DIR}/readahead.c
+  ${RFV_SRC_DIR}/loadlock.c
   ${RFV_SRC_DIR}/matreg.c
   ${RFV_SRC_DIR}/vidstats.c
   ${RFV_SRC_DIR}/osc.c
@@ -226,6 +229,7 @@ set(RFV_SOURCES_COMMON
   ${RFV_SRC_DIR}/net_listfile.c
   ${RFV_SRC_DIR}/listfile.c
   ${RFV_SRC_DIR}/signedtext.c
+  ${RFV_SRC_DIR}/net_models.c
   ${RFV_SRC_DIR}/net_migrate.c
   ${RFV_SRC_DIR}/net_race.c
   ${RFV_SRC_DIR}/net_ready.c
@@ -297,6 +301,7 @@ set(RFV_SOURCES_COMMON
   ${RFV_SRC_DIR}/lights.c
   ${RFV_SRC_DIR}/shadows.c
   ${RFV_SRC_DIR}/omni.c
+  ${RFV_SRC_DIR}/spots.c
   ${RFV_SRC_DIR}/cockpit.c
   ${RFV_SRC_DIR}/cockpit_displays.c
   ${RFV_SRC_DIR}/cockpit_full.c
@@ -347,6 +352,11 @@ set(RFV_SOURCES_COMMON
   ${RFV_SRC_DIR}/spin_rain.c
   ${RFV_SRC_DIR}/spin_pieces.c
   ${RFV_SRC_DIR}/spin_load.c
+  ${RFV_SRC_DIR}/spin_async.c
+  ${RFV_SRC_DIR}/carwarm.c
+  ${RFV_SRC_DIR}/carprep.c
+  ${RFV_SRC_DIR}/scenetex.c
+  ${RFV_SRC_DIR}/spin_plans.c
   ${RFV_SRC_DIR}/spin_draw.c
   ${RFV_SRC_DIR}/spin_car.c
   ${RFV_SRC_DIR}/spin_wiperarm.c
@@ -418,6 +428,13 @@ set(RFV_SOURCES_CARTOOL_PUBLIC
 # player's game needs of a dedicated server (net.c, race.c, apps.c).
 set(RFV_SOURCES_DEDICATED_PUBLIC
   ${RFV_SRC_DIR}/dedicated_public.c
+)
+
+# A closed program built on the engine with a mode of its own (game/addon.h): rfpc.exe, Car Tool, the dedicated
+# server and the Vita link its public piece (RFV_SOURCES_ADDON_PUBLIC: every hook does nothing, the game as the public
+# sources build it); such a program links its own files in its place (platforms/pc/CMakeLists.txt).
+set(RFV_SOURCES_ADDON_PUBLIC
+  ${RFV_SRC_DIR}/addon_public.c
 )
 
 set(RFV_SOURCES_VITA

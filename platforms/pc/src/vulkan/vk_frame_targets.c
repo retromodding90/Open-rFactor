@@ -11,6 +11,42 @@ VkWorldPart vk_world;
 
 Target vk_targets[TARGETS_MAX];
 
+/* The render targets' places, taken and given back under their lock: the models' load thread takes one too (a
+   cockpit's face, vkg_target_create), at the frames' priority while it holds it (plat.h thread_hold_begin). */
+static ThreadMutex g_places;
+static int g_places_made;
+
+static void places_lock(void) {
+    if (!g_places_made && thread_mutex_create(&g_places, "vk targets") == 0) g_places_made = 1;
+    thread_hold_begin();
+    if (g_places_made) thread_mutex_lock(&g_places);
+}
+
+static void places_unlock(void) {
+    if (g_places_made) thread_mutex_unlock(&g_places);
+    thread_hold_end();
+}
+
+/* A free place, taken (used, emptied otherwise); -1 none. */
+static int target_place_take(void) {
+    int i;
+    places_lock();
+    for (i = 1; i < TARGETS_MAX && vk_targets[i].used; i++) {
+    }
+    if (i < TARGETS_MAX) {
+        memset(&vk_targets[i], 0, sizeof(vk_targets[i]));
+        vk_targets[i].used = 1;
+    }
+    places_unlock();
+    return i < TARGETS_MAX ? i : -1;
+}
+
+static void target_place_give(Target *t) {
+    places_lock();
+    memset(t, 0, sizeof(*t));
+    places_unlock();
+}
+
 /* ---- the screen and its mapping ---- */
 
 int vk_image_make(int w, int h, VkFormat fmt, VkImageUsageFlags usage, VkImageAspectFlags aspect, int samples,
@@ -411,9 +447,9 @@ void vkg_target_bind(const GlTarget *t) {
     vk_state.vp[3] = vk_targets[idx].h;
 }
 
-/* A render target's images made (colour sampled as a texture, depth when asked) and cleared, as the game's restoration
-   of its render targets clears them (spec_finitions_pc 6.3). 0 without the GPU memory (logged). */
-int target_images_make(Target *t) {
+/* A render target's images made (colour sampled as a texture, depth when asked), not cleared yet; 0 without the GPU
+   memory (logged). Any thread holding the device (the load thread: vk_load_device_enter). */
+static int target_images_alloc(Target *t) {
     char name[2][32];
     snprintf(name[0], sizeof(name[0]), "target %d colour", (int)(t - vk_targets));
     snprintf(name[1], sizeof(name[1]), "target %d depth", (int)(t - vk_targets));
@@ -433,8 +469,62 @@ int target_images_make(Target *t) {
         return 0;
     }
     t->samples = 1;
+    return 1;
+}
+
+/* The same, cleared, as the game's restoration of its render targets clears them (spec_finitions_pc 6.3). */
+int target_images_make(Target *t) {
+    if (!target_images_alloc(t)) return 0;
     target_init_images(t, 0);
     return 1;
+}
+
+/* A new target's size and kind (its place taken). */
+static void target_shape(Target *t, int w, int h, int with_depth) {
+    t->w = w;
+    t->h = h;
+    t->has_depth = (with_depth & GFX_TARGET_DEPTH) != 0;
+    /* a view of the world shown in the world (the rear view) with ~Tone Mapping: floating point, its alpha kept */
+    t->fmt = (with_depth & GFX_TARGET_WORLD) && vk_tone_on() ? VK_COLOR_HDR_ALPHA : VK_COLOR_LDR;
+    t->samples = 1;
+}
+
+/* The caller's handle of target i, its memory counted. */
+static int target_handed(GlTarget *gt, int i) {
+    const Target *t = &vk_targets[i];
+    gt->fbo = (unsigned)i;
+    gt->tex = t->tex;
+    gt->depth = t->has_depth ? 1u : 0u;
+    gt->w = t->w;
+    gt->h = t->h;
+    glview_acct_add(1, gt->tex,
+                    (size_t)t->w * (size_t)t->h * ((t->fmt == VK_COLOR_HDR_ALPHA ? 8u : 4u) + (t->has_depth ? 4u : 0u)));
+    return 1;
+}
+
+/* The models' load thread's target (a cockpit's face): its images made here, as its textures' (vk_tex.c
+   tex_gpu_ahead), its place in the table taken without them; the main thread clears them and gives the place its view
+   between two frames (vk_target_load_finish), before the model is drawn (gfx_load_done). Without the device or its
+   memory: none (the face is then drawn by the CPU, as without a target). */
+static int target_make_ahead(GlTarget *gt, int w, int h, int with_depth) {
+    Target *t;
+    int i, made = 0;
+    if (!vk_load_device_enter()) return 0;
+    i = target_place_take();
+    if (i > 0) {
+        t = &vk_targets[i];
+        target_shape(t, w, h, with_depth);
+        t->pending = 1;
+        made = target_images_alloc(t) && (t->tex = vk_tex_target_place(w, h, i)) != 0;
+        if (!made) {
+            target_images_free(t);
+            target_place_give(t);
+        }
+    }
+    vk_load_device_leave();
+    if (!made) return 0;
+    vk_load_target(i);
+    return target_handed(gt, i);
 }
 
 int vkg_target_create(GlTarget *gt, int w, int h, int with_depth) {
@@ -442,39 +532,50 @@ int vkg_target_create(GlTarget *gt, int w, int h, int with_depth) {
     Target *t;
     memset(gt, 0, sizeof(*gt));
     if (w < 1 || h < 1 || w > 16384 || h > 16384) return 0;
-    for (i = 1; i < TARGETS_MAX && vk_targets[i].used; i++) {
-    }
-    if (i >= TARGETS_MAX) return 0;
+    if (vk_load_thread()) return target_make_ahead(gt, w, h, with_depth);
+    if ((i = target_place_take()) < 0) return 0;
     t = &vk_targets[i];
-    memset(t, 0, sizeof(*t));
-    t->w = w;
-    t->h = h;
-    t->has_depth = (with_depth & GFX_TARGET_DEPTH) != 0;
-    /* a view of the world shown in the world (the rear view) with ~Tone Mapping: floating point, its alpha kept */
-    t->fmt = (with_depth & GFX_TARGET_WORLD) && vk_tone_on() ? VK_COLOR_HDR_ALPHA : VK_COLOR_LDR;
-    t->samples = 1;
+    target_shape(t, w, h, with_depth);
     /* the device lost: its place and size only, the images made with the device (device_remake) */
     if (vk_live() && !target_images_make(t)) {
-        memset(t, 0, sizeof(*t));
+        target_place_give(t);
         return 0;
     }
-    t->used = 1;
     t->tex = vk_tex_register(t->color, t->cview, w, h, 0, i);
     if (!t->tex) {
-        target_destroy_now(t);
+        target_images_free(t);
+        target_place_give(t);
         return 0;
     }
-    gt->fbo = (unsigned)i;
-    gt->tex = t->tex;
-    gt->depth = t->has_depth ? 1u : 0u;
-    gt->w = w;
-    gt->h = h;
-    glview_acct_add(1, gt->tex, (size_t)w * (size_t)h * ((t->fmt == VK_COLOR_HDR_ALPHA ? 8u : 4u) + (t->has_depth ? 4u : 0u)));
-    return 1;
+    return target_handed(gt, i);
+}
+
+void vk_target_load_finish(int i) {
+    Target *t = i > 0 && i < TARGETS_MAX ? &vk_targets[i] : 0;
+    if (!t || !t->used || !t->pending) return;
+    t->pending = 0;
+    /* (the device lost meanwhile: made again, cleared and in the table already, device_remake) */
+    if (!vk_live() || !t->color) return;
+    target_init_images(t, 0);
+    vk_tex_target_view(t->tex, t->color, t->cview);
+    vk_tex_note(t->tex, "(a render target)");
+}
+
+void vk_target_load_free(int i) {
+    GlTarget gt;
+    memset(&gt, 0, sizeof(gt));
+    gt.fbo = (unsigned)i;
+    vkg_target_free(&gt);
 }
 
 void vkg_target_free(GlTarget *gt) {
     int i = gt ? (int)gt->fbo : 0;
+    if (vk_load_thread()) {
+        /* the load thread's: let go of by the main thread at its turn, after its making (vk_load.c) */
+        if (i > 0 && i < TARGETS_MAX) vk_load_target_free(i);
+        if (gt) memset(gt, 0, sizeof(*gt));
+        return;
+    }
     if (i > 0 && i < TARGETS_MAX && vk_targets[i].used) {
         Target *t = &vk_targets[i];
         if (vk_frame.cur == i) {
@@ -487,7 +588,7 @@ void vkg_target_free(GlTarget *gt) {
         if (t->depth) vk_later_image(t->depth, t->dview);
         vk_mem_free_later(&t->cmem);
         if (t->depth) vk_mem_free_later(&t->dmem);
-        memset(t, 0, sizeof(*t));
+        target_place_give(t);
     }
     if (gt) memset(gt, 0, sizeof(*gt));
 }

@@ -1052,7 +1052,8 @@ network"). Each car's line crossings, by contrast, are made by the machine that 
   car's history on the server (a driver who left and freed his garage, an AI car added between two joins), where they
   can differ.
 - The port's server keeps the game's search; its clients take its result in each car's vehicle record
-  (`docs/MULTIPLAYER.md`, "Step 2: the end").
+  (`docs/MULTIPLAYER.md`, "Step 2: the end"). A client's own car is loaded at the track's load in the port: it gets in
+  and the monitor shows a picture only once its own record is in (manual, "The joiner's own car at its garage").
 
 ## 9. What travels
 

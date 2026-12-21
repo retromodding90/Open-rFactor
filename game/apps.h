@@ -129,8 +129,14 @@ void apps_track_survey(void (*log)(const char *line), const char *only);
 int apps_test_skin(const char *name);
 /* Test log: the selected car's skins, the current one with its label and description, the lists' build times. */
 void apps_skin_line(char *out, size_t cap);
-/* Test only: open this series (its .rfm file name) for the run, without saving it as the profile's choice. */
+/* Test only: open this series (its .rfm file name) for the run, without saving it as the profile's choice; after
+   apps_every_mod, the series in use too, over its own archive again. */
 int apps_test_series(const char *file);
+/* Car Tool's list of the cars (carlist.c; PORTING "Car Tool (the port's own)"): every mod read, as the game's own
+   series read them: no series' archive chosen (modfs_select ""), the catalogue read again over every archive, what the
+   series in use read from its files let go of (~Series Refresh). The series stays the profile's choice; the next
+   apps_test_series opens it (or another one) again over its own archive. Nothing when every mod is read already. */
+void apps_every_mod(void);
 /* Test only: the player's car for the run (its .veh file name, among the series' cars), without writing it to the
    profile or the career. */
 int apps_test_vehicle(const char *file);

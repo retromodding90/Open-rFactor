@@ -2,15 +2,18 @@
 /* Copyright (c) 2026 retromodding90 and the Open-rFactor contributors */
 /*
  * GPU memory of the Vulkan renderer (docs/PORTING_PC.md "Rendering (step C)", memory):
- *   - pages of 128 MiB (vertex and index buffers, device-local), 32 MiB (the blocks the CPU writes, host-visible) and
- *     256 MiB (images, by memory type), shared out first-fit, pieces given back and joined again; a piece larger than
- *     a page gets a page of its own. No budget: the PC's GPU holds the game's levels (port.h, ~GPU Memory Budget 0);
+ *   - pages of 128 MiB (vertex and index buffers, device-local), 32 MiB (the blocks the CPU writes, host-visible),
+ *     256 MiB (images, by memory type) and 32 MiB (the models' load thread's staging, system memory), shared out
+ *     first-fit, pieces given back and joined again; a piece larger than a page gets a page of its own. No budget: the
+ *     PC's GPU holds the game's levels (port.h, ~GPU Memory Budget 0);
  *   - what a frame may still be reading (a freed texture, a buffer given new data) is given back two frames later,
  *     once both frames that could read it are done;
  *   - per frame in flight, an arena the CPU writes (parameter blocks, client vertices and indices; addressed by the
  *     GPU through buffer device addresses) and staging memory for the uploads, both reset when the slot comes round.
  */
 #include "vk_int.h"
+
+#include "plat.h"
 
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
@@ -43,11 +46,47 @@ typedef struct VkPage {
 static VkPage **g_pages;
 static int g_npages, g_cappages;
 static uint64_t g_pool_used[VK_POOLS], g_pool_pages[VK_POOLS];
-static const VkDeviceSize k_page[VK_POOLS] = {128ull << 20, 32ull << 20, 256ull << 20};
+static const VkDeviceSize k_page[VK_POOLS] = {128ull << 20, 32ull << 20, 256ull << 20, 32ull << 20};
+static const char *const k_pool_name[VK_POOLS] = {"vertices and indices", "CPU-written blocks", "images",
+                                                   "load staging"};
 static uint32_t g_host_type = UINT32_MAX, g_stage_type = UINT32_MAX;
 
 uint64_t vk_staging_total;
 unsigned vk_arena_epoch = 1;
+
+/* The pages are shared out by the main thread and the models' load thread (vk_load.c: a model's images, buffers and
+   the blocks their data is copied from, made on its thread): one lock over the pages' list and their free ranges, held
+   only while a piece is taken or given back; a new page's memory is allocated outside it (vkAllocateMemory takes
+   milliseconds), so that the main thread never waits for a load's. */
+static ThreadMutex g_mem_lock;
+static int g_mem_lock_made;
+
+/* The pages made, by the main thread and by the load thread, the main thread's longest, and its longest wait for the
+   lock (the "prof vk:" line). */
+static struct {
+    unsigned main, load;
+    uint64_t main_most_us, wait_most_us;
+} g_made;
+
+static void mem_lock(void) {
+    uint64_t t, waited;
+    if (!g_mem_lock_made) return;
+    if (vk_load_thread()) {
+        thread_hold_begin();
+        thread_mutex_lock(&g_mem_lock);
+        return;
+    }
+    t = thread_now_us();
+    thread_mutex_lock(&g_mem_lock);
+    waited = thread_now_us() - t;
+    if (waited > g_made.wait_most_us) g_made.wait_most_us = waited;
+}
+
+static void mem_unlock(void) {
+    if (!g_mem_lock_made) return;
+    thread_mutex_unlock(&g_mem_lock);
+    if (vk_load_thread()) thread_hold_end();
+}
 
 /* ---- pages ---- */
 
@@ -114,6 +153,7 @@ static int page_take(VkPage *p, VkDeviceSize size, VkDeviceSize align, VkDeviceS
 }
 
 static VkBufferUsageFlags pool_usage(int pool) {
+    if (pool == VK_POOL_STAGE) return VK_BUFFER_USAGE_TRANSFER_SRC_BIT;
     if (pool == VK_POOL_DEVICE_BUF)
         return VK_BUFFER_USAGE_VERTEX_BUFFER_BIT | VK_BUFFER_USAGE_INDEX_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT |
                VK_BUFFER_USAGE_TRANSFER_SRC_BIT;
@@ -206,6 +246,16 @@ static void page_list_add(VkPage *p) {
     g_pool_pages[p->pool] += p->size;
 }
 
+/* The memory type of a buffer page of the pool among the buffer's allowed `bits`: device-local for the vertices, the
+   staging type for the load's staging, the CPU-written blocks' type else (each its coherent host memory failing). */
+static uint32_t buffer_page_type(int pool, uint32_t bits) {
+    uint32_t want = pool == VK_POOL_STAGE ? g_stage_type : g_host_type;
+    if (pool == VK_POOL_DEVICE_BUF)
+        return vk_core_memory_type(bits, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT);
+    if (want != UINT32_MAX && (bits & (1u << want))) return want;
+    return vk_core_memory_type(bits, VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT, 0);
+}
+
 static VkPage *page_new(int pool, uint32_t type, VkDeviceSize size) {
     VkPage *p = calloc(1, sizeof(*p));
     VkMemoryAllocateInfo ai;
@@ -230,7 +280,6 @@ static VkPage *page_new(int pool, uint32_t type, VkDeviceSize size) {
             return 0;
         }
         range_insert(p, 0, p->size);
-        page_list_add(p);
         return p;
     }
     if (!vk_live()) {
@@ -250,10 +299,7 @@ static VkPage *page_new(int pool, uint32_t type, VkDeviceSize size) {
             return 0;
         }
         vkGetBufferMemoryRequirements(VC.device, p->buffer, &req);
-        type = pool == VK_POOL_DEVICE_BUF ? vk_core_memory_type(req.memoryTypeBits, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT)
-                                          : (g_host_type != UINT32_MAX && (req.memoryTypeBits & (1u << g_host_type)))
-                                                ? g_host_type
-                                                : vk_core_memory_type(req.memoryTypeBits, VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT, 0);
+        type = buffer_page_type(pool, req.memoryTypeBits);
         size = req.size;
     }
     if (type == UINT32_MAX) {
@@ -274,36 +320,113 @@ static VkPage *page_new(int pool, uint32_t type, VkDeviceSize size) {
         return 0;
     }
     if (p->buffer) vkBindBufferMemory(VC.device, p->buffer, p->memory, 0);
-    vk_core_name(VK_OBJECT_TYPE_DEVICE_MEMORY, (uint64_t)(uintptr_t)p->memory, "page of %s (%u MiB)",
-                 pool == VK_POOL_DEVICE_BUF ? "vertices and indices" : pool == VK_POOL_IMAGE ? "images" : "blocks", (unsigned)(size >> 20));
+    vk_core_name(VK_OBJECT_TYPE_DEVICE_MEMORY, (uint64_t)(uintptr_t)p->memory, "page of %s (%u MiB)", k_pool_name[pool],
+                 (unsigned)(size >> 20));
     if (VC.memprops.memoryTypes[type].propertyFlags & VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT) {
         void *m = 0;
         vkMapMemory(VC.device, p->memory, 0, VK_WHOLE_SIZE, 0, &m);
         p->map = m;
     }
     range_insert(p, 0, p->size);
-    page_list_add(p);
     return p;
 }
 
-static int pool_alloc(int pool, uint32_t type, VkDeviceSize size, VkDeviceSize align, VkAlloc *out) {
+/* A piece of the pool's pages already made (lock held), 0 when none has room. */
+static VkPage *pages_take(int pool, uint32_t type, VkDeviceSize size, VkDeviceSize align, VkDeviceSize *off) {
     int i;
-    VkDeviceSize off = 0;
-    VkPage *p = 0;
-    memset(out, 0, sizeof(*out));
-    if (!size) size = 1;
     for (i = 0; i < g_npages; i++) {
         VkPage *q = g_pages[i];
         if (q->pool != pool || (pool == VK_POOL_IMAGE && q->type != type)) continue;
-        if (q->size - q->used >= size && page_take(q, size, align, &off)) {
-            p = q;
-            break;
+        if (q->size - q->used >= size && page_take(q, size, align, off)) return q;
+    }
+    return 0;
+}
+
+/* The load staging's empty pages given back but one of its own size (a big texture's page of its own, the room of a
+   burst of loads): the staging keeps only what is on its way. Done by the load thread, the staging's one user, at its
+   next piece, so that the main thread never frees device memory on a load's account. */
+static void stage_pages_trim(void) {
+    VkPage *gone[16];
+    int i, keep = 0, ngone = 0, spare = 0;
+    mem_lock();
+    for (i = 0; i < g_npages; i++) {
+        VkPage *p = g_pages[i];
+        int extra = p->pool == VK_POOL_STAGE && !p->used && (p->size != k_page[VK_POOL_STAGE] || spare++ > 0);
+        if (extra && ngone < (int)(sizeof(gone) / sizeof(gone[0]))) {
+            gone[ngone++] = p;
+            g_pool_pages[p->pool] -= p->size;
+            continue;
         }
+        g_pages[keep++] = p;
     }
+    g_npages = keep;
+    mem_unlock();
+    for (i = 0; i < ngone; i++) {
+        page_unbind(gone[i]);
+        free(gone[i]->free);
+        free(gone[i]);
+    }
+}
+
+/* A new page of the pool made, its memory allocated outside the lock (the driver takes milliseconds for one), then
+   listed; counted by the thread that made it. */
+static VkPage *page_made(int pool, uint32_t type, VkDeviceSize size) {
+    uint64_t t = thread_now_us();
+    VkPage *p = page_new(pool, type, size > k_page[pool] ? align_up(size, 1ull << 20) : k_page[pool]);
+    if (!p) return 0;
+    mem_lock();
+    page_list_add(p);
+    if (vk_load_thread()) {
+        g_made.load++;
+    } else {
+        g_made.main++;
+        if (thread_now_us() - t > g_made.main_most_us) g_made.main_most_us = thread_now_us() - t;
+    }
+    mem_unlock();
+    return p;
+}
+
+/* The room left in the pool's pages of that type (lock held). */
+static VkDeviceSize pool_room(int pool, uint32_t type) {
+    VkDeviceSize room = 0;
+    int i;
+    for (i = 0; i < g_npages; i++) {
+        const VkPage *q = g_pages[i];
+        if (q->pool == pool && (pool != VK_POOL_IMAGE || q->type == type)) room += q->size - q->used;
+    }
+    return room;
+}
+
+/* The load thread keeps half a page of room ahead in the pools the main thread takes from too (the vertices and
+   indices, the images), so that a frame never waits for a page's memory on a model's account: the load thread fills
+   the pages, and makes the next one before they are full. */
+static void pool_spare(int pool, uint32_t type) {
+    VkDeviceSize room;
+    if (!vk_load_thread() || (pool != VK_POOL_DEVICE_BUF && pool != VK_POOL_IMAGE)) return;
+    mem_lock();
+    room = pool_room(pool, type);
+    mem_unlock();
+    if (room < k_page[pool] / 2) page_made(pool, type, k_page[pool]);
+}
+
+static int pool_alloc(int pool, uint32_t type, VkDeviceSize size, VkDeviceSize align, VkAlloc *out) {
+    VkDeviceSize off = 0;
+    VkPage *p, *made;
+    memset(out, 0, sizeof(*out));
+    if (!size) size = 1;
+    if (pool == VK_POOL_STAGE) stage_pages_trim();
+    mem_lock();
+    p = pages_take(pool, type, size, align, &off);
+    mem_unlock();
     if (!p) {
-        p = page_new(pool, type, size > k_page[pool] ? align_up(size, 1ull << 20) : k_page[pool]);
-        if (!p || !page_take(p, size, align, &off)) return 0;
+        /* (another thread may have made room meanwhile: the new page is kept for the next pieces) */
+        if (!(made = page_made(pool, type, size))) return 0;
+        mem_lock();
+        p = page_take(made, size, align, &off) ? made : 0;
+        mem_unlock();
+        if (!p) return 0;
     }
+    mem_lock();
     out->page = p;
     out->buffer = p->buffer;
     out->memory = p->memory;
@@ -311,7 +434,19 @@ static int pool_alloc(int pool, uint32_t type, VkDeviceSize size, VkDeviceSize a
     out->size = size;
     out->map = p->map ? p->map + off : 0;
     g_pool_used[pool] += size;
+    mem_unlock();
+    pool_spare(pool, type);
     return 1;
+}
+
+void vk_mem_pages_line(char *out, size_t cap) {
+    mem_lock();
+    snprintf(out, cap,
+             "pages of memory made %u by the main thread (the longest %.2f ms), %u by the load thread; the main "
+             "thread's longest wait for the memory's lock %.2f ms",
+             g_made.main, (double)g_made.main_most_us / 1000.0, g_made.load, (double)g_made.wait_most_us / 1000.0);
+    g_made.main_most_us = g_made.wait_most_us = 0;
+    mem_unlock();
 }
 
 int vk_mem_buffer(int pool, VkDeviceSize size, VkAlloc *out) {
@@ -333,9 +468,11 @@ VkBuffer vk_alloc_buffer(const VkAlloc *a) {
 void vk_mem_free_now(VkAlloc *a) {
     VkPage *p = a ? a->page : 0;
     if (!p) return;
+    mem_lock();
     range_insert(p, a->offset, a->size);
     p->used -= a->size;
     g_pool_used[p->pool] -= a->size;
+    mem_unlock();
     memset(a, 0, sizeof(*a));
 }
 
@@ -669,8 +806,7 @@ int vk_mem_addr_owner(VkDeviceMemory memory, VkDeviceSize offset, char *out, siz
         for (k = 0; k < p->nfree; k++) {
             if (offset >= p->free[k].off && offset < p->free[k].off + p->free[k].size) is_free = 1;
         }
-        snprintf(out, cap, "page %d of %s (%u MiB, %u used), its range %s", i,
-                 p->pool == VK_POOL_DEVICE_BUF ? "vertices and indices" : p->pool == VK_POOL_IMAGE ? "images" : "CPU-written blocks",
+        snprintf(out, cap, "page %d of %s (%u MiB, %u used), its range %s", i, k_pool_name[p->pool],
                  (unsigned)(p->size >> 20), (unsigned)(p->used >> 20), is_free ? "free" : "taken");
         for (k = 0; k < g_nlater; k++) {
             const Later *l = &g_later[k];
@@ -723,6 +859,7 @@ static int choose_types(void) {
 
 int vk_mem_init(void) {
     int s;
+    if (!g_mem_lock_made && thread_mutex_create(&g_mem_lock, "vk memory") == 0) g_mem_lock_made = 1;
     if (!choose_types()) return 0;
     for (s = 0; s < VK_FRAMES; s++) {
         memset(&g_arena[s], 0, sizeof(Arena));
@@ -760,6 +897,7 @@ void vk_mem_drop(void) {
     /* what waited for its frames: given back now, on the old device */
     vk_mem_release(0, 1);
     arenas_free();
+    mem_lock();
     for (i = 0; i < g_npages; i++) {
         VkPage *p = g_pages[i];
         if (p->host) {
@@ -775,6 +913,7 @@ void vk_mem_drop(void) {
         free(p);
     }
     g_npages = keep;
+    mem_unlock();
     vk_staging_total = 0;
     vk_arena_epoch++;
 }
@@ -786,9 +925,11 @@ int vk_mem_remake(void) {
         g_arena[i].type = g_host_type;
         g_stage[i].type = g_stage_type;
     }
+    mem_lock();
     for (i = 0; i < g_npages; i++) {
         if (g_pages[i]->host && !g_pages[i]->buffer && !host_page_bind(g_pages[i])) ok = 0;
     }
+    mem_unlock();
     vk_arena_epoch++;
     return ok;
 }
@@ -796,11 +937,13 @@ int vk_mem_remake(void) {
 /* The device's pieces can all be made again: the blocks the CPU writes are in the program's own memory, or there are
    none (without VK_EXT_external_memory_host their addresses, which the common code keeps, die with the device). */
 int vk_mem_can_remake(void) {
-    int i;
-    for (i = 0; i < g_npages; i++) {
-        if (g_pages[i]->pool == VK_POOL_HOST_BUF && !g_pages[i]->host) return 0;
+    int i, ok = 1;
+    mem_lock();
+    for (i = 0; i < g_npages && ok; i++) {
+        if (g_pages[i]->pool == VK_POOL_HOST_BUF && !g_pages[i]->host) ok = 0;
     }
-    return 1;
+    mem_unlock();
+    return ok;
 }
 
 void vk_mem_shutdown(void) {

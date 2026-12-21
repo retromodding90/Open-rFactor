@@ -375,12 +375,68 @@ void spin_draw_blended(int bucket);
    (same Graphics file, or no free slot). Does not free the player, the cockpit or the debris. A GEN already loaded
    (an earlier car of the field, or the same car at an earlier session of the weekend) is taken as it is. */
 int spin_load_body(const char *veh_path);
+/* A joining car's body found as spin_load_body finds it, its reads made beforehand (port; PORTING "A car's arrival
+   prepared on another thread"): spin_body_read, on a thread that prepares cars (carprep.h) under the AI upgrade code
+   in use there (physics.h phys_ai_code_begin), reads its GEN, its upgrade file and its levels; spin_load_body_read, at
+   the car's addition with the same code in use, gives the body spin_load_body would (the model loaded then when it is
+   not there, as spin_load_body loads it), the reads not made again, and frees r; spin_body_read_free frees one not
+   used. */
+typedef struct SpinBodyRead SpinBodyRead;
+SpinBodyRead *spin_body_read(const char *veh_path);
+int spin_load_body_read(const char *veh_path, SpinBodyRead *r);
+void spin_body_read_free(SpinBodyRead *r);
+/* The same model loaded while the frames go on (PORTING "Models loaded without holding a frame"; plat_async_loads): the
+   main thread reads what the load needs of the game's state (its GEN, its upgrade levels as spin_load_body takes them,
+   its cockpit info, its driver's eye) a step a frame between the frames (SPIN_ASKING meanwhile: the asker asks again),
+   the load thread makes the model, the main thread installs it between two frames (spin_bodies_frame). SPIN_ASK_CODE:
+   its levels read with the AI's upgrade code `code` (8 bytes, 0 none), as ai_field.c reads a car's from its entry
+   (phys_ai_code_begin). The flags SPIN_ASK_DRY, _NO_DENTS and _NO_SUPPORT leave out what a car only drawn never needs
+   (a crowd's); SPIN_ASK_PAINT makes with it the maps of the VEH's DefaultLivery its first draw takes (a car of
+   the race: an online join). The body its model has or will have, 0 none (no race model, or no slot): spin_body_live
+   tells when it is drawn, spin_body_loading while it is made. Without a load thread (plat_async_loads 0) the model is
+   loaded at once, as spin_load_body does. The main thread only. */
+enum { SPIN_ASK_DRY = 1, SPIN_ASK_NO_DENTS = 2, SPIN_ASK_NO_SUPPORT = 4, SPIN_ASK_CODE = 8, SPIN_ASK_PAINT = 16 };
+/* spin_body_ask's answer while the ask is read: ask again at a later frame, with the same VEH, code and flags. */
+#define SPIN_ASKING (-1)
+int spin_body_ask(const char *veh_path, const unsigned char *code, unsigned flags);
+/* 1 while the model asked for that body is being made (spin_body_ask). */
+int spin_body_loading(int id);
+/* Every frame: the models made on the load thread installed (one a frame), what the load thread asks of the main
+   thread done, their GPU part within a time a frame (a longer one under a loading screen: loading 1). */
+void spin_bodies_frame(int loading);
+/* The models asked for all made and installed (a loading screen's: a field planted, a track left, the program's end). */
+void spin_bodies_settle(void);
+/* The load thread's figures for log.txt (port tool): the models it made, their installation's time. */
+void spin_async_line(char *out, size_t cap);
+/* The main thread's time on the models asked since the last call, by part ("prof models:", port tool; "" none). */
+void spin_bodies_line(char *out, size_t cap);
+/* The load thread stopped (the program's end), every model asked installed first. */
+void spin_async_stop(void);
+/* Its files read ahead before spin_load_body asks for them (readahead.h; PORTING "Files read ahead on the load
+   threads"): the files its last load read (its plan, kept from session to session), put for the load threads at
+   priority prio (lower first), in group (0: a new one). The group they were put in (spin_read_ahead_left,
+   spin_read_ahead_drop), 0 when the model is loaded already, has no plan yet or nothing reads ahead (no thread:
+   plat_read_ahead). The main thread only. */
+unsigned spin_read_ahead_body(const char *veh_path, float prio, unsigned group);
+/* Its files not read yet; 0: all of them read, its load reads no file itself. */
+int spin_read_ahead_left(unsigned group);
+/* The files of a model no longer wanted let go (read or not). */
+void spin_read_ahead_drop(unsigned group);
 /* A field is planted (each session start, the race's grid): spin_bodies_begin marks every opponent model unused,
    spin_load_body and spin_body_keep mark the ones the field takes, spin_bodies_end frees the others. The game loads a
    car once for the weekend: a model the field keeps is not loaded again. */
 void spin_bodies_begin(void);
 void spin_body_keep(int id);
 void spin_bodies_end(void);
+/* One opponent model given back now, its slot free (a crowd's cars gone away: no car may draw it any more). */
+void spin_drop_body(int id);
+/* The body loaded from that VEH (spin_load_body would take it as it is), 0 none. */
+int spin_body_find(const char *veh_path);
+/* 1 while an opponent model is loaded in that body. */
+int spin_body_live(int id);
+/* The bytes an opponent model holds on the card: its buffers and its textures (one shared with another model counted
+   in both). */
+size_t spin_body_bytes(int id);
 /* The opponents drawn in a session (the field and the safety car): the livery sets keep room for each (ai_start, after
    spin_bodies_begin: the drawing is out of the models then). */
 void spin_field_room(int cars);
@@ -470,6 +526,10 @@ unsigned spin_slot_tex(const char *veh_dir, const char *livery, int vslot, int s
    crew.h crew_team_livery); the caller frees *data. 0 when none reads. */
 int spin_player_slot_bytes(int slot, uint8_t **data, size_t *size, char *file, size_t cap);
 int spin_slot_bytes(const char *veh_dir, const char *livery, int vslot, int slot, uint8_t **data, size_t *size, char *file, size_t cap);
+/* spin_async.c: the main thread's own model load, or what the load thread reads let go (crew_colours.c), waits for the
+   load thread's model (held until async_loads_release). */
+void async_loads_hold(void);
+void async_loads_release(void);
 unsigned spin_pitbox_bytes(void);
 void spin_pitbox_release(void);
 /* Brake pedal of the ghost currently being drawn. The player's pedal stays in spin_set_car_state. */
@@ -508,6 +568,12 @@ void spin_caster_pass(int on);
 void spin_receivers_end(void);
 void spin_project(const struct LightsBeam *lb, unsigned *draws, unsigned *tris);
 int spin_body_projector(int body, struct LightsProjector *out);
+/* A body's lamps as its load measured them (body 0 or less: the player's model), car space, whether or not it has a
+   HEADLIGHT projector: each side's head lamp and tail lamp (LightsProjector.head, tail). Bit 1: its head lamps are its
+   model's own (the faces of the meshes its HLIGHTDS / HLIGHTPS switch), bit 2: its tail lamps (BLIGHTDS / BLIGHTPS);
+   a lamp without its bit is the stand-in projector_lamps gives (the nose, the head lamps mirrored). 0: neither, or no
+   model. */
+int spin_body_lamps(int body, float head[2][3], float tail[2][3]);
 /* The BACKFIRE image of the ghost being drawn (spec_effets 7.2), 0 at rest. */
 void spin_set_ghost_backfire(int image);
 /* The images of a body's BACKFIRE animated material (0: none, no animation); 0 is the player's model. */

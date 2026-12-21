@@ -17,10 +17,11 @@
 #include <string.h>
 #include <strings.h>
 
-/* image_decode's magenta key; image_decode_plain turns it off for one call. */
-static int g_magenta = 1;
+/* image_decode's magenta key; image_decode_plain turns it off for one call. Both the calling thread's own (a model's
+   load decodes on its own thread: spin.h spin_body_ask). */
+static PLAT_THREAD_LOCAL int g_magenta = 1;
 /* The last decode failed for want of heap (image_no_room). */
-static int g_no_room;
+static PLAT_THREAD_LOCAL int g_no_room;
 
 static void *pixels_alloc(size_t bytes) {
     void *p = malloc(bytes ? bytes : 1);
@@ -1367,7 +1368,8 @@ void image_dxt_source_bits(const uint8_t *data, size_t size, int bits[4]) {
     }
 }
 
-static Jobs *g_dxt_jobs;
+/* The encoder's threads of the calling thread (each thread that encodes has its own: one hands a pool work at a time). */
+static PLAT_THREAD_LOCAL Jobs *g_dxt_jobs;
 
 void image_dxt_jobs(Jobs *jobs) {
     g_dxt_jobs = jobs;

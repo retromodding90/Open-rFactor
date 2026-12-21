@@ -168,6 +168,21 @@ int sound_other_loaded(int car, const char *veh_path);
    is still made when the car first sounds, from them. */
 void sound_other_prepare(const char *veh_path);
 void sound_others_read(void);
+/* A joining car's sounds read ahead (port; ~MP Car When Ready; PORTING "A car's arrival prepared on another thread"):
+   sound_ahead_new, main thread, copies what its bank's reading needs (the defaults, the distance groups, the samples
+   and banks already read); sound_ahead_read, on the thread that prepares cars with the car's upgrade levels set
+   (physics.h phys_ai_code_begin, as for sound_other_load), makes its bank on those copies, as bank_get would, when no
+   bank of its .sfx and lines is made yet: its samples' files found and decoded (audio.h audio_reads_*);
+   sound_ahead_keep, main thread before the car is added, puts the samples into the sound system's cache and keeps the
+   bank, which the car's first sound takes (the same bank, unless the distance groups it was read on have changed
+   since: then made the game's way, its samples found in the cache), or frees it; sound_ahead_free: one given up. 0
+   without the sound system or default.sfx, or with a limit on the opponents' banks (~Opponent Sound Banks: the car may
+   take the player's). */
+typedef struct SoundAhead SoundAhead;
+SoundAhead *sound_ahead_new(void);
+void sound_ahead_read(SoundAhead *a, const char *veh_path);
+int sound_ahead_keep(SoundAhead *a);
+void sound_ahead_free(SoundAhead *a);
 void sound_other(int car, const SoundOther *o);
 /* Once per step of the field, after sound_car_update and every sound_other: the vehicles' sounds, the ambience and the
    voices (spec_son 2.2). */

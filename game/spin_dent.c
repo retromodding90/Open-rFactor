@@ -85,8 +85,8 @@ static void dent_part_free(DentPart *dp) {
 }
 
 /* Port tool (the log): the operations done, the buffers written, their time. */
-unsigned g_dent_ops, g_dent_uploads;
-uint64_t g_dent_us;
+PLAT_THREAD_LOCAL unsigned g_dent_ops, g_dent_uploads;
+PLAT_THREAD_LOCAL uint64_t g_dent_us;
 
 void dent_car_drop(DentCar *dc) {
     int p;
@@ -1003,4 +1003,4 @@ static void dent_follow(DentCar *dc, uint8_t *touch) {
         }
     }
 }
-RainSurvey g_rsv;
+PLAT_THREAD_LOCAL RainSurvey g_rsv;

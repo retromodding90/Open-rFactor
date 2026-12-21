@@ -43,7 +43,7 @@
 #include "ai_internal.h"
 
 void cross(Bot *b) {
-    AiVeh *const AV = veh_sel(b);
+    AiVeh *const av = veh_sel(b);
     int index = (int)(b - g_bot);
     int bits;
     double tc;
@@ -90,7 +90,7 @@ void cross(Bot *b) {
         /* The lap out of the garage ends here, untimed; outside a race it is a lap of the car's count, as every crossing
            of the line (spec_seances 3.3). */
         if (b->remote) results_lap_pad(b->slot, b->laps);
-        results_cross(b->slot, 0, g_clock_s, tc, -1.0f, AV->cap > 0 ? b->fuel / AV->cap : 0, g_place[index]);
+        results_cross(b->slot, 0, g_clock_s, tc, -1.0f, av->cap > 0 ? b->fuel / av->cap : 0, g_place[index]);
         if (!g_race.race) {
             b->laps++;
             session_done_test(b, tc);
@@ -103,7 +103,7 @@ void cross(Bot *b) {
         /* A remote car whose laps before this machine's join came in its record: its results' lap numbers as its own
            machine's. */
         if (b->remote) results_lap_pad(b->slot, b->laps);
-        results_cross(b->slot, 0, g_clock_s, tc, t > 5.0f ? t : -1.0f, AV->cap > 0 ? b->fuel / AV->cap : 0, g_place[index]);
+        results_cross(b->slot, 0, g_clock_s, tc, t > 5.0f ? t : -1.0f, av->cap > 0 ? b->fuel / av->cap : 0, g_place[index]);
         if (!(t > 5.0f)) return;
         if (!(b->best > 0) || t < b->best) {
             b->prev_best = b->best > 0 ? b->best : 0;
@@ -117,7 +117,7 @@ void cross(Bot *b) {
         session_done_test(b, tc);
         if (b->lap_fuel >= b->fuel) b->last_burn = b->lap_fuel - b->fuel;
         b->lap_fuel = b->fuel;
-        if (!(AV->k > 0) && b->last_burn > 0.3f && b->fuel < b->last_burn && b->state == ST_TRACK) b->want_pit = 1;
+        if (!(av->k > 0) && b->last_burn > 0.3f && b->fuel < b->last_burn && b->state == ST_TRACK) b->want_pit = 1;
         /* The flag (spec_seances 4.3): once anyone has it (phase 8), at the car's crossing; after a timed race's end,
            the car no other car (the player included) equals in laps, else at its TimedRaceNonLeaderLaps-th crossing
            after the end; else at the race's laps. The car asks for the pits 2 s later. */
@@ -296,7 +296,7 @@ static int season_strategy(Bot *b, int L) {
    of a non-race session ends an outing. Start fuel (first stop + 2) laps, capped by the tank; a full
    tank with Rules=1 outside the test day. */
 void plan_session(Bot *b) {
-    AiVeh *const AV = veh_sel(b);
+    AiVeh *const av = veh_sel(b);
     int i, L = session_laps(), kind = g_race.kind;
     float e0;
     for (i = 0; i < 6; i++) {
@@ -345,10 +345,10 @@ void plan_session(Bot *b) {
         }
     }
     if (b->plan_lap[0] < 1) b->plan_lap[0] = 1;
-    e0 = (float)(b->plan_lap[0] + 2) * AV->q;
+    e0 = (float)(b->plan_lap[0] + 2) * av->q;
     if (!(g_mf > 0)) e0 = 1.0f;
-    if (e0 > AV->cap) e0 = AV->cap;
-    if (AV->rules == 1 && kind != 0) e0 = AV->cap;
+    if (e0 > av->cap) e0 = av->cap;
+    if (av->rules == 1 && kind != 0) e0 = av->cap;
     b->fuel_target = e0;
     b->need_fuel = 1;
     b->plan_ready = 1;
@@ -726,14 +726,14 @@ void decide_pit(Bot *b) {
    tank without a lap limit. The last relay (j = N): to the flag + 1.5 laps in a race, to its own record outside one.
    Between 3 and 9000 laps, capped by the tank. */
 static float relay_fuel(const Bot *b) {
-    AiVeh *const AV = veh_sel(b);
+    AiVeh *const av = veh_sel(b);
     float laps;
     if (b->relay + 1 <= b->plan_n) laps = (float)(b->plan_lap[b->relay + 1] - b->laps) + 1.5f;
     else if (g_race.race) laps = (float)(session_laps() - b->laps) + 1.5f;
     else laps = (float)(b->plan_lap[b->relay < 6 ? b->relay : 5] - b->laps);
     if (laps < 3.0f) laps = 3.0f;
     if (laps > 9000.0f) laps = 9000.0f;
-    laps *= AV->q;
+    laps *= av->q;
     /* Set through the fuel menu (spec_stands 3.8): the nearest step of FuelRange (min, step, count), at most the
        tank. */
     {
@@ -746,7 +746,7 @@ static float relay_fuel(const Bot *b) {
             laps = lo + (float)k * step;
         }
     }
-    return laps < AV->cap ? laps : AV->cap;
+    return laps < av->cap ? laps : av->cap;
 }
 
 /* What the crew does at the stall (spec_stands 3.8): the wheels of the tyre lines (DamagedTiresOnly: only a tread
@@ -755,17 +755,17 @@ static float relay_fuel(const Bot *b) {
 /* The plan of a stop for a car of vehicle v (service_plan's; the crew's plan of the tyres before the stop reads it too,
    ai_crew_stop: nothing written). */
 void service_plan_of(const Bot *b, const AiVeh *v, int *mask, int *repair) {
-    const AiVeh *const AV = v;
-    int m = AV->tire_mask, w, need = 0, bad = 0, smart = settings_value("Smart Pitcrew", 1.0f) > 0;
+    const AiVeh *const av = v;
+    int m = av->tire_mask, w, need = 0, bad = 0, smart = settings_value("Smart Pitcrew", 1.0f) > 0;
     for (w = 0; w < 4; w++) {
         if (b->tread[w] < 0.05f) bad |= 1 << w;
     }
     if (b->wheels_off > 0) bad |= 15;
-    if (AV->damaged_only) m &= bad;
+    if (av->damaged_only) m &= bad;
     if (smart) m |= bad;
     if (b->mech >= 1 || b->dmg_x > 0) need = 1;
     if (b->wheels_off > 0) need = 2;
-    if (need > AV->dmg_opts) need = AV->dmg_opts;
+    if (need > av->dmg_opts) need = av->dmg_opts;
     *mask = m & 15;
     *repair = need > 0 ? need : 0;
 }
@@ -780,7 +780,7 @@ static void service_plan(Bot *b, int *mask, int *repair) {
    1 + TireTime[3] of it. Damage: DamageTime[0], at least a wing's replacement when one is gone, and with the
    suspension DamageTime[2] x the severity (1 with a wheel gone), plus DamageTime[1] u. */
 static float service_time(Bot *b, float from, float to, int mask, int repair) {
-    AiVeh *const AV = veh_sel(b);
+    AiVeh *const av = veh_sel(b);
     float conc = 0, seq = 0, worst = 0, bp;
     int w, n = 0;
     b->svc_be = b->svc_bp = b->svc_bd = 0;
@@ -789,11 +789,11 @@ static float service_time(Bot *b, float from, float to, int mask, int repair) {
     if (to > from) {
         /* The draw u sets both the fuel's time and the start of its flow (FuelTime[2] + u FuelTime[1] after the
            service's start). */
-        float u = unit_rand(), be = (to - from) / AV->fill + AV->insert + AV->remove + u * AV->fuel_rand;
-        if (AV->fuel_conc * be > conc) conc = AV->fuel_conc * be;
-        seq += (1.0f - AV->fuel_conc) * be;
+        float u = unit_rand(), be = (to - from) / av->fill + av->insert + av->remove + u * av->fuel_rand;
+        if (av->fuel_conc * be > conc) conc = av->fuel_conc * be;
+        seq += (1.0f - av->fuel_conc) * be;
         b->svc_be = be;
-        b->svc_flow_dt = AV->insert + u * AV->fuel_rand;
+        b->svc_flow_dt = av->insert + u * av->fuel_rand;
     }
     for (w = 0; w < 4; w++) {
         float v, u, d;
@@ -801,31 +801,31 @@ static float service_time(Bot *b, float from, float to, int mask, int repair) {
         n++;
         v = unit_rand() * 2.0f - 1.0f;
         u = sim_asinf(v) / 3.14159265f + 0.5f;
-        d = AV->tire_rand * u * u * u * u;
+        d = av->tire_rand * u * u * u * u;
         if (d > worst) worst = d;
     }
     b->svc_tyres = 0;
     if (n > 0) {
-        bp = worst + (n <= 2 ? AV->tire2 : AV->tire4);
+        bp = worst + (n <= 2 ? av->tire2 : av->tire4);
         b->svc_tyres = bp;
         b->svc_bp = bp;
-        if (1.0f + AV->tire_conc * bp > conc) conc = 1.0f + AV->tire_conc * bp;
-        seq += (1.0f - AV->tire_conc) * bp;
+        if (1.0f + av->tire_conc * bp > conc) conc = 1.0f + av->tire_conc * bp;
+        seq += (1.0f - av->tire_conc) * bp;
     }
     if (repair > 0) {
-        float bd = AV->dmg_t[0], sev = b->wheels_off > 0 ? 1.0f : 0;
+        float bd = av->dmg_t[0], sev = b->wheels_off > 0 ? 1.0f : 0;
         int wing = 0;
         float susp = 0;
         /* The car is loaded: begin_stop runs inside its step. */
         phys_damage_state(&wing, &susp);
         if (!(b->wheels_off > 0)) sev = susp;
-        if (wing) bd = sim_fmaxf(bd, sim_fmaxf(AV->fwing_t, AV->rwing_t));
-        if (repair >= 2) bd = sim_fmaxf(bd, AV->dmg_t[2] * sev);
-        bd += AV->dmg_t[1] * unit_rand();
+        if (wing) bd = sim_fmaxf(bd, sim_fmaxf(av->fwing_t, av->rwing_t));
+        if (repair >= 2) bd = sim_fmaxf(bd, av->dmg_t[2] * sev);
+        bd += av->dmg_t[1] * unit_rand();
         b->svc_bd = bd;
         b->svc_susp = repair >= 2 ? sev : 0;
-        if (AV->dmg_t[3] * bd > conc) conc = AV->dmg_t[3] * bd;
-        seq += (1.0f - AV->dmg_t[3]) * bd;
+        if (av->dmg_t[3] * bd > conc) conc = av->dmg_t[3] * bd;
+        seq += (1.0f - av->dmg_t[3]) * bd;
     }
     return conc + seq;
 }

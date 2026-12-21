@@ -1027,14 +1027,16 @@ void pull_given(const RegionFile *files, int n);
    data in place; else gmt_parse), or a HeightFile's grid made into a mesh (~Height Grids). 1 when there is one. */
 int req_mesh_parse(const MeshReq *req, uint8_t *data, size_t size, GmtMesh *mesh, int full);
 /* A height grid's mesh (track_hgt.c; PORTING "Large scenes: regions, shared meshes, scaled instances and height grids
-   (port choices)"); full: the four uv sets and the colours too. */
-int hgt_mesh(const uint8_t *data, size_t size, GmtMesh *mesh, int full);
+   (port choices)"); full: the four uv sets and the colours too; skirts: the file's skirts too (a drawn grid's, never
+   the game's ground or collision). */
+int hgt_mesh(const uint8_t *data, size_t size, GmtMesh *mesh, int full, int skirts);
 /* For the regions loaded while driving (track_drive.c), whose builder runs on a thread of its own: a height grid's mesh
    made with malloc alone, without its material (freed by hgt_mesh_plain_free); the GMT file a grid's header names
    (from its first bytes; the grid's material is that file's first). 1 when there is one. */
 int hgt_mesh_plain(const uint8_t *data, size_t size, GmtMesh *mesh);
-/* The same mesh for the drawing of the regions seen while driving (track_view.c): the four uv sets and the colours
-   too, its material the one given (the builder read it from the file the header names; flags: that file's). */
+/* The same mesh for the drawing of the regions seen while driving (track_view.c): the four uv sets, the colours and
+   the skirts too, its material the one given (the builder read it from the file the header names; flags: that
+   file's). */
 int hgt_mesh_full_plain(const uint8_t *data, size_t size, const GmtMaterial *material, uint32_t flags, GmtMesh *mesh);
 void hgt_mesh_plain_free(GmtMesh *mesh);
 int hgt_material_file(const uint8_t *head, size_t size, char *out, size_t cap);
@@ -1416,6 +1418,7 @@ void view_frame(const float eye[3], const float target[3], const float *up, floa
 
 /* track_sun.c: the port's dynamic sun shadows. */
 void sun_view_params(const float view[16]);
+void sun_view_spots(const float view[16]);
 void scene_light_params(const float sun_dir[3]);
 int sun_cascades_made(void);
 void sun_keep_forget(void);

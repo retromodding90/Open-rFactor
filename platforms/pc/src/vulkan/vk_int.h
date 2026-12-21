@@ -16,7 +16,9 @@
  *   vk_tone.c   the port's tone mapping (~Tone Mapping): GT7's curve baked into a table, the pass that brings the
  *               world's HDR picture to the screen;
  *   vk_post.c   the sky's effects over the world's picture (~Sky Haze, ~Sun Shafts, ~Lens Flare, ~Auto Exposure):
- *               the air's picture, the measure and the eye's adaptation, read by vk_tone.c's pass of the effects.
+ *               the air's picture, the measure and the eye's adaptation, read by vk_tone.c's pass of the effects;
+ *   vk_load.c   the models' load thread: what its textures, buffers and programs need of the device, done by the main
+ *               thread between two frames (gfx.h gfx_load_*).
  */
 
 #include "gfx_pc.h"
@@ -186,7 +188,9 @@ const char *vk_result_name(VkResult r);
 
 /* ---- memory (vk_mem.c) ---- */
 
-enum { VK_POOL_DEVICE_BUF, VK_POOL_HOST_BUF, VK_POOL_IMAGE, VK_POOLS };
+/* The pools: vertex and index buffers (device-local), the blocks the CPU writes, images, and the models' load thread's
+   staging (system memory the CPU writes, a load's texels and vertices until the main thread records their copy). */
+enum { VK_POOL_DEVICE_BUF, VK_POOL_HOST_BUF, VK_POOL_IMAGE, VK_POOL_STAGE, VK_POOLS };
 
 /* A piece of a page: its buffer (buffer pages), memory, offset, size, the CPU's view (host pages) and the GPU address
    of its first byte (buffers). */
@@ -227,6 +231,8 @@ void vk_later_memory(void *block); /* a block of the C heap a recorded frame may
 void vk_mem_release(unsigned opening, int all);
 /* Bytes in use / reserved by each pool, for the "mem" lines. */
 void vk_mem_figures(uint64_t used[VK_POOLS], uint64_t pages[VK_POOLS]);
+/* The pages made by each thread (vk_mem.c pool_spare), for the "prof vk:" lines. */
+void vk_mem_pages_line(char *out, size_t cap);
 /* The process's private memory and its use of the GPU's device-local heaps (VK_EXT_memory_budget; 0 without it). */
 void vk_mem_process(uint64_t *private_bytes, uint64_t *gpu_used);
 
@@ -305,6 +311,9 @@ typedef struct VkTex {
     uint8_t repeat, mode;
     VkImageLayout layout;
     VkTexCopy *copy; /* the CPU's copy (textures of the files, the defaults, the videos' and faces' pictures) */
+    int pending;     /* made by the models' load thread, not drawn yet (vk_load.c) */
+    int ahead;       /* its image, memory and view made by the load thread, its texels in `stage` (tex_ahead_finish) */
+    VkAlloc stage;
 } VkTex;
 extern VkTex vk_tex[VK_TEX_MAX];
 
@@ -338,6 +347,9 @@ int vk_tex_live(int slot, int cube);
 int vk_tex_samplers(void);
 /* A new place in the table for an image made elsewhere (render targets), its handle. */
 unsigned vk_tex_register(VkImage image, VkImageView view, int w, int h, int cube, int target);
+/* The same taken by the models' load thread for its render target `target`, without its image: drawn as none until
+   the main thread gives it its view (vk_tex_target_view, vk_target_load_finish). */
+unsigned vk_tex_target_place(int w, int h, int target);
 void vk_tex_unregister(unsigned tex);
 /* The defaults read where a material has no map: white, flat bump, black; and the black cube map. */
 unsigned vk_tex_default(int which);
@@ -440,6 +452,40 @@ int vk_prog_reads_wet(const GfxProgDesc *k);
 /* The pipelines known for a program made (0: the basic program's variants) made ahead by a thread (vk_prog.c), and the
    counts of the "prof vk" lines. */
 void vk_pipeline_prewarm(GfxProg *p);
+
+/* ---- the models' load thread (vk_load.c; game/gfx.h gfx_load_*) ---- */
+/* 1 on that thread (gfx_load_thread_begin). */
+int vk_load_thread(void);
+/* The device used on that thread (a model's images, buffers and their staging made there): 1 when it is alive, held
+   until vk_load_device_leave; the main thread holds it (vk_load_device_hold) while it lets the device go and makes it
+   again after a loss, so that the load thread never uses a device being let go of. */
+int vk_load_device_enter(void);
+void vk_load_device_leave(void);
+void vk_load_device_hold(int on);
+/* What it asks of the main thread, done in that order by vkg_load_pump: a texture's image made (its place's copy), a
+   buffer filled (bytes: its data, malloc'd, given to the buffer; 0 none), a render target's images cleared and its
+   place given its view, things given back, a new program's pipelines made ahead, a program's pipeline prepared (target:
+   gfx_prog_prepare_target's, with its flags). */
+void vk_load_tex(int slot);
+void vk_load_tex_free(unsigned tex);
+void vk_load_target(int target);
+void vk_load_target_free(int target);
+void vk_load_buf(unsigned id, void *bytes, size_t n);
+void vk_load_buf_free(unsigned id);
+void vk_load_block_free(void *block);
+void vk_load_prog(GfxProg *p);
+void vk_load_prepare(GfxProg *p, const GfxLayout *l, int blend, int src, int dst, int target, int flags);
+/* The frame just opened (vk_frame.c): the load's part of it asked by vkg_load_pump, run now. */
+void vk_load_frame_opened(void);
+/* The main thread's part: a texture's image (vk_tex.c), a buffer's storage (vk_frame_draw.c). */
+void vk_tex_load_finish(int slot);
+void vk_buf_load_finish(unsigned id, void *bytes, size_t n);
+/* A render target the load thread made (vk_frame_targets.c): its images cleared and its view given to its place; one
+   it gave back, let go of. */
+void vk_target_load_finish(int target);
+void vk_target_load_free(int target);
+/* The count of the main thread's part, for the log. */
+void vk_load_line(char *out, size_t cap);
 /* A key given to the background threads (a load's gfx_prog_prepare: nothing when it has its pipeline, or with
    PipelinesAhead 0), and the wait for every key given (a load's end: gfx_prog_prepared_wait). */
 void vk_pipeline_ahead(const VkPipeKey *k);

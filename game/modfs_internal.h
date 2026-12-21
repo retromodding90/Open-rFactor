@@ -26,7 +26,16 @@ typedef struct Node {
     uint8_t is_dir;
     uint8_t game;           /* the game's folder has a file or folder of that name (read before the archive) */
     uint8_t first;          /* the series' archive's file (modfs_select): read before the game's own */
+    uint8_t in_game;        /* a file in one of the game's own folders (holders_find): 1, 2 under UIData; 0 else */
+    uint8_t unseen;         /* a folder none of whose files or folders the series in use reads (~Mod Series Apart 2:
+                               another series' mod's own folder): neither listed nor there (folders_seen) */
 } Node;
+
+/* An archive's file that the series' rule may leave for another archive's at its path (holders_find): one in the
+   game's own folders, or at a path several archives have. Its node, its archive and entry. */
+typedef struct Holder {
+    int32_t node, arc, entry;
+} Holder;
 
 typedef struct Arc {
     char path[PATH_CAP];
@@ -39,7 +48,8 @@ typedef struct Arc {
     ArcMount mounts[ARC_MOUNTS_MAX];
     int mount_n;
     int32_t *node;          /* per entry: its node under the game's folder, -1 when it has none */
-    uint8_t *ready;         /* per entry: its cache file checked or written in this run (under g_modfs.unpack) */
+    uint8_t *ready;         /* per entry: its cache file checked or written in this run (under g_modfs.unpack, or found
+                               there by cache_found) */
     int cache_made;         /* its cache folder and its stamp written in this run (under g_modfs.unpack) */
     int files, stored, packed, unread, shadowed, replaced;
     int aside;              /* entries made over another archive's file that is not at their path: not mounted */
@@ -81,6 +91,15 @@ typedef struct ModfsIndex {
     int first_n;            /* its files read before the game's own */
     unsigned gen;           /* changed each time modfs_select changes a file read */
     int menus;              /* ~Mod Menus: the series' archive's files under UIData read first too (modfs_set_menus) */
+    int apart;              /* ~Mod Series Apart (modfs_set_apart), while a mod's series is chosen: 2 no file of
+                               another series' mod read, 1 none of its files in the game's own folders, 0 the
+                               archives' rule alone */
+    Holder *holders;        /* the files the rule may leave (holders_find), by node, then in the archives' order */
+    int holder_n;
+    unsigned holders_us;    /* holders_find's time at the last mount */
+    int rfm_node;           /* the rFm folder's node (holders_find), -1 none: its files are every series' */
+    int apart_n;            /* the files the last resolve read elsewhere or not at all by that rule */
+    int unseen_n;           /* the folders it left out (Node.unseen) */
     int mode;               /* ~Mod Archives at the mount (the remount reads with the same) */
     int folders;            /* the folders of Mods read as mods (modfs_set_folders: ~Mod Folders, offline) */
     int folders_was;        /* folders at the last mount */
@@ -144,9 +163,15 @@ typedef struct Aside {
 extern Aside *g_aside;
 extern int g_aside_n, g_aside_cap, g_aside_all;
 
-/* modfs.c: the index's lock, the files left out by Mods folder only, the tree's names, the log's kept lines */
+/* modfs.c: the index's lock (whole while it is changed; shared by its readers), the files left out by Mods folder only,
+   the tree's names, the log's kept lines */
 void idx_lock(void);
 void idx_unlock(void);
+void idx_read_lock(void);
+void idx_read_unlock(void);
+/* g_modfs.lock (the windows' tables) or g_modfs.unpack, taken at the frames' priority (plat.h thread_hold_begin). */
+void modfs_lock(ThreadMutex *m);
+void modfs_unlock(ThreadMutex *m);
 int loose_open(const char *path, int flags);
 int loose_stat(const char *path, PlatStat *out);
 int only_listed(const char *path, char *rel, size_t cap);
@@ -157,6 +182,8 @@ const char *node_name(int n);
 int child_of(int parent, const char *name);
 int node_add(int parent, const char *name, int is_dir, int arc);
 int node_of(const char *path);
+int file_at(int n);
+int dir_at(int n);
 void node_rel(int n, char *out, size_t cap);
 void note(const char *fmt, ...);
 int found_order(const void *a, const void *b);
@@ -173,6 +200,10 @@ uint64_t cache_wipe(const char *dir, int gone);
 int read_small(const char *path, char *out, size_t cap);
 void cache_path(const Arc *a, int entry, char *out, size_t cap, int tmp);
 int cache_ready(Arc *a, int entry);
+/* The same without unpacking, outside the unpack's lock: 1 when the member's file is in the cache already (checked in
+   this run, or there under the archive's stamp), so that a reader never waits for another thread's unpacking of
+   another member; 0 when it is to be unpacked (cache_ready, under the lock). */
+int cache_found(Arc *a, int entry);
 uint64_t cache_sweep(ModfsLog log);
 
 /* modfs_open.c: a member opened, a path's first node */
@@ -201,6 +232,7 @@ void mount_overs(int ai);
 void mount_entries(int ai);
 void sort_children(void);
 void game_clashes(int n, const char *path);
+void holders_find(void);
 int sess_arcs(int *idx, int cap);
 int resolve(int sel, ModfsChange *out);
 int series_arc(const char *rfm_path);

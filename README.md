@@ -190,7 +190,7 @@ empty `PitCrewDir=` brings back the game's still crew.
 
 | Document | What's in it |
 |---|---|
-| [docs/PORTING.md](docs/PORTING.md) | the manual: every part of the game, what the original does, how the port was checked |
+| [docs/PORTING.md](docs/PORTING.md) | the manual: every part of the game, what the original does, how the port was checked (its first lines list its files: chapter 11 and the port's own functions are in [docs/porting/](docs/porting/)) |
 | [docs/PORTING_PC.md](docs/PORTING_PC.md) | the PC manual: Windows, the Vulkan renderer, wheels and pads |
 | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | the code's map: the folders, how the parts talk, where to change what |
 | [docs/specs/](docs/specs/) | plain-language descriptions of how the game behaves |

@@ -496,25 +496,33 @@ int apps_menus_changed(void) {
     return changed;
 }
 
-static void series_files(const Rfm *rfm) {
+void catalog_read_again(void) {
+    /* The career of the series left is saved before its deals go with the catalogue (open_mod opens the new one). */
+    if (g_career.path[0]) career_save(&g_career);
+    career_close(&g_career);
+    memset(&g_career, 0, sizeof(g_career));
+    content_scan(g_game_root);
+    deals_build();
+    g_upgrades_for[0] = 0;
+}
+
+/* Car Tool's list: every mod read, no series' archive chosen (apps_every_mod); open_mod chooses the series' again. */
+static int g_every_mod;
+
+/* The series' archive chosen (none: rfm 0) and what read the files it changed read again; 1 when a file changed. */
+static int series_files(const Rfm *rfm) {
     ModfsChange c;
     char line[400];
     const char *ui;
     uint64_t t0 = thread_now_us(), t_cat = 0;
     modfs_select(rfm ? rfm->path : "", apps_log, &c);
-    if (!c.files) return;
+    if (!c.files) return 0;
     if (c.ui && port_on(PORT_MOD_MENUS)) g_menus_changed = 1;
     ui = g_menus_changed ? "read again with the menus (~Mod Menus 1), the shaders as read at the start"
                          : "stay as read at the start, the shaders too";
     if (c.catalog && g_cat) {
         uint64_t t1 = thread_now_us();
-        /* The career of the series left is saved before its deals go with the catalogue (open_mod opens the new one). */
-        if (g_career.path[0]) career_save(&g_career);
-        career_close(&g_career);
-        memset(&g_career, 0, sizeof(g_career));
-        content_scan(g_game_root);
-        deals_build();
-        g_upgrades_for[0] = 0;
+        catalog_read_again();
         t_cat = thread_now_us() - t1;
     }
     sound_files_changed();
@@ -528,6 +536,16 @@ static void series_files(const Rfm *rfm) {
              port_on(PORT_SERIES_REFRESH) ? "until ~Series Refresh reads them again" : "(~Series Refresh 0)",
              (double)(thread_now_us() - t0) / 1000.0 + (double)c.us / 1000.0);
     apps_log(line);
+    return 1;
+}
+
+void apps_every_mod(void) {
+    if (g_every_mod) return;
+    g_every_mod = 1;
+    apps_log("cartool: every mod read for the list of the cars (no series' archive chosen, as the game's own series)");
+    /* What the series read from its archive goes as at a change of series (the models, the shaders, the sounds): the
+       next open_mod reads it again from the series' own files. */
+    if (series_files(0)) series_refresh(0);
 }
 
 /* The profile's series at the start, before the menus read their files (main.c): the full path of the rFm file the
@@ -589,6 +607,7 @@ void open_mod(int index) {
     g_season_vehicle = -1;
     rfm = current_rfm();
     series_files(rfm);
+    g_every_mod = 0;
     /* As the game loading a mod (PORTING "The game's random generator"): the generator seeded with the clock, its two
        shared tables of 256 drawn, then one more draw and one step of their counter. */
     game_srand(g_seed_fixed ? g_seed : (unsigned)(thread_now_us() / 1000u));
@@ -1345,8 +1364,9 @@ const char *apps_status(void) {
 int apps_test_series(const char *file) {
     int index = file && file[0] ? rfm_find(&g_rfms, file) : -1;
     if (index < 0) return 0;
-    /* As the series list does, without writing the profile's choice (rfvita.ini): a test leaves it as it was. */
-    if (index != g_rfm) open_mod(index);
+    /* As the series list does, without writing the profile's choice (rfvita.ini): a test leaves it as it was. The
+       series in use is opened again when Car Tool's list read every mod (apps_every_mod). */
+    if (index != g_rfm || g_every_mod) open_mod(index);
     return 1;
 }
 

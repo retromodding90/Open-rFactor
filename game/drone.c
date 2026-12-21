@@ -6,6 +6,7 @@
    start from a banked view has and which eases out: the horizon stays level, as under a real drone's stabilised gimbal. */
 #include "drone.h"
 
+#include "addon.h"
 #include "common.h"
 #include "controls.h"
 #include "glview.h"
@@ -702,7 +703,8 @@ void drone_frame(float dt, const DroneCar *car) {
     float cv[3] = {0, 0, 0};
     int k, jumped = 0, other;
     DroneIn in;
-    if (!g_d.on) return;
+    /* (a program's own mode giving the camera, addon.h: no flight of its own, no input read) */
+    if (!g_d.on || addon_camera(0, 0, 0, 0)) return;
     dt = clampf(dt, 0.0f, 0.25f);
     other = !car || car->id != g_d.car_id || !g_d.car_seen;
     if (car && !other && dt > 0) {
@@ -768,6 +770,10 @@ void drone_frame(float dt, const DroneCar *car) {
 void drone_view(float eye[3], float target[3], float up[3], float *fov, float vel[3]) {
     float f[3], r[3], u[3], cr = cosf(g_d.roll), sr = sinf(g_d.roll);
     int k;
+    if (addon_camera(eye, target, up, fov)) {
+        if (vel) vel[0] = vel[1] = vel[2] = 0;
+        return;
+    }
     forward_of(g_d.yaw, g_d.pitch, f);
     level_axes(g_d.yaw, g_d.pitch, r, u);
     for (k = 0; k < 3; k++) {
@@ -830,7 +836,7 @@ static float fade(float age, float time, float out) {
 
 void drone_draw(void) {
     float scale, line, y, help;
-    if (!g_d.on || glview_frame_number() - g_d.pic_frame > 1u || g_d.pic[3] <= 0) return;
+    if (!g_d.on || glview_frame_number() - g_d.pic_frame > 1u || g_d.pic[3] <= 0 || addon_camera(0, 0, 0, 0)) return;
     scale = g_d.pic[3] / 600.0f;
     line = 20.0f * scale;
     /* Above the replay's letterbox band when it is shown (a tenth of the picture, as hud.c draws it): its bar and its keys

@@ -8,6 +8,8 @@
 #include <stdint.h>
 
 int read_file(const char *path, uint8_t **out, size_t *out_size);
+/* The same from malloc alone (a thread other than the main one: nothing of mem_try's relief): the same bytes. */
+int read_file_plain(const char *path, uint8_t **out, size_t *out_size);
 /* The entry of dir named name, without case as Windows' file systems compare names (name_fs_cmp, common.h: the ASCII
    letters and page 1252's own, every other byte as it is), the first one listed. */
 int find_ci(const char *dir, const char *name, char *out, size_t out_size);
@@ -48,6 +50,23 @@ void fs_cache_begin(void);
 size_t fs_cache_end(void);
 /* 1 while the calling thread's listings are kept (between its fs_cache_begin and fs_cache_end). */
 int fs_cache_on(void);
+/* Listings kept between the moments the calling thread looks files up (the models asked for, read a step at a time
+   between the frames: spin_async.c), with the same answers: fs_keep_enter puts them in use for that thread, as
+   fs_cache_begin would (0, and nothing changed, while listings are in use already), and the listings then read are
+   kept in them; fs_keep_leave puts them aside again. The thread that keeps them frees them (fs_keep_free) when what
+   they list may have changed. A thread's listings are its own: a set is in use on one thread at a time, and another
+   thread's are handed over whole (fs_keep_take). */
+typedef struct FsKeep FsKeep;
+FsKeep *fs_keep_new(void);
+int fs_keep_enter(FsKeep *k);
+void fs_keep_leave(FsKeep *k);
+/* A file's bytes kept with the listings in use (fs_keep_enter's), read now: read_file then gives a copy of them, the
+   same bytes, until they are freed (a file read ahead for the main thread: carwarm.h). 1 when kept. */
+int fs_keep_file(const char *path);
+/* The listings and files of `from` that `into` has not moved into it (a set read on another thread for this one: a
+   car's files read ahead), the others freed; `from` is left empty. Neither in use meanwhile. */
+void fs_keep_take(FsKeep *into, FsKeep *from);
+size_t fs_keep_free(FsKeep *k);
 /* A folder's entries: NUL-separated names in listing order and, per entry, 1 for a folder. From the cache while it is
    on (the pointers stay valid until fs_cache_end), else read now into buffers the next call reuses. Returns the count,
    -1 when the folder cannot be opened. */

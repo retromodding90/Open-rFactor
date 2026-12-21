@@ -52,8 +52,12 @@ void hudw_mods_fresh(const char *root);
 void hudw_input(float dt, float screen_w, float screen_h);
 /* A part about to be drawn (the game would draw it this frame): base the screen's zone, box the part's box in fractions
    of it (x, y, w, h); *out the zone to draw it in (the base itself while it was never moved, and always with ~HUD
-   Widgets 0). 0 when the player turned it off (nothing drawn). */
+   Widgets 0). 0 when the player turned it off, or a program's mode leaves it out (addon.h addon_hud_part_off):
+   nothing drawn. */
 int hudw_part(HudWidgetPart part, const HudwZone *base, const float box[4], HudwZone *out);
+/* The virtual mirrors' bounds on the screen as placed this frame, their black frames included (pixels: x, y, w, h):
+   what a 2D drawn after them keeps clear of. 0 when they were not drawn this frame. */
+int hudw_mirror_box(float box[4]);
 /* Over the frame's HUD (main_drive.c, after it): the frame of the widget under the pointer, the panel. */
 void hudw_draw(void);
 /* 1 while the system's pointer is to be shown (moved less than 3 s ago, the panel open or a drag going on). */

@@ -501,15 +501,20 @@ static void ready_returned_driver(const Peer *pe, const NetReady *r, int ai) {
 
 void host_ready(Peer *pe, const uint8_t *p, int n) {
     NetReady r;
+    if (!net_read_ready(p, n, &r)) {
+        refused(__func__);
+        return;
+    }
+    host_ready_take(pe, &r);
+}
+
+void host_ready_take(Peer *pe, const NetReady *rp) {
+    NetReady r = *rp;
     NetVerify v;
     NetVehicle vh;
     uint8_t pl[NET_PAYLOAD];
     int e, ai, s, k, vs;
     char line[160];
-    if (!net_read_ready(p, n, &r)) {
-        refused(__func__);
-        return;
-    }
     memset(&v, 0, sizeof(v));
     v.slot = 255;
     v.clock = race_clock();
@@ -544,9 +549,11 @@ void host_ready(Peer *pe, const uint8_t *p, int n) {
             }
         }
     }
+    /* its car's model made on the models' load thread first, its slot given once it is in (net_models.c) */
+    if (net_model_wait_driver(pe, &r)) return;
     e = apps_net_entry_add(r.veh, pe->name, r.upgrade);
     /* A car of the session from now on (Add AI's way: its results' entry with it), a remote car (its client drives it). */
-    ai = e >= 0 ? race_add_remote() : -1;
+    ai = e >= 0 ? net_field_add_remote() : -1;
     if (ai < 0) {
         /* "Server Does Not Recognize Vehicle" (spec_multijoueur 13.5). */
         NetBye b = {5, "Server Does Not Recognize Vehicle"};
@@ -562,7 +569,7 @@ void host_ready(Peer *pe, const uint8_t *p, int n) {
         ai_boot(ai);
         return;
     }
-    if (race_net_delay_graphics() && race_net_temp_body() > 0) {
+    if (net_model_temp_shown()) {
         /* Delay Vehicle Graphics: shown with the temporary vehicle until the monitor or the next session. */
         ai_net_temp_body(ai, race_net_temp_body());
         net_say("net: %s's car shown with the temporary vehicle meanwhile (Delay Vehicle Graphics)", pe->name);
@@ -1461,6 +1468,15 @@ static void test_cheat_car(NetCar *c) {
     if (repack) replay_car_pack(&rc, acc, c->data);
 }
 
+/* The "mpsilent" window (test) the session's clock t is in, -1 none. */
+static int silent_window(double t) {
+    int k;
+    for (k = 0; k < g_test_silent_n; k++) {
+        if (t >= g_test_silent[2 * k] && t < g_test_silent[2 * k + 1]) return k;
+    }
+    return -1;
+}
+
 /* A client's own car (spec_multijoueur 10.2 with the modern network, ~MP Net Rate): at the lower of the two machines'
    rates while its line to the server carries it (its NetFlowRate), down to the game's slowest (4 Hz). Every state at
    that rate: the game held one back half an interval while the others' extrapolation of the last stayed within 0.15 m
@@ -1471,12 +1487,17 @@ void client_send_car(double now) {
     if (g_own_slot < 0 || !race_active()) return;
     sl = &g_slot[g_own_slot];
     if (!sample_slot(g_own_slot, 0)) return;
-    /* "mpsilent=T0,T1" (test): no state of the car between those session clocks (a car silent for Extrapolation Time
-       disappears on the other machines, spec_multijoueur 11.4, and comes back with its next state). */
-    if (g_test_silent0 >= 0 && race_clock() >= g_test_silent0 && race_clock() < g_test_silent1) {
-        static int said;
-        if (!said) net_say("net: test: mpsilent: no state sent from %.1f s to %.1f s", (double)g_test_silent0, (double)g_test_silent1);
-        said = 1;
+    /* "mpsilent=T0,T1[,T2,T3...]" (test): no state of the car within those windows of the session's clock (a car silent
+       for Extrapolation Time disappears on the other machines, spec_multijoueur 11.4, and comes back with its next
+       state). */
+    if (silent_window(race_clock()) >= 0) {
+        static int said = -1;
+        int k = silent_window(race_clock());
+        if (said != k) {
+            net_say("net: test: mpsilent: no state sent from %.2f s to %.2f s", (double)g_test_silent[2 * k],
+                    (double)g_test_silent[2 * k + 1]);
+        }
+        said = k;
         return;
     }
     /* its stream's bounds: the lower rate of the two machines at the top, the game's slowest at the bottom */
@@ -1564,6 +1585,12 @@ void contact_watch(void) {
     }
 }
 
+float net_remote_age(int ai) {
+    int s = ai >= 0 ? slot_of_ai(ai) : -1;
+    if (s < 0 || !g_slot[s].used || g_slot[s].local || !g_slot[s].rc.has || !race_active()) return -1;
+    return (float)(race_clock() - g_slot[s].rc.s.stamp);
+}
+
 int remote_pose(int index, double clock, AiRemote *o) {
     int s = index == -2 ? NET_SC_SLOT : slot_of_ai(index), collide = 0, k;
     Slot *sl;
@@ -1576,8 +1603,9 @@ int remote_pose(int index, double clock, AiRemote *o) {
     /* A contact's impulse with it fades with its state's age (spec_contact 6.2). */
     o->fade = collide ? netcar_fade(clock, sl->rc.s.stamp, g_params.fade) : 0;
     /* The shown car on the track: kept at its latest state's height over the ground (the game's remote cars collide
-       with the track within Remote Vehicle Collision of the machine's own car; the port has no pass for them). */
-    if (sl->ride > -1.0e8f && near_own(o->pos)) {
+       with the track within Remote Vehicle Collision of the machine's own car; the port has no pass for them). With
+       ~MP Grounded Cars at any distance: farther, the game's extrapolation takes a silent car under the road. */
+    if (sl->ride > -1.0e8f && (port_on(PORT_MP_GROUNDED_CARS) || near_own(o->pos))) {
         float gy;
         int tri = 0;
         if (track_ground_mt(o->pos[0], o->pos[1] + 1.0f, o->pos[2], 0.5f, &tri, &gy, 0, 0)) {

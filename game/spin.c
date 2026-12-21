@@ -120,13 +120,34 @@ SpinModel g_player_model = {
     .front_in_cockpit = 1,
     .kind = -1,
 };
-SpinModel *g_models[1 + BODY_MODELS] = {&g_player_model};
-SpinModel *g_m = &g_player_model;
-/* Opponent loads must not reset the player's cockpit needles. */
-int g_keep_cockpit;
-int g_body_twin; /* the opponent body being loaded is of the player's GEN (its cockpit is the player's) */
+static SpinModel *g_models_first[1 + BODY_MODELS] = {&g_player_model};
+SpinModel **g_models = g_models_first;
+int g_body_slots = BODY_MODELS;
+/* The tables of models a growth replaced (body_slots_grow), freed at the end. */
+static SpinModel ***g_models_old;
+static int g_models_old_n, g_models_old_cap;
 
-char g_spin_status[96];
+int body_slots_grow(void) {
+    int cap = g_body_slots * 2;
+    SpinModel **grown;
+    if (!LIST_ROOM(g_models_old, g_models_old_cap, g_models_old_n + 1)) return 0;
+    grown = calloc((size_t)cap + 1, sizeof(*grown));
+    if (!grown) return 0;
+    memcpy(grown, g_models, ((size_t)g_body_slots + 1) * sizeof(*grown));
+    if (g_models != g_models_first) g_models_old[g_models_old_n++] = g_models;
+    /* (the table first, then its count: a reader that sees the new count sees the new table) */
+    __atomic_store_n(&g_models, grown, __ATOMIC_RELEASE);
+    __atomic_store_n(&g_body_slots, cap, __ATOMIC_RELEASE);
+    return 1;
+}
+PLAT_THREAD_LOCAL SpinModel *g_m = &g_player_model;
+/* Opponent loads must not reset the player's cockpit needles. The three flags of the load the thread is making (a
+   model's load thread, a thread that prepares a joining car's reads: ai.h ai_work_private): the thread's own. */
+PLAT_THREAD_LOCAL int g_keep_cockpit;
+/* the opponent body being loaded is of the player's GEN (its cockpit is the player's) */
+PLAT_THREAD_LOCAL int g_body_twin;
+
+PLAT_THREAD_LOCAL char g_spin_status[96];
 float g_yaw;
 /* The game's turn of the showroom (spin_showroom_turn): game set at its first call and kept (the yaw is then the
    game's, kept from car to car, as the game keeps it); frame: called since the last drawing; vel: the turn's speed
@@ -137,11 +158,11 @@ ShowroomTurn g_turn = {0, 0, 0.01f, 0.0f, -0.20135792f, 0, 0};
    move in the room (Miscellaneous, both buttons dragged; x, -, z), and the pointer's y at the last frame. */
 float g_room_dist = 5.0f, g_room_move[3];
 int g_room_last_y;
-GlviewScene g_view;
-char g_veh_dir[PATH_CAP];
-char g_root[PATH_CAP];
+PLAT_THREAD_LOCAL GlviewScene g_view;
+PLAT_THREAD_LOCAL char g_veh_dir[PATH_CAP];
+PLAT_THREAD_LOCAL char g_root[PATH_CAP];
 char g_vehicles_override[96];
-char g_genstring[24];
+PLAT_THREAD_LOCAL char g_genstring[24];
 /* The livery files of the player's car, and of the opponents drawn with their own paint (one set per VEH folder
    and DefaultLivery, made when first drawn). */
 LiverySet g_player_set;
@@ -158,7 +179,7 @@ float g_ghost_brake_temp[4], g_ghost_glow[4];
 int g_ghost_glow_on;
 int g_ghost_on;
 int g_focus_cockpit;
-char g_ghost_sig[400];
+PLAT_THREAD_LOCAL char g_ghost_sig[400];
 static int g_ghost_vslot1; /* 1 + the vehicle slot of the next spin_set_ghost_livery, 0 none (spin_set_ghost_slot) */
 float g_ghost_steer;
 int g_watched;
@@ -170,13 +191,13 @@ unsigned g_hd_bytes;
 /* Texture bytes held by all car models (registry), and the run mask of the VisGroups (spin_set_run_mask). */
 unsigned g_tex_total;
 /* Parts drawn whole for want of heap for their boxes (occlusion, port; occ_room). */
-int g_occ_over;
+PLAT_THREAD_LOCAL int g_occ_over;
 unsigned g_run_mask = ~0u;
 SpinCarState g_state;
 unsigned g_tick, g_tick_show, g_tick_car;
 char g_veh_path[PATH_CAP];
 /* The head lamps' glows noted while a model loads (lamp_glow_note, beam_colour). */
-int g_glow_n;
+PLAT_THREAD_LOCAL int g_glow_n;
 /* The upgrades picked for the player's car, kept for its next loads (remember_vehicle): a list that grows. */
 char (*g_pick_type)[48];
 SpinUpgradePick *g_picks;
@@ -195,11 +216,12 @@ int g_ghost_driver = 1; /* the other car drawn has its driver (spin_set_ghost_dr
 float g_cam_eye[3];
 int g_cam_valid;
 /* The file window of the GEN being loaded (spec_shared.md 2): its SearchPath folders and MASFiles. */
-MasSearch g_search;
+PLAT_THREAD_LOCAL MasSearch g_search;
 /* Mips the game skips on the textures of the car being loaded (spec_cameras 5.2.4): 3 - detail. */
-int g_tex_skip;
+PLAT_THREAD_LOCAL int g_tex_skip;
 /* Loading an opponent body: its livery maps come from the AI's own folder when drawn (livery_tex). */
-int g_body_load;
+PLAT_THREAD_LOCAL int g_body_load;
+PLAT_THREAD_LOCAL SpinLoadTimes g_lt;
 /* GPU memory budget (port, glview.h): the categories the model being loaded counts under, the opponent models the
    field still has to load, and the levels the budget added to the opponents' (their liveries follow it). */
 int g_cat_tex = GLM_SHOWROOM, g_cat_geo = GLM_SHOWROOM;
@@ -227,7 +249,7 @@ unsigned g_track_taken, g_matreg_taken;
    vitaGL puts a texture or a buffer that none of its own heaps can hold in the newlib heap (use_extra_mem): such a
    block counts in the "heap in use" of the "mem" lines. heap_block gives the bytes of a block of that heap, 0 for an
    address elsewhere (the vitaGL heaps). */
-static uintptr_t g_heap_lo, g_heap_hi;
+static PLAT_THREAD_LOCAL uintptr_t g_heap_lo, g_heap_hi;
 
 static unsigned heap_block(const void *p) {
     if (!g_heap_hi) {
@@ -262,7 +284,7 @@ size_t heap_in_use(void) {
 
 /* Port tool: a file of a car whose load took the newlib heap to a new high (main.c turns trimming off: the heap's top
    is its peak), at least 1 MiB above the last one noted. */
-static size_t g_peak_seen;
+static PLAT_THREAD_LOCAL size_t g_peak_seen;
 
 void peak_watch(const char *file, size_t bytes) {
     PlatHeap mi;
@@ -527,11 +549,11 @@ static int piece_of_name(const char *name, int *gone) {
    for the parts outside an instance): which are drawn in the watched car's mode (g_dv_on, the walks of dv_compute), the
    omni lights' lists of the car drawn and the parts they are made from (slot inst_count: the parts outside an
    instance), the feeler generation's role of each. Grown with the instances (add_instance), never during a drawing. */
-unsigned char *g_dv_on, *g_dv_walk, *g_dv_mesh;
-OmniList *g_car_lights;
-int *g_light_pick;
-signed char *g_feel_role;
-int g_dv_on_cap, g_dv_walk_cap, g_dv_mesh_cap, g_car_lights_cap, g_light_pick_cap, g_feel_role_cap;
+PLAT_THREAD_LOCAL unsigned char *g_dv_on, *g_dv_walk, *g_dv_mesh;
+PLAT_THREAD_LOCAL OmniList *g_car_lights;
+PLAT_THREAD_LOCAL int *g_light_pick;
+PLAT_THREAD_LOCAL signed char *g_feel_role;
+PLAT_THREAD_LOCAL int g_dv_on_cap, g_dv_walk_cap, g_dv_mesh_cap, g_car_lights_cap, g_light_pick_cap, g_feel_role_cap;
 
 int inst_scratch_room(int n) {
     return LIST_ROOM(g_dv_on, g_dv_on_cap, n) && LIST_ROOM(g_dv_walk, g_dv_walk_cap, n) && LIST_ROOM(g_dv_mesh, g_dv_mesh_cap, n) &&
@@ -949,8 +971,7 @@ unsigned spin_slot_tex(const char *veh_dir, const char *livery, int vslot, int s
     return lent_tex(ghost_set(veh_dir, livery, vslot >= 0 ? vslot + 1 : 0), slot, 0, 0);
 }
 
-/* A livery slot's file as lent_tex finds it (the same candidates, the same order), read into memory. */
-static int lent_bytes(const LiverySet *ls, int slot, uint8_t **data, size_t *size, char *file, size_t fcap) {
+int livery_lent_bytes(const LiverySet *ls, int slot, uint8_t **data, size_t *size, char *file, size_t fcap) {
     LiveryFile files[3];
     int n, i;
     *data = 0;
@@ -971,7 +992,7 @@ int spin_player_slot_bytes(int slot, uint8_t **data, size_t *size, char *file, s
     *data = 0;
     *size = 0;
     if (!g_player_set.dir[0]) return 0;
-    return lent_bytes(&g_player_set, slot, data, size, file, cap);
+    return livery_lent_bytes(&g_player_set, slot, data, size, file, cap);
 }
 
 int spin_slot_bytes(const char *veh_dir, const char *livery, int vslot, int slot, uint8_t **data, size_t *size, char *file, size_t cap) {
@@ -979,7 +1000,7 @@ int spin_slot_bytes(const char *veh_dir, const char *livery, int vslot, int slot
     *size = 0;
     sim_exclusive("lent livery");
     if (!veh_dir || !veh_dir[0] || !livery || !livery[0]) return 0;
-    return lent_bytes(ghost_set(veh_dir, livery, vslot >= 0 ? vslot + 1 : 0), slot, data, size, file, cap);
+    return livery_lent_bytes(ghost_set(veh_dir, livery, vslot >= 0 ? vslot + 1 : 0), slot, data, size, file, cap);
 }
 
 unsigned spin_pitbox_bytes(void) {
@@ -1076,7 +1097,7 @@ void spin_car_dent_clear(int car) {
     SpinModel *was = g_m;
     int slot, c;
     sim_exclusive("spin dent");
-    for (slot = 0; slot <= BODY_MODELS; slot++) {
+    for (slot = 0; slot <= g_body_slots; slot++) {
         SpinModel *m = g_models[slot];
         if (!m || (car >= -2 && m != was)) continue;
         for (c = 0; c < m->dcar_n; c++) {
@@ -1093,7 +1114,7 @@ void spin_dent_report(char *out, size_t cap) {
     SpinModel *was = g_m;
     unsigned cpu = 0, gpu = 0, tables = 0;
     int slot, c, p, cars = 0, parts = 0, models = 0;
-    for (slot = 0; slot <= BODY_MODELS; slot++) {
+    for (slot = 0; slot <= g_body_slots; slot++) {
         SpinModel *m = g_models[slot];
         if (!m) continue;
         g_m = m;
@@ -1151,7 +1172,7 @@ const char *spin_status(void) {
 void spin_shutdown(void) {
     int slot;
     hd_free();
-    for (slot = 0; slot <= BODY_MODELS; slot++) {
+    for (slot = 0; slot <= g_body_slots; slot++) {
         if (!g_models[slot]) continue;
         g_m = g_models[slot];
         clear_model();
@@ -1164,6 +1185,7 @@ void spin_shutdown(void) {
         }
     }
     use_player();
+    while (g_models_old_n > 0) free(g_models_old[--g_models_old_n]);
     g_loaded[0] = 0;
     g_spin_status[0] = 0;
     g_veh_path[0] = 0;

@@ -1088,7 +1088,7 @@ void support_prepare(void) {
     free(g_m->inst_sup);
     g_m->inst_sup = 0;
     g_m->sup_ok = 0;
-    if (!port_on(PORT_PART_SUPPORT) || g_inst_count <= 0) return;
+    if (!load_port_on(PORT_PART_SUPPORT) || g_inst_count <= 0) return;
     w.root = dv_find("SLOT");
     w.node_of = malloc((size_t)g_inst_count * sizeof(int));
     w.node_inst = malloc((size_t)g_inst_count * sizeof(int));

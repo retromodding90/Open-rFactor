@@ -138,7 +138,7 @@ static int cache_make(Arc *a) {
     fd = plat_sys_open(path, PLAT_O_WRITE | PLAT_O_CREATE | PLAT_O_TRUNC);
     ok = fd >= 0 && plat_write(fd, text, strlen(text)) == (int)strlen(text);
     if (fd >= 0) plat_sys_close(fd);
-    a->cache_made = ok;
+    __atomic_store_n(&a->cache_made, ok, __ATOMIC_RELEASE);
     return ok;
 }
 
@@ -181,12 +181,25 @@ static void cs_end(void *ctx, int entry, int ok) {
     c->fd = -1;
     plat_remove(path);
     if (ok && plat_rename(tmp, path) >= 0) {
-        c->a->ready[entry] = 1;
+        __atomic_store_n(&c->a->ready[entry], 1, __ATOMIC_RELEASE);
         c->files++;
         c->bytes += c->a->list.e[entry].size;
     } else {
         plat_remove(tmp);
     }
+}
+
+/* (a file of the cache is written beside its place and renamed there whole, cs_end: one seen there is complete) */
+int cache_found(Arc *a, int entry) {
+    const ArcEntry *e = &a->list.e[entry];
+    char path[PATH_CAP];
+    PlatStat st;
+    if (__atomic_load_n(&a->ready[entry], __ATOMIC_ACQUIRE)) return 1;
+    if (!__atomic_load_n(&a->cache_made, __ATOMIC_ACQUIRE)) return 0;
+    cache_path(a, entry, path, sizeof(path), 0);
+    if (plat_sys_stat(path, &st) != 0 || st.is_dir || st.size != e->size) return 0;
+    __atomic_store_n(&a->ready[entry], 1, __ATOMIC_RELEASE);
+    return 1;
 }
 
 /* Under g_modfs.unpack: the entry's cache file is there (checked once in a run), else unpacked now. */
@@ -204,7 +217,7 @@ int cache_ready(Arc *a, int entry) {
     cache_path(a, entry, path, sizeof(path), 0);
     /* A file of the cache counts only under a stamp that is this archive's (read at the mount, or written in this run). */
     if (a->cache_made && plat_sys_stat(path, &st) == 0 && !st.is_dir && st.size == e->size) {
-        a->ready[entry] = 1;
+        __atomic_store_n(&a->ready[entry], 1, __ATOMIC_RELEASE);
         return 1;
     }
     if (!cache_make(a) || !io_open(a, &s, &io)) {

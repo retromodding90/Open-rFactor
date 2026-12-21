@@ -10,6 +10,7 @@
 #include "modfs.h"
 #include "plat.h"
 #include "port.h"
+#include "readahead.h"
 
 #include <strings.h>
 #include <zlib.h>
@@ -486,6 +487,12 @@ static int index_extract(const MasIndex *index, const char *name, uint8_t **out,
     if (!e) {
         return 0;
     }
+    /* The main thread's reads: a member read ahead is handed over (readahead.h), each read noted for a recording. */
+    if (!plain && (bytes = readahead_take(index->path, index->ident, e->name, out_size)) != 0) {
+        *out = bytes;
+        readahead_note(index->path, index->ident, e->name);
+        return 1;
+    }
     if (!e->raw) {
         /* The descriptor is the index's own state, not its contents: the const of the lookup does not cover it. */
         bytes = inflate_from_archive((MasIndex *)index, e, out_size, plain);
@@ -493,6 +500,7 @@ static int index_extract(const MasIndex *index, const char *name, uint8_t **out,
             return 0;
         }
         *out = bytes;
+        if (!plain) readahead_note(index->path, index->ident, e->name);
         return 1;
     }
     if (plain) packed = malloc(e->size ? e->size + 1 : 1);
@@ -508,6 +516,7 @@ static int index_extract(const MasIndex *index, const char *name, uint8_t **out,
     packed[e->size] = 0;
     *out = packed;
     *out_size = e->size;
+    if (!plain) readahead_note(index->path, index->ident, e->name);
     return 1;
 }
 
@@ -814,7 +823,7 @@ int mas_search_file(MasSearch *s, const char *name, char *path, size_t cap) {
 int mas_search_read(MasSearch *s, const char *name, uint8_t **out, size_t *out_size) {
     char path[PATH_CAP];
     int i;
-    if (mas_search_file(s, name, path, sizeof(path)) && read_file(path, out, out_size)) {
+    if (mas_search_file(s, name, path, sizeof(path)) && readahead_read_file(path, out, out_size)) {
         return 1;
     }
     for (i = 0; i < s->mas_count; i++) {
@@ -851,7 +860,7 @@ int mas_search_where(MasSearch *s, const char *name, MasWhere *w) {
 
 int mas_search_read_where(MasSearch *s, const char *name, const MasWhere *w, uint8_t **out, size_t *out_size) {
     int i;
-    if (w->mas < 0 && w->path[0] && read_file(w->path, out, out_size)) return 1;
+    if (w->mas < 0 && w->path[0] && readahead_read_file(w->path, out, out_size)) return 1;
     /* The archives in the window's order, as mas_search_read goes on to them. */
     for (i = 0; i < s->mas_count; i++) {
         if (mas_index_extract(&s->mas[i], name, out, out_size)) return 1;
@@ -934,20 +943,26 @@ uint8_t *mas_search_read_alloc(MasSearch *s, const char *name, size_t *out_size,
     if (mas_search_file(s, name, path, sizeof(path))) return 0; /* a loose file: the usual way */
     for (i = 0; i < s->mas_count; i++) {
         const MasEntry *e = index_entry(&s->mas[i], name);
-        uint8_t *buf;
-        size_t size = 0;
+        size_t want, size = 0;
+        uint8_t *buf, *ahead;
         int ok;
         if (!e) continue;
-        if (e->raw) {
-            buf = alloc((size_t)e->size + 1);
-            if (!buf) return 0;
+        want = e->raw ? e->size : e->unpacked;
+        if (!e->raw && (!want || want > MAS_MEMBER_MAX)) return 0;
+        /* The caller's block first: without one, the usual way, which takes what was read ahead itself. */
+        buf = alloc(want + 1);
+        if (!buf) return 0;
+        ahead = readahead_take(s->mas[i].path, s->mas[i].ident, e->name, &size);
+        if (ahead) {
+            /* read ahead (readahead.h): copied into the block */
+            ok = size <= want;
+            if (ok) memcpy(buf, ahead, size);
+            free(ahead);
+        } else if (e->raw) {
             ok = index_read(&s->mas[i], e->offset, buf, e->size);
             size = e->size;
         } else {
-            if (!e->unpacked || e->unpacked > MAS_MEMBER_MAX) return 0;
-            buf = alloc((size_t)e->unpacked + 1);
-            if (!buf) return 0;
-            ok = inflate_into(&s->mas[i], e, buf, (size_t)e->unpacked + 1, &size);
+            ok = inflate_into(&s->mas[i], e, buf, want + 1, &size);
         }
         if (!ok) {
             release(buf);
@@ -955,6 +970,7 @@ uint8_t *mas_search_read_alloc(MasSearch *s, const char *name, size_t *out_size,
         }
         buf[size] = 0;
         *out_size = size;
+        readahead_note(s->mas[i].path, s->mas[i].ident, e->name);
         return buf;
     }
     return 0;

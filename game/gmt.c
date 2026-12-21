@@ -6,6 +6,7 @@
 #include "ascii.h"
 #include "byteorder.h"
 #include "gmtcrypt.h"
+#include "plat.h"
 #include "port.h"
 #include "shaders.h"
 
@@ -364,9 +365,10 @@ static void read_matrix(const uint8_t *data, size_t size, float m[16]) {
 /* The arrays of a mesh (port, load peak of the newlib heap): from the caller's allocator when one is set (spin.c gives
    the block the track keeps for big files while an opponent model loads: its arrays are freed as soon as they are in
    the GPU's buffers), else from the heap. A block the allocator refuses comes from the heap; the release function
-   set with it takes both kinds. */
-static void *(*g_gmt_alloc)(size_t);
-static void (*g_gmt_release)(void *);
+   set with it takes both kinds. Each thread's own (a model's load on its own thread takes the heap: spin.h
+   spin_body_ask). */
+static PLAT_THREAD_LOCAL void *(*g_gmt_alloc)(size_t);
+static PLAT_THREAD_LOCAL void (*g_gmt_release)(void *);
 
 void gmt_set_allocator(void *(*alloc)(size_t), void (*release)(void *)) {
     g_gmt_alloc = alloc;
@@ -382,7 +384,7 @@ static void *mesh_alloc(size_t bytes) {
 
 /* Vertices and indices: the triangles. For game geometry (gmt_need_geometry) they are asked before anything drawn
    (mem_must). */
-static int g_gmt_need;
+static PLAT_THREAD_LOCAL int g_gmt_need;
 
 void gmt_need_geometry(int on) {
     g_gmt_need = on;

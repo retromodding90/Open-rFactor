@@ -408,7 +408,10 @@ extern int g_test_host, g_test_lan, g_test_kick_done, g_test_leave_done, g_test_
 extern int g_test_run;
 extern float g_test_ride, g_test_swap, g_test_swap_v;
 extern int g_test_ride_host;
-extern float g_test_kick, g_test_leave, g_test_chat_at, g_test_quit, g_test_silent0, g_test_silent1;
+extern float g_test_kick, g_test_leave, g_test_chat_at, g_test_quit;
+#define TEST_SILENT_MAX 16
+extern float g_test_silent[2 * TEST_SILENT_MAX];
+extern int g_test_silent_n;
 extern float g_test_pit;
 extern int g_test_cheat;
 extern float g_test_cheat_t;
@@ -494,6 +497,7 @@ void broadcast_rel(int type, const uint8_t *pl, int n, const Peer *except);
 void send_vehicle_all(int s, const Peer *except);
 void host_garage_watch(void);
 void host_ready(Peer *pe, const uint8_t *p, int n);
+void host_ready_take(Peer *pe, const NetReady *r);
 void host_check(Peer *pe, const uint8_t *p, int n);
 int file_sums(NetCheck *c, const char *veh_file);
 void sc_cross(int line, double crossing);
@@ -616,7 +620,10 @@ void cap_aids(void);
 void co_take(Slot *sl, const NetVehicle *v);
 void host_own_drivers(int s);
 void client_vehicle(const NetVehicle *v);
+void client_vehicle_add(const NetVehicle *v);
 void client_garages(void);
+/* A DRIVE held by net_drive_waits_garage done once the client's own garage is known. */
+void client_drive_held(void);
 void client_session(const uint8_t *p, int n);
 void client_verify(const uint8_t *p, int n);
 void clock_frame(double now);
@@ -720,3 +727,12 @@ void rdv_answered(const PlatAddr *session, const char *by);
 void rdv_nat_in(int sock, const PlatAddr *from, const NetNat *m);
 void rdv_reset(void);
 void rdv_frame(double now);
+
+/* net_models.c: a joining car's model made on the models' load thread before it joins */
+int net_model_wait_driver(const Peer *pe, const NetReady *r);
+int net_model_wait_car(const NetVehicle *v);
+int net_model_temp_shown(void);
+void net_models_frame(void);
+/* race_add_remote with the folders' listings kept meanwhile (fsutil.h fs_cache_begin): the same car added, its files
+   found without listing a folder again for each one (the talent's RCD files, the physics' files). */
+int net_field_add_remote(void);

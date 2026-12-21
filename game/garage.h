@@ -143,5 +143,8 @@ int garage_load_file(const char *path);
 /* An AI car's setup: the .svm read in setting mode over the factory setup of the vehicle the physics is reading, its
    steps given to that vehicle's settings (physics_assembly.c applies them); 0 when unreadable or refused. */
 int garage_vehicle_setup(const char *path);
+/* The garage objects of garage_vehicle_setup and garage_rules_vehicle, the calling thread's own from now on (a thread
+   that prepares cars: physics.h phys_work_private). */
+void garage_tables_private(void);
 /* The setup assigned to the track and a vehicle class (the fixed setups): its path, 0 without one. */
 int garage_fixed_setup(const char *veh_class, char *out, size_t cap);

@@ -19,6 +19,7 @@
 #include "settings.h"
 #include "sndfmt.h"
 #include "spotter.h"
+#include "upfile.h"
 #include "vehrefs.h"
 
 #include <math.h>
@@ -733,6 +734,19 @@ static int car_find(const char *name, const char *sfx_dir, const char *veh_dir, 
     return SOUND_SURVEY_MISSING;
 }
 
+/* A sample's name held with its sample (0: none could be read) for the banks read after. */
+static void memo_keep(const char *name, AudioSample *s) {
+    if (g_memo_count == g_memo_cap) {
+        int cap = g_memo_cap ? 2 * g_memo_cap : 128;
+        Memo *m = realloc(g_memo, (size_t)cap * sizeof(*m));
+        if (!m) return;
+        g_memo = m;
+        g_memo_cap = cap;
+    }
+    str_copy(g_memo[g_memo_count].rel, SFX_PATH, name);
+    g_memo[g_memo_count++].s = s;
+}
+
 static AudioSample *car_file(const char *rel, const char *sfx_dir, const char *veh_dir) {
     char name[SFX_PATH + 8], path[PATH_CAP];
     AudioSample *s = 0;
@@ -745,15 +759,7 @@ static AudioSample *car_file(const char *rel, const char *sfx_dir, const char *v
     if (car_find(name, sfx_dir, veh_dir, path, sizeof(path)) != SOUND_SURVEY_MISSING) {
         s = audio_sample(path, AUDIO_GROUP_CAR | (port_on(PORT_MONO_SOUNDS) ? AUDIO_MONO : 0));
     }
-    if (g_memo_count == g_memo_cap) {
-        int cap = g_memo_cap ? 2 * g_memo_cap : 128;
-        Memo *m = realloc(g_memo, (size_t)cap * sizeof(*m));
-        if (!m) return s;
-        g_memo = m;
-        g_memo_cap = cap;
-    }
-    str_copy(g_memo[g_memo_count].rel, SFX_PATH, name);
-    g_memo[g_memo_count++].s = s;
+    memo_keep(name, s);
     return s;
 }
 
@@ -1119,16 +1125,45 @@ static int car_sfx(const char *veh_path, char *out, size_t cap) {
     return veh_sounds(veh_path, sfx_name, sizeof(sfx_name)) && walk_find(veh_dir, sfx_name, out, cap);
 }
 
+/* Room for one more bank: 0 when the list cannot grow. */
+static int bank_room(void) {
+    if (g_bank_count == g_bank_cap) {
+        int cap = g_bank_cap ? 2 * g_bank_cap : 8;
+        Bank **nb = realloc(g_banks, (size_t)cap * sizeof(*nb));
+        if (!nb) return 0;
+        g_banks = nb;
+        g_bank_cap = cap;
+    }
+    return 1;
+}
+
+/* log.txt: the SFX= lines a bank's upgrade levels added. */
+static void bank_up_note(const char *key, const char *veh_path, int up_lines, const char *up_note) {
+    char line[PATH_CAP + 300];
+    if (!up_lines) return;
+    snprintf(line, sizeof(line), "sound: %s: %d SFX= lines of its upgrade levels (%s)", key[0] ? key : veh_path,
+             up_lines, up_note);
+    glview_log(line);
+}
+
+static Bank *bank_ahead(const char *veh_path);
+
 /* The bank of a vehicle: the one already read for its .sfx and upgrade lines, else a new one (bank_read): the defaults
    (default.sfx), then the car's file and its levels' SFX= lines over them. The engine's volume mix starts from the
    game's own values (0.35, 0.40, 0.25) in each file read; the three distance groups are the game's globals (g_atten).
-   both: every view's samples are read at once; ai: an AI car's upgrade levels. */
+   both: every view's samples are read at once; ai: an AI car's upgrade levels. An AI car's bank made ahead on the
+   thread that prepares cars (a joining car's, sound.h sound_ahead_*) is the same bank, taken. */
 static Bank *bank_get(const char *veh_path, int view, int both, int ai) {
     char sfx_path[PATH_CAP];
     BankSrc src;
     Bank *b;
     char *text;
     int i, have_car;
+    if (ai && (b = bank_ahead(veh_path)) != 0) {
+        bank_view(b, view);
+        if (both) bank_view(b, view == SFX_IN ? SFX_OUT : SFX_IN);
+        return b;
+    }
     have_car = car_sfx(veh_path, sfx_path, sizeof(sfx_path));
     if (!have_car) sfx_path[0] = 0;
     text = phys_sfx_text(veh_path, ai, sfx_path, 0, 0, 0, 0);
@@ -1142,13 +1177,7 @@ static Bank *bank_get(const char *veh_path, int view, int both, int ai) {
         }
     }
     free(text);
-    if (g_bank_count == g_bank_cap) {
-        int cap = g_bank_cap ? 2 * g_bank_cap : 8;
-        Bank **nb = realloc(g_banks, (size_t)cap * sizeof(*nb));
-        if (!nb) return 0;
-        g_banks = nb;
-        g_bank_cap = cap;
-    }
+    if (!bank_room()) return 0;
     b = calloc(1, sizeof(*b));
     if (!b) return 0;
     if (!bank_read(veh_path, ai, g_atten, &g_dflt, &b->sfx, 0, 0, &src)) {
@@ -1157,12 +1186,7 @@ static Bank *bank_get(const char *veh_path, int view, int both, int ai) {
         return 0;
     }
     b->text = src.text;
-    if (src.up_lines) {
-        char line[PATH_CAP + 300];
-        snprintf(line, sizeof(line), "sound: %s: %d SFX= lines of its upgrade levels (%s)", src.sfx_path[0] ? src.sfx_path : veh_path, src.up_lines,
-                 src.up_note);
-        glview_log(line);
-    }
+    bank_up_note(src.sfx_path, veh_path, src.up_lines, src.up_note);
     str_copy(b->key, sizeof(b->key), src.sfx_path);
     str_copy(b->veh_dir, sizeof(b->veh_dir), src.veh_dir);
     str_copy(b->sfx_dir, sizeof(b->sfx_dir), src.sfx_dir);
@@ -1530,40 +1554,93 @@ int sound_other_load(int car, const char *veh_path) {
    (sound_others_read). The banks themselves are still made when each car first sounds (veh_load), in the same order as
    before: their tables, the game's distance groups and the samples they find are the same; only the files' reading
    was done earlier, and the bank finds them in the sound system's cache. */
-static char (*g_prep)[PATH_CAP];
-static int g_prep_n, g_prep_cap, g_prep_cars;
+/* A list of files, each once (case aside). */
+typedef struct PathList {
+    char (*path)[PATH_CAP];
+    int n, cap;
+} PathList;
+static PathList g_prep;
+static int g_prep_cars;
 
-static void prep_path(const char *path) {
+static void path_add(PathList *l, const char *path) {
     int i;
-    for (i = 0; i < g_prep_n; i++) {
-        if (strcasecmp(g_prep[i], path) == 0) return;
+    for (i = 0; i < l->n; i++) {
+        if (strcasecmp(l->path[i], path) == 0) return;
     }
-    if (!LIST_ROOM(g_prep, g_prep_cap, g_prep_n + 1)) return;
-    str_copy(g_prep[g_prep_n++], PATH_CAP, path);
+    if (!LIST_ROOM(l->path, l->cap, l->n + 1)) return;
+    str_copy(l->path[l->n++], PATH_CAP, path);
 }
 
-/* A sample a bank names, as car_file will find it, unless a bank read before already holds its name. */
-static void prep_sample(const char *rel, const char *sfx_dir, const char *veh_dir) {
+/* The names car_file already holds (Memo.rel, or copies of them): n names, stride bytes apart. */
+typedef struct KnownNames {
+    const char *first;
+    size_t stride;
+    int n;
+} KnownNames;
+
+/* A sample's name as car_file holds it, and the file car_find found for it ("" none). */
+typedef struct NamePath {
+    char rel[SFX_PATH];
+    char path[PATH_CAP];
+} NamePath;
+typedef struct NameList {
+    NamePath *e;
+    int n, cap;
+} NameList;
+
+/* A sample a bank names, as car_file will find it, unless a bank read before already holds its name; found (when
+   given) receives the name with its file, or with none. */
+static void sample_path(const char *rel, const char *sfx_dir, const char *veh_dir, const KnownNames *known,
+                        PathList *out, NameList *found) {
     char name[SFX_PATH + 8], path[PATH_CAP];
     int i;
     if (!rel || !rel[0]) return;
     wav_name(rel, name, sizeof(name));
-    for (i = 0; i < g_memo_count; i++) {
-        if (strcasecmp(g_memo[i].rel, name) == 0) return;
+    for (i = 0; i < known->n; i++) {
+        if (strcasecmp(known->first + (size_t)i * known->stride, name) == 0) return;
     }
-    if (car_find(name, sfx_dir, veh_dir, path, sizeof(path)) != SOUND_SURVEY_MISSING) prep_path(path);
+    for (i = 0; found && i < found->n; i++) {
+        if (strcasecmp(found->e[i].rel, name) == 0) return;
+    }
+    if (car_find(name, sfx_dir, veh_dir, path, sizeof(path)) == SOUND_SURVEY_MISSING) path[0] = 0;
+    else path_add(out, path);
+    if (found && LIST_ROOM(found->e, found->cap, found->n + 1)) {
+        str_copy(found->e[found->n].rel, SFX_PATH, name);
+        str_copy(found->e[found->n++].path, PATH_CAP, path);
+    }
+}
+
+/* The samples a bank's views read (its outside view alone with ~Lazy Inside Sounds), with the track's road and hit
+   sounds, as its making will find them: those whose name is known left out. */
+static void bank_sample_paths(const Sfx *sfx, const BankSrc *src, const KnownNames *known, PathList *out,
+                              NameList *found) {
+    const SfxSample *names[VS_SOUNDS];
+    int view, i;
+    for (view = 0; view < SFX_VIEWS; view++) {
+        if (view == SFX_IN && port_on(PORT_LAZY_INSIDE_SOUNDS)) continue;
+        bank_names(&sfx->view[view], names);
+        for (i = 0; i < VS_SOUNDS; i++) {
+            sample_path(names[i] ? names[i]->path : 0, src->sfx_dir, src->veh_dir, known, out, found);
+        }
+        sample_path(g_tdf_road[view == SFX_IN ? 0 : 1], 0, 0, known, out, found);
+        sample_path(g_tdf_coll[view == SFX_IN ? 0 : 1], 0, 0, known, out, found);
+    }
+}
+
+/* Whether a bank of that .sfx and text is made already (bank_get's test). */
+static int bank_known(const char *key, const char *text, const char *k_key, const char *k_text) {
+    return strcasecmp(k_key, key) == 0 && strcmp(k_text ? k_text : "", text ? text : "") == 0;
 }
 
 /* The bank of an AI car's vehicle (its upgrade levels set by the caller, as for sound_other_load) read as bank_get
    reads it, on copies of the game's distance groups and of default.sfx's tables (nothing of the run's state changes):
    the files of its views. */
 void sound_other_prepare(const char *veh_path) {
-    const SfxSample *names[VS_SOUNDS];
     SfxAtten atten[GRPS];
     BankSrc src;
     Dflt *d;
     Sfx *sfx;
-    int view, i;
+    int i;
     if (!g_ready || !veh_path || !veh_path[0] || !port_on(PORT_OPPONENT_SOUNDS_AT_LOAD) || port_value(PORT_OPPONENT_SOUND_BANKS) > 0) return;
     d = malloc(sizeof(*d));
     sfx = malloc(sizeof(*sfx));
@@ -1575,18 +1652,12 @@ void sound_other_prepare(const char *veh_path) {
     *d = g_dflt;
     memcpy(atten, g_atten, sizeof(atten));
     if (bank_read(veh_path, 1, atten, d, sfx, 0, 0, &src)) {
-        for (i = 0; i < g_bank_count; i++) {
-            if (strcasecmp(g_banks[i]->key, src.sfx_path) == 0 && strcmp(g_banks[i]->text ? g_banks[i]->text : "", src.text ? src.text : "") == 0) break;
+        for (i = 0; i < g_bank_count && !bank_known(src.sfx_path, src.text, g_banks[i]->key, g_banks[i]->text); i++) {
         }
         if (i == g_bank_count) {
+            KnownNames known = {g_memo ? g_memo[0].rel : "", sizeof(Memo), g_memo_count};
             g_prep_cars++;
-            for (view = 0; view < SFX_VIEWS; view++) {
-                if (view == SFX_IN && port_on(PORT_LAZY_INSIDE_SOUNDS)) continue;
-                bank_names(&sfx->view[view], names);
-                for (i = 0; i < VS_SOUNDS; i++) prep_sample(names[i] ? names[i]->path : 0, src.sfx_dir, src.veh_dir);
-                prep_sample(g_tdf_road[view == SFX_IN ? 0 : 1], 0, 0);
-                prep_sample(g_tdf_coll[view == SFX_IN ? 0 : 1], 0, 0);
-            }
+            bank_sample_paths(sfx, &src, &known, &g_prep, 0);
         }
     }
     free(src.text);
@@ -1601,17 +1672,17 @@ void sound_others_read(void) {
     uint64_t t0 = thread_now_us();
     unsigned ok, failed, kib;
     int i, workers = thread_core_count() - 1, read;
-    if (!g_prep_n) {
+    if (!g_prep.n) {
         g_prep_cars = 0;
         return;
     }
-    paths = malloc((size_t)g_prep_n * sizeof(*paths));
+    paths = malloc((size_t)g_prep.n * sizeof(*paths));
     if (paths) {
-        for (i = 0; i < g_prep_n; i++) paths[i] = g_prep[i];
+        for (i = 0; i < g_prep.n; i++) paths[i] = g_prep.path[i];
         if (workers > 8) workers = 8;
         if (workers > 0) pool = jobs_create("rfv_sounds", workers, THREAD_CORE_ANY, 512 * 1024);
         audio_load_stats(0, 0, 0, 0, 0);
-        read = audio_samples_read(paths, g_prep_n, AUDIO_GROUP_CAR | (port_on(PORT_MONO_SOUNDS) ? AUDIO_MONO : 0), pool);
+        read = audio_samples_read(paths, g_prep.n, AUDIO_GROUP_CAR | (port_on(PORT_MONO_SOUNDS) ? AUDIO_MONO : 0), pool);
         audio_load_stats(&ok, &failed, &kib, 0, 0);
         snprintf(line, sizeof(line), "sound: the field's sounds read with the session (~Opponent Sounds At The Load): %d car(s), %d samples read "
                  "(%u KiB, %u not read) in %.0f ms on %d thread(s)", g_prep_cars, read, kib, failed, (double)(thread_now_us() - t0) / 1000.0,
@@ -1620,8 +1691,197 @@ void sound_others_read(void) {
         if (pool) jobs_free(pool);
         free((void *)paths);
     }
-    g_prep_n = 0;
+    g_prep.n = 0;
     g_prep_cars = 0;
+}
+
+/* ---- a joining car's sounds read ahead (sound.h sound_ahead_*) ---- */
+
+/* A bank made already: its .sfx and what was read over the defaults. */
+typedef struct BankName {
+    char key[PATH_CAP];
+    char *text;
+} BankName;
+
+struct SoundAhead {
+    /* the main thread's at the put: its bank read on copies */
+    Dflt dflt;
+    SfxAtten atten_in[GRPS], atten[GRPS]; /* the distance groups before its reading, and after */
+    char (*memo)[SFX_PATH];               /* the names car_file held */
+    int memo_n;
+    BankName *banks;
+    int bank_n;
+    /* what the thread made: its vehicle and upgrade code, its bank (0: one of its .sfx and lines is made already, or
+       nothing could be read), the names its views' samples have with their files, its samples decoded */
+    char veh[PATH_CAP];
+    int code_has;
+    unsigned char code[UP_CODE_BYTES];
+    Bank *bank;
+    int up_lines;
+    char up_note[200];
+    NameList names;
+    AudioReads *reads;
+};
+
+/* The banks made on the thread that prepares cars and kept for their car's first sound (bank_get). */
+static SoundAhead **g_ahead;
+static int g_ahead_n, g_ahead_cap;
+
+void sound_ahead_free(SoundAhead *a) {
+    int i;
+    if (!a) return;
+    audio_reads_free(a->reads);
+    if (a->bank) free(a->bank->text);
+    free(a->bank);
+    free(a->names.e);
+    for (i = 0; i < a->bank_n; i++) free(a->banks[i].text);
+    free(a->banks);
+    free(a->memo);
+    free(a);
+}
+
+SoundAhead *sound_ahead_new(void) {
+    SoundAhead *a;
+    int i;
+    /* with a limit on the opponents' banks the car may take the player's (bank_allowed); before default.sfx is read
+       the bank's reading would read it: made when the car sounds */
+    if (!g_ready || port_value(PORT_OPPONENT_SOUND_BANKS) > 0 || !g_dflt.have || !(a = calloc(1, sizeof(*a)))) return 0;
+    a->dflt = g_dflt;
+    memcpy(a->atten_in, g_atten, sizeof(a->atten_in));
+    memcpy(a->atten, g_atten, sizeof(a->atten));
+    a->memo = g_memo_count ? malloc((size_t)g_memo_count * sizeof(*a->memo)) : 0;
+    a->banks = g_bank_count ? calloc((size_t)g_bank_count, sizeof(*a->banks)) : 0;
+    if ((g_memo_count && !a->memo) || (g_bank_count && !a->banks)) {
+        sound_ahead_free(a);
+        return 0;
+    }
+    for (i = 0; i < g_memo_count; i++) str_copy(a->memo[i], SFX_PATH, g_memo[i].rel);
+    a->memo_n = g_memo_count;
+    for (a->bank_n = 0; a->bank_n < g_bank_count; a->bank_n++) {
+        BankName *b = &a->banks[a->bank_n];
+        str_copy(b->key, sizeof(b->key), g_banks[a->bank_n]->key);
+        b->text = g_banks[a->bank_n]->text ? str_dup(g_banks[a->bank_n]->text) : 0;
+    }
+    return a;
+}
+
+/* The bank as bank_get makes it for an AI car (ai 1), on the copies, and the names of its views' samples resolved. */
+static void ahead_bank(SoundAhead *a, const char *veh_path) {
+    Bank *b = calloc(1, sizeof(*b));
+    KnownNames known = {a->memo ? a->memo[0] : "", SFX_PATH, a->memo_n};
+    PathList paths = {0, 0, 0};
+    BankSrc src;
+    const char **list;
+    int i, group = AUDIO_GROUP_CAR | (port_on(PORT_MONO_SOUNDS) ? AUDIO_MONO : 0);
+    if (!b) return;
+    if (!bank_read(veh_path, 1, a->atten, &a->dflt, &b->sfx, 0, 0, &src)) {
+        free(src.text);
+        free(b);
+        return;
+    }
+    for (i = 0; i < a->bank_n && !bank_known(src.sfx_path, src.text, a->banks[i].key, a->banks[i].text); i++) {
+    }
+    if (i < a->bank_n) { /* its bank is made already: nothing to read */
+        free(src.text);
+        free(b);
+        return;
+    }
+    b->text = src.text;
+    str_copy(b->key, sizeof(b->key), src.sfx_path);
+    str_copy(b->veh_dir, sizeof(b->veh_dir), src.veh_dir);
+    str_copy(b->sfx_dir, sizeof(b->sfx_dir), src.sfx_dir);
+    memcpy(b->atten, a->atten, sizeof(b->atten));
+    a->bank = b;
+    a->up_lines = src.up_lines;
+    str_copy(a->up_note, sizeof(a->up_note), src.up_note);
+    bank_sample_paths(&b->sfx, &src, &known, &paths, &a->names);
+    list = paths.n ? malloc((size_t)paths.n * sizeof(*list)) : 0;
+    for (i = 0; list && i < paths.n; i++) list[i] = paths.path[i];
+    if (list) a->reads = audio_reads_new(list, paths.n, group);
+    audio_reads_decode(a->reads);
+    free((void *)list);
+    free(paths.path);
+}
+
+void sound_ahead_read(SoundAhead *a, const char *veh_path) {
+    if (!a || !veh_path || !veh_path[0]) return;
+    str_copy(a->veh, sizeof(a->veh), veh_path);
+    a->code_has = phys_ai_code_now(a->code);
+    ahead_bank(a, veh_path);
+}
+
+int sound_ahead_keep(SoundAhead *a) {
+    unsigned kib = 0;
+    int kept = 0;
+    char line[PATH_CAP + 160];
+    if (!a) return 0;
+    if (!a->bank) {
+        sound_ahead_free(a);
+        return 0;
+    }
+    kept = audio_reads_keep(a->reads, &kib);
+    a->reads = 0;
+    snprintf(line, sizeof(line),
+             "sound: %s: its bank and %d samples of a joining car read on the thread that prepares cars (%u KiB)",
+             a->bank->key[0] ? a->bank->key : "default.sfx", kept, kib);
+    glview_log(line);
+    if (!LIST_ROOM(g_ahead, g_ahead_cap, g_ahead_n + 1)) {
+        sound_ahead_free(a);
+        return kept;
+    }
+    g_ahead[g_ahead_n++] = a;
+    return kept;
+}
+
+/* The banks made ahead given up (the cars' sounds unloaded). */
+static void ahead_clear(void) {
+    int i;
+    for (i = 0; i < g_ahead_n; i++) sound_ahead_free(g_ahead[i]);
+    g_ahead_n = 0;
+}
+
+/* A name car_file will hold: the sample of its file ("" none) taken from the cache, where the thread's reads put it. */
+static void ahead_names(const NameList *names) {
+    int i, j, group = AUDIO_GROUP_CAR | (port_on(PORT_MONO_SOUNDS) ? AUDIO_MONO : 0);
+    for (i = 0; i < names->n; i++) {
+        for (j = 0; j < g_memo_count && strcasecmp(g_memo[j].rel, names->e[i].rel) != 0; j++) {
+        }
+        if (j < g_memo_count) continue;
+        memo_keep(names->e[i].rel, names->e[i].path[0] ? audio_sample(names->e[i].path, group) : 0);
+    }
+}
+
+/* An AI car's bank (its upgrade levels set, as for sound_other_load) made on the thread that prepares cars, taken for
+   its vehicle when nothing it was read on has changed since (the distance groups); 0: bank_get reads it. */
+static Bank *bank_ahead(const char *veh_path) {
+    unsigned char code[UP_CODE_BYTES];
+    SoundAhead *a = 0;
+    Bank *b = 0;
+    int i, has;
+    if (!g_ahead_n || (has = phys_ai_code_now(code)) < 0) return 0;
+    for (i = 0; i < g_ahead_n; i++) {
+        SoundAhead *e = g_ahead[i];
+        int same_code = e->code_has == has && (!has || !memcmp(e->code, code, UP_CODE_BYTES));
+        if (same_code && strcasecmp(e->veh, veh_path) == 0) {
+            a = e;
+            g_ahead[i] = g_ahead[--g_ahead_n];
+            break;
+        }
+    }
+    if (!a) return 0;
+    for (i = 0; i < g_bank_count && !bank_known(a->bank->key, a->bank->text, g_banks[i]->key, g_banks[i]->text); i++) {
+    }
+    if (i < g_bank_count) b = g_banks[i]; /* made since: bank_get's own answer */
+    else if (memcmp(a->atten_in, g_atten, sizeof(g_atten)) == 0 && bank_room()) {
+        b = a->bank;
+        a->bank = 0;
+        memcpy(g_atten, a->atten, sizeof(g_atten));
+        ahead_names(&a->names);
+        bank_up_note(b->key, veh_path, a->up_lines, a->up_note);
+        g_banks[g_bank_count++] = b;
+    }
+    sound_ahead_free(a);
+    return b;
 }
 
 int sound_other_loaded(int car, const char *veh_path) {
@@ -1642,6 +1902,7 @@ void sound_car_unload(void) {
     }
     g_bank_count = 0;
     g_memo_count = 0;
+    ahead_clear();
     g_heard = -1;
     if (g_ready) audio_free_group(AUDIO_GROUP_CAR);
 }

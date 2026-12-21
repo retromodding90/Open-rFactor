@@ -26,9 +26,10 @@ void net_set_log(NetLogFn fn);
    run), "mpport=N" (Port Start; Query Port Start = N - 100), "mplan" (the
    LAN search at the menus, on the loopback in a test), "mpgap" (the gap lines, below), "mpdrive" (in the car at each new
    session, once it may be driven), "mpchat=TEXT@T" (a chat line T s into the session), "mpkick=T" (the host boots the
-   first client T s in; "mpkickname=NAME" that client), "mpleave=T" (a client leaves T s in), "mpsilent=T0,T1" (a client
-   sends no state of its car between those session clocks), "mpsay=K,T,TEXT" (a chat line or a command typed when the
-   session of kind K reaches its clock T; several allowed; TEXT "#press:KIND": that button of the pages pressed,
+   first client T s in; "mpkickname=NAME" that client), "mpleave=T" (a client leaves T s in),
+   "mpsilent=T0,T1[,T2,T3...]" (a client sends no state of its car within those windows of the session's clock, 16 at
+   most), "mpsay=K,T,TEXT" (a chat line or a command typed when the session of kind K reaches its clock T; several
+   allowed; TEXT "#press:KIND": that button of the pages pressed,
    "#next": the host monitor's Next Session, "#page:", "#row:", "#shot:": apps.h apps_mp_test_say), "mpaitoggle" (the
    server's Allow AI Toggle 1), "mppass=TEXT"
    (the password a join answers with), "mpride=T" (a spectator's Passenger Select on the first client's car at the session's
@@ -99,6 +100,13 @@ void net_ready_set(int ready);
 /* The race's DRIVE before the outcome: 1 when it is held (the driver said ready, left at the monitor until every driver
    gets in at once). */
 int net_ready_hold_drive(void);
+/* A client that sent its ready message and waits for its own car's garage, as the server searched it, in its own record
+   (spec_multijoueur 8.10: the game loads the player's car with that record, its loading screen shown until then): 1
+   meanwhile (15 s at most). The monitor shows no picture then, the car not seen at this machine's own search. */
+int net_own_garage_pending(void);
+/* A client's DRIVE while net_own_garage_pending: 1 when it is held, the car then placed at its garage and driven once
+   the record is in. */
+int net_drive_waits_garage(void);
 /* The server: 1 while its race's start waits for its drivers (and 3 s after the outcome, every car in place). */
 int net_ready_wait(void);
 int net_active(void);
@@ -203,7 +211,8 @@ int net_bookmark_add(void);
    client). vslot: the local vehicle slot (0 the player, else the AI's). */
 void net_cross(int vslot, int line, double crossing, float into, int lap, float fuel);
 /* "mpgap" (test): each frame, every remote car as the frame draws it at the frame's game clock t: "mpgap drawn s=SLOT
-   t=T p=X,Y,Z" (tools/netgap.py: the gap to its own machine's car and the frame-to-frame jumps). */
+   t=T p=X,Y,Z [sink=H]" (tools/netgap.py: the gap to its own machine's car and the frame-to-frame jumps; H the drawn
+   car's height under its latest state's height over the ground beneath it, negative when lower). */
 void net_gap_drawn(double t);
 /* An effect of this machine's car (race_weather.c's fx_record, vfx.h VfxRecord; car 0 the player, 1 + i the AI car i):
    its compact state, backfire or wall skid at the session clock t, sent to the other machines (protocol 15) when the
@@ -292,6 +301,9 @@ int net_peer_view(int k, NetPeerView *out);
 void net_peer_tell(int k, const char *line);
 void net_system_message(const char *text);
 int net_slot_view(int s, NetSlotView *out);
+/* The age at the session's clock of the latest state of the remote car an AI index shows (the tests' "shotstale"
+   pictures); -1 none. */
+float net_remote_age(int ai);
 int net_ai_room(void);
 int net_slot_named(const char *arg);
 int net_admins_possible(void);

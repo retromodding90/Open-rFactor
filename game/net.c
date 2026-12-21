@@ -646,7 +646,11 @@ int g_test_run; /* a test run (net_test_read) */
 static float g_test_join_wait;
 float g_test_ride = -1, g_test_swap = -1, g_test_swap_v;
 int g_test_ride_host; /* "mpride=T,host": the host's own car ridden (step 5's rest) */
-float g_test_kick = -1, g_test_leave = -1, g_test_chat_at = -1, g_test_quit = -1, g_test_silent0 = -1, g_test_silent1 = -1;
+float g_test_kick = -1, g_test_leave = -1, g_test_chat_at = -1, g_test_quit = -1;
+/* "mpsilent=T0,T1[,T2,T3...]" (test): the windows of the session's clock in which a client sends no state of its
+   car. */
+float g_test_silent[2 * TEST_SILENT_MAX];
+int g_test_silent_n;
 /* "mppit=T" (test, the remote cars' pit crews): from the session clock T each of this machine's own cars asks for a stop
    once a session, the first time it is on the track (the AI driving its player's car; on the server its AI cars too). */
 float g_test_pit = -1;
@@ -816,7 +820,14 @@ void net_test_read(const char *text) {
     g_test_retake = t ? atoi(t + 9) : -1;
     if (g_test_retake >= NET_SC_SLOT) g_test_retake = -1;
     t = strstr(text, "mpsilent=");
-    if (t && sscanf(t + 9, "%f,%f", &g_test_silent0, &g_test_silent1) != 2) g_test_silent0 = g_test_silent1 = -1;
+    g_test_silent_n = 0;
+    for (t = t ? t + 9 : 0; t && g_test_silent_n < TEST_SILENT_MAX; t = *t == ',' ? t + 1 : 0) {
+        float *w = &g_test_silent[2 * g_test_silent_n];
+        int used = 0;
+        if (sscanf(t, "%f,%f%n", &w[0], &w[1], &used) != 2 || used <= 0) break;
+        g_test_silent_n++;
+        t += used;
+    }
     t = strstr(text, "mpcheat=");
     g_test_cheat = !t                             ? TC_NONE
                    : strncmp(t + 8, "jump", 4) == 0  ? TC_JUMP

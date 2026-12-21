@@ -390,8 +390,8 @@ int retire_braking(const Bot *b) {
    step_marks), the others the tick's (the tick's line block and the recovery and retirement steps it calls: step = 0,
    in the car's controller, before its passes). */
 static float warn_ref(Bot *b) {
-    AiVeh *const AV = veh_sel(b);
-    return b->rec_target > 1.0f ? b->rec_target : ((b->wp < AV->lim_n && AV->lim) ? AV->lim[b->wp] * (b->pace_now > 0 ? b->pace_now : 1.0f) : AV->top);
+    AiVeh *const av = veh_sel(b);
+    return b->rec_target > 1.0f ? b->rec_target : ((b->wp < av->lim_n && av->lim) ? av->lim[b->wp] * (b->pace_now > 0 ? b->pace_now : 1.0f) : av->top);
 }
 
 void warn_behind(Bot *b, int self, float clock, int step) {

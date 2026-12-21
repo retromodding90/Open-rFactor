@@ -138,6 +138,9 @@ function(rfpc_game_objects name)
   # player's car in double, the AI's files evaluated at 53 bits; and the re-simulation's copy, the server's judge (the
   # PC's only).
   target_compile_definitions(${name} PRIVATE ${RFV_DEFINITIONS_PC} ${RFV_DEFINITIONS_RESIM})
+  # The state a model's load shares with the frame, one copy per thread (game/plat.h PLAT_THREAD_LOCAL): the PC loads
+  # the opponents' models on a thread of their own (plat_async_loads).
+  target_compile_definitions(${name} PRIVATE PLAT_THREAD_LOCAL=_Thread_local)
   target_compile_options(${name} PRIVATE
     -O3 -ffp-contract=off -fno-math-errno
     -include "${CMAKE_SOURCE_DIR}/src/platform/pc_compat.h"
@@ -154,6 +157,9 @@ rfpc_game_objects(rfpc_cartool_public ${RFV_SOURCES_CARTOOL_PUBLIC})
 # The dedicated server's public piece (cmake/sources.cmake: the interface main.c and net.c call, the dedicated server
 # absent): rfpc.exe's and cartool.exe's.
 rfpc_game_objects(rfpc_dedicated_public ${RFV_SOURCES_DEDICATED_PUBLIC})
+# No program's own mode (cmake/sources.cmake RFV_SOURCES_ADDON_PUBLIC, game/addon.h): rfpc.exe's, cartool.exe's and
+# dedicated.exe's.
+rfpc_game_objects(rfpc_addon_public ${RFV_SOURCES_ADDON_PUBLIC})
 # The videos' player: bink.c with FFmpeg, rfpc.exe's; bink_none.c, none, cartool.exe's and dedicated.exe's
 # (cmake/sources.cmake).
 rfpc_game_objects(rfpc_video ${RFV_SOURCES_VIDEO})
@@ -176,6 +182,7 @@ add_library(rfpc_platform OBJECT
   src/platform/plat_pc_crash.c
   src/platform/plat_pc_vklayers.c
   src/platform/plat_pc_sample.c
+  src/platform/plat_pc_threads.c
   src/platform/plat_pc_fs.c
   src/platform/plat_pc_input.c
   src/platform/plat_pc_dinput.c
@@ -200,6 +207,7 @@ add_library(rfpc_platform OBJECT
   src/vulkan/vk_frame_record.c
   src/vulkan/vk_frame_shadows.c
   src/vulkan/vk_frame_targets.c
+  src/vulkan/vk_load.c
   src/vulkan/vk_tex.c
   src/vulkan/vk_prog.c
   src/vulkan/vk_prog_glsl.c
@@ -211,6 +219,9 @@ add_library(rfpc_platform OBJECT
 target_include_directories(rfpc_platform PRIVATE
   "${RFV_SRC_DIR}" "${CMAKE_SOURCE_DIR}/src/gfx" "${CMAKE_SOURCE_DIR}/shared" "${CMAKE_BINARY_DIR}/gen" "${zlib_SOURCE_DIR}" "${RFPC_VULKAN_SDK}/Include")
 target_compile_options(rfpc_platform PRIVATE -O2 -Wall)
+# The load thread's own flags (vk_load.c: which thread runs the renderer's load calls), one copy per thread as in
+# the common code (game/plat.h PLAT_THREAD_LOCAL).
+target_compile_definitions(rfpc_platform PRIVATE PLAT_THREAD_LOCAL=_Thread_local)
 if(CMAKE_BUILD_TYPE STREQUAL "Debug")
   # The Khronos validation layer on by default (rfpc.ini Validation=0 turns it off).
   target_compile_definitions(rfpc_platform PRIVATE RFPC_DEBUG=1)
@@ -236,7 +247,8 @@ function(rfpc_program name)
     set_target_properties(${name} PROPERTIES RUNTIME_OUTPUT_DIRECTORY_${CFG} "${RFPC_DIST}")
   endforeach()
 endfunction()
-rfpc_program(rfpc $<TARGET_OBJECTS:rfpc_cartool_public> $<TARGET_OBJECTS:rfpc_dedicated_public> $<TARGET_OBJECTS:rfpc_video>)
+rfpc_program(rfpc $<TARGET_OBJECTS:rfpc_cartool_public> $<TARGET_OBJECTS:rfpc_dedicated_public>
+  $<TARGET_OBJECTS:rfpc_addon_public> $<TARGET_OBJECTS:rfpc_video>)
 target_link_libraries(rfpc PRIVATE rfv_ffmpeg)
 
 # glslang.dll (the Vulkan SDK's, a library, not an asset of the game): the programs are written as GLSL and the mods'
@@ -392,7 +404,8 @@ endif()
 if(EXISTS "${RFV_SRC_DIR}/cartool.c")
   rfpc_game_objects(rfpc_cartool ${RFV_SOURCES_CARTOOL})
   # (no FFmpeg: bink_none.c, Car Tool plays no video; a closed program links no LGPL library: docs/RELEASING.md)
-  rfpc_program(cartool $<TARGET_OBJECTS:rfpc_cartool> $<TARGET_OBJECTS:rfpc_dedicated_public> $<TARGET_OBJECTS:rfpc_video_none> ${RFPC_CARTOOL_SHARED})
+  rfpc_program(cartool $<TARGET_OBJECTS:rfpc_cartool> $<TARGET_OBJECTS:rfpc_dedicated_public>
+    $<TARGET_OBJECTS:rfpc_addon_public> $<TARGET_OBJECTS:rfpc_video_none> ${RFPC_CARTOOL_SHARED})
   if(TARGET rfpc_res)
     target_link_options(cartool PRIVATE "${CMAKE_BINARY_DIR}/gen/rfpc.res")
     set_property(TARGET cartool APPEND PROPERTY LINK_DEPENDS "${CMAKE_BINARY_DIR}/gen/rfpc.res")
@@ -415,7 +428,8 @@ if(EXISTS "${RFV_SRC_DIR}/dedicated.c")
   rfpc_game_objects(rfpc_dedicated ${RFV_SOURCES_DEDICATED})
   # (no FFmpeg: bink_none.c, the dedicated program plays no video; a closed program links no LGPL library:
   # docs/RELEASING.md)
-  rfpc_program(dedicated $<TARGET_OBJECTS:rfpc_dedicated> $<TARGET_OBJECTS:rfpc_cartool_public> $<TARGET_OBJECTS:rfpc_video_none>
+  rfpc_program(dedicated $<TARGET_OBJECTS:rfpc_dedicated> $<TARGET_OBJECTS:rfpc_cartool_public>
+    $<TARGET_OBJECTS:rfpc_addon_public> $<TARGET_OBJECTS:rfpc_video_none>
     ${RFPC_DEDICATED_WINDOW})
   if(TARGET rfpc_res)
     target_link_options(dedicated PRIVATE "${CMAKE_BINARY_DIR}/gen/rfpc.res")
@@ -428,6 +442,7 @@ if(EXISTS "${RFV_SRC_DIR}/dedicated.c")
 else()
   message(STATUS "dedicated.exe: the dedicated server's sources are not in this checkout (the engine alone): rfpc.exe is built")
 endif()
+
 
 # The licences, beside the program in licenses/: those above, and the launcher's when it is built.
 set(RFPC_LICENSE_COPY COMMAND "${CMAKE_COMMAND}" -E make_directory "${RFPC_DIST}/licenses")

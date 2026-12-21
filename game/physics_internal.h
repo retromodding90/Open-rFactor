@@ -6,6 +6,8 @@
    simeval.h: its constants are evaluated as the simulation's. */
 #pragma once
 
+#include "plat.h" /* PLAT_THREAD_LOCAL */
+
 #define KV_MAX 768
 #define HDV_KV_MAX 1024 /* the HDV merged with its upgrade lines */
 #define SETTINGS_MAX 160
@@ -1372,22 +1374,52 @@ extern char g_mb_why[96];
 void pl_take(Car *c);
 void pl_publish_pose(Car *c);
 void pl_publish(Car *c);
-extern Car g_own;
-extern Car *g_cp;
-extern int g_generation;
 extern unsigned g_rp_draws;
 float tab_u(void);
 float tab_nu(void);
 float tab_u_at(long i);
 float tab_normal(void);
-extern char g_status[128];
-extern int g_loaded;
-extern char g_notes[640];
 void load_note(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
 extern VehDef g_def0;
 extern VehDef *g_defs[PHYS_DEF_MAX];
 extern int g_def_n;
-extern VehDef *D;
+
+/* The physics' working state (port; PORTING "A car's arrival prepared on another thread"): the car the module works on
+   (g_car, through g_cp), its vehicle's definition (D) and the state of a car's load. The program has one, which every
+   thread shares (g_pw_shared); a thread that prepares cars in the background has its own (phys_work_private), so that
+   its loads touch nothing of the game's: the module's tables a vehicle's reading fills are its own too
+   (physics_load.c, physics_files.c). Without thread-local variables (the Vita, the harness) the shared one alone. */
+typedef struct PhysWork {
+    Car *cp;
+    VehDef *def;
+    Car *own;         /* the module's own place, where phys_state_load copies a state: g_own */
+    int loaded;       /* a car loaded: g_loaded */
+    int generation;   /* loads done: g_generation */
+    char status[128]; /* the last load's failure or figures: g_status */
+    /* What the reading of the player's vehicle could not take from its files, or took from a fallback of the port (port
+       tool: the harness inventory, the log). Written at the load only, each note once: g_notes. */
+    char notes[640];
+    int conflict;     /* a private work's load met a value of the session it would have changed (phys_session_int) */
+    VehDef *own_def;  /* a private work's definition between its loads (D) */
+} PhysWork;
+extern PhysWork g_pw_shared;
+#if PLAT_HAS_THREAD_LOCAL
+extern PLAT_THREAD_LOCAL PhysWork *g_pw;
+#define PHYS_WORK g_pw
+#else
+#define PHYS_WORK (&g_pw_shared)
+#endif
+extern Car g_own_shared;
+#define g_cp (PHYS_WORK->cp)
+#define g_own (*PHYS_WORK->own)
+#define D (PHYS_WORK->def)
+#define g_loaded (PHYS_WORK->loaded)
+#define g_generation (PHYS_WORK->generation)
+#define g_status (PHYS_WORK->status)
+#define g_notes (PHYS_WORK->notes)
+/* The tables a vehicle's reading fills, the calling thread's own from now on (phys_work_private). */
+void phys_load_tables_private(void);
+void phys_files_tables_private(void);
 float ai_radius_mount(const Car *c, int i);
 extern PhysRival *g_rivals;
 extern int g_rival_n, g_rival_room, g_react_n;
