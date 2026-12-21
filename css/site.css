@@ -349,10 +349,12 @@ svg { width: 1em; height: 1em; fill: none; stroke: currentColor; stroke-width: 1
 .lightbox-btn:hover, .lightbox-close:hover { background: rgba(245,124,31,.35); }
 .lightbox-close { position: absolute; top: calc(14px + env(safe-area-inset-top, 0px)); right: env(safe-area-inset-right, 0px); }
 
-/* ---- download: the words on the left, the notice on the right, then the four panels across ---- */
-.download-head { display: grid; grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr); gap: 20px clamp(24px, 4vw, 110px); align-items: end; margin-bottom: clamp(28px, 3vw, 64px); }
+/* ---- download: the words on the left, the notices stacked on the right, then the four panels across ---- */
+/* the notices, taller than the words, give their extra height to the first row: the words stay together at the foot */
+.download-head { display: grid; grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr); grid-template-rows: 1fr auto auto; gap: 20px clamp(24px, 4vw, 110px); align-items: end; margin-bottom: clamp(28px, 3vw, 64px); }
 .download-head .eyebrow, .download-head .section-title, .download-head .section-lead { grid-column: 1; }
-.notice { grid-column: 2; grid-row: 1 / span 3; align-self: end; display: flex; gap: 14px; align-items: flex-start; background: rgba(245,124,31,.08); border: 1px solid rgba(245,124,31,.35); border-radius: var(--radius); padding: 18px 22px; }
+.notices { grid-column: 2; grid-row: 1 / span 3; align-self: end; display: flex; flex-direction: column; gap: 14px; min-width: 0; }
+.notice { display: flex; gap: 14px; align-items: flex-start; background: rgba(245,124,31,.08); border: 1px solid rgba(245,124,31,.35); border-radius: var(--radius); padding: 18px 22px; }
 .notice svg { flex: none; width: 24px; height: 24px; color: var(--accent-2); margin-top: 2px; }
 .notice p { margin: 0; }
 .panels { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: clamp(16px, 1.6vw, 36px); align-items: start; }
@@ -375,7 +377,8 @@ svg { width: 1em; height: 1em; fill: none; stroke: currentColor; stroke-width: 1
 .build p { color: var(--muted); margin: 0 0 12px; }
 .small { font-size: .88em; }
 .code { position: relative; margin: 0 0 16px; }
-.code pre { margin: 0; background: #0c0e10; border: 1px solid var(--line); border-radius: 10px; padding: 14px 76px 14px 16px; overflow-x: auto; }
+/* the Copy button sits in a strip of its own above the lines: a long line scrolled sideways never runs under it */
+.code pre { margin: 0; background: #0c0e10; border: 1px solid var(--line); border-radius: 10px; padding: 44px 16px 14px; overflow-x: auto; }
 .code code { background: none; padding: 0; font-size: 14px; line-height: 1.7; color: #e6e6e6; }
 .copy { position: absolute; top: 8px; right: 8px; font: 600 10.5px/1 var(--display); letter-spacing: .05em; text-transform: uppercase; background: var(--panel-2); color: var(--muted); border: 1px solid var(--line); border-radius: 7px; padding: 0 10px; min-height: 28px; cursor: pointer; }
 .copy:hover { color: #fff; border-color: var(--accent); }
@@ -465,11 +468,11 @@ svg { width: 1em; height: 1em; fill: none; stroke: currentColor; stroke-width: 1
   .pitwall-inner { grid-template-columns: 1fr; }
   .board-rig { justify-self: start; }
   .tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); row-gap: 34px; }
-  .download-head { grid-template-columns: 1fr; }
+  .download-head { grid-template-columns: 1fr; grid-template-rows: none; }
   .support-band { grid-template-columns: 1fr; }
   .support-band .btn { grid-column: 1; grid-row: auto; }
   .doc-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .notice { grid-column: 1; grid-row: auto; }
+  .notices { grid-column: 1; grid-row: auto; }
 }
 @media (max-width: 1000px) {
   .scrollcar { display: none; }
